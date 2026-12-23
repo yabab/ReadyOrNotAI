@@ -108,6 +108,10 @@ float BearingDegrees(const neoai::Vec3& facing, const neoai::Vec3& from, const n
     return std::acos(dot) * 180.0f / kPi;
 }
 
+bool Crouched(const SDK::AReadyOrNotCharacter* character) {
+    return character->bIsCrouching || character->bIsCrouched;
+}
+
 neoai::Vec3 Eyes(const SDK::AActor* character) {
     SDK::FVector location{};
     SDK::FRotator rotation{};

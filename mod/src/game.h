@@ -33,6 +33,9 @@ neoai::Vec3 Velocity(const SDK::AActor* actor);
 float Distance(const neoai::Vec3& a, const neoai::Vec3& b);
 // Angle in degrees between `facing` and the direction from `from` to `to`, ignoring height.
 float BearingDegrees(const neoai::Vec3& facing, const neoai::Vec3& from, const neoai::Vec3& to);
+// The AI crouches by the game's own flag, the player by the engine's; neither sets the
+// other's.
+bool Crouched(const SDK::AReadyOrNotCharacter* character);
 
 // Where the character looks from.
 neoai::Vec3 Eyes(const SDK::AActor* character);

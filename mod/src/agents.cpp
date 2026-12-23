@@ -99,7 +99,7 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     constexpr double kQuietSeconds = 2.0;  // after this a string of fire is over
     const SDK::AReadyOrNotCharacter* c = agent.actor;
     neoai::ShooterState state;
-    state.stance = c->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    state.stance = game::Crouched(c) ? neoai::Stance::Crouched : neoai::Stance::Standing;
     if (agent.lean.held) state.lean = lean::Current(agent);
     else if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
     else if (c->bLeaningDown && c->bLeaningRight) state.lean = neoai::Lean::DownRight;

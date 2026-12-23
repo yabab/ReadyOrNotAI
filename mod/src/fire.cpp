@@ -180,7 +180,7 @@ bool LookAt(SDK::UWorld* world, Agent& agent, const Agent& target, const Ray& ra
             neoai::TargetView& view, neoai::Vec3& chest) {
     chest = Chest(target);
     view.distance = game::Distance(ray.origin, chest);
-    view.stance = target.actor->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    view.stance = game::Crouched(target.actor) ? neoai::Stance::Crouched : neoai::Stance::Standing;
     view.speedAcross = SpeedAcross(target.velocity, Between(ray.origin, chest));
     view.facingDegrees = game::BearingDegrees(game::Forward(target.actor), target.location, agent.location);
 

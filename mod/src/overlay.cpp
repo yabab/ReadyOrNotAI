@@ -233,7 +233,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, const std::string& s
     for (const auto& [distance, agent] : nearby) {
         if (used >= wanted) break;
         neoai::Vec3 above = agent->location;
-        above.z += agent->actor->bIsCrouching ? 75.0f : 110.0f;
+        above.z += game::Crouched(agent->actor) ? 75.0f : 110.0f;
         SDK::FVector2D screen{};
         if (!SDK::UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(player, game::ToGame(above), &screen,
                                                                              false)) {

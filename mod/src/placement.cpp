@@ -394,7 +394,7 @@ void Screen(SDK::UWorld* world, const Agent& self, Spot& spot) {
 
         neoai::PeekOption& option = spot.pose[static_cast<std::size_t>(lean)];
         option.position = spot.at;
-        option.stance = self.actor->bIsCrouched ? neoai::Stance::Crouched : neoai::Stance::Standing;
+        option.stance = game::Crouched(self.actor) ? neoai::Stance::Crouched : neoai::Stance::Standing;
         option.lean = static_cast<Lean>(lean);
         option.targetVisible = sees;
         option.selfExposed = shows;

@@ -76,7 +76,7 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
             }
         }
         if (!seen) {
-            const float range = other->actor->bIsCrouching ? kQuietFootstepRange : kFootstepRange;
+            const float range = game::Crouched(other->actor) ? kQuietFootstepRange : kFootstepRange;
             const float speed = std::hypot(other->velocity.x, other->velocity.y);
             if (speed > kWalkingSpeed && distance < range) {
                 neoai::Stimulus stimulus;
