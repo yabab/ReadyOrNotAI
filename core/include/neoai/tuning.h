@@ -19,6 +19,8 @@ namespace neoai {
 using PerSkill = std::array<float, 5>;
 // Stress event: gain (0..1 of the remaining headroom), full-effect radius, zero radius (cm).
 using StressSpec = std::array<float, 3>;
+// A body part: width, height, centre above the chest, centre of each limb beside the middle (cm).
+using PartSpec = std::array<float, 4>;
 
 struct Tuning {
     struct Accuracy {
@@ -42,7 +44,100 @@ struct Tuning {
         float trackingLagSeconds = 0.1f;        // lag behind a target moving across
         float pelletSpreadDegrees = 2.5f;       // shotgun default, cone half-angle
         PerSkill skillAimMultiplier{1, 1, 1, 1, 1};  // 1 = experience never changes true odds
+        float freeAimShare = 0.25f;             // error per degree the muzzle can float
+        float freeAimRest = 0.2f;               // ...share left once it has come to rest
+        float freeAimRate = 5.0f;               // 1/s it comes to rest, if the weapon says nothing
+        float freeAimTurnRate = 90.0f;          // deg/s of turning that floats it fully again
+        float swayAdsMultiplier = 0.6f;         // weapon movement felt down the sights
+        float zoomExponent = 0.3f;              // hand error / zoom^this, aiming through optics
+        float wallFactor = 2.0f;                // x (1 + f * how much the wall crowds the weapon)
+        float wallMargin = 50.0f;               // cm the arms and elbows need beyond the muzzle reach
     } accuracy;
+
+    // What the game's weapon numbers mean. The first group converts units; docs/design.md
+    // says which are confirmed. The second describes the carbine everything is compared to.
+    // (Spread, velocity spread and recoil pattern are confirmed to be degrees.)
+    struct Handling {
+        float weightToKg = 1.0f;                // ItemWeight and AttachmentWeight
+        float spreadToDegrees = 1.0f;           // SpreadPattern component -> half range, degrees
+        float velocitySpreadToDegrees = 1.0f;   // VelocitySpreadMultiplier, per cm/s
+        float ammoSpreadToDegrees = 1.0f;       // ammunition SpreadPattern -> half range
+        float recoilPitchToDegrees = 1.0f;      // RecoilPattern pitch -> degrees of muzzle rise
+        float recoilYawToDegrees = 1.0f;        // RecoilPattern yaw
+        float recoilApplyRate = 7.0f;           // 1/s at which the game feeds a kick into the view
+        float recoilReturnInterpToRate = 1.0f;  // RecoilReturnInterpSpeed -> 1/s
+        float spreadReturnToRate = 1.0f;        // SpreadReturnRate -> 1/s
+        float freeAimToDegrees = 1.0f;          // FreeAimLimit, FreeAimLimitADS
+        float freeAimInterpToRate = 1.0f;       // FreeAimInterpSpeed -> 1/s
+        float dragToLagSeconds = 0.022f;        // InertiaDragAimRotation -> seconds behind the view
+        float strafeToDegrees = 20.0f;          // InertiaDragStrafeRotation -> degrees at full strafe
+        float strafeShare = 0.15f;              // of that swing, what the shooter does not hold off
+        float stillKickScale = 0.5f;            // the game kicks this much less when standing
+
+        // Heft, which sets swing, settle and wobble. The game has no accuracy code that reads
+        // ItemWeight and leaves it unset on many guns, so heft comes from what it does author:
+        // length, inertia drag and free aim. Weight is an extra of ours; 0 switches it off.
+        float referenceReachCm = 55.0f;         // muzzle reach of a carbine
+        float referenceDrag = 1.0f;             // InertiaDragAimRotation that means "carbine"
+        float referenceFreeAim = 2.0f;          // FreeAimLimit that means "carbine", degrees
+        float referenceWeightKg = 3.5f;
+        float lengthExponent = 1.5f;            // heft ~ (reach / reference)^this
+        float dragExponent = 0.5f;              // ... x (drag / reference)^this
+        float freeAimExponent = 0.25f;          // ... x ((reference + free aim) / 2 reference)^this
+        float weightExponent = 0.5f;            // ... x (weight / reference)^this, when known
+        float swingSecondsPer90 = 0.35f;        // carbine, 90 degrees onto a target
+        float swingExponent = 0.4f;             // swing time ~ heft^this
+        float settleExponent = 0.25f;           // settle time ~ heft^this
+        float holdExponent = 0.08f;             // hand wobble ~ heft^this
+        float sightRadiusExponent = 0.25f;      // hand wobble ~ (reference / reach)^this
+        float lagSeconds = 0.022f;              // no drag value: carbine muzzle behind the view
+        float swayDegrees = 0.8f;               // carbine, at a full run
+        float strafeDegrees = 8.0f;             // no drag value: carbine swing at full strafe
+        float climbPerRecoilDegree = 1.0f;      // no RecoilPattern: climb per class recoil degree
+        // The MovementSpeed*Scale values that mean "like the carbine". What they do in the
+        // game is not known, so 0: ignored, and sway follows heft.
+        float movementScaleReference = 0.0f;
+        float movementRotationReference = 0.0f;
+    } handling;
+
+    // Standing and crouched: head, torso, pelvis, one arm, one leg.
+    struct Body {
+        PartSpec head{16, 22, 35, 0};
+        PartSpec torso{34, 48, 0, 0};
+        PartSpec pelvis{32, 20, -34, 0};
+        PartSpec arm{9, 60, -6, 21.5f};
+        PartSpec leg{14, 82, -85, 8};
+        PartSpec headCrouched{16, 22, 31, 0};
+        PartSpec torsoCrouched{34, 40, 0, 0};
+        PartSpec pelvisCrouched{34, 18, -29, 0};
+        PartSpec armCrouched{9, 45, -2, 21.5f};
+        PartSpec legCrouched{16, 40, -58, 9};
+        float sideDepth = 0.65f;                // torso depth / width: what a side-on body shows
+    } body;
+
+    // Holding the muzzle down.
+    struct Recoil {
+        PerSkill control{0.2f, 0.35f, 0.55f, 0.7f, 0.8f};  // share of the climb cancelled
+        float gripShare = 0.5f;                 // ...of which stance and grip act at once
+        float reactionSeconds = 0.2f;           // and the rest takes this long to react
+        float stressLoss = 0.5f;                // control x (1 - f * stress)
+        float crouchClimb = 1.0f;               // climb x this when crouched (the game: none)
+        float jitter = 0.3f;                    // random share of each kick
+    } recoil;
+
+    // Burst and automatic fire.
+    struct Modes {
+        float aimCorrelation = 0.93f;           // share of the aiming error rounds have in common
+        // How far the shooter counts each round as a fresh chance (they are not).
+        PerSkill naiveBelief{0.8f, 0.5f, 0.15f, 0.0f, 0.0f};
+        float roundPrice = 0.03f;               // gain an extra round must bring
+        float scarcityPrice = 2.0f;             // x (1 + f * how short of ammunition)
+        PerSkill sprayReach{4000, 2000, 1200, 1500, 1500};  // cm, price x (1 + (d / this)^4)
+        float minGain = 0.05f;                  // less than this is not worth a longer string
+        PerSkill maxAutoRounds{15, 10, 6, 5, 5};
+        PerSkill riskWeight{0, 1, 2, 3, 4};     // cost per chance of hitting a bystander
+        PerSkill maxRisk{1.0f, 0.2f, 0.08f, 0.04f, 0.02f};  // never accept more than this
+    } modes;
 
     struct Perception {
         // Size of the misjudgement in log-odds, drawn between min and max per seed.

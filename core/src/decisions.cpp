@@ -1,6 +1,7 @@
 // Give up, shoot, or move.
 #include <cmath>
 
+#include "aim.h"
 #include "math.h"
 
 namespace neoai {
@@ -15,6 +16,8 @@ ShooterState Settled(ShooterState shooter) {
     shooter.aimingDownSights = true;
     shooter.secondsOnTarget = std::max(shooter.secondsOnTarget, 10.0f);
     shooter.recentShots = 0;
+    shooter.turnRate = 0;
+    shooter.acquireDegrees = 0;
     return shooter;
 }
 
@@ -84,7 +87,7 @@ bool WouldSurrender(const SurrenderInput& input, std::uint64_t seed) {
     return detail::Uniform(seed, 5) < SurrenderChance(input);
 }
 
-FireDecision DecideFire(const FireInput& input) {
+Engagement DecideEngagement(const FireInput& input) {
     const auto& f = GetTuning().fire;
     const ShooterState& shooter = input.shooter;
     const WeaponProfile& weapon = shooter.weapon;
@@ -92,20 +95,28 @@ FireDecision DecideFire(const FireInput& input) {
     const int rounds = std::max(shooter.roundsInMagazine, 0);
     const bool canReload = shooter.spareMagazines > 0;
 
-    if (rounds == 0) return canReload ? FireDecision::Reload : FireDecision::Hold;
+    Engagement out;
+    auto verdict = [&out](FireDecision decision) {
+        out.decision = decision;
+        return out;
+    };
 
-    const bool shootable = input.target.visibleFraction > 0 &&
-                           (weapon.maxRange <= 0 || input.target.distance <= weapon.maxRange);
-    if (!shootable) {
+    if (rounds == 0) return verdict(canReload ? FireDecision::Reload : FireDecision::Hold);
+
+    if (!detail::Shootable(shooter, input.target)) {
         // Nothing to shoot at: a good moment to top up.
         if (canReload && !input.underFire &&
             static_cast<float>(rounds) < f.tacticalReloadFraction * static_cast<float>(capacity))
-            return FireDecision::Reload;
-        return FireDecision::Hold;
+            return verdict(FireDecision::Reload);
+        return verdict(FireDecision::Hold);
     }
     const std::size_t skill = detail::Index(shooter.skill);
     // Everyone but the untrained checks who is downrange.
-    if (input.friendlyInLine && shooter.skill != Skill::Untrained) return FireDecision::Hold;
+    if (input.friendlyInLine && shooter.skill != Skill::Untrained) return verdict(FireDecision::Hold);
+
+    out.plan = PlanFire(input);
+    // Even the shortest pull is too likely to hit someone it must not.
+    if (out.plan.bystanderRisk > GetTuning().modes.maxRisk[skill]) return verdict(FireDecision::Hold);
 
     // How sure does this shooter need to be?
     const float total = static_cast<float>(rounds) +
@@ -118,19 +129,21 @@ FireDecision DecideFire(const FireInput& input) {
     if (suppressing) minimum = std::min(minimum, f.suppressiveChance);
     minimum = Clamp(minimum, 0.02f, 0.95f);
 
-    const float perceived = Clamp01(input.perceivedChance);
+    const float perceived = Clamp01(out.plan.perceivedChance);
     // What would waiting buy? The shooter judges the improvement, added to what it believes.
     const float gain = TrueHitChance(Settled(shooter), input.target) -
                        TrueHitChance(shooter, input.target);
 
     if (perceived < minimum) {
         const bool worthIt = gain >= f.minGain && perceived + gain >= minimum;
-        return worthIt ? FireDecision::ImproveAim : FireDecision::Hold;
+        return verdict(worthIt ? FireDecision::ImproveAim : FireDecision::Hold);
     }
     if (!input.underFire && perceived < f.patientChance && gain >= f.patientGain)
-        return FireDecision::ImproveAim;
-    return FireDecision::Fire;
+        return verdict(FireDecision::ImproveAim);
+    return verdict(FireDecision::Fire);
 }
+
+FireDecision DecideFire(const FireInput& input) { return DecideEngagement(input).decision; }
 
 int ChoosePeek(const std::vector<PeekOption>& options, const ShooterState& shooter) {
     float bar = 0;

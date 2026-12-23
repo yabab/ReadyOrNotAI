@@ -10,6 +10,7 @@
 // Nothing here is thread-safe: call it from the game thread.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -31,6 +32,61 @@ enum class Stance { Standing, Crouched };
 enum class Lean { None, Left, Right, Up, Down, DownLeft, DownRight };
 enum class Skill { Untrained, Amateur, Trained, Professional, Elite };
 
+// An angular offset or a rotator's two useful parts: right and up are positive.
+struct AimOffset {
+    float yawDegrees = 0;
+    float pitchDegrees = 0;
+};
+
+// ---- Fire modes --------------------------------------------------------------
+
+enum class FireMode { Single, Burst, Auto };
+// Bits of WeaponProfile::fireModes.
+constexpr unsigned kSingleFire = 1u, kBurstFire = 2u, kAutoFire = 4u;
+
+// How a weapon behaves, worked out from the game's numbers by BuildWeaponProfile. The
+// defaults add nothing, so a hand-made profile behaves as before.
+constexpr int kRecoilSteps = 32;
+struct WeaponHandling {
+    // In the hands.
+    float weightKg = 0;                 // with attachments, 0 = unknown
+    float reachCm = 0;                  // grip to muzzle, 0 = unknown
+    float swingSeconds = 0;             // to bring the weapon 90 degrees onto a target
+    float lagSeconds = 0;               // the muzzle trails the view while turning or tracking
+    float holdFactor = 1;               // x hand wobble: heft and sight radius
+    float swayDegrees = 0;              // error from the weapon moving, at a full run
+    float strafeDegrees = 0;            // how far inertia swings the gun off at a full strafe
+    float speedScale = 1;               // x accuracy.full_speed for this weapon
+    float freeAimDegrees = 0;           // how far the muzzle floats from the view, hip
+    float freeAimAdsDegrees = 0;        // ...down the sights
+    float freeAimRate = 0;              // 1/s it comes back, 0 = accuracy.free_aim_rate
+    float adsZoom = 1;                  // magnification of the sights
+    float blockedCm = 0;                // closer to a wall than this it cannot be fired
+
+    // The bullet's spread as the game draws it: evenly, +- these, per axis and per pellet.
+    bool gameSpread = false;            // the four below were read (zeros are real); else
+                                        // the profile's baseSpreadDegrees is used
+    float spreadYawDegrees = 0, spreadPitchDegrees = 0;  // weapon pattern
+    float ammoYawDegrees = 0, ammoPitchDegrees = 0;      // ammunition pattern
+    float velocitySpread = 0;           // ...plus this per cm/s of the shooter's speed
+    float firstShotSpreadScale = 1;     // x all spread while the first-shot flag is set
+    bool firstShotStays = false;        // ...which, for the player, it then always is
+    float bloomRecoverRate = 0;         // 1/s the spread added by firing goes away
+
+    // Recoil, as degrees of muzzle movement.
+    std::array<AimOffset, kRecoilSteps> recoil{};  // kick of each successive round
+    int recoilSteps = 0;                // 0: every round kicks climbDegrees up
+    float climbDegrees = 0;             // average rise per round, nobody holding it down
+    float sideDegrees = 0;              // sideways scatter per round when there is no pattern
+    float climbGrowth = 0, yawGrowth = 0;  // kick x (1 + this * rounds already fired)
+    float firstShotClimbScale = 1;
+    float adsClimbScale = 1;
+    float stillKickScale = 1;           // kick x clamp(speed share, this, 1)
+    float kickRate = 0;                 // 1/s at which the kick arrives, 0 = at once
+    float returnShare = 0;              // of the climb, given back after the string ends
+    float returnRate = 0;               // 1/s at which it is given back
+};
+
 struct WeaponProfile {
     float baseSpreadDegrees = 1.0f;     // first shot, hip, stationary (cone half-angle)
     float adsSpreadMultiplier = 0.5f;
@@ -43,7 +99,74 @@ struct WeaponProfile {
     float pelletSpreadDegrees = 0;      // shotgun pattern half-angle; 0 = tuning default
     float maxRange = 0;                 // cm, 0 = unlimited (taser and the like)
     float settleSeconds = 0.4f;         // how quickly the sights settle on a new target
+    unsigned fireModes = kSingleFire;   // what the selector offers
+    int burstCount = 3;                 // rounds per pull in burst
+    WeaponHandling handling;
 };
+
+// The weapon as the game stores it: numbers straight off the item, weapon, ammunition and
+// attachments, unconverted (the [handling] tuning holds the conversions and
+// docs/design.md says which are confirmed). Zero means "not read": the class default in
+// the fallback profile then stands. Once `spreadRead` is set, zeros among the spread
+// fields and multipliers are real values, as is an all-zero recoil pattern.
+struct WeaponData {
+    // ABaseItem
+    float itemWeight = 0;                       // ItemWeight
+    float movementSpeedMultiplier = 0;          // MovementSpeedMultiplier (no native reader found)
+    bool useLowReady = false;                   // bUseLowReady
+    float inertiaDragAimRotation = 0;           // InertiaDragAimRotation: turning lag
+    float inertiaDragStrafeRotation = 0;        // InertiaDragStrafeRotation: strafing swing
+    Vec3 movementSpeedScale;                    // MovementSpeedScale
+    Vec3 movementRotationScale;                 // MovementSpeedRotationScalePitchYawRoll (x=pitch, y=yaw, z=roll)
+    float freeAimLimit = 0;                     // FreeAimLimit
+    float freeAimLimitAds = 0;                  // FreeAimLimitADS
+    float freeAimInterpSpeed = 0;               // FreeAimInterpSpeed x HipModifier
+    // The weapon's size: GetLowReadyRange() less LowReadyRangeOffset and the largest
+    // attachment LowReadyOffset, which leaves the distance from the mesh origin to the muzzle.
+    float reachCm = 0;
+    float lowReadyCm = 0;                       // GetLowReadyRange() as it is: the wall distance that blocks
+
+    // ABaseWeapon
+    AimOffset spreadPattern;                    // SpreadPattern (Yaw, Pitch)
+    float firstShotSpread = -1;                 // FirstShotSpread, a factor; negative = not read
+    float firstShotResetTime = 0;               // FirstShotResetTime
+    float velocitySpreadMultiplier = 0;         // VelocitySpreadMultiplier
+    bool spreadRead = false;                    // the spread fields were read: zeros are real
+    float adsSpreadMultiplier = 0;              // ADSSpreadMultiplier
+    float spreadReturnRate = 0;                 // SpreadReturnRate
+    std::vector<AimOffset> recoilPattern;       // RecoilPattern (Yaw, Pitch per entry), in order
+    bool recoilYawZeroed = false;               // assault rifles: the game drops the yaw
+    float firstShotRecoil = 0;                  // FirstShotRecoil
+    float adsRecoilMultiplier = 0;              // ADSRecoilMultiplier
+    float recoilMultiplierPitch = 0;            // RecoilMultiplierPitch, growth per round
+    float recoilMultiplierYaw = 0;              // RecoilMultiplierYaw
+    float recoilReturnPercentage = 0;           // RecoilReturnPercentage
+    float recoilReturnInterpSpeed = 0;          // RecoilReturnInterpSpeed
+    float secondsPerShot = 0;                   // FireRate
+    float refireDelay = 0;                      // RefireDelay
+    float adsZoom = 0;                          // magnification of the fitted sights, 1 = none
+    int magazineCapacity = 0;
+
+    // Ammunition (FAmmoTypeData) and fire selector
+    int projectiles = 0;                        // SpawnProjectileCount / ProjectileCount
+    AimOffset ammoSpread;                       // ammunition SpreadPattern (X=yaw, Y=pitch)
+    bool ignoreAmmoSpread = false;              // bIgnoreAmmoTypeSpread
+    unsigned fireModes = 0;                     // kSingleFire | ... from AvailableFireModes
+    int burstCount = 0;                         // BurstBulletCount
+
+    // Attachments, already combined by the mod: multiply the multipliers, add the weights.
+    float attachmentWeight = 0;                 // AttachmentWeight
+    float verticalRecoilMultiplier = 1;         // VerticalRecoilMultiplier
+    float horizontalRecoilMultiplier = 1;       // HorizontalRecoilMultiplier
+    float spreadMultiplier = 1;                 // SpreadMultiplier
+    float deadzoneMultiplier = 1;               // DeadzoneMultiplier
+    float adsSpeedMultiplier = 1;               // ADS_Speed_Multiplier
+};
+
+// Turns the game's numbers into a profile. `fallback` supplies whatever was not read
+// (the class defaults); its lethal and maxRange are kept. Cheap: call it whenever the
+// gun is read, so that a tuning reload takes effect.
+WeaponProfile BuildWeaponProfile(const WeaponData& data, const WeaponProfile& fallback);
 
 struct ShooterState {
     Stance stance = Stance::Standing;
@@ -60,6 +183,36 @@ struct ShooterState {
     WeaponProfile weapon;
     float suppression = 0;              // 0..1, from ApplySuppression
     float impairment = 0;               // 0..1, flashbang / gas / sting still in effect
+    float turnRate = 0;                 // deg/s the aim is swinging right now
+    float acquireDegrees = 0;           // how far off the weapon was when this target was taken
+    float clearanceCm = 0;              // free space ahead along the aim, 0 = not measured (open)
+    float secondsSinceShot = -1;        // since the last round left, negative = unknown
+    // The game gives an AI's bullets FirstShotSpread x spread on every round and never
+    // ADSSpreadMultiplier; the model then only adds what a player would suffer on top.
+    // Set this only if the mod has removed the game's own spread from this shooter's
+    // weapon and samples all of it: the player's rules then apply in full.
+    bool replacesGameSpread = false;
+};
+
+// ---- What can be seen of a body ----------------------------------------------
+
+enum class BodyPart { Head, Torso, Pelvis, LeftArm, RightArm, LeftLeg, RightLeg };
+constexpr int kBodyParts = 7;
+
+struct PartView {
+    float visible = 0;                  // 0..1 of this part in line of sight
+    bool placed = false;                // `right` and `up` were measured
+    // The middle of what can be seen of it, cm right and up of the point TargetView::distance
+    // is measured to (the chest), as the shooter sees it. Unmeasured: standard anatomy.
+    float right = 0;
+    float up = 0;
+};
+
+struct BodyView {
+    bool measured = false;              // false: a plain silhouette, visibleFraction of it
+    std::array<PartView, kBodyParts> parts{};
+    PartView& operator[](BodyPart part) { return parts[static_cast<std::size_t>(part)]; }
+    const PartView& operator[](BodyPart part) const { return parts[static_cast<std::size_t>(part)]; }
 };
 
 struct TargetView {
@@ -67,10 +220,30 @@ struct TargetView {
     float visibleFraction = 1;          // 0..1 of the body in line of sight
     float speedAcross = 0;              // cm/s perpendicular to the line of fire
     Stance stance = Stance::Standing;   // a crouched body is smaller
+    BodyView body;                      // part by part; used when body.measured
+    float facingDegrees = 0;            // how the target is turned: 0 faces us, 90 side on
 };
 
 // Probability that the next shot (or shell) hits, 0..1. The same rules for everyone.
+// The shot is assumed to be pointed where SolveAim says.
 float TrueHitChance(const ShooterState& shooter, const TargetView& target);
+
+struct AimSolution {
+    float hitChance = 0;                // of one shot at this point; TrueHitChance
+    float yawDegrees = 0;               // aim point, from the line to the chest: right positive
+    float pitchDegrees = 0;             // ...up positive
+    float right = 0, up = 0;            // the same point, cm at the target
+    int part = -1;                      // BodyPart at that point, -1 for the plain silhouette
+};
+// Where to point to have the best chance of hitting something that can be seen.
+AimSolution SolveAim(const ShooterState& shooter, const TargetView& target);
+
+// Share of the whole body in sight, 0..1 (parts weighted by their size).
+float VisibleShare(const TargetView& target);
+// Seconds for this shooter's weapon to swing `degrees` onto a target.
+float SwingSeconds(const ShooterState& shooter, float degrees);
+// Too close to a wall to bring this weapon to bear.
+bool WeaponBlocked(const ShooterState& shooter);
 
 // What the shooter believes that probability is. Skilled shooters are nearly right.
 // `seed` keeps one shooter's misjudgement of one target stable instead of jittering.
@@ -80,18 +253,57 @@ float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint6
 std::uint64_t MixSeed(std::uint64_t a, std::uint64_t b);
 
 // Standard deviation, in degrees per axis, of where this shooter's next shot goes.
-// TrueHitChance is computed from exactly this, so AI shots must be scattered by it
-// for the odds to be true. (Pellet scatter is separate and not included.)
+// TrueHitChance is computed from this spread, so AI shots must be scattered by it
+// for the odds to be true. (Pellet scatter is separate and not included.) Recoil that
+// is still uncorrected is an offset on top: SampleStringShot includes it.
 float AimErrorDegrees(const ShooterState& shooter, const TargetView& target);
+// The spread the game itself adds to an AI's bullet (FirstShotSpread x (weapon +
+// ammunition + movement spread), every round), as a standard deviation per axis. 0 for
+// pellet weapons, whose spread is all per pellet.
+float GameSpreadDegrees(const ShooterState& shooter);
 
-struct AimOffset {
-    float yawDegrees = 0;
-    float pitchDegrees = 0;
-};
 // One normally distributed offset with that standard deviation. Deterministic per seed,
 // so pass a different seed for every shot. If the game already scatters AI shots, pass
 // sqrt(max(0, AimErrorDegrees^2 - gameSigma^2)) instead.
 AimOffset SampleAimError(float errorDegrees, std::uint64_t seed);
+
+// ---- Strings of fire ---------------------------------------------------------
+// `shooter` is the state at the first round; its recentShots counts rounds before it.
+// The rounds share the aiming error, so they are far from independent, and the muzzle
+// climbs unless the shooter holds it down.
+
+struct StringOdds {
+    int rounds = 0;
+    float hitChance = 0;                // at least one round lands
+    float expectedHits = 0;             // rounds that land, on average
+    float seconds = 0;                  // trigger time
+};
+StringOdds FireStringOdds(const ShooterState& shooter, const TargetView& target, int rounds);
+
+// Where round `round` (0-based) of a string goes, as an offset from SolveAim's point:
+// every source of error, recoil climb included, the game's own spread too.
+// `stringSeed` stays the same for the whole string. This is the model's truth; to move an
+// AI's shot use SampleAddedError.
+AimOffset SampleStringShot(const ShooterState& shooter, const TargetView& target, int round,
+                           std::uint64_t stringSeed);
+// The mod's helper: the offset still to add to an AI's shot, on top of the spread the game
+// will put on the bullet itself. Call it for every round, single shots too (round 0): the
+// game gives an AI no recoil, and this is where it comes from. A shot the game already
+// scatters as much as intended gets nothing extra. With replacesGameSpread, all of it
+// (except pellet scatter, which stays the game's).
+AimOffset SampleAddedError(const ShooterState& shooter, const TargetView& target, int round,
+                           std::uint64_t stringSeed);
+
+// Someone who must not be hit, seen from the shooter: the angle from the line to the
+// target's chest to theirs (right and up positive) and how far away they are.
+struct Bystander {
+    float yawDegrees = 0;
+    float pitchDegrees = 0;
+    float distance = 0;                 // cm
+};
+// Chance that a string aimed at `target` puts a round into the bystander.
+float BystanderRisk(const ShooterState& shooter, const TargetView& target,
+                    const Bystander& bystander, int rounds);
 
 // ---- Senses and memory -------------------------------------------------------
 
@@ -241,9 +453,32 @@ struct FireInput {
     float perceivedChance = 0;
     bool underFire = false;             // justifies suppression at worse odds
     bool friendlyInLine = false;        // an ally or civilian is in the line of fire
+    std::vector<Bystander> bystanders;  // allies and civilians near it
 };
 // ImproveAim means: stop, shoulder the weapon, keep tracking and let recoil settle.
 FireDecision DecideFire(const FireInput& input);
+
+// How to pull the trigger.
+struct FirePlan {
+    FireMode mode = FireMode::Single;   // selector position
+    int rounds = 1;                     // rounds to fire before looking again
+    float hitChance = 0;                // true chance at least one of them lands
+    float expectedHits = 0;
+    float perceivedChance = 0;          // what the shooter thinks hitChance is
+    float seconds = 0;                  // trigger time
+    float pauseSeconds = 0;             // to wait after the last round before the next pull
+    float bystanderRisk = 0;            // chance of hitting one of the bystanders
+    AimSolution aim;                    // where to point
+};
+// The mode and number of rounds this shooter would choose if they fired now.
+FirePlan PlanFire(const FireInput& input);
+
+struct Engagement {
+    FireDecision decision = FireDecision::Hold;
+    FirePlan plan;                      // meaningful when something can be shot at
+};
+// DecideFire together with the plan it was made on; DecideFire returns its decision.
+Engagement DecideEngagement(const FireInput& input);
 
 // A place to stand plus a lean that the mod has already measured with traces.
 struct PeekOption {

@@ -10,43 +10,120 @@ Bad lines are reported and skipped, out-of-range values clamped. Parse into a fr
 deleted line returns to its default. To keep these in the same file as the mod's own settings, pass
 `skipForeignSections = true`.
 
-## 2. Hit chance (`TrueHitChance`)
-The shot's direction is off by a normally distributed angle, `σ` degrees in yaw and in pitch.
+## 2. Aim model (`TrueHitChance`, `SolveAim`)
+A projectile goes where the shooter points, off by the shooter's own error, the weapon's spread as
+the game draws it, and recoil not yet pulled back. Angles are degrees, per axis (yaw and pitch).
 
-    cone   = baseSpread × (ADS ? adsMultiplier : 1) + recoil × min(recentShots, recoil_shot_cap)
-    σ0     = sqrt( (cone × spread_to_sigma)² + (hand_error_degrees × (ADS ? hand_ads_multiplier : 1))² )
-    σ1     = σ0 × (1 + (movingMultiplier − 1) × min(speed / full_speed, 1))     weapon-dependent
-                × crouch_multiplier (if crouched) × lean multiplier (if leaning)
-                × (1 + stress_factor × stress²)
-                × (1 + injury_factor × (1 − health))
-                × (1 + suppression_factor × suppression)
-                × (1 + impairment_factor × impairment)                          flash, gas, sting
-                × (1 + settle_factor × e^(−secondsOnTarget / weapon.settleSeconds))
-    lag    = atan(target speedAcross × tracking_lag_seconds / distance)
-    σ      = sqrt(σ1² + lag²)                                                    = AimErrorDegrees
+### The target
+With `body.measured`, seven parts (head, torso, pelvis, two arms, two legs) are each a rectangle of
+`[body]` size, shrunk by `sqrt(visible share)` and placed at the visible centroid the mod measured
+(else standard anatomy). Overlaps count once; a side-on torso narrows to `side_depth`. `SolveAim`
+tries each visible part's middle and the points halfway between parts and takes the best, so a head
+over cover is a 16 x 22 cm target aimed at the head. Without `body.measured` the target is one
+`target_width` x `target_height_*` rectangle shrunk by `sqrt(visibleFraction)`.
 
-The target is a rectangle `target_width` × `target_height_*` shrunk by `sqrt(visibleFraction)` on each
-side. With half-angles `a = atan(half width / distance)` and `b` likewise for height:
+### The shooter's error (normally distributed)
+    run      = min(speed / (full_speed × speedScale), 1)
+    settled  = max(secondsOnTarget − swingSeconds, 0)
+    hand     = hand_error_degrees × skill × hold(weapon) × (ADS: hand_ads_multiplier / zoom^zoom_exponent)
+               × (1 + (movingSpreadMultiplier − 1) × run)
+    adrift   = max(e^(−settled × freeAimRate), turnRate / free_aim_turn_rate, run)
+    floating = FreeAimLimit(or ADS) × free_aim_share × (free_aim_rest + (1 − free_aim_rest) × adrift)
+               0 when aiming down the sights from a lean (the game has no free aim then)
+    moving   = weapon sway × run (× sway_ads_multiplier if ADS)
+             + strafe swing × clamp((speed − 90) / 360, 0, 1) × strafe_share
+    σ0       = sqrt(hand² + floating² + moving²)
+               × crouch × lean × (1 + stress_factor × stress²) × (1 + injury_factor × (1 − health))
+               × (1 + suppression_factor × suppression) × (1 + impairment_factor × impairment)
+               × (1 + settle_factor × e^(−settled / settleSeconds)) × wall
+    lag      = InertiaDragAimRotation × 0.022 s
+    tracking = atan(speedAcross × (tracking_lag_seconds + lag) / distance)
+    turning  = turnRate × lag
+    swinging = acquireDegrees × (1 − secondsOnTarget / swingSeconds)²      while still swinging
+    σ        = sqrt(σ0² + tracking² + turning² + swinging²)
 
-    P(hit) = erf(a / (σ√2)) × erf(b / (σ√2))
+`wall` is 1 unless `clearance < reach + wall_margin`, then `1 + wall_factor × (1 − clearance/(reach + wall_margin))`.
+A `bUseLowReady` weapon closer to a wall than `GetLowReadyRange()` cannot be fired: chance 0.
+Stress and the other factors shake the hands; they do not widen the barrel's spread.
 
-Shotguns (`pelletsPerShot` > 1) scatter each pellet by a second normal error (`pelletSpreadDegrees`,
-else `pellet_spread_degrees`, × `spread_to_sigma`). The result is the chance that at least one pellet
-lands, integrated numerically over the aim error. Nothing visible, or beyond `maxRange`: 0.
+### The weapon's spread (even distribution, per pellet)
+    what the game puts on an AI's bullet = ±FirstShotSpread × (SpreadPattern × attachments
+                                            + ammo SpreadPattern × attachments
+                                            + VelocitySpreadMultiplier × speed)
 
-Experience does not change the true odds (`skill_aim_multiplier` is all ones); it changes what the
-shooter *thinks* them to be, and indirectly stress.
+The game draws the three terms separately; the model keeps the widest as an even distribution and
+folds the others into the normal error with the same variance. On top of that the model adds, "under
+the same rules as the player": the spread that builds up with firing (`PendingSpread`, which the
+game keeps from AI), and on follow-up rounds the factor 1 where the player would get it instead of
+`FirstShotSpread`. `ADSSpreadMultiplier` is **not** applied, because the game never applies it to an
+AI and an added scatter cannot take spread away; `replacesGameSpread` turns it on for a mod that
+removes the game's spread. A hand-made profile without `spreadRead` uses `baseSpreadDegrees`.
 
-Defaults give (standing target, fully visible):
+### Recoil (the game gives AI none)
+    kick(n) = RecoilPattern[n] × attachments × (1 + n × RecoilMultiplier)
+              × FirstShotRecoil (first round, or every round if FirstShotResetTime > 0)
+              × ADSRecoilMultiplier (if ADS) × clamp(run, 0.5, 1);   no yaw for assault rifles
+    held    = control[skill] × (1 − stress_loss × stress) × (1 − impairment) × (0.5 + 0.5 × health)
+
+The kick arrives at `recoil_apply_rate`. `grip_share` of `held` acts at once and the rest builds
+with time constant `reaction_seconds`; each round also scatters by `jitter` × the previous kick. Afterwards the game
+returns `RecoilReturnPercentage` at `RecoilReturnInterpSpeed`, and the shooter re-lays the sights
+after `reaction_seconds`, over about `settleSeconds`. What is left lifts the next shot.
+
+### Heft: size and weight
+    heft     = (reach / reference_reach_cm)^length_exponent
+             × (InertiaDragAimRotation / reference_drag)^drag_exponent
+             × ((reference_free_aim + FreeAimLimit) / (2 × reference_free_aim))^free_aim_exponent
+             × (weight / reference_weight_kg)^weight_exponent           only when the weight is known
+    swingSeconds(90°) = swing_seconds_per_90 × heft^swing_exponent / ADS_Speed_Multiplier
+    settleSeconds     = class settle × heft^settle_exponent / ADS_Speed_Multiplier
+    hold              = heft^hold_exponent × (reference_reach / reach)^sight_radius_exponent
+
+No accuracy code in the game reads `ItemWeight`, and many suspect guns leave it unset, so heft
+rests on length, inertia drag and free aim. **The weight term is our own addition**; unset weight is
+neutral, and `weight_exponent = 0` removes it altogether. A swing of other than 90° takes
+`sqrt(degrees / 90)` times as long.
+
+### Hit chance
+Each rectangle is integrated exactly (normal error plus even spread). Shotguns take the chance that
+at least one pellet lands, integrated over the shooter's error. Nothing visible, beyond `maxRange`
+or blocked by a wall: 0. Every lethal firearm checked is hitscan, so there is no drop or lead.
+
+Experience does not change the true odds of a first shot (`skill_aim_multiplier` is all ones); it
+changes how well recoil is held, what the shooter *thinks* the odds are, and indirectly stress.
+
+Odds with weapon values from the game (whole standing target unless said; muzzle reach is assumed,
+not yet measured; default tuning):
 
 | | 3 m | 7 m | 15 m | 30 m |
 | --- | --- | --- | --- | --- |
-| SWAT rifle, aimed, standing | 100% | 100% | 86% | 53% |
-| SWAT rifle, aimed, running | 100% | 88% | 53% | 24% |
-| Ganger pistol, hip, stress 0.5 | 83% | 43% | 15% | 4% |
-| Ganger pistol, running | 50% | 17% | 4% | 1% |
-| Ganger pistol, flashbanged | 5% | 1% | 0% | 0% |
-| Ganger shotgun, hip, stress 0.5 | 95% | 76% | 49% | 23% |
+| SWAT M4A1, aimed, standing | 100% | 100% | 94% | 57% |
+| SWAT M4A1, aimed, walking | 100% | 58% | 21% | 6% |
+| SWAT M4A1, aimed, standing, head only | 100% | 73% | 26% | 7% |
+| Ganger Makarov, hip, stress 0.5 | 100% | 75% | 33% | 11% |
+| Ganger Makarov, running | 55% | 18% | 5% | 1% |
+| Ganger Makarov, flashbanged | 14% | 3% | 1% | 0% |
+| Ganger sawn-off, hip, stress 0.5 | 100% | 84% | 44% | 20% |
+| Ganger M4A1, hip, one round | 100% | 82% | 38% | 14% |
+| Ganger M4A1, hip, 3 rounds (any hit) | 100% | 90% | 55% | 28% |
+| Ganger M4A1, hip, 10 rounds (any hit) | 100% | 93% | 63% | 37% |
+| SWAT M4A1, aimed, 10 rounds (any hit) | 100% | 100% | 98% | 81% |
+
+The walking M4A1 is the game's own doing: its velocity spread is ±3° at 150 cm/s.
+
+### What is confirmed and what is estimated
+From static analysis of the game (`docs/stock-ai/weapon-handling.md`; nothing measured in a running
+game): the units and combination of the spread terms, `FirstShotSpread` on every AI shot, no AI
+recoil, the recoil pattern, growth, apply and return rules, the run-speed factor on kick, the
+turning-lag and strafe formulas (that they move the bullet is inferred), free aim limits, the
+low-ready distance, hitscan.
+
+Estimates, all tunable: every human value in `[accuracy]` (hand error, the multipliers, settle,
+tracking lag, free aim share, sway and wall factors), everything from `reference_reach_cm` down in
+`[handling]`, `strafe_share`, part sizes in `[body]`, all of `[recoil]` and `[firemode]`.
+`MovementSpeedScale` and `MovementSpeedRotationScalePitchYawRoll` are accepted but ignored (their
+effect is unknown; `movement_*_reference = 0`), and `MovementSpeedMultiplier` has no native reader
+we know of, so it only scales what counts as "running".
 
 ## 3. Perceived chance (`PerceivedHitChance`)
 The misjudgement is added in log-odds, so the result stays in 0..1 and still rises with the truth:
@@ -60,6 +137,9 @@ The misjudgement is added in log-odds, so the result stays in 0..1 and still ris
 | untrained | amateur | trained | professional | elite |
 | --- | --- | --- | --- | --- |
 | 20–92% (never near 63) | 39–82% | 52–73% | 58–68% | 61–65% |
+
+For a burst or string the single-shot misjudgement carries over as the same log-odds bias, and the
+inexperienced also lean toward counting each round as a fresh chance (`naive_belief`).
 
 ## 4. Senses, memory, surprise
 `Observe` keeps one contact per source. Uncertainty starts at the radius for that sense or noise (plus
@@ -110,23 +190,54 @@ every tick does not add up to a certainty.
 
 Ambushed by skill: 97 / 96 / 92 / 84 / 66%.
 
-## 7. Fire discipline (`DecideFire`)
+## 7. Fire discipline (`DecideEngagement`; `DecideFire` returns its decision)
 1. Empty magazine: Reload, or Hold without spares.
-2. Target unseen or out of range: Hold; Reload if under `tactical_reload_fraction` and not under fire.
+2. Target unseen, out of range or weapon blocked by a wall: Hold; Reload if under
+   `tactical_reload_fraction` and not under fire.
 3. Friendly in line: Hold (untrained shooters do not check).
-4. Minimum perceived chance:
+4. Choose mode and length (§7b). Hold if even that is likelier than `max_risk` to hit a bystander.
+5. Minimum perceived chance:
 
        ammo    = min(total rounds / (capacity × (1 + comfortable_spares)), 1)
        minimum = (min_chance_lethal or _less_lethal + discipline[skill] + scarcity × (1 − ammo))
                  × (1 − panic[skill] × stress)
 
    Under fire, with a lethal weapon and `ammo ≥ suppressive_reserve`, at most `suppressive_chance`.
-5. `gain` = how much the true chance would rise if stopped, aimed, settled and recovered.
+   The chance compared is that of the planned pull (`plan.perceivedChance`).
+6. `gain` = how much the true chance would rise if stopped, aimed, settled and recovered.
    Below minimum: ImproveAim if `perceived + gain` would clear it, else Hold.
    Above it but under `patient_chance`, not under fire, `gain ≥ patient_gain`: ImproveAim.
    Otherwise Fire.
 
 `Ammo` counts magazines like the player's gear: a reload keeps the partial magazine.
+
+## 7b. Burst and automatic fire (`PlanFire`, `FireStringOdds`)
+Rounds of a string are **not** independent. `aim_correlation` of the shooter's error is common to
+all of them; each has its own remainder, its own draw of the weapon's spread (as in the game), and
+the climb and jitter of the recoil before it. `FireStringOdds(N)` gives the chance that at least
+one of N lands and the expected number of hits.
+
+Candidates are what the selector and magazine allow: one round, `BurstBulletCount` in burst, and in
+auto up to `max_auto_rounds[skill]` (1–6, 8, 10, 12, 15, 20, 25, 30). The shooter picks the best of
+
+    value = perceived(N) − price × (N − 1) − risk_weight × risk(N)
+    price = round_price × (1 + scarcity_price × (1 − ammo)) × (1 + (distance / spray_reach)⁴)
+            × (1 − panic × stress)
+
+A longer pull is only considered if it gains at least `min_gain` and `risk(N) ≤ max_risk`, where
+risk is the chance of hitting one of `bystanders`. `spray_reach` is where each skill level stops
+believing in volume of fire.
+
+What that does with default tuning (settled unless said):
+* M4A1 from the hip at 5–18 m: amateurs fire 2–5 rounds, trained shooters about 3 at 5–12 m.
+* Hurried shots up close (just turned 90°, walking, stressed), M4A1 at 3 m: an amateur 0.4 s in
+  goes from 35% with one round to 64% with six.
+* Beyond that band, or aimed and already near-certain, trained shooters fire single; the untrained
+  still spray at 40 m.
+* Semi-only weapons never burst.
+
+`plan.pauseSeconds` (`reaction_seconds` + the weapon's settle time) is how long a deliberate
+shooter waits before the next pull.
 
 ## 8. Peeking (`ChoosePeek`)
     score = see × sqrt(targetVisible) + lean_bonus (leaning and seeing)
@@ -138,9 +249,7 @@ With an empty magazine `see` and `lean_bonus` drop out and exposure costs `expos
 so the actor takes cover. A move must beat the current pose by `margin`.
 
 ## 9. What the mod must do for this to work
-* **Scatter AI shots** with `SampleAimError(AimErrorDegrees(...), newSeedEachShot)`, or the odds are
-  fiction. If the game already applies weapon spread to AI shots, subtract it (see the header).
-* Keep `secondsOnTarget` and `recentShots` current (reset shots after ~0.5 s without firing).
+* **Scatter AI shots** as the odds assume (see *Integration: aim model v2*), or the odds are fiction.
 * Honour `ImproveAim`: set `aimingDownSights`, stop moving. Otherwise the AI waits forever.
 * Track ammunition (game count or `Ammo`) and play a reload only when `CanReload()`.
 * Latch surrender once `WouldSurrender` returns true. Keep the surprise value from first contact
@@ -149,25 +258,116 @@ so the actor takes cover. A move must beat the current pose by `margin`.
 * One `Memory` per actor per level, fed from a clock that never runs backwards.
 * Include the current pose among the peek options (`travelDistance` 0).
 
-### Weapon values (units unverified in game)
-| `WeaponProfile` | Source on `ABaseWeapon` |
-| --- | --- |
-| `baseSpreadDegrees` | `FirstShotSpread` or `SpreadPattern`, as a cone half-angle in degrees |
-| `adsSpreadMultiplier` | `ADSSpreadMultiplier` |
-| `movingSpreadMultiplier` | total factor at full speed, derived from `VelocitySpreadMultiplier` |
-| `recoilDegrees` | typical magnitude of one `RecoilPattern` step, scaled down for partial control |
-| `roundsPerMinute` | `FireRate` (check whether it is seconds per shot) |
-| `pelletsPerShot` | `FAmmoTypeData.ProjectileCount` or `SpawnProjectileCount` |
-| `pelletSpreadDegrees` | `FAmmoTypeData.SpreadPattern` |
+## Integration: aim model v2
+The current mod still compiles and runs against the new core, but the new parts stay idle until it
+does the following. (Its odds shift a little even so: stress and movement now act on the shooter's
+error only, not on the weapon's cone.)
 
-`roundsPerMinute` is carried for the mod; no core formula uses it.
+### A. Weapon: fill `WeaponData`, then `BuildWeaponProfile(data, WeaponDefaults(kind))`
+Rebuild whenever the gun is read (cheap, and tuning reloads then apply). Pass raw game values.
+
+| `WeaponData` | Read |
+| --- | --- |
+| `itemWeight` | `ItemWeight` (0 is fine) |
+| `movementSpeedMultiplier`, `useLowReady` | `MovementSpeedMultiplier`, `bUseLowReady` |
+| `inertiaDragAimRotation`, `inertiaDragStrafeRotation` | `InertiaDragAimRotation`, `InertiaDragStrafeRotation` |
+| `movementSpeedScale`, `movementRotationScale` | `MovementSpeedScale`, `MovementSpeedRotationScalePitchYawRoll` (ignored for now) |
+| `freeAimLimit`, `freeAimLimitAds` | `FreeAimLimit`, `FreeAimLimitADS` |
+| `freeAimInterpSpeed` | `FreeAimInterpSpeed × FreeAimInterpHipModifier` |
+| `lowReadyCm` | `GetLowReadyRange()` |
+| `reachCm` | `GetLowReadyRange() − LowReadyRangeOffset − largest attachment LowReadyOffset` |
+| `spreadPattern` | `SpreadPattern` (Yaw → `yawDegrees`, Pitch → `pitchDegrees`) |
+| `firstShotSpread`, `firstShotResetTime` | `FirstShotSpread`, `FirstShotResetTime` |
+| `velocitySpreadMultiplier`, `adsSpreadMultiplier`, `spreadReturnRate` | the same names |
+| `spreadRead` | **true** once the spread fields are read, so that zeros count as zeros |
+| `recoilPattern` | `RecoilPattern`, every entry in order (Yaw, Pitch) |
+| `recoilYawZeroed` | `ItemClass == IC_AssaultRifle` |
+| `firstShotRecoil`, `adsRecoilMultiplier`, `recoilMultiplierPitch`, `recoilMultiplierYaw` | the same names |
+| `recoilReturnPercentage`, `recoilReturnInterpSpeed` | the same names |
+| `secondsPerShot`, `refireDelay` | `FireRate`, `RefireDelay` |
+| `adsZoom` | leave 0 until `ADSZoom`'s meaning is checked (the core expects magnification) |
+| `magazineCapacity` | `AmmoMax` (check whether it includes `MagazineAmmoIncrease`) |
+| `projectiles` | `SpawnProjectileCount` |
+| `ammoSpread`, `ignoreAmmoSpread` | `CurrentAmmoType.SpreadPattern` (X → yaw, Y → pitch), `bIgnoreAmmoTypeSpread` |
+| `fireModes` | `AvailableFireModes`: Single → `kSingleFire`, Auto → `kAutoFire`, Burst → `kBurstFire` |
+| `burstCount` | `BurstBulletCount` |
+
+Attachments: the eight pointers on the weapon (`Scope`, `Muzzle`, `Underbarrel`, `Overbarrel`,
+`Stock`, `Grip`, `Illuminator`, `Ammunition` `…Attachment`). **Add** `AttachmentWeight`;
+**multiply** `VerticalRecoilMultiplier`, `HorizontalRecoilMultiplier`, `SpreadMultiplier`,
+`DeadzoneMultiplier` and `ADS_Speed_Multiplier` (1 where absent).
+
+`KindOf` defaults stay as the fallback: their settle time and moving multiplier are still used,
+their recoil only when no pattern was read, their spread only when `spreadRead` is false. Delete
+the `movementSpread` field and its subtraction in `fire.cpp`.
+
+### B. Shooter state, kept up to date
+| `ShooterState` | How |
+| --- | --- |
+| as before | stance, lean, speed, stress, health, `aimingDownSights`, ammunition, skill, suppression, impairment |
+| `secondsOnTarget` | since the shooter started bringing the weapon onto this target (best: after the reaction delay) |
+| `acquireDegrees` | angle between where the weapon pointed and the target at that moment; keep it until the target changes |
+| `turnRate` | how fast the aim direction is turning now, deg/s |
+| `recentShots` | rounds fired in this spell of firing. Reset after about 2 s quiet, **not 0.5 s**: the core fades their effect itself |
+| `secondsSinceShot` | time since the last round, −1 if none yet |
+| `clearanceCm` | line trace from the eyes along the aim against world geometry only (not characters); 0 if nothing within 3 m |
+| `replacesGameSpread` | false (see E) |
+
+### C. Target view
+* `distance` (muzzle to chest, as now), `stance`, `speedAcross`.
+* `body.measured = true`. For each `BodyPart`, trace several points (head 3, torso 6, pelvis 3,
+  each arm and leg 3, from their bones): `visible` = share that get through; `placed = true`;
+  `right`, `up` = mean of the visible points minus the chest point, in cm, with
+  `right = dot(offset, (−sin yaw, cos yaw, 0))` for `yaw` the direction shooter → chest, `up = Δz`.
+  A part with nothing visible stays at 0.
+* `facingDegrees`: angle between the target's facing and the direction to the shooter.
+* `visibleFraction = VisibleShare(view)` for anything else that wants one number.
+
+### D. Calls, per trigger pull
+1. `TrueHitChance` → `PerceivedHitChance(..., MixSeed(shooter, target))` as now.
+2. Fill `FireInput`, adding `bystanders`: everyone `Friendly()` to the shooter within about 30° of
+   the line (also behind the target), as yaw/pitch from the line to the target's chest to theirs
+   (right and up positive) and distance.
+3. `DecideEngagement` instead of `DecideFire`. On `Fire`, take `plan.mode`, `plan.rounds`,
+   `plan.aim`. Do this once per pull, not once per frame (it costs up to about 0.6 ms;
+   `TrueHitChance` about 0.01 ms).
+4. Start a string: **save the `ShooterState`** used for the plan and draw one
+   `stringSeed = MixSeed(shooter, ++shotSeed)`.
+5. Every round `i = 0 … plan.rounds − 1`, single shots included:
+   `offset = SampleAddedError(savedShooter, currentView, i, stringSeed)`; direction = line to the
+   chest, turned by `aim.yawDegrees + offset.yawDegrees` and `aim.pitchDegrees + offset.pitchDegrees`
+   (`aim = SolveAim(savedShooter, currentView)`). Write the trace, then call `TryFireWeapon` once.
+   **This is where AI recoil comes from**: skip it and burst and auto are free hits.
+6. Cadence: one call is one round, and the stock cooldown comes from the difficulty ini, not the
+   weapon. Between rounds of a string overwrite it with `FireRate + RefireDelay`; after the last,
+   wait at least `plan.pauseSeconds`, or "single" turns into automatic fire. Count rounds from the
+   magazine, not from the return value.
+7. Fire selector: set `CurrentFireMode` to `plan.mode` if the animation should show it. Stock AI
+   flips Single/Auto by itself at 20 m (SWAT 10 m); the number of calls is what matters.
+8. Stop the string if the target is lost or down, someone friendly gets in the way, or the magazine
+   runs out.
+
+### E. The game's own spread
+`SampleAddedError` already leaves out what the game will add, `FirstShotSpread` included
+(`GameSpreadDegrees` reports it, for logs). Do not subtract anything in the mod.
+
+To give AI the player's `ADSSpreadMultiplier` and tight first shot as well, the game's spread has
+to go: zero `FirstShotSpread` on the AI's weapon, build the profile from the values read *before*
+that, and set `replacesGameSpread = true`; `SampleAddedError` then returns all of it. Not for
+shotguns, whose pellets only the game can scatter. This writes to game objects and is not needed
+for anything else.
 
 ## 10. Open questions
-* Should experience also tighten true aim (`skill_aim_multiplier`), or only perception as now?
-* How does the player's spread actually combine these weapon fields? Matching it needs in-game
-  measurement; `BulletsFiredUntilFullyAccurate` is unused until its meaning is known.
-* Melee and thrown grenades have no hit formula.
-* Cover penetration and armour are not considered.
+* The M249 and RPD have no recoil in the game's data, so neither does the player, nor the AI here:
+  their automatic fire is very accurate. Add kick from heft anyway?
+* `LowReadyRangeOffset` is 200 on the G3A3: obeying it, as the player must, stops its owner firing
+  within about 2.7 m of a wall. Obey it for AI?
+* Keep the weight term (`weight_exponent`), given that the game ignores weight?
+* A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
+  very close range?
+* Should experience also tighten true aim (`skill_aim_multiplier`)?
+* Melee and thrown grenades have no hit formula; cover penetration and armour are not considered.
+* The in-game checks listed at the end of `weapon-handling.md` are still to be done.
 
 ## Default ini
 ```ini
@@ -192,6 +392,82 @@ recoil_shot_cap = 8
 tracking_lag_seconds = 0.1
 pellet_spread_degrees = 2.5
 skill_aim_multiplier = 1, 1, 1, 1, 1
+free_aim_share = 0.25
+free_aim_rest = 0.2
+free_aim_rate = 5
+free_aim_turn_rate = 90
+sway_ads_multiplier = 0.6
+zoom_exponent = 0.3
+wall_factor = 2
+wall_margin = 50
+
+[handling]
+weight_to_kg = 1
+spread_to_degrees = 1
+velocity_spread_to_degrees = 1
+ammo_spread_to_degrees = 1
+recoil_pitch_to_degrees = 1
+recoil_yaw_to_degrees = 1
+recoil_apply_rate = 7
+recoil_return_interp_to_rate = 1
+spread_return_to_rate = 1
+free_aim_to_degrees = 1
+free_aim_interp_to_rate = 1
+drag_to_lag_seconds = 0.022
+strafe_to_degrees = 20
+strafe_share = 0.15
+still_kick_scale = 0.5
+reference_reach_cm = 55
+reference_drag = 1
+reference_free_aim = 2
+reference_weight_kg = 3.5
+length_exponent = 1.5
+drag_exponent = 0.5
+free_aim_exponent = 0.25
+weight_exponent = 0.5
+swing_seconds_per_90 = 0.35
+swing_exponent = 0.4
+settle_exponent = 0.25
+hold_exponent = 0.08
+sight_radius_exponent = 0.25
+lag_seconds = 0.022
+sway_degrees = 0.8
+strafe_degrees = 8
+climb_per_recoil_degree = 1
+movement_scale_reference = 0
+movement_rotation_reference = 0
+
+[body]
+head = 16, 22, 35, 0
+torso = 34, 48, 0, 0
+pelvis = 32, 20, -34, 0
+arm = 9, 60, -6, 21.5
+leg = 14, 82, -85, 8
+head_crouched = 16, 22, 31, 0
+torso_crouched = 34, 40, 0, 0
+pelvis_crouched = 34, 18, -29, 0
+arm_crouched = 9, 45, -2, 21.5
+leg_crouched = 16, 40, -58, 9
+side_depth = 0.65
+
+[recoil]
+control = 0.2, 0.35, 0.55, 0.7, 0.8
+grip_share = 0.5
+reaction_seconds = 0.2
+stress_loss = 0.5
+crouch_climb = 1
+jitter = 0.3
+
+[firemode]
+aim_correlation = 0.93
+naive_belief = 0.8, 0.5, 0.15, 0, 0
+round_price = 0.03
+scarcity_price = 2
+spray_reach = 4000, 2000, 1200, 1500, 1500
+min_gain = 0.05
+max_auto_rounds = 15, 10, 6, 5, 5
+risk_weight = 0, 1, 2, 3, 4
+max_risk = 1, 0.2, 0.08, 0.04, 0.02
 
 [perception]
 misjudge_min = 0.6, 0.35, 0.15, 0, 0

@@ -1,4 +1,4 @@
-set(NEOAI_TEST_GROUPS accuracy perception memory state decisions tuning)
+set(NEOAI_TEST_GROUPS accuracy perception memory state decisions tuning handling body volley)
 
 set(NEOAI_TEST_SOURCES main.cpp)
 foreach(group IN LISTS NEOAI_TEST_GROUPS)
