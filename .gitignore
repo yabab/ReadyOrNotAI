@@ -12,3 +12,6 @@
 bin/
 obj/
 __pycache__/
+
+# snapshots of the player's saves and settings
+/backups/
