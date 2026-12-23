@@ -1,0 +1,82 @@
+// Free lean for AI in the six directions the player character has: left, right, up, down,
+// down-left and down-right. Values are counted as the game counts its own free lean:
+// x to the right (+-40), z up (to 30) and down (to -40).
+//
+// SWAT use the player's animation blueprint, which leans from the game's own fields, so
+// writing those is all it takes. Suspects and civilians use a blueprint that ignores them:
+// for those the upper body is bent after each animation evaluation, before the game moves
+// hitboxes, sockets, attachments and eyes to the bones, so everything moves together.
+#pragma once
+
+#include <cstdint>
+
+#include <neoai/core.h>
+
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+class Roster;
+}  // namespace mod
+
+namespace mod::lean {
+
+// The points of a body that matter for seeing and being seen, cm in the character's own
+// frame: x along its aim, y to its right, z up, from the actor's location.
+struct Points {
+    neoai::Vec3 eye, muzzle, head, chest, pelvis, kneeLeft, kneeRight, footLeft, footRight;
+};
+constexpr int kJoints = 11;  // the joints the bending turns about (see lean.cpp)
+
+// A character's posed skeleton standing straight, as last seen, per stance.
+struct Upright {
+    bool valid = false;
+    double at = -100;
+    Points points;
+    neoai::Vec3 joint[kJoints];
+};
+
+struct State {
+    neoai::Lean want = neoai::Lean::None;
+    Upright upright[2];  // standing, crouched
+    float x = 0, z = 0;  // where the lean is now
+    double at = -1;      // game time x and z were last advanced
+    bool held = false;   // the game's fields and the mesh's tick settings are ours
+    double takenAt = -100, wakeUntil = -100;  // see Wake
+    std::uint8_t savedTickOption = 0;
+    bool savedRateOptimisation = false;
+    bool savedTickEnabled = true;
+    float savedTickInterval = 0;
+};
+
+// Where the body would be if the character leaned that way, worked out from its own
+// skeleton without posing it: for suspects and civilians by the same bending that will be
+// applied, for SWAT by what the player's animation was measured to do. False until the
+// character has been seen standing straight in its present stance (`Look` sees to that).
+bool Leaned(const Agent& agent, neoai::Lean direction, Points& out);
+// Reads the upright shape if the character stands straight; `fresh` even if just read.
+void Look(Agent& agent, double now, bool fresh = false);
+// A point of those, for a character at `at` facing `yawRadians`.
+neoai::Vec3 ToWorld(const neoai::Vec3& local, const neoai::Vec3& at, float yawRadians);
+
+void Reset();  // a new level
+
+void Want(Agent& agent, neoai::Lean direction);
+// Whether the lean asked for (other than none) has been reached.
+bool Settled(const Agent& agent);
+// The game stops posing the skeletons of characters far off or unseen. `Posed` says whether
+// this one's can be read as it now is; `Wake` has it posed until the given time.
+bool Posed(const Agent& agent, double now);
+void Wake(Agent& agent, double until);
+// Once a frame for everyone leaning or wanting to: moves the lean along and gives the
+// character back to the game once it is upright again.
+void Update(Agent& agent, double now);
+// The animation of `animInstance` has just been evaluated.
+void OnPose(const SDK::UObject* animInstance, Roster& roster, double now);
+
+// The direction the character is leaning in now, by what has actually been applied.
+neoai::Lean Current(const Agent& agent);
+bool GameAnimated(const Agent& agent);
+const char* Name(neoai::Lean direction);
+
+}  // namespace mod::lean

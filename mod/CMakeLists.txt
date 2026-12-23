@@ -23,7 +23,8 @@ add_library(neoai_sdk STATIC
     ${found_sdk}/SDK/Engine_functions.cpp
     ${found_sdk}/SDK/AIModule_functions.cpp
     ${found_sdk}/SDK/ReadyOrNot_functions.cpp
-    ${found_sdk}/SDK/UMG_functions.cpp)
+    ${found_sdk}/SDK/UMG_functions.cpp
+    ${found_sdk}/SDK/NavigationSystem_functions.cpp)
 target_include_directories(neoai_sdk SYSTEM PUBLIC ${found_sdk})
 # Generated code: large translation units, and warnings nobody will act on.
 target_compile_options(neoai_sdk PRIVATE /bigobj /W0 /MP)
@@ -37,12 +38,14 @@ add_library(NeoAI SHARED
     src/fire.cpp
     src/game.cpp
     src/hook.cpp
+    src/lean.cpp
     src/log.cpp
     src/main.cpp
     src/mind.cpp
     src/natives.cpp
     src/overlay.cpp
     src/perf.cpp
+    src/placement.cpp
     src/senses.cpp
     src/weapons.cpp)
 target_include_directories(NeoAI PRIVATE src)

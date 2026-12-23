@@ -10,6 +10,8 @@
 #include "config.h"
 #include "fire.h"
 #include "game.h"
+#include "lean.h"
+#include "placement.h"
 #include "log.h"
 #include "mind.h"
 #include "natives.h"
@@ -79,12 +81,13 @@ std::string Status() {
     snprintf(text, sizeof text,
              "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s",
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s",
              g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
-             !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off");
+             !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
+             cfg.lean && cfg.placement ? "on" : "off");
     return text;
 }
 
@@ -94,6 +97,8 @@ void EnterWorld(const SDK::UWorld* world) {
     g_roster.Clear();
     mind::Reset();
     weapons::Clear();
+    lean::Reset();
+    placement::Reset();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -229,6 +234,37 @@ void TrackAim(Agent& agent, double now) {
     agent.viewAt = now;
 }
 
+// [Debug] LeanTest: every AI leans as told, so that it can be looked at. True while doing so.
+bool LeanTest(double now) {
+    static bool testing = false;
+    const Config& cfg = Cfg();
+    const bool wanted = !cfg.leanTest.empty() && _stricmp(cfg.leanTest.c_str(), "off") != 0 && cfg.lean && g_change;
+    if (!wanted && !testing) return false;
+    testing = wanted;
+
+    using neoai::Lean;
+    static const std::pair<const char*, Lean> kNames[] = {
+        {"left", Lean::Left},         {"right", Lean::Right}, {"up", Lean::Up}, {"down", Lean::Down},
+        {"downleft", Lean::DownLeft}, {"downright", Lean::DownRight}};
+    Lean direction = Lean::None;
+    for (const auto& [name, value] : kNames) {
+        if (_stricmp(cfg.leanTest.c_str(), name) == 0) direction = value;
+    }
+    if (_stricmp(cfg.leanTest.c_str(), "cycle") == 0) {
+        const int step = static_cast<int>(now / 2.0) % 7;
+        direction = step < 6 ? kNames[step].second : Lean::None;
+    }
+    for (Agent* agent : g_roster.All()) {
+        if (!agent->ai) continue;
+        const char* role = agent->role == neoai::Role::Suspect ? "suspect"
+                           : agent->role == neoai::Role::Swat  ? "swat"
+                                                               : "civilian";
+        const bool chosen = cfg.leanTestRole.empty() || _stricmp(cfg.leanTestRole.c_str(), role) == 0;
+        lean::Want(*agent, wanted && chosen ? direction : Lean::None);
+    }
+    return wanted;
+}
+
 }  // namespace
 
 void Frame() {
@@ -291,6 +327,15 @@ void Frame() {
         }
     }
 
+    const bool testing = LeanTest(now);
+    placement::Update(world, g_roster, now, g_change && !testing);
+    for (Agent* agent : g_roster.All()) {
+        if (!g_change) lean::Want(*agent, neoai::Lean::None);
+        if (agent->lean.held || agent->lean.want != neoai::Lean::None || now < agent->lean.wakeUntil) {
+            lean::Update(*agent, now);
+        }
+    }
+
     if (g_overlay) overlay::Update(world, g_roster, now, Status());
 
     if (Cfg().survey && now >= g_nextSurvey) {
@@ -310,6 +355,8 @@ void Frame() {
         }
         const std::string strings = fire::Report();
         if (!strings.empty()) Log("%s", strings.c_str());
+        const std::string placing = placement::Report();
+        if (!placing.empty()) Log("%s", placing.c_str());
         const std::string cost = perf::Report();
         if (!cost.empty()) Log("%s", cost.c_str());
     }
@@ -388,6 +435,9 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             break;
         case Event::Downed:
             if (Agent* victim = g_roster.Find(object)) OnDowned(world, *victim);
+            break;
+        case Event::Posed:
+            lean::OnPose(object, g_roster, now);
             break;
         case Event::Breach: {
             if (!game::IsA(object, SDK::AActor::StaticClass())) break;

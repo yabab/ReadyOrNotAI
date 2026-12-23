@@ -21,7 +21,7 @@ Top left:
     NeoAI ON  (F7 on/off, F8 hide)
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
-    stress:on surrender:on discipline:on aim:on bursts:on
+    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on
 
 `UNAVAILABLE` after discipline, aim or bursts means a hook did not install; send the log.
 
@@ -41,6 +41,9 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | `AIMING: stop and settle` | stopping to improve the shot |
 | `FIRING` | taking the shot |
 | `GAVE UP` | surrendered through NeoAI |
+| `lean down-left` | the lean their body is in now |
+| `placing: walking 130 cm to right` | on their way to a spot, to lean right there |
+| `placing: peeking down (sees 100%, shows 20% / 20%)` | holding a spot: the pose (`hiding` while ducked back), how much of you it shows them, and how much of them it shows you when peeking / hiding |
 
 ## How they shoot now
 
@@ -58,6 +61,27 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD the AKM's recoil and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
+
+## Leaning and placement
+
+Every suspect, civilian and officer can lean left, right, up, down, down-left and down-right. The
+head, gun and hitboxes go with the body: what they see, where their shots start and where you can
+hit them all change. SWAT use the player character's own lean animation; suspects and civilians
+have no such animation, so NeoAI bends their pose itself (how it looks is under `[Lean]`).
+
+Someone who knows of a threat within 35 m picks a pose, and sometimes a spot, that shows the
+threat to them while showing less of themselves:
+
+* **Suspects** walk up to 4 m to an edge, a door frame or a cover point, peek for a second or three,
+  duck back, peek again. Out of ammunition or under fire they stay back.
+* **Civilians** only look: short glimpses, never a step towards you.
+* **SWAT** only work an angle on someone they can see, and step at most 1 m.
+* Where lean and no lean show about the same, they just stand. Someone already walking somewhere
+  is left to it.
+
+To look at the leans themselves, set `LeanTest=left` (or `right`, `up`, `down`, `downleft`,
+`downright`, `cycle`) under `[Debug]`, with `LeanTestRole=suspect`, `civilian`, `swat` or empty for
+everyone. Placement pauses while it is set; clear it to resume.
 
 ## Things to try
 
@@ -77,7 +101,14 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
    `AimModel=0`.
 7. **Weight.** Heavy guns are slower to swing and settle, a penalty the game itself does not have.
    If it feels wrong, set `weight_exponent = 0` under `[handling]`.
-8. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+8. **Peek at a doorway.** Open fire from a doorway or a corner, then watch the suspects who saw you.
+   Expect them to move a little and lean out rather than stand in the open. Look at what sticks out:
+   it should be a head and a shoulder, and that is what you can hit.
+9. **The other side of it.** A suspect who only ducks, or walks to and fro, or leans into a wall is a
+   fault: note the level and send the log. `Placement=0` leaves leaning available but unused.
+10. **Orders.** While officers are carrying out your orders, check that placement does not pull them
+    off them (`SwatStep=0` keeps them where they are).
+11. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
 
 ## Turning it off, and tuning
 
@@ -86,7 +117,8 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | **F7** | every behaviour change off / on |
 | **F8** | readout off / on |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes` = 0 |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement` = 0 |
+| Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
 | Everything | `[General] Enabled=0` (restart the game) |
 | Remove | `scripts\uninstall.ps1` (also deletes the settings file and log) |
@@ -101,7 +133,8 @@ existing settings file; delete it and reinstall to get new defaults.
 
 `<game>\ReadyOrNot\Binaries\Win64\NeoAI\neoai.log`, rewritten each launch. It always has one block
 per weapon type handed out (the values read from it, and what NeoAI filled in) and a `cost over N
-frames` line every 30 s. Set `Trace=1` under `[Debug]` to record every shot decision, or `Survey=1`
+frames` line every 30 s, a `placement:` line when anyone placed themselves, and up to 60 `PEEK`
+lines a level saying who chose what (all of them with `Trace=1`). Set `Trace=1` under `[Debug]` to record every shot decision, or `Survey=1`
 for every AI's state every 10 seconds. If something looks wrong, send the log; for a crash also the
 newest folder in `%LOCALAPPDATA%\ReadyOrNot\Saved\Crashes`.
 
@@ -111,12 +144,15 @@ library while loading a mission. Launches without it did not crash.
 ## Cost
 
 With about 34 characters on the tested map, NeoAI took 0.6 to 0.7 ms a frame on average and up to
-about 5 ms in the worst frames, tracing off.
+about 5 ms in the worst frames, tracing off. With leaning and placement, in short staged fire fights
+it took 0.2 to 0.65 ms on average, worst 8 ms; line traces stayed near the 200 a frame budget (20 to
+30 on average, 206 in the worst).
 
 ## Not in this build
 
-* **Leaning and placement.** SWAT already do the stock quick lean. Suspects and civilians use an animation
-  set that ignores lean, so making them lean needs an animation change.
+* **Leans are not sent to clients** for suspects and civilians when you host co-op.
+* Leaning was checked by engine screenshots and measurement, placement in staged fights on one
+  mission; nobody has played a mission through with it.
 * Changing fire mode plays no selector animation or sound.
 * Reloading and choosing targets are still the stock AI's.
 * AI do not yet pass on what they know to each other.

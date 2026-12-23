@@ -256,6 +256,11 @@ struct Tuning {
         float leanBonus = 0.1f;
         float crouchBonus = 0.03f;
         float margin = 0.08f;                   // a move must beat staying put by this
+        float leanCover = 0.7f;                 // lean_bonus only when no more than this shows
+        float peekOnly = 0.4f;                  // x see when the muzzle is blocked
+        float lookSee = 0.5f;                   // what a mere look is worth (civilians)
+        float lookEnough = 0.3f;                // share of the target that satisfies a look
+        float lookExposure = 2.0f;              // x exposure cost for someone only looking
     } peek;
 };
 

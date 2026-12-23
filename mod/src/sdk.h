@@ -25,4 +25,6 @@
 #include "SDK/ReadyOrNot_parameters.hpp"
 #include "SDK/UMG_classes.hpp"
 #include "SDK/UMG_structs.hpp"
+#include "SDK/DynamicCoverSystem_classes.hpp"  // cover points (read only)
+#include "SDK/NavigationSystem_classes.hpp"
 #pragma warning(pop)

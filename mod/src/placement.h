@@ -1,0 +1,57 @@
+// Placement with intent: a spot, and a lean from it, that show the threat while showing
+// less of oneself. Spots come from the edges of whatever hides the threat, from the game's
+// cover points and from door frames; each lean is judged by where the character's own
+// skeleton would be, without posing anyone (lean::Leaned), and the threat is only where
+// the character believes it to be. Game thread only.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <neoai/core.h>
+
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+class Roster;
+}  // namespace mod
+
+namespace mod::placement {
+
+enum class Phase { Idle, Moving, Holding };
+
+struct State {
+    Phase phase = Phase::Idle;
+    neoai::ActorId threat = 0;
+    neoai::Vec3 threatAt;  // where it was believed to be when this was decided
+    neoai::Vec3 spot;      // the actor location to hold
+    neoai::Vec3 goal;      // the same on the navmesh, to walk to
+    neoai::Lean peek = neoai::Lean::None, hide = neoai::Lean::None;
+    float sees = 0, shows = 1, hideShows = 1;  // of the peek and hide poses
+    bool peeking = true;
+    double switchAt = 0;    // next change between peeking and hiding
+    double nextSearch = 0;  // when to look for something better
+    double decidedAt = -100;
+    double moveDeadline = -100, slowAt = -100;
+    float moveDistance = 0;  // how far it was to go
+    neoai::Vec3 focus;       // the point we last told it to look at
+    bool focused = false;
+    double movedAt = -100;   // when it was last sent somewhere, and where the threat was
+    neoai::Vec3 movedThreat;
+    double settledAt = -1;   // the lean reached, to be checked against what was expected
+    bool checked = false;
+    neoai::Vec3 idleAt, idleThreat;  // where both were when standing was last as good as it got
+    float doors = 0;  // how far the doors around stood open when this was decided
+    bool civilian = false;
+};
+
+void Reset();  // a new level
+// Once a frame: carries out what has been decided, and works on one character's search.
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// A line for the readout, empty when there is nothing to say.
+std::string Describe(const Agent& agent);
+// What was done since the last call, for the log; empty when nothing was.
+std::string Report();
+
+}  // namespace mod::placement

@@ -20,6 +20,7 @@ enum class Event {
     Damaged,           // object: the character hurt
     Downed,            // object: the character killed or incapacitated
     Breach,            // object: the door blown or kicked in
+    Posed,             // object: an anim instance whose pose has just been evaluated
 };
 
 // A safe point, at most once a frame.

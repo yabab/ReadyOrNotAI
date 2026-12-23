@@ -100,12 +100,16 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     const SDK::AReadyOrNotCharacter* c = agent.actor;
     neoai::ShooterState state;
     state.stance = c->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
-    if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
+    if (agent.lean.held) state.lean = lean::Current(agent);
+    else if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
     else if (c->bLeaningDown && c->bLeaningRight) state.lean = neoai::Lean::DownRight;
     else if (c->bLeaningLeft) state.lean = neoai::Lean::Left;
     else if (c->bLeaningRight) state.lean = neoai::Lean::Right;
     else if (c->bLeaningUp) state.lean = neoai::Lean::Up;
     else if (c->bLeaningDown) state.lean = neoai::Lean::Down;
+    // The stock SWAT quick lean moves none of those flags.
+    else if (c->QuickLeanAmount < -0.3f) state.lean = neoai::Lean::Left;
+    else if (c->QuickLeanAmount > 0.3f) state.lean = neoai::Lean::Right;
     state.speed = std::hypot(agent.velocity.x, agent.velocity.y);
     state.stress = agent.stress;
     state.health = agent.health;

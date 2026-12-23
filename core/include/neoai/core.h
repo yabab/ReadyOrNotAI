@@ -192,6 +192,9 @@ struct ShooterState {
     // Set this only if the mod has removed the game's own spread from this shooter's
     // weapon and samples all of it: the player's rules then apply in full.
     bool replacesGameSpread = false;
+    // Peeks only to see, not to shoot (a civilian): ChoosePeek then asks for a glimpse at
+    // the least exposure, loaded or not.
+    bool lookOnly = false;
 };
 
 // ---- What can be seen of a body ----------------------------------------------
@@ -488,11 +491,14 @@ struct PeekOption {
     float targetVisible = 0;            // fraction of the target we would see
     float selfExposed = 1;              // fraction of us the target would see
     float travelDistance = 0;           // cm to get there
+    bool muzzleBlocked = false;         // seen from the eyes, but the gun cannot reach it
 };
 // Index into `options`, or -1 when none beats staying put.
 // Include the current pose as an option (travelDistance 0, the shooter's stance and
 // lean); without it a move is only chosen when it is worth something on its own.
 int ChoosePeek(const std::vector<PeekOption>& options, const ShooterState& shooter);
+// What ChoosePeek weighs a pose at, to rank candidates before measuring the best more closely.
+float ScorePeek(const PeekOption& option, const ShooterState& shooter);
 // Same, with the current pose given separately.
 int ChoosePeek(const std::vector<PeekOption>& options, const ShooterState& shooter,
                const PeekOption& current);

@@ -250,3 +250,39 @@ TEST(decisions, an_empty_magazine_or_suppression_sends_them_to_cover) {
     pinned.health = 0.3f;
     CHECK_OP(ChoosePeek(options, pinned), ==, 1);
 }
+
+TEST(decisions, leaning_in_the_open_is_worth_nothing) {
+    const std::vector<PeekOption> options{Spot(0.9f, 1.0f),  // current
+                                          Spot(0.9f, 1.0f, Lean::Left), Spot(0.9f, 0.95f, Lean::Right)};
+    CHECK_OP(ChoosePeek(options, ShooterState{}), ==, -1);
+}
+
+TEST(decisions, a_blocked_muzzle_makes_a_pose_one_to_look_from_only) {
+    PeekOption eyesOnly = Spot(0.6f, 0.3f, Lean::Up);
+    eyesOnly.muzzleBlocked = true;
+    const std::vector<PeekOption> options{
+        Spot(0.0f, 0.0f),                   // current: hidden
+        eyesOnly,                           // sees over the top, cannot shoot
+        Spot(0.4f, 0.3f, Lean::Right),      // sees less, can shoot
+    };
+    CHECK_OP(ChoosePeek(options, ShooterState{}), ==, 2);
+}
+
+TEST(decisions, a_civilian_takes_a_glimpse_at_little_risk_over_a_good_view) {
+    ShooterState civilian;
+    civilian.skill = Skill::Untrained;
+    civilian.lookOnly = true;
+    civilian.roundsInMagazine = 0;  // unarmed: looking does not need ammunition
+    const std::vector<PeekOption> options{
+        Spot(0.0f, 0.0f),                   // current: hidden
+        Spot(0.9f, 0.7f, Lean::Left),       // a long look
+        Spot(0.3f, 0.15f, Lean::Right),     // a glimpse
+    };
+    CHECK_OP(ChoosePeek(options, civilian), ==, 2);
+    civilian.suppression = 1;
+    civilian.stress = 1;
+    CHECK_OP(ChoosePeek(options, civilian), ==, 2);
+    // ...and nothing is worth standing out in the open for.
+    CHECK_OP(ChoosePeek({Spot(0.0f, 0.0f), Spot(1.0f, 1.0f, Lean::Left)}, civilian), ==, -1);
+}
+

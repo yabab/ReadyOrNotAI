@@ -226,6 +226,11 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("peek", "lean_bonus", k.leanBonus, -100, 100);
     one("peek", "crouch_bonus", k.crouchBonus, -100, 100);
     one("peek", "margin", k.margin, 0, 100);
+    one("peek", "lean_cover", k.leanCover, 0, 1);
+    one("peek", "peek_only", k.peekOnly, 0, 1);
+    one("peek", "look_see", k.lookSee, 0, 100);
+    one("peek", "look_enough", k.lookEnough, 0.01f, 1);
+    one("peek", "look_exposure", k.lookExposure, 0, 100);
 }
 
 std::string_view Trim(std::string_view text) {

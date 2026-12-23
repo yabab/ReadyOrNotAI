@@ -24,7 +24,8 @@ struct Config {
     bool fireDiscipline = true;
     bool aimModel = true;
     bool fireModes = true;        // burst and automatic fire when the odds call for it
-    bool lean = false;
+    bool lean = true;             // free lean in six directions for every AI
+    bool placement = true;        // AI pick spots and leans from which to watch and shoot
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm
@@ -36,9 +37,31 @@ struct Config {
     int traceBudget = 200;             // line traces NeoAI may spend in one frame
     int decisionsPerFrame = 4;         // engagement decisions in one frame
 
+    // [Lean]: how the bodies of suspects and civilians are bent (SWAT use the player's own
+    // animation). The defaults were set against what the player animation does.
+    float leanSideDegrees = 15;    // of the spine, at a full side lean
+    float leanSideShift = 28;      // cm the hips go the same way
+    float leanSideStep = 28;       // cm the foot on that side steps out
+    float leanSideDrop = 10;       // cm the hips sink with it
+    float leanHeadLevel = 0.2f;    // share of the bend the neck takes back
+    float leanDownDrop = 22;       // cm the hips sink at a full down lean
+    float leanDownHunch = 12;      // degrees
+    float leanUpRise = 8;          // cm, up on the toes
+    float leanUpStretch = 6;       // degrees
+    float leanSpeed = 130;         // lean units per second; a full side lean is 40
+
+    // [Placement]
+    float peekRange = 3500.0f;      // cm: threats further off are not peeked at
+    float peekSearch = 400.0f;      // cm a suspect goes for a better spot
+    float civilianSearch = 150.0f;  // ...a civilian, never towards the threat
+    float swatStep = 100.0f;        // ...SWAT, only while engaging someone in view; 0 = lean only
+    int peekTraces = 60;            // line traces per frame for choosing spots and leans
+
     // [Debug]
     bool trace = false;                // log hook events and every AI shot
     bool survey = false;               // log every AI's raw game state periodically
+    std::string leanTest;              // a direction or "cycle": AI just lean, to look at
+    std::string leanTestRole;          // suspect, civilian, swat; empty = all
 };
 
 enum class WeaponKind { Pistol, Smg, Rifle, Shotgun, Lmg, Sniper, LessLethal };

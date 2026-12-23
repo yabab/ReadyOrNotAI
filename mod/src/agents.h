@@ -11,6 +11,8 @@
 
 #include <neoai/core.h>
 
+#include "lean.h"
+#include "placement.h"
 #include "sdk.h"
 
 namespace mod {
@@ -99,6 +101,9 @@ struct Agent {
     // Rate limits, so one burst is not thirty separate frights.
     double gunshotAt = -100, gunfireHeardAt = -100, shotAtAt = -100, woundedAt = -100, screamAt = -100,
            surprisedAt = -100;
+
+    lean::State lean;
+    placement::State place;
 
     std::string decision = "-";
     double decisionAt = -100;

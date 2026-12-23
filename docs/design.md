@@ -240,13 +240,16 @@ What that does with default tuning (settled unless said):
 shooter waits before the next pull.
 
 ## 8. Peeking (`ChoosePeek`)
-    score = see × sqrt(targetVisible) + lean_bonus (leaning and seeing)
+    score = see × sqrt(targetVisible) × (peek_only if the muzzle is blocked)
+          + lean_bonus (leaning, seeing, and selfExposed <= lean_cover)
           − exposure × awareness[skill] × (1 + caution × (stress + suppression + injury)) × selfExposed
           − travel_per_metre × (1 + suppression) × metres
           + crouch_bonus (crouched)
 
 With an empty magazine `see` and `lean_bonus` drop out and exposure costs `exposure × reload_exposure`,
-so the actor takes cover. A move must beat the current pose by `margin`.
+so the actor takes cover. Someone only looking (`lookOnly`, civilians) is paid
+`look_see × min(1, targetVisible / look_enough)` in place of `see`, and exposure costs them
+`look_exposure` times as much. A move must beat the current pose by `margin`.
 
 ## 9. What the mod must do for this to work
 * **Scatter AI shots** as the odds assume (see *Integration: aim model v2*), or the odds are fiction.
@@ -575,4 +578,9 @@ travel_per_metre = 0.08
 lean_bonus = 0.1
 crouch_bonus = 0.03
 margin = 0.08
+lean_cover = 0.7
+peek_only = 0.4
+look_see = 0.5
+look_enough = 0.3
+look_exposure = 2
 ```

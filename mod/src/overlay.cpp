@@ -182,6 +182,8 @@ std::string Describe(const Agent& agent, double now) {
                  agent.Surprise(now) * 100);
         text += line;
     }
+    const std::string placing = placement::Describe(agent);
+    if (!placing.empty()) text += "\n" + placing;
     if (agent.surrenderLatched) {
         text += agent.compliant ? "\nGAVE UP" : "\ngave up earlier, resisting again (stock AI)";
     } else if (now - agent.decisionAt < 3.0) {

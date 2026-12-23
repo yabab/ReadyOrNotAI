@@ -11,7 +11,7 @@
 namespace mod {
 namespace {
 
-enum class Kind { Ignore, Tick, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach };
+enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach };
 
 struct Seen {
     Kind kind = Kind::Ignore;
@@ -36,6 +36,8 @@ ULONGLONG g_lastFrame = 0;
 Kind Classify(const std::string& name) {
     // The game never calls AHUD's draw events, so per-frame actor and widget ticks drive us.
     if (name == "ReceiveTick" || name == "Tick") return Kind::Tick;
+    // Sent for every animated mesh after its pose is worked out and before it is used.
+    if (name == "BlueprintPostEvaluateAnimation") return Kind::Pose;
     if (name == "Multicast_DetonationEffects") return Kind::Grenade;
     if (name == "Server_Yell") return Kind::Shout;
     if (name == "Multicast_PlayInjuredScream") return Kind::Scream;
@@ -86,6 +88,8 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
             }
             break;
         }
+        case Kind::Pose:
+            return director::OnEvent(director::Event::Posed, object, params);
         case Kind::Grenade:
             return director::OnEvent(director::Event::GrenadeDetonated, object, params);
         case Kind::Shout:

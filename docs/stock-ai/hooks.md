@@ -145,7 +145,7 @@ The player anim instance (`URoNAnimInstance_PlayerTP_V3::NativeUpdateAnimation`,
 
 | Character | Anim blueprint | Lean visible? |
 |---|---|---|
-| `CyberneticsSwat_V2` | `ANIMBP_Player_TP_V4` (player's) | **Yes** (stock SWAT already quick-leans) |
+| `CyberneticsSwat_V2` | `ANIMBP_Player_TP_V3` in game (static analysis had named `..._V4`) | **Yes** (stock SWAT already quick-leans) |
 | `CyberneticsSuspect_V2`, `Cybernetics_Civilian_V2` | `ANIMBP_AI_MoveStyle_Base_V2` | **No**: that anim instance never reads the lean fields |
 
 So SWAT free lean only needs the two floats written; suspects additionally need an anim change (swap the mesh

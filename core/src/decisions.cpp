@@ -1,4 +1,5 @@
 // Give up, shoot, or move.
+#include <algorithm>
 #include <cmath>
 
 #include "aim.h"
@@ -30,14 +31,17 @@ float PeekScore(const PeekOption& option, const ShooterState& shooter) {
                      (1.0f + k.caution * (Clamp01(shooter.stress) + Clamp01(shooter.suppression) +
                                           1.0f - Clamp01(shooter.health)));
     // Nothing to shoot with: cover is all that matters, however unaware the shooter is.
-    if (!loaded) exposure = k.exposure * k.reloadExposure;
+    if (shooter.lookOnly) exposure *= k.lookExposure;
+    else if (!loaded) exposure = k.exposure * k.reloadExposure;
 
     float score = -exposure * Clamp01(option.selfExposed);
     score -= k.travelPerMetre * (1.0f + Clamp01(shooter.suppression)) *
              Clamp(option.travelDistance, 0, 1000000) / 100.0f;
-    if (loaded && visible > 0) {
-        score += k.see * std::sqrt(visible);
-        if (option.lean != Lean::None) score += k.leanBonus;
+    if ((loaded || shooter.lookOnly) && visible > 0) {
+        if (shooter.lookOnly) score += k.lookSee * std::min(1.0f, visible / k.lookEnough);
+        else score += k.see * std::sqrt(visible) * (option.muzzleBlocked ? k.peekOnly : 1.0f);
+        // A lean is worth something for what it hides behind, not in the open.
+        if (option.lean != Lean::None && option.selfExposed <= k.leanCover) score += k.leanBonus;
     }
     if (option.stance == Stance::Crouched) score += k.crouchBonus;
     return score;
@@ -144,6 +148,10 @@ Engagement DecideEngagement(const FireInput& input) {
 }
 
 FireDecision DecideFire(const FireInput& input) { return DecideEngagement(input).decision; }
+
+float ScorePeek(const PeekOption& option, const ShooterState& shooter) {
+    return PeekScore(option, shooter);
+}
 
 int ChoosePeek(const std::vector<PeekOption>& options, const ShooterState& shooter) {
     float bar = 0;
