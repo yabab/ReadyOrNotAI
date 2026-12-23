@@ -220,3 +220,44 @@ TEST(memory, contacts_are_newest_first_and_can_be_forgotten) {
     CHECK(m.Recall(1, 13).has_value());
     CHECK(m.Recall(3, 13).has_value());
 }
+
+TEST(memory, a_sound_is_placed_near_where_it_was_made) {
+    const harness::DefaultTuningAfter restore;
+    Stimulus shot = Heard(kAhead, 10, Noise::Gunshot);
+    shot.distance = 800;
+    const Tuning tuning;
+    const float reach = (tuning.memory.gunshotRadius + tuning.memory.hearingDistanceError * shot.distance) *
+                        tuning.memory.hearingScatter;
+    float furthest = 0;
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        const Vec3 at = HeardLocation(shot, seed);
+        const float off = std::hypot(at.x - shot.location.x, at.y - shot.location.y);
+        CHECK_OP(off, <=, reach + 0.01f);
+        CHECK_NEAR(at.z, shot.location.z, 1e-4);  // the floor is known
+        const Vec3 again = HeardLocation(shot, seed);
+        CHECK(again.x == at.x && again.y == at.y);
+        furthest = std::max(furthest, off);
+    }
+    CHECK_OP(furthest, >, 0.8f * reach);  // and it does use the room it has
+
+    const Vec3 one = HeardLocation(shot, 1), other = HeardLocation(shot, 2);
+    CHECK(one.x != other.x || one.y != other.y);
+    CHECK_OP(std::hypot(one.x - kAhead.x, one.y - kAhead.y), >, 0.0f);
+}
+
+TEST(memory, only_sounds_are_misplaced_and_scatter_can_be_turned_off) {
+    const harness::DefaultTuningAfter restore;
+    for (const Stimulus& s : {Seen(kAhead, 10), [] {
+             Stimulus hit = Seen(kAhead, 10);
+             hit.sense = Sense::Damage;
+             return hit;
+         }()}) {
+        const Vec3 at = HeardLocation(s, 42);
+        CHECK(at.x == s.location.x && at.y == s.location.y);
+    }
+    Tuning t;
+    t.memory.hearingScatter = 0;
+    SetTuning(t);
+    const Vec3 at = HeardLocation(Heard(kAhead, 10, Noise::Gunshot), 42);
+    CHECK(at.x == kAhead.x && at.y == kAhead.y);
+}

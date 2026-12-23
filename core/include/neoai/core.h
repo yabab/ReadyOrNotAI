@@ -332,6 +332,11 @@ struct Stimulus {
     bool hostile = false;               // the source was seen or heard doing something hostile
 };
 
+// Where a listener places what it heard: somewhere within a share (memory.hearing_scatter)
+// of the radius that noise at that distance is uncertain by, at the same spot for the same
+// seed. Anything but hearing is where it was perceived. Feed Observe with this.
+Vec3 HeardLocation(const Stimulus& stimulus, std::uint64_t seed);
+
 struct Contact {
     ActorId id = 0;
     Role role = Role::Player;

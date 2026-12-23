@@ -160,6 +160,7 @@ struct Tuning {
         float explosionRadius = 500.0f;
         float otherNoiseRadius = 200.0f;
         float hearingDistanceError = 0.1f;      // extra radius per cm of distance
+        float hearingScatter = 0.7f;            // share of that radius a sound is misplaced by
         float reportRadius = 200.0f;            // extra radius on an ally's report
         float uncertaintyGrowth = 100.0f;       // cm per second unobserved
         float maxUncertainty = 2000.0f;

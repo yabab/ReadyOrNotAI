@@ -57,6 +57,17 @@ float Bearing(float ax, float ay, float bx, float by) {
 
 }  // namespace
 
+Vec3 HeardLocation(const Stimulus& stimulus, std::uint64_t seed) {
+    Vec3 at = stimulus.location;
+    if (stimulus.sense != Sense::Hearing) return at;
+    const float reach = BaseRadius(stimulus) * GetTuning().memory.hearingScatter;
+    const float angle = 6.283185307179586f * detail::Uniform(seed, 10);
+    const float radius = reach * std::sqrt(detail::Uniform(seed, 11));  // even over the disc
+    at.x += radius * std::cos(angle);
+    at.y += radius * std::sin(angle);
+    return at;
+}
+
 std::size_t Memory::Find(ActorId id) const {
     for (std::size_t i = 0; i < contacts_.size(); ++i)
         if (contacts_[i].id == id) return i;

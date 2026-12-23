@@ -137,6 +137,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("memory", "explosion_radius", m.explosionRadius, 0, kBig);
     one("memory", "other_noise_radius", m.otherNoiseRadius, 0, kBig);
     one("memory", "hearing_distance_error", m.hearingDistanceError, 0, 10);
+    one("memory", "hearing_scatter", m.hearingScatter, 0, 1);
     one("memory", "report_radius", m.reportRadius, 0, kBig);
     one("memory", "uncertainty_growth", m.uncertaintyGrowth, 0, kBig);
     one("memory", "max_uncertainty", m.maxUncertainty, 0, kBig);
