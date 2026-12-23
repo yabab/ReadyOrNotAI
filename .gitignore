@@ -1,9 +1,14 @@
 # builds
-build/
-out/
+/build/
+/out/
 
 # third-party downloads
-tools/
+/tools/
 
 # anything dumped or extracted from the game (copyrighted, never commit)
-research/
+/research/
+
+# .NET and Python build leftovers
+bin/
+obj/
+__pycache__/

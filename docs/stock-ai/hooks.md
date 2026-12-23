@@ -1,0 +1,245 @@
+# Stock AI hook points
+
+Game v1.6.1, `ReadyOrNotSteam-Win64-Shipping.exe` sha256 `b1a96b28e6a489e7...`. RVAs are for that build; byte
+signatures (`??` = wildcard) were each checked to match exactly one place in the file.
+
+Status: **C** = confirmed by disassembly/decompile or asset bytecode. **I** = inferred, verify at run time.
+Function names that are not reflected UFunctions are **my labels**, not symbols from the game.
+
+## 1. Firing (all on `UBaseCombatActivity`; game thread)
+
+| RVA | Label | Prototype | Status |
+|---|---|---|---|
+| `4D02610` | TryFireWeapon | `bool (UBaseCombatActivity*, AActor* Target, uint8 bInfiniteAmmo)` | C |
+| `4CFDB50` | ComputeAimAndTrace | `bool (UBaseCombatActivity*, AActor* Target)` | C |
+| `4CFC870` | CanFire (activity vtable +0x338) | `bool (UBaseCombatActivity*)` | C |
+| `4CFC7D0` | ShouldReload (vtable +0x340) | `bool (UBaseCombatActivity*)` | I |
+| `4D05DE0` | GetFireInterval | `float (UBaseCombatActivity*, ABaseWeapon*)` | C |
+| `49D3500` | Weapon FireFromMuzzle | `void (ABaseMagazineWeapon*)` | C |
+
+```
+4D02610  48 8B C4 48 89 58 10 55 56 57 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC B0 01 00 00 48 83 B9 ?? ?? ?? ?? 00
+4CFDB50  48 8B C4 55 53 56 57 41 54 41 55 41 56 48 8D A8 ?? ?? ?? ?? 48 81 EC E0 05 00 00
+4CFC870  48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0
+4CFC7D0  48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 8B ?? ?? ?? ??
+4D05DE0  48 89 5C 24 10 48 89 7C 24 18 55 48 8B EC 48 83 EC 60 48 8B 89 ?? ?? ?? ??
+49D3500  40 53 48 81 EC C0 00 00 00 F2 0F 10 05 ?? ?? ?? ??
+```
+
+**Where to intervene**
+
+- *Hold fire* (hit-chance gate): detour `4D02610` and return 0 without calling the original. Every aimed combat
+  shot from a combat activity goes through it. `+0x200` of the activity = controller, `+0x208` = AI character.
+  Static callers: `4CFB010` (suspect/civilian actions), `4D122D0` and `4D154D0` (combat activity virtuals),
+  `4D3B250` (`USwatCombatActivity`, so **SWAT fire through it too**).
+- *Own accuracy model*: detour `4CFDB50`, call the original (keeps friendly-fire check and aim gate), then
+  rewrite `TraceStart`/`TraceEnd` of `ACyberneticCharacter::CachedHitScanResult` (`+0x2638`, `FHitResult`).
+  The server fire path (`49A6570`, weapon vtable +0x9C0) builds the bullet direction from
+  `TraceEnd - TraceStart` (`char+0x26C0 - char+0x26A8`) and spawns at `TraceStart`. **C**
+- The character's `bHitScannedFriendly` (`+0x2620` mask 0x80) blocks the shot when set.
+
+**Fields**
+
+| Owner | Offset | Meaning |
+|---|---|---|
+| Activity | +0x250 / +0x258 / +0x270 | scripted-fire actor / location / time |
+| Activity | +0x274 / +0x278 / +0x280 | override target / accuracy multiplier / infinite ammo |
+| Activity | +0x2B0 vs +0x32C | weapon-up time vs required time (no fire while less) |
+| Activity | +0x338 | one-shot cone multiplier (reset to 1.0 after use) |
+| Character | +0x1329 `bIsStrafing` | must be true to fire |
+| Character | +0x1098 / +0x1099 `bLowReadyPointUp/Down` | either blocks fire |
+| Character | +0x24FC `TimeSinceLastShot` | zeroed by the server fire path |
+| Weapon | +0x15BC | cooldown until next shot (> 0 blocks) |
+| Weapon | +0x16E0 / +0x16E8 / +0x16F0 | `Magazines` data / count / `MagIndex`; each magazine 4 bytes, `uint16` ammo first |
+| Weapon | +0x1704 bit 0 / +0x1710 | `bInfiniteAmmo` / `AmmoMax` |
+
+**Ammo is real for AI** (C): server fire path calls `RemoveAmmo` (`49A51C0`, weapon vtable +0xA30) when the
+weapon has authority. It only skips consumption if `bInfiniteAmmo`. Reflected `GetAmmoInMagazine`, `HasAmmo`.
+
+Reflected alternative for forcing shots at a point (no native hook):
+`UBaseCombatActivity::ScriptedFireAtLocation(Location, Time, bOverrideTarget, AccuracyPenaltyMultiplier, bInfiniteAmmo)`,
+`ScriptedFireAtActor(...)`, `StopScriptedFire()`. Native `4D1B930`:
+```
+4D1B930  F2 0F 10 05 ?? ?? ?? ?? 66 0F 2E 02 75 ?? F2 0F 10 05 ?? ?? ?? ?? 66 0F 2E 42 08 75 ?? F2 0F 10 05 ?? ?? ?? ?? 66 0F 2E 42 10 74 ?? 0F 10 02 0F B6 44 24 30
+```
+
+## 2. Stress (`ACyberneticCharacter::Stress`, float, `+0x24F4`, reflected)
+
+Simplest intervention: **read/write the property**. Most native stress writes are inlined, so hooking
+`IncreaseStress` catches almost nothing. There is **no native stress decay** (`DecreaseStress` is only reachable
+from script). `Stress > GetStressUntilWeaponRaise()` is what unlocks "Shoot Gun (Stressed)".
+
+| RVA | Source of stress (label) | Status |
+|---|---|---|
+| `4B1FB70` | ASuspectController vtable +0x9C0: gunshot / suppressed gunshot heard (adds no stress for explosions) | C |
+| `4B5E220` | ACyberneticController vtable +0x928: heard a compliance yell; suspects only, `ComplianceYellStress` (0.1) | C |
+| `4B1F410` | ASuspectController vtable +0x960: damage | C |
+| `4B2AAC0` | ACyberneticCharacter vtable +0xF00: stun | C |
+| `4B5CBF0` | ACyberneticController vtable +0x910: door kick | C |
+| `4DCF580` | squad member killed | C |
+| `4BF17F0`, `4BF1C80` | ACoopGM: friendly killed | C |
+| `4B30130` | ACyberneticCharacter vtable +0xAC0 per-frame: player ADS at me, no weapon equipped | C |
+
+```
+4B1FB70  40 55 41 54 41 55 41 56 48 8D 6C 24 C9 48 81 EC A8 00 00 00
+4B1F410  48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 50 4C 89 74 24 60
+4B2AAC0  4C 8B DC 55 56 41 55 41 56 49 8D AB ?? ?? ?? ?? 48 81 EC E8 01 00 00
+4B5CBF0  48 85 D2 0F 84 ?? ?? ?? ?? 55 53 56 41 54 41 57
+4DCF580  4D 85 C0 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 40
+4BF17F0  48 8B C4 48 81 EC 88 00 00 00 48 89 58 10 48 89 68 18
+4BF1C80  48 8B C4 48 89 50 10 55 48 8D 68 88 48 81 EC 70 01 00 00
+4B30130  40 55 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 88 0E 00 00
+4B18FE0  F3 0F 58 89 ?? ?? ?? ?? F3 0F 11 89 ?? ?? ?? ?? C3                         (IncreaseStress)
+4B0BD20  F3 0F 10 91 ?? ?? ?? ?? 0F 57 C0 F3 0F 5C D1 F3 0F 5F D0                  (DecreaseStress)
+4B18590  48 83 EC 38 48 8B 81 ?? ?? ?? ?? 48 85 C0 74 ?? 80 B8 ?? ?? ?? ?? 00      (GetStressUntilWeaponRaise)
+```
+
+## 3. Action selection
+
+Suspects and civilians are scheduled from the **game mode tick**, not from their own tick. SWAT (team 1, 2, 5)
+is skipped by this scheduler.
+
+| RVA | Label | Prototype | Status |
+|---|---|---|---|
+| `4EFD800` | AReadyOrNotGameMode tick (vtable +0x4F0): round robin, max 10 decisions per frame | `void (GameMode*, float)` | C |
+| `4B812C0` | Controller decision update | `bool (ACyberneticController*, float DeltaTime)` | C |
+| `4A903D0` / `4A90260` | Pick best of one or two action lists | returns `FAIActionData*` | C |
+| `4A9EA50` | Score one action | `void (ACyberneticController*, FAIActionData*, TArray<FAIActionData*>* Out)` | C |
+| `4A96DA0` | All gates open? | `bool ({ACyberneticController*, UWorld*}*, FAIActionData*)` | C |
+| `4A9E850` | Commit chosen action | `void (FAIActionData*, ACyberneticController*)` | I |
+| `4CFB010` | Combat activity performs action | `void (UBaseCombatActivity*, FAIActionData*)` | C |
+| `4B467F0` | Re-check the current action (only interrupt-capable ones) | `void (ACyberneticController*, TArray*, FAIActionData**)` | C |
+
+```
+4EFD800  40 55 57 41 57 48 8D 6C 24 D0 48 81 EC 30 01 00 00
+4B812C0  40 53 55 56 41 56 48 83 EC 68 48 83 B9 ?? ?? ?? ?? 00
+4A903D0  48 8B C4 48 89 48 08 57 41 54 41 55 41 56 41 57 48 83 EC 40 4C 63 62 08
+4A90260  48 89 4C 24 08 56 57 41 56 48 83 EC 30 4C 63 72 08
+4A9EA50  4C 89 44 24 18 55 57 41 56 48 8D 6C 24 B9 48 81 EC E0 00 00 00
+4A96DA0  48 89 5C 24 08 55 56 57 41 56 41 57 48 83 EC 40 48 8B BA ?? ?? ?? ??
+4A9E850  40 55 56 48 83 EC 48 48 8B F1 0F 29 74 24 30 4C 8B C2
+4CFB010  40 55 56 41 54 48 8D 6C 24 80 48 81 EC 80 01 00 00 48 8B 05 ?? ?? ?? ??
+4B467F0  40 55 41 55 41 56 41 57 48 83 EC 38 45 33 F6 4C 8B FA
+```
+
+Controller fields: `+0x9A0` combat activity, `+0x623` awareness state, `+0x3D8` decision interval (the scheduler
+overwrites it every visit: 0.05 alert, 0.1 suspicious, 0.2 unalert) and `+0x3DC` accumulator,
+`+0x928`/`+0x930`/`+0x920` current unalert/suspicious/alert action, `+0x938` combat move, `+0x940` continuous.
+
+To veto or replace a choice, detour `4CFB010` (one call per committed action) or `4A9EA50` (per candidate:
+don't call the original to remove it). To take over completely, detour `4B812C0`.
+
+Data level:
+
+- `UAIActionConsideration::Score_Implementation` and `UAIActionGate::CanOpen_Implementation` are both virtual
+  slot 87 (vtable `+0x2B8`). Most shipped considerations/gates are Blueprint subclasses that override the
+  BlueprintNativeEvent, so change them by hooking `ProcessEvent` / the UFunction, or by replacing the asset.
+- `UAIArchetypeData` (character `+0x2238`, reflected `Archetype`) holds the per-archetype action lists
+  (`AlertActions +0x48`, ... `CombatMoveActions +0xB8`): editable in memory or by asset override.
+
+## 4. Lean (verified)
+
+The player anim instance (`URoNAnimInstance_PlayerTP_V3::NativeUpdateAnimation`, `4AF22F0`) reads, from **any**
+`AReadyOrNotCharacter`: `LeanAngleY = FreeLeanX + QuickLeanAmount`, `LeanAngleZ = FreeLeanZ`,
+`bLeanLeft/Right` from `+0x10D2/+0x10D3`.
+
+| Character | Anim blueprint | Lean visible? |
+|---|---|---|
+| `CyberneticsSwat_V2` | `ANIMBP_Player_TP_V4` (player's) | **Yes** (stock SWAT already quick-leans) |
+| `CyberneticsSuspect_V2`, `Cybernetics_Civilian_V2` | `ANIMBP_AI_MoveStyle_Base_V2` | **No**: that anim instance never reads the lean fields |
+
+So SWAT free lean only needs the two floats written; suspects additionally need an anim change (swap the mesh
+anim class to the player TP blueprint, or rotate spine bones yourself).
+
+| Field | Offset | Range / note |
+|---|---|---|
+| `QuickLeanAmount` | +0x10BC | -1..1 (left/right) |
+| `FreeLeanX` | +0x10C8 | -40..40 |
+| `FreeLeanZ` | +0x10CC | -40 (down) .. 30 (up) |
+| `bFreeLeaning` | +0x10D0 | while true, `Lean()` moves FreeLean instead of QuickLean |
+| `bIsLeaning` | +0x10D1 | set by `Lean()` |
+| `bLeaningLocked` | +0x193A | `Lean*()` do nothing while set |
+
+- Writing `FreeLeanX`/`FreeLeanZ` directly persists for AI: only the player's input path calls
+  `LeanRight`/`LeanUp`. **C** for static callers; confirm in game.
+- `Lean(float)` (`4E9DC80`) interpolates one frame step per call: call every tick to hold a quick lean.
+- `ASWATCharacter` tick `4B2CCA0` calls `Lean()` itself (line traces for a sight line, or a value from its
+  controller). Detour it to stop it fighting your lean, or call your writes after it.
+- The muzzle follows the animated mesh and the AI shot starts at the muzzle component, so lean moves the shot.
+
+```
+4E9DC80  40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00                    Lean
+4E9E000  4C 8B DC 53 48 81 EC C0 00 00 00 80 B9 ?? ?? ?? ?? 00              LeanRight
+4E9E1D0  48 8B C4 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00 48 8B D9 0F 29 70 E8   LeanUp
+4B2CCA0  40 55 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 98 0E 00 00              ASWATCharacter tick
+4AF22F0  40 55 53 57 41 54 41 55 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 10 04 00 00   PlayerTP_V3 anim update
+```
+
+## 5. Yell, surrender, morale
+
+**The whole yell chain** (C): yell -> noise tag `SWATYellForCompliance` -> AI *hearing* -> controller heard-noise
+(`4B5CA20`) -> controller yelled-at (`4B5E220`):
+
+1. line-of-sight check (controller vtable +0x770 = `4B55810`); stops here without it
+2. `OnOfficerShouted` on the character (-> `4B218E0`)
+3. first time only: immediate `Surrender()` roll, chance = the yeller's "Negotiator" trait (0 without it)
+4. morale damage `PlayerYellMorale.Damage` 0.05 / `AIYellMorale.Damage` 0.025
+5. suspects only: stress += `ComplianceYellStress` 0.1
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B5CA20` | ACyberneticController heard-noise (vtable +0x958) `void (this, AActor* Instigator, const FAIStimulus*)` (tag at stimulus +0x40) | routes the yell tag to +0x928. C |
+| `4B5E220` | ACyberneticController yelled-at (vtable +0x928) `void (this, AReadyOrNotCharacter* Shouter)` | steps above; detour it to own the reaction. C |
+| `4B55810` | can this controller hear that yell (LOS trace, vtable +0x770) | C |
+| `4B218E0` | ACyberneticCharacter on-yelled-at (vtable +0x1158) `void (this, AReadyOrNotCharacter* Shouter, bool bLOS)` | sets `bHeardYellFromOfficer` (+0x22D9), zeroes `TimeSinceHeardOfficerYell` (+0x22DC), fires `OnHeardOfficerYell(Shouter, bLOS)`. Reflected entry: `OnOfficerShouted`. C |
+| `4B2B740` | `ACyberneticCharacter::Surrender` (vtable +0x1150) | reflected `Surrender()`. C |
+| `4BD1D40` | `UMoraleComponent::LowerMoraleOnCharacter` native `void (UMoraleComponent*, ACyberneticCharacter*, float, FName Reason)` | scales by `MoraleDamageRate`; reflected. C (argument order I) |
+
+```
+4B5CA20  48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 50 48 8D B1 ?? ?? ?? ??
+4B5E220  48 89 5C 24 10 48 89 74 24 20 57 48 81 EC 90 00 00 00 48 83 B9 ?? ?? ?? ?? 00
+4B55810  40 55 53 41 54 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC B0 03 00 00
+4B218E0  48 8B C4 48 89 58 18 55 57 41 56 48 8D 68 A1 48 81 EC C0 00 00 00 0F 29 70 D8
+4B2B740  40 55 41 56 48 8D 6C 24 E8 48 81 EC 18 01 00 00 4C 8B F1
+4BD1D40  48 85 C9 0F 84 ?? ?? ?? ?? 4C 89 44 24 18 48 83 EC 58
+```
+
+Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelledAt(Seconds)`,
+`GetVisibleSWATPercentage()`, `ForceFireGun(float Chance)`;
+`UMoraleComponent::ApplyRadialMoraleDamage(...)`, `IncreaseMoraleOnCharacter`, `ResetMoraleOnCharacter`.
+
+## 6. Senses
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B601E0` | `ACyberneticController::OnPerceptionUpdated` `void (this, const TArray<AActor*>&)` | every sight/hearing/damage stimulus arrives here. Good place to feed your own memory. C |
+| `4B3C440` | `ACyberneticController::AddExposedToStimulusTag` native | records heard noise tags (`ExposedToStimulusTags +0x8C0`). Reflected. C |
+| `4B5C4C0` | controller heard-noise base (vtable +0x9C0) | then calls +0x958. ASuspectController overrides +0x9C0 (`4B1FB70`). C |
+| `4BFAEF0` | `UTargetingComponent::CanCharacterBeSeen` `bool (this, AReadyOrNotCharacter*)` | applies reaction time. Reflected. C |
+| `4F2C740` | `UReadyOrNotAISense_Sight` query update worker | C |
+| `4E837F0` | `AReadyOrNotCharacter::CanBeSeenFrom` (sight-target interface, `this` = char+0x688) | **head bone only**. Used when the target is a suspect or civilian. C |
+| `4B09800` | `ACyberneticCharacter::CanBeSeenFrom` override | SWAT -> `4E83B20`, otherwise -> `4E837F0`. C |
+| `4B42F30` | `APlayerCharacter::CanBeSeenFrom` override -> `4E83B20` | C |
+| `4E83B20` | multi-point visibility: `head`, `head_end`, `lowerarm_LE`, `lowerarm_RI`, paired traces | first visible point = seen; no visible fraction. C (bones), I (order) |
+
+```
+4B601E0  40 55 53 56 41 57 48 8D 6C 24 C1 48 81 EC F8 00 00 00
+4B3C440  48 8B C4 55 56 41 57 48 8D 68 D8 48 81 EC 10 01 00 00
+4B5C4C0  48 85 D2 0F 84 ?? ?? ?? ?? 55 41 54 41 55 41 56
+4BFAEF0  48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 20 48 8B FA 48 8B D9
+4F2C740  48 89 5C 24 20 4C 89 44 24 18 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 A0
+4E837F0  4C 8B DC 55 53 49 8D AB ?? ?? ?? ?? 48 81 EC 98 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40
+4B09800  48 89 5C 24 10 48 89 6C 24 18 56 57 41 56 48 81 EC 90 00 00 00 48 8D B9 ?? ?? ?? ??
+4B42F30  48 83 EC 78 48 8B 81 ?? ?? ?? ?? 48 81 C1 78 F9 FF FF
+4E83B20  4C 8B DC 55 53 49 8D AB ?? ?? ?? ?? 48 81 EC C8 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? 49 89 73 E8
+```
+
+## 7. Tuning values (ini)
+
+`UReadyOrNotAIConfig::Get()` = `4E8CBD0`; vtable +0x2C0 = `float GetFloat(FString Key, float Default)`
+(`4E91830`). Detouring the getter lets you override any tuning key at run time without editing game files. **C**
+
+```
+4E8CBD0  48 83 EC 38 48 8D 44 24 40 48 89 44 24 28 48 8D 15 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 8D 4C 24 20 48 89 44 24 20 E8 ?? ?? ?? ?? 83 78 28 00
+4E91830  4C 8B DC 49 89 5B 08 57 48 83 EC 70 49 8D 43 10
+```
