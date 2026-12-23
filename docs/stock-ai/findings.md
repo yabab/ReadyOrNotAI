@@ -69,13 +69,13 @@ not inputs.
 | | AI | Player |
 |---|---|---|
 | Magazines and reloads | yes (C) | yes |
-| Movement spread on the projectile: uniform +-(`VelocitySpreadMultiplier` x horizontal speed) | yes (C) | yes |
+| Projectile spread: `SpreadPattern` + ammo spread + movement term (`VelocitySpreadMultiplier` x horizontal speed), **all multiplied by `FirstShotSpread`** (0 on most suspect weapons) | yes (C) | yes |
 | AI cone above | yes | no |
-| `SpreadPattern` / `FirstShotSpread` (weapon virtual +0x9A0), recoil, sway | not seen on the AI path (I) | yes |
+| Recoil, sway, `PendingSpread` growth | no (C) | yes |
 
-Weapon facts for a hit formula: `FireRate` (+0x1048) is added to the shot cooldown, so it is **seconds per
-shot** (C for the add, I for the unit). `ABaseWeapon::GetSpread` returns a uniform random rotator within
-+-`SpreadPattern` (C).
+Weapon facts for a hit formula: `FireRate` (+0x1048) is **seconds per round** (C). `ABaseWeapon::GetSpread`
+returns a uniform random rotator within +-`SpreadPattern` (C). The full maths, per-weapon values, stock
+full-auto switching and player handling are in `weapon-handling.md`.
 
 ## 3. Stress, morale, surrender
 

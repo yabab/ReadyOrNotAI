@@ -69,7 +69,9 @@ Gun ReadGun(const Agent& agent) {
     SDK::ABaseMagazineWeapon* weapon = agent.actor->GetEquippedWeapon();
     if (!game::IsAlive(weapon)) return gun;
     gun.weapon = weapon;
-    gun.movementSpread = gun.weapon->VelocitySpreadMultiplier;
+    // The game multiplies the whole spread by FirstShotSpread on every AI shot, so it
+    // belongs here too (docs\stock-ai\weapon-handling.md).
+    gun.movementSpread = gun.weapon->VelocitySpreadMultiplier * gun.weapon->FirstShotSpread;
     gun.profile = WeaponDefaults(KindOf(weapon));
     if (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
         weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal) {

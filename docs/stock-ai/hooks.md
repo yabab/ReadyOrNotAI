@@ -243,3 +243,60 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 4E8CBD0  48 83 EC 38 48 8D 44 24 40 48 89 44 24 28 48 8D 15 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 8D 4C 24 20 48 89 44 24 20 E8 ?? ?? ?? ?? 83 78 28 00
 4E91830  4C 8B DC 49 89 5B 08 57 48 83 EC 70 49 8D 43 10
 ```
+
+## 8. Weapon fire, spread and handling
+
+Maths and data are in `weapon-handling.md`.
+
+| RVA | Label | Prototype | Status |
+|---|---|---|---|
+| `499DEF0` | Weapon OnFire (vtable +0x908) | `void (ABaseMagazineWeapon*, FRotator* Direction, FVector* SpawnLoc)` | C (argument order I) |
+| `49976D0` | Weapon local fire (vtable +0x998): returns early for an AI owner | `void (Weapon*, FRotator*, FVector*, int32 Seed)` | C (argument order I) |
+| `49A6570` | Server_OnFire implementation (vtable +0x9C0) | `void (Weapon*, FRotator*, FVector*, int32 Seed)` | C (argument order I) |
+| `49A7F20` | SpawnProjectile: applies all spread, per projectile, every owner | `(Weapon*, UClass* ProjectileClass, FTransform*, uint8 bPredicted, int32 Pellet, int32 Seed)` | C |
+| `4999410` | Hitscan trace (vtable +0x980 on the predicted path) | `void (Weapon*, ...)` | I |
+| `4987F90` | Recoil and `PendingSpread` for one shot (vtable +0x9A0) | returns `FRotator` kick | C (player only) |
+| `49CA080` | Next `RecoilPattern` entry | returns `FRotator` | C |
+| `4B5BD60` | APlayerCharacter on-weapon-fired recoil (vtable +0xB78) | `void (APlayerCharacter*, ABaseWeapon*, uint8)` | C |
+| `4B3E3B0` | APlayerCharacter apply pending recoil, per tick | `void (APlayerCharacter*, float DeltaTime)` | C |
+| `49CB670` / `49DD1F0` | shot counter +1 and arm timer / give recoil back | `void (ABaseWeapon*)` | C |
+| `49E9900` | Set first-shot flag after a player shot | `void (ABaseWeapon*)` | C |
+| `49AC8E0` | Magazine weapon tick (vtable +0x4F0): counts cooldown +0x15BC down | `void (Weapon*, float)` | C |
+| `49E4A30` | ABaseWeapon tick: decays `PendingSpread` | `void (ABaseWeapon*, float)` | C |
+| `4D06200` | Fire interval deviation (random) | `float (UBaseCombatActivity*, ABaseWeapon*)` | C |
+| `4991670` | GetLowReadyRange (vtable +0x8D0; reflected) | `float (ABaseItem*)` | C |
+
+```
+499DEF0  40 55 53 56 41 54 41 55 41 56 48 8D 6C 24 88 48 81 EC 78 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 50
+49976D0  48 89 5C 24 18 48 89 6C 24 20 56 57 41 57 48 81 EC 40 01 00 00
+49A6570  40 55 53 57 41 54 41 55 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 88 02 00 00
+49A7F20  40 55 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 38 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? 44 88 4C 24 50
+4999410  40 55 53 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 68 47 00 00
+4987F90  48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 56 48 81 EC A0 00 00 00 0F 29 70 E8 33 FF
+49CA080  48 83 EC 38 8B 81 ?? ?? ?? ?? 4C 8B C1 85 C0 7F ??
+4B5BD60  48 89 5C 24 18 55 57 41 56 48 8D 6C 24 B9 48 81 EC B0 00 00 00 41 0F B6 D8
+4B3E3B0  40 57 48 81 EC D0 00 00 00 0F 29 B4 24 ?? ?? ?? ??
+49CB670  48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D 68 A1 48 81 EC D0 00 00 00 0F 29 70 D8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 27 80 B9 ?? ?? ?? ?? 00
+49DD1F0  40 53 48 83 EC 40 66 83 B9 40 12 00 00 00 48 8B D9
+49E9900  48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D 68 A1 48 81 EC D0 00 00 00 0F 29 70 D8 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 27 0F 57 C0
+49AC8E0  48 8B C4 53 55 56 48 81 EC 00 01 00 00 0F 29 70 D8
+49E4A30  40 57 48 83 EC 60 0F 29 74 24 50 48 8B F9 0F 28 F1
+4D06200  48 89 5C 24 10 48 89 7C 24 18 55 48 8B EC 48 81 EC 80 00 00 00 48 8B 89 ?? ?? ?? ??
+4991670  48 8B C4 48 81 EC 98 00 00 00 0F 29 70 E8 48 8D 15 ?? ?? ?? ??
+```
+
+**Fields**
+
+| Owner | Offset | Meaning |
+|---|---|---|
+| Weapon | +0xF30 / +0xF38 | `CurrentFireMode` / `AvailableFireModes` |
+| Weapon | +0x1048 / +0x120C | `FireRate` (seconds per round) / `RefireDelay` |
+| Weapon | +0x11EC | projectiles per round (set from the ammo type) |
+| Weapon | +0x11F4 / +0x11F8 / +0x11FC | `FirstShotSpread` / `FirstShotResetTime` / `VelocitySpreadMultiplier` |
+| Weapon | +0x1228 (not reflected) | first-shot flag: multiplies all spread by `FirstShotSpread`; always 1 on AI weapons |
+| Weapon | +0x1240 (not reflected) | shots in the current string (player) |
+| Weapon | +0x15C0 | seconds since last shot |
+| Weapon | +0x15CE | `bHitScan` |
+
+**Burst or automatic fire for AI**: call `TryFireWeapon` once per round and, when it returns true, write
+`FireRate + RefireDelay` to weapon +0x15BC (stock writes its own, ini-based, interval there).
