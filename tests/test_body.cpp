@@ -187,3 +187,17 @@ TEST(body, the_shotgun_formula_matches_sampled_pellets) {
         CHECK_NEAR(Simulate(s, t, 30000), TrueHitChance(s, t), 0.012);
     }
 }
+
+TEST(body, a_ray_is_told_which_part_it_passes_through) {
+    const TargetView t = Parts(10, {BodyPart::Head, BodyPart::Torso});
+    const Tuning::Body& b = GetTuning().body;
+    auto angle = [&](float cm) { return std::atan(cm / t.distance) * scenes::kDegrees; };
+    const AimOffset head{0, angle(b.head[2])}, torso{0, angle(b.torso[2])};
+    CHECK_OP(SilhouetteHit(t, head), ==, static_cast<int>(BodyPart::Head));
+    CHECK_OP(SilhouetteHit(t, torso), ==, static_cast<int>(BodyPart::Torso));
+    CHECK_OP(SilhouetteHit(t, {angle(80), 0}), ==, -1);
+    CHECK_OP(SilhouetteHit(t, {0, angle(-70)}), ==, -1);  // the legs are not in sight
+    TargetView plain;
+    plain.distance = 1000;
+    CHECK_OP(SilhouetteHit(plain, {0, 0}), ==, kBodyParts);
+}

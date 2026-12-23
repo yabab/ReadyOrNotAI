@@ -669,6 +669,17 @@ float TrueHitChance(const ShooterState& shooter, const TargetView& target) {
     return SolveAim(shooter, target).hitChance;
 }
 
+int SilhouetteHit(const TargetView& target, AimOffset at) {
+    const detail::Silhouette outline = detail::Outline(target, std::max(target.distance, detail::kMinDistance));
+    for (int i = 0; i < outline.solid; ++i) {
+        const detail::Rect& r = outline.rects[static_cast<std::size_t>(i)];
+        if (std::fabs(at.yawDegrees - r.x) <= r.halfWidth && std::fabs(at.pitchDegrees - r.y) <= r.halfHeight) {
+            return r.part < 0 ? kBodyParts : r.part;
+        }
+    }
+    return -1;
+}
+
 float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint64_t seed) {
     const auto& p = GetTuning().perception;
     const float chance = Clamp01(trueChance);

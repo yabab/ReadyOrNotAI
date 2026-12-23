@@ -302,3 +302,25 @@ TEST(volley, added_error_plus_the_games_spread_gives_the_odds) {
     }
     CHECK_NEAR(static_cast<float>(hits) / kStrings, FireStringOdds(in.shooter, in.target, 3).hitChance, 0.025);
 }
+
+TEST(volley, each_rounds_own_odds_match_sampled_strings) {
+    // What the shot telemetry compares hit rates against, round by round.
+    ShooterState s = Shooter(Carbine(), Skill::Amateur, false, 0.4f);
+    const TargetView t = WholeBody(14);
+    CHECK_NEAR(RoundHitChance(s, t, 0), TrueHitChance(s, t), 1e-5);
+    const AimSolution aim = SolveAim(s, t);
+    const std::vector<Box> boxes = Boxes(t);
+    float expected = 0;
+    for (int round = 0; round < 6; ++round) {
+        int hits = 0;
+        constexpr int kStrings = 30000;
+        for (int i = 0; i < kStrings; ++i) {
+            const AimOffset off = SampleStringShot(s, t, round, MixSeed(static_cast<std::uint64_t>(i), 17));
+            hits += AnyHolds(boxes, aim.yawDegrees + off.yawDegrees, aim.pitchDegrees + off.pitchDegrees);
+        }
+        CHECK_NEAR(static_cast<float>(hits) / kStrings, RoundHitChance(s, t, round), 0.015);
+        expected += RoundHitChance(s, t, round);
+    }
+    // The rounds' own odds add up to the string's expected hits.
+    CHECK_NEAR(expected, FireStringOdds(s, t, 6).expectedHits, 1e-3);
+}

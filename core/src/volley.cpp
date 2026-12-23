@@ -118,6 +118,14 @@ StringOdds FireStringOdds(const ShooterState& shooter, const TargetView& target,
     return result;
 }
 
+float RoundHitChance(const ShooterState& shooter, const TargetView& target, int round) {
+    const int index = std::clamp(round, 0, kMaxString - 1);
+    if (!detail::Shootable(shooter, target)) return 0;
+    const Odds odds = Evaluate(detail::Outline(target, target.distance), SolveAim(shooter, target), shooter, target,
+                               index + 1);
+    return odds.each[static_cast<std::size_t>(index)];
+}
+
 float BystanderRisk(const ShooterState& shooter, const TargetView& target, const Bystander& bystander,
                     int rounds) {
     if (rounds <= 0 || !detail::Shootable(shooter, target) || !InReach(shooter, bystander)) return 0;

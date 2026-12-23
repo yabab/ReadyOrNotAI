@@ -241,6 +241,11 @@ struct AimSolution {
 // Where to point to have the best chance of hitting something that can be seen.
 AimSolution SolveAim(const ShooterState& shooter, const TargetView& target);
 
+// The part of the model's silhouette of this target that a line of sight `at` passes
+// through (angles from the line to the chest, as in AimSolution): a BodyPart, kBodyParts
+// for a plain unmeasured silhouette, -1 for a miss. For checking the odds against shots.
+int SilhouetteHit(const TargetView& target, AimOffset at);
+
 // Share of the whole body in sight, 0..1 (parts weighted by their size).
 float VisibleShare(const TargetView& target);
 // Seconds for this shooter's weapon to swing `degrees` onto a target.
@@ -282,6 +287,9 @@ struct StringOdds {
     float seconds = 0;                  // trigger time
 };
 StringOdds FireStringOdds(const ShooterState& shooter, const TargetView& target, int rounds);
+// Chance that round `round` (0-based) of a string lands, whatever the others do. Round 0
+// is TrueHitChance.
+float RoundHitChance(const ShooterState& shooter, const TargetView& target, int round);
 
 // Where round `round` (0-based) of a string goes, as an offset from SolveAim's point:
 // every source of error, recoil climb included, the game's own spread too.
