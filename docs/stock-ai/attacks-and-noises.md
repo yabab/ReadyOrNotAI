@@ -1,0 +1,184 @@
+# Melee, throws, screams, breaches and noises
+
+Same build as hooks.md (v1.6.1, shipping exe `b1a96b28e6a489e7...`); RVAs are for it. **C** = confirmed by
+disassembly/decompile or asset data. **I** = inferred, verify at run time. Function names that are not
+reflected UFunctions are **my labels**. Static research only: nothing here was seen running.
+
+## Re-running the checks
+
+All in `scripts/research/`, run with `tools/pyvenv/Scripts/python.exe -I <script>`; each has a usage header.
+
+| Script | What it backs |
+|---|---|
+| `check_claims_attacks.py` | constants, vtable slots, callers, RPC names, field writers, aggressive tag list (exit 1 on any change) |
+| `check_signatures_attacks.py` | the signature table at the end (exactly one match, at the listed RVA) |
+| `attack_assets.py` | who has melee actions, who carries knives/grenades, grenade radii |
+| `montage_notifies.py <emptyDir>` | hit, release and breach times of the montages |
+| `noise_tags.py --check` | every native noise source with tag, loudness, range; the noise funnel |
+| `voice_lines.py [--check KEY=RVA]` | voice line keys each native function says |
+| `name_users.py <Name>...` | who calls an RPC thunk or binds a delegate by name |
+| `vt_own.py`, `nativefunc.py` | vtable overrides; native registration of a UFunction |
+
+Blueprint noise sources: `tools/cue4parse/out-pakscan/PakScan.exe <paks> tools/repak/extracted/oo2core_9_win64.dll ReportNoiseEvent MakeNoise`
+(only alarm traps, the Tower fire alarm and IR trap, and an Island falling object; **C**).
+
+## 1. Melee
+
+### Who (C, `attack_assets.py`)
+
+- `Melee Target` (`EAIAction::Melee`, inline or preset): all Core suspect archetypes except Noncompliant and
+  Hostage (`Suspect_Twitchy` only by preset), plus the ActiveShooter game-mode and gas variants.
+- `Melee SWAT` (same ActionType): `Civilian_Noncompliant`, `Suspect_Noncompliant`.
+- Knives: some suspect rows of Meth, Meth_Apartments, Dorms, Bank and Tower data tables. Everyone else hits
+  with the gun or fist.
+- `Melee Surrender Exit` trait action only calls `SurrenderExit`; SWAT's less-lethal activity has its own path.
+
+### Chain (C)
+
+| RVA | Label | What it does |
+|---|---|---|
+| `4CFB010` | combat activity "perform action" | case ActionType 2 calls `4B1C0B0`; char = activity `+0x208` |
+| `4B1C0B0` | AI_DoMelee `void(ACyberneticCharacter*, AActor* Target)` | gates, then plays the montage. Only other caller: charge move `4D15E60` (action Rush) |
+| `4B09D80` | CanMelee (vtable `+0xBF8`) | AI override |
+| `4AF6010` | `UAnimNotify_ApplyMeleeDamage::Notify` | owner vtable `+0xC18`, then RPC `Server_DoMelee` |
+| `4B0D650` | DoMeleeDamage (`+0xC18`) | sphere sweep, then `+0xC10` HandleMeleeHit (`4B21290`, stores `RecentMeleeVictim`) |
+| `4B29720` | `Server_DoMelee_Implementation` | if facing dot > -0.1, calls `OnMelee` on the victim |
+| `4872540` | Execute_OnMelee | **ProcessEvent `OnMelee` on the victim** `{Attacker, Hit}` |
+| `4B21520` / `4B5F9F0` | OnMelee, AI / player victim | damage |
+
+`4B1C0B0` gates: target non-null, `CanMelee`, `GetDotProductTo(target) >= 0`, montage not already playing. It
+zeroes `TimeSinceLastAggressiveForce` (`+0x22E0`). Montage: suspect with vest `tp_spct_detonatevest`; knife
+(`AMeleeWeapon` equipped) `tp_spct_knife`; else `tp_melee`.
+
+### How a hit is decided (C)
+
+- **No random roll.** A sphere of radius 10 cm is swept from the attacker's location **150 cm** forward on the
+  Visibility channel, once, at the notify. Then the facing test (dot > -0.1).
+- `PendingMeleeTarget` (`+0x2118`) non-null skips the sweep: sure hit. Only native writer besides the clear is
+  SWAT's less-lethal activity `4D13FB0` (dot > 0.9). Suspects and civilians always sweep.
+- Player melee for comparison: from the camera, `MeleeRange` (`+0x1158`, default 85), same 10 cm sphere.
+- Damage to a player: 25 without a melee weapon; knife = its `MeleeDamage` (`+0x140C`, 50) plus bleed;
+  ballistic shield multiplies (config `PlayerShieldedMeleeDamageMultiplier`, 0.7 per comment in data: **I**).
+- Damage to an AI: health only if the attacker holds an `AMeleeWeapon`; otherwise stagger, voice, morale.
+
+### Timing (C, `montage_notifies.py`)
+
+| Montage | Notify at (montage s) | Notes |
+|---|---|---|
+| `tp_melee` (6 variants) | 0.45 – 0.62, rate 1 | **root motion: the attacker lunges** (distance not measured) |
+| `tp_spct_knife` | 0.37 / 0.49, rate 1.3 (≈0.29 / 0.38 real) | upper body only, can walk |
+| `tp_spct_detonatevest` | ≈0.6 (vest explodes) | |
+
+### Mod hooks and formula
+
+- **Read**: attacker and target location/velocity, capsule radius, attacker forward, equipped item class
+  (knife or not), Morale, stun, a Visibility line between them.
+- **Veto/delay**: detour `4B1C0B0`; return without calling it. The action ends as "montage not playing" and is
+  re-scored (action cooldown 2-3 s), so a veto is also a delay (**I** for the re-score). Covers charge-melee too.
+- Fallback without a native hook: skip ProcessEvent `Server_DoMelee` or `OnMelee` (whiff after the swing).
+- Odds, to be tuned in core: `t` = notify time; predict the target relative to the attacker at `t`;
+  `along`/`lat` = that offset on the attacker's facing; `reach = 160 + R_target + lunge`, `half = 10 + R_target`;
+  `p = P(along + e1 <= reach) * P(|lat + e2| <= half)`, `e` = normal with sigma growing with target speed and
+  falling with skill. Feed the AI's own reading with skill-dependent noise on distance, speed and `t`.
+
+## 2. Throws
+
+- **Suspects and civilians have no grenade action** (C, `attack_assets.py`: the only throw action is
+  `Throw Empty Weapon`, and `EAIAction` has no grenade entry). Two Tower rows carry a flashbang; nothing found
+  makes them use it (**I**).
+- SWAT AI throws (`UThrowGrenadeThroughDoorActivity`, `UDeployGrenadeAtLocationActivity`,
+  `UBreachAndClearActivity::ShouldThrowGrenade`). Release is a notify: `UAnimNotify_AIThrowGrenade` `4AF5370`
+  (`tp_throw_grenade`, 1.18 s) or `UAnimNotify_AIThrowPendingItem` `4AF5490` (throws char `+0x2178` toward
+  `+0x2180`, ≈6.5 s). Skipping the notify is the veto; what the activity does then is untested.
+- Hit = detonation `498AEE0` (grenade vtable `+0x980`): for each `DetonationDamage` (`+0x11E8`, 0x28 bytes:
+  max `+8`, min `+0xC`, inner `+0x10`, outer `+0x14`) `UGameplayStatics::ApplyRadialDamageWithFalloff`
+  (`2F1C480`, blocked by Visibility) or the second-trace variant. An AI thrower is ignored (C). Flashbang
+  2.0 – 10 m, stinger 1 – 2 m hard and 2 – 12 m light, CS 7 m, frag 5 / 15 m.
+- `Throw Empty Weapon` calls `InventoryComponent::ThrowEquippedItem` after `tp_empty_check`; no damage path was
+  found (**I**: it is not an attack).
+
+## 3. Screams and door breaches
+
+### Why NeoAI's two listeners never fired (C)
+
+- `Multicast_PlayInjuredScream` is declared on `APlayerCharacter` (PvP) and **no native code calls it**.
+- `Multicast_ExplodeDoor` is real but only for a `PlacedC2Explosive` or `GrenadeProjectile` damaging a door
+  (`ADoor::TakeDamage` `49E2430`). Kicks and rams never call it.
+
+### What runs instead
+
+| Event | Observe | Status |
+|---|---|---|
+| Death | noise tag `DeathScream`; `Multicast_OnKilled_Implementation` `4B1D1A0` also says `[BARK]Death`/`Pain` | C (skipped when char byte `+0x2748` is set: I) |
+| Other death/down path | `4B265C0` (vtable `+0x1178`): `DeathScream` + `[BARK]Death`, if its flag argument is set | C (when it runs: I) |
+| Any shout or scream | native `PlayRawVO` `4EA9DD0` `bool(AReadyOrNotCharacter*, FString* Key, FString* Speaker, bool)` | C |
+| Same, no native hook | ProcessEvent `Multicast_PlayRawVO` (FString file name at params `+0`) | C fires; **I** that the name contains the key |
+| Kick (AI, player, success or fail) | ProcessEvent `Multicast_PlayDoorKickEffects(bBreakLock, bInFront)` on the door | C |
+| Ram (AI `URamDoorActivity`, `ADoorRam`) | ProcessEvent `Multicast_PlayDoorDamageSound(DoorDamage = 3 Ramming)` (4 = kick) | C |
+| C2 / grenade launcher breach | ProcessEvent `Multicast_ExplodeDoor(Breacher, Causer, bKeepHinges)` | C |
+| C2 charge itself | noise `ExplosionClose` / `Medium` / `Far` | C |
+| Shotgun breach | noise `Gunshot`, then the AI montage kicks the door (3.2 s shot, 4.6 s kick) | C montage; I no other door event |
+
+`PlayRawVO` is where Blueprint and native speech meet (148 native calling functions, among them `PlayBarkOrStartConversation`,
+`PlayActionVoiceline`, `PlayRawVOWithCooldown`). Keys that mean fear or distress (`voice_lines.py`, asset
+grep): `[BARK]Pain`, `Death`, `Hostage`, `NonCompliant`, `Hesitating`, `Flashed`, `Gassed`, `Tased`, `Stunned`,
+`ToxicGas`, and `[TELL]Fleeing`. I found no voice line for plain fright at gunfire.
+
+Door noises also come from the same actions (`KickDoor`, `RamDoor`, `ExplodeDoor`), so section 4 covers them
+without any of the RPCs.
+
+## 4. Noises
+
+### Where to observe
+
+1. **Per listener (what the stock AI hears): `ACyberneticController::AddExposedToStimulusTag` `4B3C440`**
+   `void(controller, FName* Tag, FVector* Location, bool bFriendly, AReadyOrNotCharacter* Instigator, float Expiry)`.
+   Callers: heard-noise handler `4B5C4C0` (vtable `+0x9C0`, run from the controller tick after a reaction
+   delay), door use (`DoorUse`, `49D2B90`), traps (`Trap`), suspect/SWAT extras. Already range-filtered. **C**
+   Records also sit in `ExposedToStimulusTags` (controller `+0x8C0`, `FExposedToNoise`: instigator, tag,
+   distance, location, `bAggressive`), readable by polling.
+2. **World level: `FAINoiseEvent::Compile` `4759D10`** `void(FAINoiseEvent*)`, the one function every noise
+   passes (native `ReportNoiseEvent`, Blueprint, both MakeNoise paths). Call the original, then read
+   location `+0x08` (3 doubles), loudness `+0x20`, max range `+0x24`, instigator `+0x28`, tag `+0x30`. **C**
+   Hearing radius is loudness × min(listener range, max range if > 0) (stock engine rule, **I**).
+
+Use 1 for NeoAI memory (one hook, same ears as stock, includes DoorUse); use 2 only if NeoAI wants its own
+hearing model.
+
+### Tags (C, `noise_tags.py`; loudness / max range, 0 = none)
+
+| Tag | Source |
+|---|---|
+| `Gunshot`, `SuppressedGunshot` | weapon fire 2.5 / 2000, suppressed 2.5 / 1500 (weapon byte `+0xEFC`); bullet `Gunshot` 0.25 |
+| `BulletHitSurface` | impact 1.5 |
+| `ExplosionClose` / `Medium` / `Far` | C2 4/200, 3/500, 2/2000 |
+| `KickDoor` | kick 1–2; kick door sound 1 (range from config `DoorKickHearingRange`) |
+| `RamDoor` / `RammedDoor` | ram door sound 1/1300, ram item 2/1200 |
+| `ExplodeDoor` | 2/1500 |
+| `MoveDoor` | door sound open 1/1250, close 1/500; door movement (open, close, peek, push) 1/500 |
+| `DoorUse` | stimulus only, not a noise event |
+| `Footstep`, `Falling` | 0.75, 0.25 |
+| `DeathScream` | 2 |
+| `SWATYellForCompliance` | officer shout 1 |
+| `Trap`, `AlarmTrap` | 2/1500, 1 (Blueprint alarm traps too) |
+| (grenade `DetonationTag`, `ThrownTag`, `BounceTag`) | **None** on every shipped grenade: match them by instigator class |
+
+The stock "aggressive" list (controller `+0x948`): Gunshot, SuppressedGunshot, RamDoor, Explosion*,
+BulletHitSurface, AlarmTrap, GrenadeBounce, GrenadeExplosion, TrapAlert, KickDoor, ExplodeDoor,
+SWATYellForCompliance, DeathScream. **Reloading and surrendering make no noise event**: they are voice lines
+only (`[BARK]Reloading`, `[CALL]Reload`, `[BARK]Compliant`), so only a `PlayRawVO` listener hears them (**C**
+for the voice keys; **I** that nothing else reports them).
+
+## 5. Signatures
+
+| RVA | Label | Pattern |
+|---|---|---|
+| `4B1C0B0` | AI_DoMelee | `48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 08 57 48 83 EC 30 48 8B 01` |
+| `4B0D650` | DoMeleeDamage (AI) | `4C 8B DC 49 89 5B 18 49 89 73 20 55 57 41 56 49 8D AB ?? ?? ?? ?? 48 81 EC 20 04 00 00` |
+| `4AF6010` | ApplyMeleeDamage notify | `40 53 48 83 EC 20 48 8B DA E8 ?? ?? ?? ?? 48 8B 9B 98 00 00 00 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 8B 4B 10 4C 8D 40 30 48 63 40 38 3B 41 38 7F ?? 48 8B D0 48 8B 41 30 4C 39 04 D0 75 ?? 48 8B 03 B2 01 48 8B CB FF 90 18 0C 00 00` |
+| `4759D10` | FAINoiseEvent::Compile | `40 53 48 83 EC 50 48 8B 51 28 48 8B D9 48 8D 4C 24 60` |
+| `4B3C440` | AddExposedToStimulusTag | `48 8B C4 55 56 41 57 48 8D 68 D8 48 81 EC 10 01 00 00` |
+| `4B5C4C0` | heard-noise handler | `48 85 D2 0F 84 ?? ?? ?? ?? 55 41 54 41 55 41 56` |
+| `4EA9DD0` | PlayRawVO | `48 89 5C 24 08 44 88 4C 24 20 4C 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC B0 00 00 00` |
+| `4AF5370` | AIThrowGrenade notify | `40 53 48 83 EC 20 48 8B DA E8 ?? ?? ?? ?? 48 8B 9B ?? ?? ?? ?? 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30 48 63 40 38 3B 42 38 7F ?? 48 8B C8 48 8B 42 30 4C 39 04 C8 75 ?? 48 83 BB ?? ?? ?? ?? 00` |
+| `4AF5490` | AIThrowPendingItem notify | `40 55 53 56 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 88 01 00 00` |
