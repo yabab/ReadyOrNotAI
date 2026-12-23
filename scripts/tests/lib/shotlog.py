@@ -4,6 +4,11 @@
 
 With --assert the exit code is 1 when the records disagree with the model beyond the
 limits given (see --help). Standard library only.
+
+The model predicts hits along a clear line. The game also lets bullets through some cover,
+which the model does not know: such a round (the game says hit, our trace along the line it
+broadcast met the world first) is counted in "cover" and left out of the gap that is judged:
+    gap = observed - cover - predicted
 """
 import argparse
 import json
@@ -104,13 +109,21 @@ def hit(r):
     return 1 if r['hit'] or r['hurt'] or r['blocked'] else 0
 
 
+def through_cover(r):
+    return 1 if hit(r) and r.get('real') == 'world' else 0
+
+
+def clear_hit(r):
+    return hit(r) - through_cover(r)
+
+
 def ray(r):
     return 1 if r['ray'] >= 0 else 0
 
 
 def table(records):
-    out = ['%-10s %-22s %5s %6s %6s %7s %6s %6s %6s' %
-           ('by', 'bucket', 'n', 'pred', 'obs', 'gap', 'se', 'z', 'ray')]
+    out = ['%-10s %-22s %5s %6s %6s %6s %7s %6s %6s %6s' %
+           ('by', 'bucket', 'n', 'pred', 'obs', 'cover', 'gap', 'se', 'z', 'ray')]
     rows = [('all', 'all', records)]
     for name, key in DIMENSIONS:
         groups = defaultdict(list)
@@ -118,10 +131,12 @@ def table(records):
             groups[key(r)].append(r)
         rows += [(name, k, groups[k]) for k in sorted(groups)]
     for name, bucket, group in rows:
-        n, p, o, gap, se = stats(group, hit)
+        n, p, o, gap, se = stats(group, clear_hit)
+        cover = sum(map(through_cover, group)) / n
         model = sum(map(ray, group)) / n
-        out.append('%-10s %-22s %5d %5.1f%% %5.1f%% %+6.1f%% %5.1f%% %+6.1f %5.1f%%' %
-                   (name, bucket, n, 100 * p, 100 * o, 100 * gap, 100 * se, gap / se if se else 0, 100 * model))
+        out.append('%-10s %-22s %5d %5.1f%% %5.1f%% %5.1f%% %+6.1f%% %5.1f%% %+6.1f %5.1f%%' %
+                   (name, bucket, n, 100 * p, 100 * (o + cover), 100 * cover, 100 * gap, 100 * se,
+                    gap / se if se else 0, 100 * model))
     return '\n'.join(out), rows
 
 
@@ -141,6 +156,7 @@ def diagnostics(records):
     out.append('sent ray through the model\'s rectangles   %s' % share(records, lambda r: r['ray'] >= 0))
     out.append('sent ray (our trace) strikes the target    %s' % share(traced, lambda r: r['trace'].startswith('target')))
     out.append('game: target damaged or damage blocked     %s' % share(records, hit))
+    out.append('  of which through cover (not modelled)    %s' % share(records, through_cover))
     out.append('  by event: point damage %d, took damage %d, blocked %d' % (
         sum(r['hit'] for r in records), sum(r['hurt'] for r in records), sum(r['blocked'] for r in records)))
     for god in sorted({r.get('god', 1) for r in records}):
@@ -195,8 +211,9 @@ def real_line(r):
 
 def agreement(records):
     """Share of rounds where the game's verdict matches our own trace along the line(s) the
-    game broadcast for the round (which include the spread it added)."""
-    traced = [r for r in records if r.get('real')]
+    game broadcast for the round (which include the spread it added), bullets through cover
+    aside."""
+    traced = [r for r in records if r.get('real') and not through_cover(r)]
     same = sum(1 for r in traced if hit(r) == real_line(r))
     return same / len(traced) if traced else 0.0, len(traced)
 
@@ -209,13 +226,13 @@ def check(rows, args, records):
     if len(records) < args.min_rounds:
         failures.append('only %d rounds recorded, %d wanted' % (len(records), args.min_rounds))
     for name, bucket, group in rows:
-        n, p, o, gap, se = stats(group, hit)
+        n, p, o, gap, se = stats(group, clear_hit)
         overall = name == 'all'
         if not overall and n < args.bucket_rounds:
             continue
         limit = max((3.0 if overall else 3.5) * se, args.gap if overall else args.bucket_gap)
         if abs(gap) > limit:
-            failures.append('%s %s: predicted %.1f%%, observed %.1f%% over %d rounds (limit %.1f points)' %
+            failures.append('%s %s: predicted %.1f%%, observed %.1f%% along clear lines over %d rounds (limit %.1f points)' %
                             (name, bucket, 100 * p, 100 * o, n, 100 * limit))
     return failures
 
