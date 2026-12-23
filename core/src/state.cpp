@@ -1,0 +1,117 @@
+// Stress, morale, suppression, reaction time and ammunition.
+#include <numeric>
+
+#include "math.h"
+
+namespace neoai {
+namespace {
+
+using detail::Clamp;
+using detail::Clamp01;
+
+const StressSpec& Spec(const Tuning::Stress& s, StressEvent event) {
+    switch (event) {
+        case StressEvent::ShoutedAt: return s.shoutedAt;
+        case StressEvent::ScreamNearby: return s.screamNearby;
+        case StressEvent::GunshotNearby: return s.gunshotNearby;
+        case StressEvent::ShotAt: return s.shotAt;
+        case StressEvent::Wounded: return s.wounded;
+        case StressEvent::FlashbangNearby: return s.flashbangNearby;
+        case StressEvent::StingerOrGas: return s.stingerOrGas;
+        case StressEvent::DoorBreached: return s.doorBreached;
+        case StressEvent::AllyDown: return s.allyDown;
+        case StressEvent::Surprised: return s.surprised;
+    }
+    return s.shoutedAt;
+}
+
+}  // namespace
+
+float ApplyStress(float current, StressEvent event, float distance, Skill skill) {
+    const auto& s = GetTuning().stress;
+    const auto& [gain, full, zero] = Spec(s, event);
+    const float away = Clamp(distance, 0, 10000000);
+    float reach = 1.0f;
+    if (away > full) reach = away >= zero ? 0.0f : (zero - away) / (zero - full);
+
+    // Each event takes a share of the calm that is left: it accumulates and saturates.
+    const float level = Clamp01(current);
+    const float share = Clamp01(gain * reach * s.susceptibility[detail::Index(skill)]);
+    return Clamp01(level + (1.0f - level) * share);
+}
+
+float DecayStress(float current, float seconds, Skill skill) {
+    const float halfLife = GetTuning().stress.halfLifeSeconds[detail::Index(skill)];
+    return Clamp01(current) * detail::Remaining(seconds, halfLife);
+}
+
+float ApplyMorale(float current, MoraleEvent event, Skill skill) {
+    const auto& m = GetTuning().morale;
+    float change = 0;
+    switch (event) {
+        case MoraleEvent::AllyDown: change = m.allyDown; break;
+        case MoraleEvent::AllySurrendered: change = m.allySurrendered; break;
+        case MoraleEvent::Wounded: change = m.wounded; break;
+        case MoraleEvent::Flashed: change = m.flashed; break;
+        case MoraleEvent::OutOfAmmo: change = m.outOfAmmo; break;
+        case MoraleEvent::EnemyDown: change = m.enemyDown; break;
+        case MoraleEvent::AllyArrived: change = m.allyArrived; break;
+    }
+    // Training softens blows; it does not dampen good news.
+    if (change < 0) change *= GetTuning().stress.susceptibility[detail::Index(skill)];
+    return Clamp01(Clamp01(current) + change);
+}
+
+float RecoverMorale(float current, float seconds) {
+    const float halfLife = GetTuning().morale.recoveryHalfLifeSeconds;
+    return 1.0f - (1.0f - Clamp01(current)) * detail::Remaining(seconds, halfLife);
+}
+
+float ApplySuppression(float current, float missDistance) {
+    const auto& s = GetTuning().suppression;
+    const float level = Clamp01(current);
+    if (!(missDistance >= 0) || missDistance >= s.radius) return level;
+    return Clamp01(level + (1.0f - level) * s.gain * (1.0f - missDistance / s.radius));
+}
+
+float DecaySuppression(float current, float seconds) {
+    return Clamp01(current) * detail::Remaining(seconds, GetTuning().suppression.halfLifeSeconds);
+}
+
+float ReactionSeconds(float surprise, float stress, Skill skill) {
+    const auto& r = GetTuning().reaction;
+    return r.baseSeconds[detail::Index(skill)] * (1.0f + r.surpriseFactor * Clamp01(surprise)) *
+           (1.0f + r.stressFactor * Clamp01(stress));
+}
+
+Ammo::Ammo(int capacity, int spareMagazines, int loaded)
+    : capacity_(std::max(capacity, 0)),
+      loaded_(loaded < 0 ? capacity_ : std::min(loaded, capacity_)),
+      spares_(static_cast<std::size_t>(std::max(spareMagazines, 0)), capacity_) {}
+
+bool Ammo::Fire() {
+    if (loaded_ <= 0) return false;
+    --loaded_;
+    return true;
+}
+
+bool Ammo::CanReload() const {
+    return std::any_of(spares_.begin(), spares_.end(),
+                       [this](int rounds) { return rounds > loaded_; });
+}
+
+bool Ammo::Reload() {
+    if (!CanReload()) return false;
+    // The partial magazine goes back in the pouch.
+    std::swap(loaded_, *std::max_element(spares_.begin(), spares_.end()));
+    return true;
+}
+
+int Ammo::SpareMagazines() const {
+    return static_cast<int>(
+        std::count_if(spares_.begin(), spares_.end(), [](int rounds) { return rounds > 0; }));
+}
+
+int Ammo::Total() const { return std::accumulate(spares_.begin(), spares_.end(), loaded_); }
+
+}  // namespace neoai

@@ -1,0 +1,278 @@
+#include "neoai/tuning.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <span>
+
+namespace neoai {
+namespace {
+
+Tuning g_tuning;
+
+// The one list of tunables: the parser and the writer both walk it, so they cannot drift.
+// Visit(section, key, values, lowest, highest)
+template <class Visit>
+void ForEachField(Tuning& t, Visit&& visit) {
+    constexpr float kBig = 1000000.0f;
+    auto one = [&](const char* section, const char* key, float& value, float low, float high) {
+        visit(section, key, std::span<float>(&value, 1), low, high);
+    };
+    auto many = [&](const char* section, const char* key, auto& values, float low, float high) {
+        visit(section, key, std::span<float>(values), low, high);
+    };
+
+    auto& a = t.accuracy;
+    one("accuracy", "target_width", a.targetWidth, 1, 500);
+    one("accuracy", "target_height_standing", a.targetHeightStanding, 1, 500);
+    one("accuracy", "target_height_crouched", a.targetHeightCrouched, 1, 500);
+    one("accuracy", "spread_to_sigma", a.spreadToSigma, 0.01f, 10);
+    one("accuracy", "hand_error_degrees", a.handErrorDegrees, 0, 45);
+    one("accuracy", "hand_ads_multiplier", a.handAdsMultiplier, 0, 10);
+    one("accuracy", "full_speed", a.fullSpeed, 1, 5000);
+    one("accuracy", "crouch_multiplier", a.crouchMultiplier, 0.05f, 10);
+    one("accuracy", "side_lean_multiplier", a.sideLeanMultiplier, 0.05f, 10);
+    one("accuracy", "vertical_lean_multiplier", a.verticalLeanMultiplier, 0.05f, 10);
+    one("accuracy", "diagonal_lean_multiplier", a.diagonalLeanMultiplier, 0.05f, 10);
+    one("accuracy", "stress_factor", a.stressFactor, 0, 100);
+    one("accuracy", "injury_factor", a.injuryFactor, 0, 100);
+    one("accuracy", "suppression_factor", a.suppressionFactor, 0, 100);
+    one("accuracy", "impairment_factor", a.impairmentFactor, 0, 100);
+    one("accuracy", "settle_factor", a.settleFactor, 0, 100);
+    one("accuracy", "recoil_shot_cap", a.recoilShotCap, 0, 1000);
+    one("accuracy", "tracking_lag_seconds", a.trackingLagSeconds, 0, 5);
+    one("accuracy", "pellet_spread_degrees", a.pelletSpreadDegrees, 0.5f, 45);
+    many("accuracy", "skill_aim_multiplier", a.skillAimMultiplier, 0.05f, 20);
+
+    auto& p = t.perception;
+    many("perception", "misjudge_min", p.misjudgeMin, 0, 20);
+    many("perception", "misjudge_max", p.misjudgeMax, 0, 20);
+    many("perception", "overconfidence", p.overconfidence, 0, 1);
+    one("perception", "stress_widening", p.stressWidening, 0, 10);
+
+    auto& m = t.memory;
+    one("memory", "sight_radius", m.sightRadius, 0, kBig);
+    one("memory", "damage_radius", m.damageRadius, 0, kBig);
+    one("memory", "footstep_radius", m.footstepRadius, 0, kBig);
+    one("memory", "voice_radius", m.voiceRadius, 0, kBig);
+    one("memory", "shout_radius", m.shoutRadius, 0, kBig);
+    one("memory", "door_radius", m.doorRadius, 0, kBig);
+    one("memory", "gunshot_radius", m.gunshotRadius, 0, kBig);
+    one("memory", "explosion_radius", m.explosionRadius, 0, kBig);
+    one("memory", "other_noise_radius", m.otherNoiseRadius, 0, kBig);
+    one("memory", "hearing_distance_error", m.hearingDistanceError, 0, 10);
+    one("memory", "report_radius", m.reportRadius, 0, kBig);
+    one("memory", "uncertainty_growth", m.uncertaintyGrowth, 0, kBig);
+    one("memory", "max_uncertainty", m.maxUncertainty, 0, kBig);
+    one("memory", "forget_seconds", m.forgetSeconds, 1, kBig);
+
+    auto& s = t.surprise;
+    one("surprise", "reaction_seconds", s.reactionSeconds, 0, 2.5f);  // within memory history
+    one("surprise", "recency_seconds", s.recencySeconds, 0.01f, kBig);
+    one("surprise", "base_tolerance_degrees", s.baseToleranceDegrees, 0, 180);
+    one("surprise", "max_tolerance_degrees", s.maxToleranceDegrees, 0, 180);
+    one("surprise", "falloff_degrees", s.falloffDegrees, 1, 360);
+    one("surprise", "front_degrees", s.frontDegrees, 0, 180);
+    one("surprise", "behind_degrees", s.behindDegrees, 0, 180);
+    one("surprise", "unknown_in_front", s.unknownInFront, 0, 1);
+    one("surprise", "known_behind", s.knownBehind, 0, 1);
+    one("surprise", "alert_seconds", s.alertSeconds, 0.01f, kBig);
+    one("surprise", "alert_relief", s.alertRelief, 0, 1);
+
+    auto& st = t.stress;
+    many("stress", "shouted_at", st.shoutedAt, 0, kBig);
+    many("stress", "scream_nearby", st.screamNearby, 0, kBig);
+    many("stress", "gunshot_nearby", st.gunshotNearby, 0, kBig);
+    many("stress", "shot_at", st.shotAt, 0, kBig);
+    many("stress", "wounded", st.wounded, 0, kBig);
+    many("stress", "flashbang_nearby", st.flashbangNearby, 0, kBig);
+    many("stress", "stinger_or_gas", st.stingerOrGas, 0, kBig);
+    many("stress", "door_breached", st.doorBreached, 0, kBig);
+    many("stress", "ally_down", st.allyDown, 0, kBig);
+    many("stress", "surprised", st.surprised, 0, kBig);
+    many("stress", "susceptibility", st.susceptibility, 0, 100);
+    many("stress", "half_life_seconds", st.halfLifeSeconds, 0.01f, kBig);
+
+    auto& mo = t.morale;
+    one("morale", "ally_down", mo.allyDown, -1, 1);
+    one("morale", "ally_surrendered", mo.allySurrendered, -1, 1);
+    one("morale", "wounded", mo.wounded, -1, 1);
+    one("morale", "flashed", mo.flashed, -1, 1);
+    one("morale", "out_of_ammo", mo.outOfAmmo, -1, 1);
+    one("morale", "enemy_down", mo.enemyDown, -1, 1);
+    one("morale", "ally_arrived", mo.allyArrived, -1, 1);
+    one("morale", "recovery_half_life_seconds", mo.recoveryHalfLifeSeconds, 0.01f, kBig);
+
+    auto& su = t.suppression;
+    one("suppression", "radius", su.radius, 1, kBig);
+    one("suppression", "gain", su.gain, 0, 1);
+    one("suppression", "half_life_seconds", su.halfLifeSeconds, 0.01f, kBig);
+
+    auto& r = t.reaction;
+    many("reaction", "base_seconds", r.baseSeconds, 0, 60);
+    one("reaction", "surprise_factor", r.surpriseFactor, 0, 100);
+    one("reaction", "stress_factor", r.stressFactor, 0, 100);
+
+    auto& g = t.surrender;
+    many("surrender", "suspect_base", g.suspectBase, -100, 100);
+    one("surrender", "civilian_base", g.civilianBase, -100, 100);
+    one("surrender", "surprise", g.surprise, -100, 100);
+    one("surrender", "behind", g.behind, -100, 100);
+    one("surrender", "stress", g.stress, -100, 100);
+    one("surrender", "injury", g.injury, -100, 100);
+    one("surrender", "per_threat", g.perThreat, -100, 100);
+    one("surrender", "per_ally", g.perAlly, -100, 100);
+    one("surrender", "aimed_at", g.aimedAt, -100, 100);
+    one("surrender", "out_of_ammo", g.outOfAmmo, -100, 100);
+    one("surrender", "lost_morale", g.lostMorale, -100, 100);
+
+    auto& f = t.fire;
+    one("fire", "min_chance_lethal", f.minChanceLethal, 0, 1);
+    one("fire", "min_chance_less_lethal", f.minChanceLessLethal, 0, 1);
+    many("fire", "discipline", f.discipline, -1, 1);
+    many("fire", "panic", f.panic, 0, 1);
+    one("fire", "scarcity", f.scarcity, 0, 1);
+    one("fire", "comfortable_spares", f.comfortableSpares, 0, 100);
+    one("fire", "suppressive_chance", f.suppressiveChance, 0, 1);
+    one("fire", "suppressive_reserve", f.suppressiveReserve, 0, 1);
+    one("fire", "patient_chance", f.patientChance, 0, 1);
+    one("fire", "patient_gain", f.patientGain, 0, 1);
+    one("fire", "min_gain", f.minGain, 0, 1);
+    one("fire", "tactical_reload_fraction", f.tacticalReloadFraction, 0, 1);
+
+    auto& k = t.peek;
+    one("peek", "see", k.see, 0, 100);
+    one("peek", "exposure", k.exposure, 0, 100);
+    many("peek", "awareness", k.awareness, 0, 100);
+    one("peek", "caution", k.caution, 0, 100);
+    one("peek", "reload_exposure", k.reloadExposure, 0, 100);
+    one("peek", "travel_per_metre", k.travelPerMetre, 0, 100);
+    one("peek", "lean_bonus", k.leanBonus, -100, 100);
+    one("peek", "crouch_bonus", k.crouchBonus, -100, 100);
+    one("peek", "margin", k.margin, 0, 100);
+}
+
+std::string_view Trim(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r");
+    if (first == std::string_view::npos) return {};
+    const auto last = text.find_last_not_of(" \t\r");
+    return text.substr(first, last - first + 1);
+}
+
+bool OwnsSection(Tuning& tuning, std::string_view section) {
+    bool owned = false;
+    ForEachField(tuning, [&](const char* s, const char*, std::span<float>, float, float) {
+        owned = owned || section == s;
+    });
+    return owned;
+}
+
+bool ParseNumbers(std::string_view text, std::vector<float>& out) {
+    out.clear();
+    while (true) {
+        const auto comma = text.find(',');
+        std::string_view item = Trim(text.substr(0, comma));
+        if (!item.empty() && item.front() == '+') item.remove_prefix(1);
+        float value = 0;
+        const char* end = item.data() + item.size();
+        const auto result = std::from_chars(item.data(), end, value);
+        if (item.empty() || result.ec != std::errc() || result.ptr != end || !std::isfinite(value))
+            return false;
+        out.push_back(value);
+        if (comma == std::string_view::npos) return true;
+        text.remove_prefix(comma + 1);
+    }
+}
+
+}  // namespace
+
+bool ParseTuning(std::string_view text, Tuning& tuning, std::vector<std::string>* errors,
+                 bool skipForeignSections) {
+    bool clean = true;
+    int lineNumber = 0;
+    auto fail = [&](const std::string& why) {
+        clean = false;
+        if (errors) errors->push_back("line " + std::to_string(lineNumber) + ": " + why);
+    };
+
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);  // UTF-8 BOM
+
+    std::string section;
+    std::vector<float> numbers;
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        std::string_view line = text.substr(0, newline);
+        text.remove_prefix(newline == std::string_view::npos ? text.size() : newline + 1);
+        ++lineNumber;
+
+        line = Trim(line.substr(0, line.find_first_of(";#")));
+        if (line.empty()) continue;
+        if (line.front() == '[') {
+            if (line.back() != ']') {
+                fail("unterminated section header");
+                section.clear();
+            } else {
+                section = Trim(line.substr(1, line.size() - 2));
+            }
+            continue;
+        }
+        if (skipForeignSections && !OwnsSection(tuning, section)) continue;
+        const auto equals = line.find('=');
+        if (equals == std::string_view::npos) {
+            fail("expected key = value");
+            continue;
+        }
+        const std::string_view key = Trim(line.substr(0, equals));
+        const std::string name = section + "." + std::string(key);
+        if (!ParseNumbers(line.substr(equals + 1), numbers)) {
+            fail("bad number for " + name);
+            continue;
+        }
+
+        bool found = false;
+        ForEachField(tuning, [&](const char* s, const char* k, std::span<float> values, float low,
+                                 float high) {
+            if (found || section != s || key != k) return;
+            found = true;
+            if (numbers.size() != values.size()) {
+                fail(name + " needs " + std::to_string(values.size()) + " value(s)");
+                return;
+            }
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                values[i] = std::clamp(numbers[i], low, high);
+                if (values[i] != numbers[i]) fail(name + " was out of range and has been clamped");
+            }
+        });
+        if (!found) fail("unknown setting " + name);
+    }
+    return clean;
+}
+
+std::string FormatTuning(const Tuning& tuning) {
+    Tuning copy = tuning;
+    std::string out, section;
+    ForEachField(copy, [&](const char* s, const char* k, std::span<float> values, float, float) {
+        if (section != s) {
+            if (!out.empty()) out += '\n';
+            section = s;
+            out += "[" + section + "]\n";
+        }
+        out += k;
+        out += " = ";
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            char buffer[64];
+            const auto result = std::to_chars(buffer, buffer + sizeof buffer, values[i],
+                                              std::chars_format::fixed);
+            if (i) out += ", ";
+            out.append(buffer, result.ptr);
+        }
+        out += '\n';
+    });
+    return out;
+}
+
+const Tuning& GetTuning() { return g_tuning; }
+
+void SetTuning(const Tuning& tuning) { g_tuning = tuning; }
+
+}  // namespace neoai

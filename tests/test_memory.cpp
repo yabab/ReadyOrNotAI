@@ -1,0 +1,222 @@
+#include "harness.h"
+
+using namespace neoai;
+
+namespace {
+
+constexpr ActorId kThreat = 7;
+const Vec3 kSelf{0, 0, 0};
+const Vec3 kNorth{1, 0, 0};           // the direction the actor faces in these tests
+const Vec3 kAhead{800, 0, 0};
+const Vec3 kBehind{-800, 0, 0};
+
+Stimulus Seen(Vec3 where, double time, ActorId id = kThreat) {
+    Stimulus s;
+    s.source = id;
+    s.sense = Sense::Sight;
+    s.location = where;
+    s.time = time;
+    return s;
+}
+
+Stimulus Heard(Vec3 where, double time, Noise noise = Noise::Footstep, ActorId id = kThreat) {
+    Stimulus s = Seen(where, time, id);
+    s.sense = Sense::Hearing;
+    s.noise = noise;
+    return s;
+}
+
+float SurpriseAt(const Memory& m, Vec3 from, double now) {
+    return m.Surprise(kThreat, kSelf, kNorth, from, now);
+}
+
+}  // namespace
+
+TEST(memory, a_stranger_behind_is_the_biggest_shock) {
+    const Memory m;
+    CHECK_NEAR(SurpriseAt(m, kAhead, 10), 0.6, 1e-5);
+    CHECK_NEAR(SurpriseAt(m, kBehind, 10), 1.0, 1e-5);
+    CHECK_OP(SurpriseAt(m, {0, 800, 0}, 10), >, SurpriseAt(m, kAhead, 10));
+    CHECK_OP(SurpriseAt(m, {0, 800, 0}, 10), <, SurpriseAt(m, kBehind, 10));
+}
+
+TEST(memory, a_watched_threat_is_no_surprise) {
+    Memory m;
+    for (int i = 0; i <= 120; ++i) m.Observe(Seen(kAhead, 10 + i / 60.0));  // 60 Hz sightings
+    CHECK_OP(SurpriseAt(m, kAhead, 12), <, 0.05f);
+}
+
+TEST(memory, history_reaches_back_through_per_frame_sightings) {
+    const harness::DefaultTuningAfter restore;
+    Tuning t;
+    t.surprise.reactionSeconds = 2.5f;        // the longest the parser allows
+    SetTuning(t);
+    for (double rate : {30.0, 60.0, 240.0}) {
+        Memory m;
+        for (int i = 0; i <= static_cast<int>(20 * rate); ++i)
+            m.Observe(Seen(kAhead, 1000 + i / rate));
+        CHECK_OP(SurpriseAt(m, kAhead, 1020), <, 0.05f);
+    }
+}
+
+TEST(memory, sustained_gunfire_keeps_people_on_edge) {
+    Memory m;
+    for (int i = 0; i <= 600; ++i) m.Observe(Heard(kAhead, 10 + i / 60.0, Noise::Gunshot, 99));
+    CHECK_OP(m.Alertness(19.4), >, 0.95f);
+}
+
+TEST(memory, the_sighting_that_surprises_does_not_erase_the_surprise) {
+    Memory m;
+    m.Observe(Seen(kBehind, 10));
+    CHECK_NEAR(SurpriseAt(m, kBehind, 10), 1.0, 1e-5);
+    CHECK_NEAR(SurpriseAt(m, kBehind, 10.3), 1.0, 1e-5);
+    CHECK_OP(SurpriseAt(m, kBehind, 11.5), <, 0.5f);  // by now it has sunk in
+}
+
+TEST(memory, knowing_about_a_threat_behind_softens_it) {
+    Memory m;
+    m.Observe(Heard(kBehind, 10));
+    const float surprise = SurpriseAt(m, kBehind, 12);
+    CHECK_OP(surprise, >, 0.2f);
+    CHECK_OP(surprise, <, 0.45f);
+}
+
+TEST(memory, expecting_the_wrong_direction_is_still_a_surprise) {
+    Memory m;
+    m.Observe(Heard(kAhead, 10));
+    CHECK_OP(SurpriseAt(m, kBehind, 12), >, 0.85f);
+    CHECK_OP(SurpriseAt(m, kAhead, 12), <, 0.15f);
+}
+
+TEST(memory, expectation_fades) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    float previous = 0;
+    for (double now = 11; now <= 61; now += 5) {
+        const float surprise = SurpriseAt(m, kAhead, now);
+        CHECK_OP(surprise, >=, previous);
+        previous = surprise;
+    }
+    CHECK_OP(previous, >, 0.55f);
+}
+
+TEST(memory, gunfire_puts_people_on_edge) {
+    Memory calm;
+    Memory edgy;
+    edgy.Observe(Heard({5000, 0, 0}, 8, Noise::Gunshot, 99));
+    CHECK_OP(edgy.Alertness(10), >, 0.8f);
+    CHECK_OP(edgy.Alertness(200), <, 0.01f);
+    CHECK_OP(calm.Alertness(10), ==, 0.0f);
+    CHECK_OP(SurpriseAt(edgy, kBehind, 10), <, SurpriseAt(calm, kBehind, 10));
+    CHECK_OP(SurpriseAt(edgy, kBehind, 10), >, 0.7f);
+}
+
+TEST(memory, records_what_was_sensed) {
+    Memory m;
+    m.Observe(Heard(kAhead, 10));
+    auto c = m.Recall(kThreat, 10);
+    CHECK(c.has_value());
+    CHECK_OP(c->lastSeen, ==, -1.0);
+    CHECK_OP(c->lastHeard, ==, 10.0);
+    CHECK(!c->hostile);
+
+    m.Observe(Seen(kAhead, 11));
+    c = m.Recall(kThreat, 11);
+    CHECK_OP(c->lastSeen, ==, 11.0);
+    CHECK_OP(c->lastHeard, ==, 10.0);
+
+    Stimulus hurt = Seen(kAhead, 12);
+    hurt.sense = Sense::Damage;
+    m.Observe(hurt);
+    CHECK(m.Recall(kThreat, 12)->hostile);
+    CHECK(!m.Recall(12345, 12).has_value());
+}
+
+TEST(memory, uncertainty_grows_and_memories_expire) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    const float fresh = m.Recall(kThreat, 10)->uncertaintyRadius;
+    const float later = m.Recall(kThreat, 15)->uncertaintyRadius;
+    CHECK_OP(fresh, <, 50.0f);
+    CHECK_NEAR(later, fresh + 500, 1);
+    CHECK_OP(m.Recall(kThreat, 100)->uncertaintyRadius, <=, 2000.0f);
+    CHECK(!m.Recall(kThreat, 1000).has_value());
+    CHECK(m.Contacts(1000).empty());
+}
+
+TEST(memory, hearing_is_vaguer_with_distance) {
+    Memory m;
+    Stimulus near = Heard(kAhead, 10, Noise::Gunshot, 1);
+    near.distance = 200;
+    Stimulus far = Heard(kAhead, 10, Noise::Gunshot, 2);
+    far.distance = 4000;
+    m.Observe(near);
+    m.Observe(far);
+    CHECK_OP(m.Recall(2, 10)->uncertaintyRadius, >, m.Recall(1, 10)->uncertaintyRadius + 300);
+}
+
+TEST(memory, a_footstep_does_not_blur_a_sighting) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    m.Observe(Heard({850, 40, 0}, 10.2));
+    auto c = m.Recall(kThreat, 10.2);
+    CHECK_OP(c->believedLocation.x, ==, kAhead.x);
+    CHECK_OP(c->uncertaintyRadius, <, 60.0f);
+
+    // A sound somewhere it cannot be means they have moved.
+    m.Observe(Heard(kBehind, 10.4));
+    c = m.Recall(kThreat, 10.4);
+    CHECK_OP(c->believedLocation.x, ==, kBehind.x);
+}
+
+TEST(memory, out_of_order_stimuli_do_not_rewind) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    m.Observe(Seen(kBehind, 9));
+    CHECK_OP(m.Recall(kThreat, 10)->believedLocation.x, ==, kAhead.x);
+}
+
+TEST(memory, allies_share_what_they_know) {
+    Memory scout;
+    scout.Observe(Seen(kBehind, 10));
+    Memory buddy;
+    buddy.Receive(*scout.Recall(kThreat, 10.5), 10.5);
+
+    const auto c = buddy.Recall(kThreat, 10.5);
+    CHECK(c.has_value());
+    CHECK_OP(c->lastSeen, ==, -1.0);       // never saw them personally
+    CHECK_OP(c->lastReported, ==, 10.0);
+    CHECK_OP(c->uncertaintyRadius, >, 200.0f);
+    CHECK_OP(c->believedLocation.x, ==, kBehind.x);
+    CHECK_OP(SurpriseAt(buddy, kBehind, 12), <, 0.45f);
+
+    // News older than one's own sighting changes nothing.
+    Memory watcher;
+    watcher.Observe(Seen(kAhead, 11));
+    watcher.Receive(*scout.Recall(kThreat, 11), 11);
+    CHECK_OP(watcher.Recall(kThreat, 11)->believedLocation.x, ==, kAhead.x);
+
+    // Passing a report back and forth does not keep it alive forever.
+    for (double now = 20; now <= 200; now += 10) {
+        if (auto mine = buddy.Recall(kThreat, now)) scout.Receive(*mine, now);
+        if (auto theirs = scout.Recall(kThreat, now)) buddy.Receive(*theirs, now);
+    }
+    CHECK(!buddy.Recall(kThreat, 200).has_value());
+    CHECK(!scout.Recall(kThreat, 200).has_value());
+}
+
+TEST(memory, contacts_are_newest_first_and_can_be_forgotten) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10, 1));
+    m.Observe(Seen(kAhead, 12, 2));
+    m.Observe(Seen(kAhead, 11, 3));
+    const auto all = m.Contacts(13);
+    CHECK_OP(all.size(), ==, std::size_t{3});
+    CHECK_OP(all[0].id, ==, ActorId{2});
+    CHECK_OP(all[2].id, ==, ActorId{1});
+    m.Forget(2);
+    CHECK(!m.Recall(2, 13).has_value());
+    CHECK_OP(m.Contacts(13).size(), ==, std::size_t{2});
+    CHECK(m.Recall(1, 13).has_value());
+    CHECK(m.Recall(3, 13).has_value());
+}

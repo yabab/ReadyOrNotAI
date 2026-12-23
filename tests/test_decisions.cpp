@@ -1,0 +1,252 @@
+#include <functional>
+
+#include "harness.h"
+
+using namespace neoai;
+
+namespace {
+
+SurrenderInput Confronted(Skill skill = Skill::Amateur) {
+    SurrenderInput in;
+    in.skill = skill;
+    in.visibleThreats = 1;
+    in.aimedAt = true;
+    return in;
+}
+
+SurrenderInput Ambushed(Skill skill) {
+    SurrenderInput in = Confronted(skill);
+    in.surprise = 1;
+    in.threatBehind = true;
+    in.stress = 0.3f;
+    return in;
+}
+
+FireInput Shot(float perceived, float metres = 10) {
+    FireInput in;
+    in.shooter.aimingDownSights = true;
+    in.shooter.secondsOnTarget = 5;
+    in.shooter.skill = Skill::Trained;
+    in.target.distance = metres * 100;
+    in.perceivedChance = perceived;
+    return in;
+}
+
+PeekOption Spot(float visible, float exposed, Lean lean = Lean::None, float travel = 0) {
+    PeekOption o;
+    o.targetVisible = visible;
+    o.selfExposed = exposed;
+    o.lean = lean;
+    o.travelDistance = travel;
+    return o;
+}
+
+}  // namespace
+
+// ---- Surrender ---------------------------------------------------------------
+
+TEST(decisions, caught_from_behind_suspects_want_to_give_up) {
+    CHECK_OP(SurrenderChance(Ambushed(Skill::Untrained)), >, 0.95f);
+    CHECK_OP(SurrenderChance(Ambushed(Skill::Amateur)), >, 0.9f);
+    CHECK_OP(SurrenderChance(Ambushed(Skill::Trained)), >, 0.85f);
+    CHECK_OP(SurrenderChance(Ambushed(Skill::Elite)), >, 0.5f);
+
+    SurrenderInput facing = Confronted();
+    facing.nearbyAllies = 2;
+    CHECK_OP(SurrenderChance(facing), <, 0.1f);
+}
+
+TEST(decisions, surprise_computed_from_memory_drives_surrender) {
+    Memory m;
+    Stimulus seen;
+    seen.source = 1;
+    seen.location = {-300, 0, 0};
+    seen.time = 5;
+    m.Observe(seen);
+    SurrenderInput in = Confronted();
+    in.surprise = m.Surprise(1, {0, 0, 0}, {1, 0, 0}, {-300, 0, 0}, 5);
+    in.threatBehind = true;
+    CHECK_OP(SurrenderChance(in), >, 0.9f);
+}
+
+TEST(decisions, surrender_moves_the_right_way) {
+    const float base = SurrenderChance(Confronted());
+    auto with = [](const std::function<void(SurrenderInput&)>& change) {
+        SurrenderInput in = Confronted();
+        change(in);
+        return SurrenderChance(in);
+    };
+    CHECK_OP(with([](auto& in) { in.surprise = 0.5f; }), >, base);
+    CHECK_OP(with([](auto& in) { in.threatBehind = true; }), >, base);
+    CHECK_OP(with([](auto& in) { in.stress = 0.5f; }), >, base);
+    CHECK_OP(with([](auto& in) { in.health = 0.5f; }), >, base);
+    CHECK_OP(with([](auto& in) { in.morale = 0.3f; }), >, base);
+    CHECK_OP(with([](auto& in) { in.visibleThreats = 4; }), >, base);
+    CHECK_OP(with([](auto& in) { in.outOfAmmo = true; }), >, base);
+    CHECK_OP(with([](auto& in) { in.nearbyAllies = 2; }), <, base);
+    CHECK_OP(with([](auto& in) { in.skill = Skill::Professional; }), <, base);
+    CHECK_OP(with([](auto& in) { in.role = Role::Civilian; }), >, 0.75f);
+    CHECK_OP(with([](auto& in) { in.role = Role::Swat; }), ==, 0.0f);
+    CHECK_OP(with([](auto& in) { in.role = Role::Player; }), ==, 0.0f);
+}
+
+TEST(decisions, nobody_surrenders_to_an_empty_room) {
+    SurrenderInput in;
+    in.stress = 1;
+    in.health = 0.1f;
+    CHECK_OP(SurrenderChance(in), ==, 0.0f);
+    CHECK(!WouldSurrender(in, 3));
+}
+
+TEST(decisions, surrender_is_stable_per_actor_and_matches_the_chance) {
+    SurrenderInput in = Confronted();
+    in.stress = 0.8f;
+    const float chance = SurrenderChance(in);
+    int gaveUp = 0;
+    for (std::uint64_t seed = 0; seed < 4000; ++seed) {
+        const bool first = WouldSurrender(in, seed);
+        CHECK(first == WouldSurrender(in, seed));
+        gaveUp += first;
+        // Whoever gives up at these odds also gives up when things get worse.
+        SurrenderInput worse = in;
+        worse.threatBehind = true;
+        CHECK(!first || WouldSurrender(worse, seed));
+    }
+    CHECK_NEAR(gaveUp / 4000.0, chance, 0.03);
+}
+
+// ---- Fire --------------------------------------------------------------------
+
+TEST(decisions, an_empty_weapon_is_reloaded_not_fired) {
+    FireInput in = Shot(0.9f);
+    in.shooter.roundsInMagazine = 0;
+    CHECK(DecideFire(in) == FireDecision::Reload);
+    in.shooter.spareMagazines = 0;
+    CHECK(DecideFire(in) == FireDecision::Hold);
+}
+
+TEST(decisions, only_likely_shots_are_taken) {
+    CHECK(DecideFire(Shot(0.9f)) == FireDecision::Fire);
+    CHECK(DecideFire(Shot(0.05f, 80)) == FireDecision::Hold);
+}
+
+TEST(decisions, a_poor_shot_is_improved_first) {
+    FireInput in = Shot(0.2f, 15);
+    in.shooter.aimingDownSights = false;
+    in.shooter.secondsOnTarget = 0.1f;
+    in.shooter.speed = 300;
+    CHECK(DecideFire(in) == FireDecision::ImproveAim);
+    // Once nothing is left to improve, it holds instead.
+    CHECK(DecideFire(Shot(0.1f, 80)) == FireDecision::Hold);
+}
+
+TEST(decisions, a_marginal_shot_waits_when_waiting_pays) {
+    FireInput in = Shot(0.45f, 15);
+    in.shooter.aimingDownSights = false;
+    in.shooter.secondsOnTarget = 0.1f;
+    CHECK(DecideFire(in) == FireDecision::ImproveAim);
+    in.underFire = true;
+    CHECK(DecideFire(in) == FireDecision::Fire);
+}
+
+TEST(decisions, scarce_ammunition_is_saved) {
+    FireInput in = Shot(0.45f);
+    CHECK(DecideFire(in) == FireDecision::Fire);
+    in.shooter.roundsInMagazine = 3;
+    in.shooter.spareMagazines = 0;
+    CHECK(DecideFire(in) == FireDecision::Hold);
+}
+
+TEST(decisions, suppressive_fire_only_with_ammunition_to_spare) {
+    FireInput in = Shot(0.15f, 30);
+    CHECK(DecideFire(in) != FireDecision::Fire);
+    in.underFire = true;
+    CHECK(DecideFire(in) == FireDecision::Fire);
+    in.shooter.roundsInMagazine = 10;
+    in.shooter.spareMagazines = 0;
+    CHECK(DecideFire(in) != FireDecision::Fire);
+}
+
+TEST(decisions, panic_lowers_the_bar_for_the_untrained) {
+    FireInput in = Shot(0.18f, 30);
+    in.shooter.skill = Skill::Untrained;
+    in.shooter.stress = 0.9f;
+    CHECK(DecideFire(in) == FireDecision::Fire);
+    in.shooter.skill = Skill::Elite;
+    CHECK(DecideFire(in) != FireDecision::Fire);
+}
+
+TEST(decisions, nothing_to_shoot_means_hold_or_top_up) {
+    FireInput in = Shot(0);
+    in.target.visibleFraction = 0;
+    CHECK(DecideFire(in) == FireDecision::Hold);
+    in.shooter.roundsInMagazine = 5;
+    CHECK(DecideFire(in) == FireDecision::Reload);
+    in.underFire = true;
+    CHECK(DecideFire(in) == FireDecision::Hold);
+}
+
+TEST(decisions, holds_fire_for_friendlies_and_out_of_range) {
+    FireInput in = Shot(0.9f);
+    in.friendlyInLine = true;
+    CHECK(DecideFire(in) == FireDecision::Hold);
+    in.shooter.skill = Skill::Untrained;
+    CHECK(DecideFire(in) == FireDecision::Fire);
+
+    FireInput taser = Shot(0.9f, 12);
+    taser.shooter.weapon.lethal = false;
+    taser.shooter.weapon.maxRange = 700;
+    CHECK(DecideFire(taser) == FireDecision::Hold);
+}
+
+// ---- Peek --------------------------------------------------------------------
+
+TEST(decisions, leaning_round_cover_beats_standing_in_the_open) {
+    ShooterState shooter;
+    shooter.skill = Skill::Trained;
+    const std::vector<PeekOption> options{
+        Spot(1.0f, 1.0f),                     // where we are: in the open
+        Spot(0.8f, 0.2f, Lean::Left, 100),    // lean round the frame
+        Spot(0.0f, 0.0f, Lean::None, 100),    // hide
+    };
+    CHECK_OP(ChoosePeek(options, shooter), ==, 1);
+}
+
+TEST(decisions, a_lean_is_preferred_all_else_equal) {
+    const std::vector<PeekOption> options{Spot(0.7f, 0.3f, Lean::None, 100),
+                                          Spot(0.7f, 0.3f, Lean::DownLeft, 100)};
+    CHECK_OP(ChoosePeek(options, ShooterState{}), ==, 1);
+}
+
+TEST(decisions, stays_when_nothing_is_better) {
+    ShooterState shooter;
+    shooter.lean = Lean::Right;
+    const std::vector<PeekOption> options{
+        Spot(0.8f, 0.2f, Lean::Right),        // current
+        Spot(0.8f, 0.2f, Lean::Left, 300),
+        Spot(0.82f, 0.2f, Lean::Right, 50),   // too small a gain to bother
+    };
+    CHECK_OP(ChoosePeek(options, shooter), ==, -1);
+    CHECK_OP(ChoosePeek({}, shooter), ==, -1);
+    CHECK_OP(ChoosePeek(options, shooter, Spot(0.8f, 0.2f, Lean::Right)), ==, -1);
+    CHECK_OP(ChoosePeek(options, shooter, Spot(0.5f, 1.0f)), ==, 0);
+}
+
+TEST(decisions, an_empty_magazine_or_suppression_sends_them_to_cover) {
+    const std::vector<PeekOption> options{
+        Spot(0.9f, 0.6f),                     // current: a good but exposed angle
+        Spot(0.0f, 0.0f, Lean::None, 200),    // full cover
+    };
+    ShooterState shooter;
+    shooter.skill = Skill::Untrained;
+    CHECK_OP(ChoosePeek(options, shooter), ==, -1);
+    shooter.roundsInMagazine = 0;
+    CHECK_OP(ChoosePeek(options, shooter), ==, 1);
+
+    ShooterState pinned;
+    pinned.skill = Skill::Elite;
+    pinned.suppression = 1;
+    pinned.stress = 1;
+    pinned.health = 0.3f;
+    CHECK_OP(ChoosePeek(options, pinned), ==, 1);
+}
