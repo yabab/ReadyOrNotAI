@@ -1,0 +1,50 @@
+// Small, safe accessors over the SDK. Game thread only.
+#pragma once
+
+#include <string>
+
+#include <neoai/core.h>
+
+#include "sdk.h"
+
+namespace mod::game {
+
+// Whether the pointer still names a live, not-being-destroyed object.
+bool IsAlive(const SDK::UObject* object);
+// The same for a pointer kept across frames: looks only at the object table, never at the
+// object itself. `index` is the object's Index, read while it was known to be alive.
+bool IsAlive(const SDK::UObject* object, int index);
+bool IsA(const SDK::UObject* object, const SDK::UClass* type);
+std::string Name(const SDK::UObject* object);
+std::string ClassName(const SDK::UObject* object);
+SDK::FName MakeName(const wchar_t* text);
+
+SDK::UWorld* World();
+SDK::AReadyOrNotGameState* GameState(SDK::UWorld* world);
+// True on the host and in single player, the only places the mod may change anything.
+bool HasAuthority(SDK::UWorld* world);
+double Time(SDK::UWorld* world);
+
+neoai::Vec3 ToCore(const SDK::FVector& v);
+SDK::FVector ToGame(const neoai::Vec3& v);
+neoai::Vec3 Location(const SDK::AActor* actor);
+neoai::Vec3 Forward(const SDK::AActor* actor);
+neoai::Vec3 Velocity(const SDK::AActor* actor);
+float Distance(const neoai::Vec3& a, const neoai::Vec3& b);
+// Angle in degrees between `facing` and the direction from `from` to `to`, ignoring height.
+float BearingDegrees(const neoai::Vec3& facing, const neoai::Vec3& from, const neoai::Vec3& to);
+
+// Where the character looks from.
+neoai::Vec3 Eyes(const SDK::AActor* character);
+// True when nothing blocks the straight line, ignoring the two actors given.
+bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
+               SDK::AActor* ignoreA, SDK::AActor* ignoreB);
+// What the straight line hits first, for diagnostics: "actor/component", or "clear".
+std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
+                    SDK::AActor* ignoreA, SDK::AActor* ignoreB);
+// How much of `target` can be seen from `from`, 0..1, sampled at head, body and legs.
+// `aim`, when given and something is visible, receives the middle of what can be seen.
+float VisibleFraction(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer,
+                      SDK::AReadyOrNotCharacter* target, neoai::Vec3* aim = nullptr);
+
+}  // namespace mod::game

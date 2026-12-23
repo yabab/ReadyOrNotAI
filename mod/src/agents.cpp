@@ -1,0 +1,183 @@
+#include "agents.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+
+#include "config.h"
+#include "game.h"
+#include "log.h"
+
+namespace mod {
+namespace {
+
+constexpr float kBelowTheMap = -5000.0f;  // parked actors (cinematic stand-ins) live down here
+
+void ReadState(Agent& agent) {
+    SDK::AReadyOrNotCharacter* actor = agent.actor;
+    agent.location = game::Location(actor);
+    agent.velocity = game::Velocity(actor);
+    const float maximum = actor->GetMaxHealth();
+    agent.health = maximum > 0 ? std::clamp(actor->GetCurrentHealth() / maximum, 0.0f, 1.0f) : 1.0f;
+    agent.down = actor->IsDeadOrUnconscious() || actor->IsIncapacitated();
+    agent.compliant = actor->IsSurrendered() || actor->IsArrested();
+}
+
+WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon) {
+    switch (weapon->ItemClass) {
+        case SDK::EItemClass::IC_Pistol: return WeaponKind::Pistol;
+        case SDK::EItemClass::IC_SMG: return WeaponKind::Smg;
+        case SDK::EItemClass::IC_Shotgun: return WeaponKind::Shotgun;
+        case SDK::EItemClass::IC_LMG: return WeaponKind::Lmg;
+        case SDK::EItemClass::IC_Sniper: return WeaponKind::Sniper;
+        case SDK::EItemClass::IC_LessLethal: return WeaponKind::LessLethal;
+        default: return WeaponKind::Rifle;
+    }
+}
+
+}  // namespace
+
+void Agent::Decide(double now, std::string text) {
+    decision = std::move(text);
+    decisionAt = now;
+}
+
+float Agent::Surprise(double now) const {
+    const double age = now - surpriseAt;
+    if (age < 4.0) return surprise;
+    return age < 7.0 ? surprise * static_cast<float>((7.0 - age) / 3.0) : 0.0f;
+}
+
+float Agent::Impairment() const {
+    using SDK::EStunType;
+    for (const EStunType type : {EStunType::ST_Flash, EStunType::ST_Gassed, EStunType::ST_Stung,
+                                 EStunType::ST_Tased, EStunType::ST_Pepperspray}) {
+        if (actor->IsStunnedWith(type)) return 1.0f;
+    }
+    return 0.0f;
+}
+
+bool IsThreat(const Agent& self, const Agent& other) {
+    using neoai::Role;
+    const bool police = other.role == Role::Swat || other.role == Role::Player;
+    if (self.role == Role::Swat || self.role == Role::Player) return other.role == Role::Suspect;
+    return police;
+}
+
+Gun ReadGun(const Agent& agent) {
+    Gun gun;
+    SDK::ABaseMagazineWeapon* weapon = agent.actor->GetEquippedWeapon();
+    if (!game::IsAlive(weapon)) return gun;
+    gun.weapon = weapon;
+    gun.movementSpread = gun.weapon->VelocitySpreadMultiplier;
+    gun.profile = WeaponDefaults(KindOf(weapon));
+    if (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
+        weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal) {
+        gun.profile.lethal = false;
+    }
+    if (weapon->FireRate > 0.001f) gun.profile.roundsPerMinute = 60.0f / weapon->FireRate;
+    if (weapon->AmmoMax > 0) gun.profile.magazineCapacity = static_cast<int>(weapon->AmmoMax);
+    gun.profile.pelletsPerShot = std::max<int>(weapon->CurrentAmmoType.ProjectileCount, 1);
+
+    const int count = std::min(weapon->Magazines.Num(), 32);
+    for (int i = 0; i < count; ++i) {
+        const int ammo = weapon->Magazines[i].Ammo;
+        gun.total += ammo;
+        if (i == weapon->MagIndex) {
+            gun.rounds = ammo;
+        } else if (ammo > 0) {
+            ++gun.spares;
+        }
+    }
+    return gun;
+}
+
+neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
+    const SDK::AReadyOrNotCharacter* c = agent.actor;
+    neoai::ShooterState state;
+    state.stance = c->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
+    else if (c->bLeaningDown && c->bLeaningRight) state.lean = neoai::Lean::DownRight;
+    else if (c->bLeaningLeft) state.lean = neoai::Lean::Left;
+    else if (c->bLeaningRight) state.lean = neoai::Lean::Right;
+    else if (c->bLeaningUp) state.lean = neoai::Lean::Up;
+    else if (c->bLeaningDown) state.lean = neoai::Lean::Down;
+    state.speed = std::hypot(agent.velocity.x, agent.velocity.y);
+    state.stress = agent.stress;
+    state.health = agent.health;
+    state.aimingDownSights = c->bAiming || now < agent.aimUntil;
+    state.recentShots = now - agent.lastShot > 0.5 ? 0 : agent.recentShots;
+    state.roundsInMagazine = gun.rounds;
+    state.spareMagazines = gun.spares;
+    state.skill = agent.skill;
+    state.weapon = gun.profile;
+    state.suppression = agent.suppression;
+    state.impairment = agent.Impairment();
+    return state;
+}
+
+void Roster::Clear() {
+    byActor_.clear();
+    list_.clear();
+}
+
+Agent* Roster::Find(const SDK::UObject* actor) const {
+    const auto entry = byActor_.find(actor);
+    if (entry == byActor_.end() || !game::IsAlive(actor, entry->second->index)) return nullptr;
+    return entry->second.get();
+}
+
+Agent* Roster::ById(neoai::ActorId id) const {
+    for (Agent* agent : list_) {
+        if (agent->id == id) return agent;
+    }
+    return nullptr;
+}
+
+void Roster::Refresh(SDK::UWorld* world, double now) {
+    SDK::AReadyOrNotGameState* state = game::GameState(world);
+    std::unordered_set<const SDK::UObject*> present;
+    if (state) {
+        const int count = std::min(state->AllReadyOrNotCharacters.Num(), 256);
+        for (int i = 0; i < count; ++i) {
+            SDK::AReadyOrNotCharacter* actor = state->AllReadyOrNotCharacters[i];
+            if (!game::IsAlive(actor) || game::Location(actor).z < kBelowTheMap) continue;
+            present.insert(actor);
+
+            auto& slot = byActor_[actor];
+            if (slot && slot->index != actor->Index) slot.reset();  // a new character at an old address
+            if (!slot) {
+                slot = std::make_unique<Agent>();
+                slot->actor = actor;
+                slot->index = actor->Index;
+                slot->id = (static_cast<neoai::ActorId>(actor->Index) << 48) ^
+                           reinterpret_cast<std::uintptr_t>(actor);
+                slot->ai = game::IsA(actor, SDK::ACyberneticCharacter::StaticClass());
+                if (actor->IsOnSWATTeam()) slot->role = slot->ai ? neoai::Role::Swat : neoai::Role::Player;
+                else if (actor->IsSuspect()) slot->role = neoai::Role::Suspect;
+                else slot->role = neoai::Role::Civilian;
+                if (slot->ai) {
+                    auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(actor);
+                    if (game::IsAlive(cybernetic->Archetype)) slot->archetype = game::Name(cybernetic->Archetype);
+                    slot->stress = std::clamp(cybernetic->Stress, 0.0f, 1.0f);
+                    slot->writtenStress = slot->stress;
+                }
+                slot->skill = SkillFor(slot->archetype, slot->role);
+                // Spread the sense updates over the interval instead of doing them all at once.
+                slot->nextSense = now + 0.2 * (i % 16) / 16.0;
+            }
+            ReadState(*slot);
+        }
+    }
+    list_.clear();
+    for (auto entry = byActor_.begin(); entry != byActor_.end();) {
+        if (!present.count(entry->first)) {
+            entry = byActor_.erase(entry);
+        } else {
+            list_.push_back(entry->second.get());
+            ++entry;
+        }
+    }
+}
+
+}  // namespace mod

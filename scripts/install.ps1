@@ -29,6 +29,8 @@ $load = [System.Collections.Generic.List[string]]::new()
 if (Test-Path "$built\NeoAI.dll") {
     Copy-Item "$built\NeoAI.dll" $mod -Force
     $load.Add('NeoAI.dll')
+    # Keep the player's edits: the settings file is only written when there is none.
+    if (-not (Test-Path "$mod\NeoAI.ini")) { Copy-Item "$RepoRoot\mod\NeoAI.ini" $mod }
 }
 
 if ($Dump) {
@@ -46,6 +48,7 @@ if ($Dump) {
     ) | Set-Content "$mod\Dumper-7.ini" -Encoding ascii
     $load.Add('Dumper-7.dll')
 }
+if (-not $Dump) { Remove-Item "$mod\Dumper-7.dll", "$mod\Dumper-7.ini" -ErrorAction SilentlyContinue }
 $load | Set-Content "$mod\load.txt" -Encoding ascii
 $installed.Add('NeoAI')
 

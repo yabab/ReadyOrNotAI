@@ -1,0 +1,109 @@
+#include "events.h"
+
+#include <string>
+#include <unordered_map>
+
+#include "config.h"
+#include "director.h"
+#include "game.h"
+#include "log.h"
+
+namespace mod {
+namespace {
+
+enum class Kind { Ignore, Tick, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach };
+
+struct Seen {
+    Kind kind = Kind::Ignore;
+    bool follow = false;  // tracing: log every call, not just the first
+    unsigned long long calls = 0;
+};
+
+bool WorthFollowing(const std::string& name) {
+    for (const char* word : {"Fire", "Shoot", "Ammo", "Reload", "Yell", "Shout", "Surrender", "Stun", "Scream",
+                             "VoiceLine", "PlayRawVO", "Detonat", "Suppress", "Kill", "Damage"}) {
+        if (name.find(word) != std::string::npos) return name.find("Tick") == std::string::npos;
+    }
+    return false;
+}
+
+int g_followed = 0;
+
+std::unordered_map<const SDK::UFunction*, Seen> g_functions;
+const SDK::UWorld* g_world = nullptr;
+ULONGLONG g_lastFrame = 0;
+
+Kind Classify(const std::string& name) {
+    // The game never calls AHUD's draw events, so per-frame actor and widget ticks drive us.
+    if (name == "ReceiveTick" || name == "Tick") return Kind::Tick;
+    if (name == "Multicast_DetonationEffects") return Kind::Grenade;
+    if (name == "Server_Yell") return Kind::Shout;
+    if (name == "Multicast_PlayInjuredScream") return Kind::Scream;
+    if (name == "Server_OnFire") return Kind::Fire;
+    if (name == "Multicast_OnFire") return Kind::Echo;
+    if (name == "Multicast_TakeDamage") return Kind::Damaged;
+    if (name == "Multicast_OnKilled" || name == "Multicast_OnIncapacitated") return Kind::Downed;
+    if (name == "Multicast_ExplodeDoor") return Kind::Breach;
+    return Kind::Ignore;
+}
+
+}  // namespace
+
+bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* params) {
+    // A new level may reuse the addresses of the last one's Blueprint functions.
+    const SDK::UWorld* world = SDK::UWorld::GetWorld();
+    if (world != g_world) {
+        g_world = world;
+        g_functions.clear();
+    }
+
+    auto [entry, added] = g_functions.try_emplace(function);
+    if (added) {
+        const std::string name = function->GetName();
+        entry->second.kind = Classify(name);
+        entry->second.follow = WorthFollowing(name);
+        if (Cfg().trace) {
+            Log("event %s.%s on %s %s", game::Name(function->Outer).c_str(), name.c_str(),
+                game::ClassName(object).c_str(), game::Name(object).c_str());
+        }
+    }
+    const Kind kind = entry->second.kind;
+    ++entry->second.calls;
+    if (Cfg().trace && entry->second.follow && !added && g_followed < 3000) {
+        ++g_followed;
+        Log("call %s.%s on %s", game::Name(function->Outer).c_str(), game::Name(function).c_str(),
+            game::Name(object).c_str());
+    }
+
+    switch (kind) {
+        case Kind::Ignore:
+            break;
+        case Kind::Tick: {
+            const ULONGLONG now = GetTickCount64();
+            if (now - g_lastFrame >= 16) {
+                g_lastFrame = now;
+                director::Frame();
+            }
+            break;
+        }
+        case Kind::Grenade:
+            return director::OnEvent(director::Event::GrenadeDetonated, object, params);
+        case Kind::Shout:
+            return director::OnEvent(director::Event::Shout, object, params);
+        case Kind::Scream:
+            return director::OnEvent(director::Event::Scream, object, params);
+        case Kind::Fire:
+            return director::OnEvent(director::Event::WeaponFired, object, params);
+        case Kind::Echo:
+            return director::OnEvent(director::Event::WeaponEcho, object, params);
+        case Kind::Damaged:
+            return director::OnEvent(director::Event::Damaged, object, params);
+        case Kind::Downed:
+            return director::OnEvent(director::Event::Downed, object, params);
+        case Kind::Breach:
+            return director::OnEvent(director::Event::Breach, object, params);
+    }
+    return false;
+}
+
+}  // namespace mod

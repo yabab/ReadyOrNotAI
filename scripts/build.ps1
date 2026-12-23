@@ -12,7 +12,7 @@ if (-not (Test-Path "$RepoRoot\build\dumper7\bin\Dumper-7.dll")) {
     if ($LASTEXITCODE) { throw 'Dumper-7 build failed' }
 }
 
-cmake -S $RepoRoot -B "$RepoRoot\build\neoai" -G 'Visual Studio 18 2026' -A x64
+cmake -S $RepoRoot -B "$RepoRoot\build\neoai" -G 'Visual Studio 18 2026' -A x64 -DNEOAI_BUILD_TESTS=ON -DNEOAI_BUILD_MOD=ON
 if ($LASTEXITCODE) { throw 'CMake configure failed' }
 cmake --build "$RepoRoot\build\neoai" --config Release -- -m
 if ($LASTEXITCODE) { throw 'Build failed' }
