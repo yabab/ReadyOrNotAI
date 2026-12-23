@@ -171,5 +171,7 @@ finally {
 
 Write-Host "$total rounds; log in $saved"
 python $analyzer $saved --assert --min-rounds $MinRounds --json (Join-Path $Out 'records.jsonl') |
-    Tee-Object -FilePath (Join-Path $Out 'table.txt')
-exit $LASTEXITCODE
+    Tee-Object -Variable table
+$code = $LASTEXITCODE
+Set-Content -LiteralPath (Join-Path $Out 'table.txt') -Value $table -Encoding utf8
+exit $code

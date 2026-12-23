@@ -93,7 +93,8 @@ Experience does not change the true odds of a first shot (`skill_aim_multiplier`
 changes how well recoil is held, what the shooter *thinks* the odds are, and indirectly stress.
 
 Odds with weapon values from the game (whole standing target unless said; muzzle reach is assumed,
-not yet measured; default tuning):
+not yet measured; default tuning; computed with the part sizes used before they were measured, so
+the head-only row is now higher):
 
 | | 3 m | 7 m | 15 m | 30 m |
 | --- | --- | --- | --- | --- |
@@ -112,15 +113,61 @@ not yet measured; default tuning):
 The walking M4A1 is the game's own doing: its velocity spread is ±3° at 150 cm/s.
 
 ### What is confirmed and what is estimated
-From static analysis of the game (`docs/stock-ai/weapon-handling.md`; nothing measured in a running
-game): the units and combination of the spread terms, `FirstShotSpread` on every AI shot, no AI
-recoil, the recoil pattern, growth, apply and return rules, the run-speed factor on kick, the
-turning-lag and strafe formulas (that they move the bullet is inferred), free aim limits, the
-low-ready distance, hitscan.
+From static analysis of the game (`docs/stock-ai/weapon-handling.md`): the units and combination of
+the spread terms, `FirstShotSpread` on every AI shot, no AI recoil, the recoil pattern, growth,
+apply and return rules, the run-speed factor on kick, the turning-lag and strafe formulas (that
+they move the bullet is inferred), free aim limits, the low-ready distance, hitscan.
 
 Estimates, all tunable: every human value in `[accuracy]` (hand error, the multipliers, settle,
 tracking lag, free aim share, sway and wall factors), everything from `reference_reach_cm` down in
-`[handling]`, `strafe_share`, part sizes in `[body]`, all of `[recoil]` and `[firemode]`.
+`[handling]`, `strafe_share`, all of `[recoil]` and `[firemode]`. They are the mod's own additions to
+the shot (it applies them), so measuring hit rates does not say whether they feel right.
+
+### Measured in game (2026-12-23, `scripts/tests`)
+**What this shows:** the prediction matches what happens to the rounds NeoAI fires: the odds as
+computed, the added error as applied, the game's own spread and its bodies. It does not show that
+the human values above are realistic, since the mod itself puts them on the shot.
+
+Predicted against the game's own verdict, 1,789 rounds from suspects at a staged player, two runs
+of `accuracy.ps1` pooled (`lib\shotlog.py log1 log2`), eleven weapons:
+
+| rounds | n | predicted | observed | of which through cover |
+| --- | --- | --- | --- | --- |
+| all | 1789 | 32.0% | 33.4% | 1.0% |
+| under 6 m | 391 | 65.0% | 66.8% | 1.5% |
+| 6 to 11 m | 476 | 34.0% | 35.7% | 1.7% |
+| 11 to 18 m | 612 | 22.9% | 23.9% | 0.5% |
+| 18 m and over | 310 | 5.5% | 6.5% | 0.3% |
+| both still | 1410 | 34.8% | 35.9% | 1.1% |
+| shooter moving | 197 | 23.4% | 24.4% | 1.5% |
+| target moving | 121 | 23.0% | 30.6% | 0 |
+| both moving | 61 | 13.7% | 9.8% | 0 |
+| target whole | 1357 | 38.4% | 39.4% | 0.3% |
+| partly hidden | 238 | 16.6% | 15.5% | 0.4% |
+| mostly hidden | 194 | 6.1% | 13.4% | 6.7% |
+
+Before the fixes below, one run of 950 rounds had mostly hidden targets at 9.9% predicted and 22.7%
+observed along clear lines.
+
+The game's spread on a moving shooter's rounds: 3.65 degrees rms measured, 3.52 modelled (120
+rounds).
+
+Model against traced body shapes, 104 views (`silhouette.ps1`): chance of a hit at 1 / 2 / 4
+degrees of error 54.6 / 29.9 / 12.5% from the rectangles, 53.1 / 30.2 / 13.0% from the shapes.
+
+Fixed on the way: a crouching player was read as standing; a chest seen through a narrow gap read
+as hidden; the head, arms, crouched legs and side-on width were modelled too small.
+
+**Still disagrees, or not covered:**
+* Bullets go through some cover, and the model does not know which: hidden targets are hit more
+  often than predicted by about that share.
+* Visibility is 27 sampled points; a sliver between them reads as hidden.
+* The two moving-target rows rest on few rounds and pull opposite ways (1.9 standard errors at
+  most; together 19.9% predicted, 23.6% observed). Worth watching in a larger sample.
+* At half a degree of error the rectangles are about 4 points optimistic; no round had under 0.96.
+* Not exercised: aiming down the sights, a leaning shooter, an injured or gassed one, SWAT as
+  shooters.
+
 `MovementSpeedScale` and `MovementSpeedRotationScalePitchYawRoll` are accepted but ignored (their
 effect is unknown; `movement_*_reference = 0`), and `MovementSpeedMultiplier` has no native reader
 we know of, so it only scales what counts as "running".

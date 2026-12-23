@@ -9,7 +9,7 @@ A rewrite of the AI in Ready or Not (built against v1.6.1).
 | `mod/` | `NeoAI.dll`, the game integration |
 | `core/` | engine-free decision logic (`include/neoai/core.h` is the contract) |
 | `tests/` | unit tests for the core |
-| `scripts/` | `build.ps1`, `install.ps1`, `uninstall.ps1` |
+| `scripts/` | `build.ps1`, `install.ps1`, `uninstall.ps1`; `tests/run-all.ps1` runs every check ([TESTING](docs/TESTING.md)) |
 | `docs/` | how the stock AI works, design notes |
 | `research/`, `tools/` | game dumps and downloads, never committed |
 

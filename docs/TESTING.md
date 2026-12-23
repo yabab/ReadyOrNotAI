@@ -141,6 +141,54 @@ newest folder in `%LOCALAPPDATA%\ReadyOrNot\Saved\Crashes`.
 **Do not launch with `-nosound`.** The one launch made that way crashed inside the game's sound
 library while loading a mission. Launches without it did not crash.
 
+## Scripted checks
+
+One command builds, runs the unit tests, installs and runs every in-game check; the exit code is
+the number of steps that failed:
+
+    powershell -ExecutionPolicy Bypass -File scripts\tests\run-all.ps1
+    powershell -ExecutionPolicy Bypass -File scripts\tests\run-all.ps1 -Offline        # no game
+    powershell -ExecutionPolicy Bypass -File scripts\tests\run-all.ps1 -Only accuracy
+
+| script (`scripts\tests`) | about | what it checks |
+| --- | --- | --- |
+| `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
+| `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
+| `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
+
+The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
+launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
+fails. Logs and tables go to `out\tests\`. A saved log can be judged again without the game:
+`accuracy.ps1 -Analyze <neoai.log>`, `silhouette.ps1 -Analyze <neoai.log>`.
+
+A new check is another `.ps1` in that folder (`run-all.ps1` picks it up), built on
+`lib\GameTest.psm1`:
+
+    Import-Module "$PSScriptRoot\lib\GameTest.psm1" -Force
+    try {
+        Start-GameTest -Settings @{ 'Debug/ShotLog' = 1 }   # NeoAI.ini keys as 'Section/Key'
+        Open-Mission
+        $r = Send-Stage 'list'                              # verbs: mod\src\stage.h
+    } finally { Stop-GameTest }
+
+Two `[Debug]` settings serve them, both off by default. `Stage=1` lets a script place characters,
+arm them, make them strafe or crouch and scan a target, through a `stage.cmd` file beside the log.
+`ShotLog=1` writes one `shot-record` line per AI round: predicted chance, conditions, and what
+happened to it.
+
+### How a hit is observed, and what that cannot tell
+
+* A round counts as a hit when the game raises `Server_ApplyPointDamage`, `Multicast_TakeDamage`
+  or `Multicast_DamageBlocked` for its target (a player in god mode raises only the last). A
+  second witness is our own trace along the line the game broadcast for the round: the two agreed
+  on every round but those through cover.
+* **Through cover:** the game lets some bullets through walls and furniture. The model does not
+  know which; those hits are the `cover` column and are left out of the judged gap.
+* Only rounds NeoAI aimed are recorded. A shotgun shell hits if any pellet does.
+* The target is the player in god mode or an idle suspect, placed by script: real fights have
+  more movement, turning and half-seen targets than these.
+* A suspect told to crouch by the stage does not always take the pose.
+
 ## Cost
 
 With about 34 characters on the tested map, NeoAI took 0.6 to 0.7 ms a frame on average and up to

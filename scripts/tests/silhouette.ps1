@@ -10,7 +10,7 @@
 param(
     [string[]]$Analyze,
     [string]$Out,
-    [int]$Seeds = 2
+    [int]$Seeds = 4
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -86,5 +86,7 @@ finally {
 }
 
 python $analyzer $saved --assert --ini $ini --min-scans 30 --save (Join-Path $Out 'scans.jsonl') |
-    Tee-Object -FilePath (Join-Path $Out 'table.txt')
-exit $LASTEXITCODE
+    Tee-Object -Variable table
+$code = $LASTEXITCODE
+Set-Content -LiteralPath (Join-Path $Out 'table.txt') -Value $table -Encoding utf8
+exit $code
