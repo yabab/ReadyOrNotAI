@@ -5,7 +5,7 @@ Status marks: **C** confirmed in code or data, **I** inferred, **?** open. Nothi
 
 ## Read this first
 
-1. **The game adds almost no spread to most suspect weapons, moving or not** (C from code and data). Spread is multiplied by the weapon's `FirstShotSpread` (FSS) on every shot an AI fires, and FSS is 0 on 21 of 33 rifle assets, 12 of 16 SMGs and 20 of 27 pistols. Of the non-shotgun weapons named in AI loadout tables (448 references), 53 % get no spread at all, another 35 % at most 0.25 deg while walking at 150 cm/s. **The exceptions are large:** AKS74U and suspect AK103 (7 %) get up to 19 deg walking, M4A1 up to 3 deg. For the rest, all inaccuracy has to come from the aim model; the only other stock movement penalty is the AI cone's `0.04 deg per m/s` (see `findings.md`). This is why most suspects shoot as well on the move as standing.
+1. **The game adds almost no spread to most suspect weapons, moving or not** (C from code and data). Spread is multiplied by the weapon's `FirstShotSpread` (FSS) on every shot an AI fires, and FSS is 0 on 21 of 33 rifle assets, 12 of 16 SMGs and 20 of 27 pistols. Of the non-shotgun weapons named in AI loadout tables (481 references), 55 % get no spread at all, another 33 % at most 0.25 deg while walking at 150 cm/s. **The exceptions are large:** AKS74U and suspect AK103 (6 %) get up to 19 deg walking, M4A1 up to 3 deg. For the rest, all inaccuracy has to come from the aim model; the only other stock movement penalty is the AI cone's `0.04 deg per m/s` (see `findings.md`). This is why most suspects shoot as well on the move as standing.
 2. The game gives an AI **no recoil** (C). Burst and automatic fire are free hits unless the model adds recoil itself.
 3. Stock AI **already switches to full auto** inside 20 m (suspects) with any non-pistol that has an Auto mode (C). It never uses Burst.
 4. `ItemWeight` and the inertia values are **unset on many suspect weapons** (AKM, AKS74U, Makarov, Uzi, Tec9, sawn-off, ...). Weight needs a fallback keyed on `ItemClass`; size can still be measured from the mesh (see "Size").
@@ -141,8 +141,8 @@ The player's round leaves along the world rotation of the weapon's `BulletSpawn`
 | Turning lag | rotation offset = `0.022 x view turn rate (deg/s) x InertiaDragAimRotation`, degrees, on yaw and pitch. At 90 deg/s and 1.0: 2 deg. `InertiaDragAimLocation` gives the matching position offset in cm | C |
 | Strafing | yaw offset toward `-20 x InertiaDragStrafeRotation x strafe input x f` degrees, `f = clamp((speed - 90) / 360, 0, 1)`, speed in cm/s. `InertiaDragStrafeLocation` likewise for position | C (that +0x2E20 is strafe input: I) |
 | Smoothing of the above | interp speed `8 x 0.8 x product of attachment ADS_Speed_Multiplier` per second (6.4/s, time constant 0.16 s) | C |
-| Free aim (dead zone) | the gun may point up to `FreeAimLimit` degrees off the view centre, `FreeAimLimitADS` when aiming (0 while aiming and leaning), times every attachment's `DeadzoneMultiplier`. Applied share = `lerp(SlowMoveModifier, 1, speed / SlowMoveTolerance)`; interp speed = `FreeAimInterpSpeed x (aiming ? FreeAimInterpADSModifier : HipModifier)` | C |
-| Muzzle near a wall (`4B472A0`) | a forward sphere trace (radius 9 cm, 11 cm in one state); a hit closer than `GetLowReadyRange()` puts `bUseLowReady` weapons into low ready, lowered or pointed up depending on view pitch against `LowReadyPitchThreshold`, which blocks firing. Actors tagged `DoNotRaiseGun` are ignored, `ForceLowReady` always triggers. `GetPushbackRange` (largest attachment `PushbackOffset` + `PushbackRangeOffset`) has no traced consumer | C |
+| Free aim (dead zone) | the gun may point up to `FreeAimLimit` degrees off the view centre, `FreeAimLimitADS` when aiming (0 while aiming and leaning), times every attachment's `DeadzoneMultiplier`. Applied share = `lerp(FreeAimSlowMoveModifier, 1, speed / FreeAimSlowMoveTolerance)`; interp speed = `FreeAimInterpSpeed x (aiming ? FreeAimInterpADSModifier : FreeAimInterpHipModifier)` | C |
+| Muzzle near a wall (player only) | low ready, which blocks firing, and the gun sliding back; see "The low-ready and pushback offsets". Actors tagged `DoNotRaiseGun` are ignored, `ForceLowReady` always triggers | C |
 
 ### Weight
 
@@ -150,14 +150,7 @@ The player's round leaves along the world rotation of the weapon's `BulletSpawn`
 
 ### Size
 
-`ABaseItem::GetLowReadyRange()` (reflected, callable, `4991670`) returns, in cm:
-
-```
-max(mesh origin -> "tag_muzzle" socket + 5,  mesh origin -> muzzle attachment socket + 10)
-+ LowReadyRangeOffset (+0x378)  + largest attachment LowReadyOffset (+0x10E8)
-```
-
-The first term is measured from the mesh, so it works on suspect weapons that have no `ItemWeight`: it is the best size input available. **For a length, subtract the two offsets**, which are tuning numbers (G3A3 has `LowReadyRangeOffset` 200, Superbnova 70, suppressors add up to 33). `TryFireWeapon` refuses to fire while the character's `bLowReadyPointUp/Down` (+0x1098/+0x1099) are set, but the trace that sets them is in `APlayerCharacter` code, so stock AI shoots through this (I).
+The best size input is the distance from the weapon mesh origin to its `tag_muzzle` bone, plus the largest attachment `LowReadyOffset`. It works on suspect weapons that have no `ItemWeight`. The reflected `GetLowReadyRange()` adds authored offsets on top and is **not** a length (next but one section). `TryFireWeapon` refuses to fire while the character's `bLowReadyPointUp/Down` (+0x1098/+0x1099) are set, but the trace that sets them is in `APlayerCharacter` code, so stock AI shoots through this (I).
 
 ### Stance, lean, injury, stress
 
@@ -168,9 +161,71 @@ The first term is measured from the mesh, so it works on suspect weapons that ha
 - Arm injury flags on the player state have no native reader besides their own writers (I: no effect on aim, unless a blueprint does it).
 - For AI, injury and stress enter through the aim cone in `ComputeAimAndTrace` (see `findings.md`), not through weapon data.
 
+## The low-ready and pushback offsets (why a G3A3 reads 2.7 m)
+
+`LowReadyRangeOffset` (+0x378) and `PushbackRangeOffset` (+0x374) are **not lengths**. They are hand-authored margins for the first-person weapon near walls. The player-class G3A3 carries **200 cm in both**, which looks like a mistake in an unfinished asset.
+
+### What computes and reads them (C)
+
+`GetLowReadyRange` = `reach + LowReadyRangeOffset + largest attachment LowReadyOffset`. `reach` starts as the straight-line distance from the `ItemMesh` origin (the grip) to the **bone** `tag_muzzle`, plus 5; no axis is involved, so it cannot go negative. If the mesh has no such bone, it starts at 0. Then, for each attachment, if the weapon-mesh socket it sits on (`SocketAttachment`) is farther than `reach`, `reach` becomes that distance plus 10.
+
+| Reader | What it does |
+|---|---|
+| Player low ready, `4B472A0` (on a timer from the player tick) | sphere trace (radius 9 or 11 cm) from 5 cm in front of the first-person camera along the view, 10 000 cm long (`LowReadyTraceDistance`, unchanged by `BasePlayer`). A hit within `GetLowReadyRange` triggers low ready (weapons with `bUseLowReady`, on by default). Distances to characters are multiplied by 1.75 first (more in some states) |
+| Player pushback, `4B40800` | if the hit is closer than `GetPushbackRange + GetLowReadyRange + 30` cm, the first-person gun slides back by the fraction `(limit - distance) / limit` |
+| Reflected functions | no blueprint calls either getter or names either field (scanned all 179 344 packages in the base-game paks) |
+
+Nothing else reads them, and none of it runs for AI. So on the player-class G3A3, low ready should start about **2.7 m** from a wall and pushback about **5 m** (M4A1: 0.5 m and 0.8 m).
+
+### Mesh check (C)
+
+Reference pose, cm from the mesh origin (`scripts/research/muzzle_check.py`).
+
+| Weapon | `tag_muzzle` | mesh front | offsets (low ready / pushback) |
+|---|---|---|---|
+| G3A3, player class | 63.6 | 63.5 | 200 / 200 |
+| G3A3, suspect class (same mesh) | 63.6 | 63.5 | 0 / 0 |
+| Superbnova | **no bone** | 62.9 | 70 / 70 |
+| G36C | 40.7 | 40.7 | 5 / 5 |
+| Sawn-off | **no bone** | 34.4 | 0 / 0 |
+| Flare gun | **no bone** | 11.8 | 0 / 0 |
+
+Across all weapon assets, non-zero offsets sit on player-class weapons (plus 2 on the suspect RTWC). Low ready and pushback are usually equal (MP5s, MP7 and MP9 have slightly negative pushback), 2-23 cm, pistols 15-18. The only outliers are the Superbnova (70) and the G3A3 (200).
+
+### Who carries which G3A3 (C)
+
+- `Primary_G3A3` (200): the fallback primary in `GM_ArrestAndRescue`; **suspects** on Dealer (`sp_m_dealer_salesman_lead`), Boat (`sp_m_securityheavy`) and Pier (three active-shooter rows). Officers and the player draw on this player-class set, so any G3A3 they hold is this one (I).
+- `Primary_S_G3A3` (0): suspects on Farm and Hospital.
+- Whether the co-op armory offers the G3A3 cannot be told from data. `bShowInLoadout` defaults to true and the asset does not override it; it is not in `ItemData`'s default loadouts.
+
+**The player-class asset is half-converted from the G36C.** Its display name is "G36C", its cartridge text "5.56mm x 45mm", it shows 750 RPM and holds 30 rounds, while it fires 7.62x51 at 0.11 s per round. The G36C has offsets 5 / 5.
+
+### Explanations weighed
+
+| Explanation | Verdict |
+|---|---|
+| Makes up for a wrong mesh measurement | **True for the Superbnova** (70 is about the 68 its missing bone would have given). Ruled out for the G3A3: the bone is at the muzzle, and the suspect copy uses the same mesh with 0 |
+| Long barrel and suppressor | No. Length is already measured, suppressors carry their own `LowReadyOffset` (up to 33), and the blueprint adds no attachment |
+| First-person clearance margin | Fits the 2-23 cm values (I). The G3A3 is posed 9 cm further forward at the hip than the M14, which could justify 10-20 cm, not 200 |
+| Wrong field | Unlikely: both range fields were set, as on every other weapon |
+| Deliberate design | Unlikely: it lowers a rifle within 2.7 m of anything |
+| Placeholder, test value or typo for 20, left in an unfinished asset | Best fit (I). Not provable from data |
+
+### What the mod should do
+
+- **Do not use `GetLowReadyRange` as a length.** 163 of 519 AI loadout references (31 %) point at a weapon with a non-zero offset.
+- **Drop the 200 where it is used as a wall distance.** `handling.cpp` copies `GetLowReadyRange` into `blockedCm`, and `WeaponBlocked` then stops the shot. For a suspect with the player G3A3 that is any obstruction within 2.7 m on the line to the target, a limit stock AI does not have.
+- Subtracting both `LowReadyRangeOffset` and the largest `LowReadyOffset` works (`mod/src/weapons.cpp` does this) and leaves the bone distance plus 5 or 10. It leaves 0 for meshes without the bone, where the mod falls back to a class default.
+- Or measure directly: distance from `ItemMesh`'s world location to `ItemMesh->GetSocketLocation("tag_muzzle")` (reflected; check `DoesSocketExist` first), plus the largest attachment `LowReadyOffset`. Without the bone, use the mesh front above (Superbnova 63, sawn-off 34, flare gun 12).
+
+### Only the game can settle
+
+- Log per AI weapon: class name, `GetLowReadyRange()`, both offsets, muzzle bone distance. Expect about 269 on `Primary_G3A3_C`, 69 on `Primary_S_G3A3_C`, 70 on the Superbnova, 0 on the sawn-off.
+- Holding the player G3A3 (if the armory offers it) 2.5 m from a wall should give low ready; an M4A1 should not.
+
 ## Per-weapon values
 
-From the cooked blueprints with inheritance and native defaults resolved (`scripts/research/weapon_table.py ... --md`). "AI loadouts" counts references in the AI data tables (0: player weapon, or only spawned by other means). Attachments are **not** applied. `SP` = weapon `SpreadPattern` half-width. "AI ±" columns are `FSS x (SP + VSM x speed)`; add the pellet column for shotguns. `kick P/Y` = largest pattern entry x `FirstShotRecoil` where that applies to every shot, degrees. `m/s` only matters for non-hitscan weapons.
+From the cooked blueprints with inheritance and native defaults resolved (`scripts/research/weapon_table.py ... --md`). "AI loadouts" counts references in the AI data tables, DLC included (0: player weapon, or only spawned by other means). Attachments are **not** applied. `SP` = weapon `SpreadPattern` half-width. "AI ±" columns are `FSS x (SP + VSM x speed)`; add the pellet column for shotguns. `kick P/Y` = largest pattern entry x `FirstShotRecoil` where that applies to every shot, degrees. `m/s` only matters for non-hitscan weapons.
 
 ### Spread, recoil, fire
 
@@ -178,17 +233,19 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Secondary_Makarov | pistol | 66 | S | 0.1 | 12 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.05 | 0.7 / 0.28 | 0 | 762 |
 | Secondary_FiveSeven_V2 | pistol | 37 | S | 0.075 | 20 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.05 / 0.025 | 0 | 716.28 |
-| Secondary_P250 | pistol | 29 | S | 0.045 | 13 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2 / 0.5 | 0.15 | 374.9 |
-| Secondary_G19_V2 | pistol | 25 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
+| Secondary_P250 | pistol | 32 | S | 0.045 | 13 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2 / 0.5 | 0.15 | 374.9 |
+| Secondary_G19_V2 | pistol | 27 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
 | Secondary_Python_V2 | pistol | 19 | S | 0.2 | 6 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 6 / 0.2 | 0.15 | 457.2 |
 | Secondary_S_G19 | pistol | 16 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
-| Secondary_USP | pistol | 14 | S | 0.075 | 12 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.1 / 0.175 | 0.15 | 374.9 |
+| Secondary_USP | pistol | 15 | S | 0.075 | 12 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.1 / 0.175 | 0.15 | 374.9 |
 | Secondary_Tec9 | pistol | 11 | S/A | 0.1 | 32 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.05 | 0.7 / 0.28 | 0 | 762 |
+| Secondary_P229 | pistol | 7 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
 | Secondary_M1911_V2 | pistol | 5 | S | 0.02 | 7 | 0.1 | 0.2 | 0.01 | yes | 0.02 | 0.32 | - | 0 | 1 / 0.04 | 0 | 374.9 |
+| Secondary_M45A1 | pistol | 3 | S | 0.1 | 7 | 0 | 0 | 0.02 | yes | 0 | 0 | - | 0 | 1.13 / 0.175 | 0.15 | 253 |
 | Secondary_S_M1911 | pistol | 3 | S | 0.02 | 7 | 0.1 | 0.2 | 0.01 | yes | 0.02 | 0.32 | - | 0 | 1 / 0.04 | 0 | 374.9 |
 | Secondary_Kimber1911 | pistol | 2 | S | 0.1 | 7 | 0 | 0 | 0.02 | yes | 0 | 0 | - | 0 | 1.13 / 0.175 | 0.15 | 253 |
-| Secondary_P229 | pistol | 2 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
 | Secondary_S_G18 | pistol | 2 | S/A | 0.06 | 19 | 0.5 | 0 | 0.01 | yes | 0 | 0 | - | 0 | 0.4 / 0 | 0 | 374.9 |
+| Secondary_S_Python | pistol | 2 | S | 0.3 | 6 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 6 / 0.2 | 0.15 | 457.2 |
 | Secondary_Makarov_2Handed | pistol | 1 | S | 0.1 | 12 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.05 | 0.7 / 0.28 | 0 | 762 |
 | BP_Pis_Secondary_S2011 | pistol | 0 | S | 0.1 | 21 | 0 | 0 | 0.02 | yes | 0 | 0 | - | 0 | 0.7 / 0.175 | 0.15 | 253 |
 | BP_Secondary_G18C | pistol | 0 | S/A | 0.05 | 24 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
@@ -197,47 +254,46 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Secondary_Flaregun | pistol | 0 | S | 5 | 1 | 0 | 0 | 0 | no | 0 | 0 | - | 0 | 0 / 0 | 0 | 5 |
 | Secondary_G19_Blue | pistol | 0 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
 | Secondary_M2011 | pistol | 0 | S | 0.1 | 7 | 0 | 0 | 0.02 | yes | 0 | 0 | - | 0 | 1.13 / 0.175 | 0.15 | 253 |
-| Secondary_M45A1 | pistol | 0 | S | 0.1 | 7 | 0 | 0 | 0.02 | yes | 0 | 0 | - | 0 | 1.13 / 0.175 | 0.15 | 253 |
 | Secondary_M92A3 | pistol | 0 | S | 0.09 | 15 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1.5 / 0.125 | 0.15 | 374.9 |
 | Secondary_M92FS_V2 | pistol | 0 | S | 0.09 | 15 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1.5 / 0.125 | 0.15 | 374.9 |
 | Secondary_P99 | pistol | 0 | S | 0.05 | 15 | 0 | 0.05 | 0 | yes | 0 | 0 | - | 0 | 0.56 / 0.16 | 0 | 374.9 |
 | Secondary_PFC9 | pistol | 0 | S | 0.1 | 15 | 0 | 0 | 0 | no | 0 | 0 | - | 0.1 | 2 / 0.5 | 0 | 374.9 |
-| Secondary_S_Python | pistol | 0 | S | 0.3 | 6 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 6 / 0.2 | 0.15 | 457.2 |
-| Primary_Uzi | smg | 33 | A | 0.075 | 30 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.1 | 0.75 / 0.3 | 0 | 400 |
+| Primary_Uzi | smg | 35 | A | 0.075 | 30 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.1 | 0.75 / 0.3 | 0 | 400 |
+| Primary_P90 | smg | 8 | S/A | 0.067 | 50 | 0 | 0 | 0.01 | yes | 0 | 0 | - | 0.01 | 0.8 / 0.8 | 0 | 650 |
 | Primary_Calico | smg | 7 | S/B/A | 0.25 | 80 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.1 | 0.75 / 0.3 | 0 | 400 |
 | Primary_M76 | smg | 5 | S/A | 0.083 | 30 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | - | 0.1 | 0.75 / 0.3 | 0 | 730 |
 | Primary_MP9 | smg | 5 | S/A | 0.067 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.08 | 0 | 300 |
 | Primary_MPX | smg | 4 | S/A | 0.071 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1.25 / 0 | -0 | 300 |
-| Primary_P90 | smg | 4 | S/A | 0.067 | 50 | 0 | 0 | 0.01 | yes | 0 | 0 | - | 0.01 | 0.8 / 0.8 | 0 | 650 |
 | Primary_MP510 | smg | 3 | S/B/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.5 | 0 | 400 |
 | Primary_UMP45_v2 | smg | 3 | S/B/A | 0.1 | 25 | 5 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.5 / 0.04 | 0.1 | 285 |
 | Primary_UMP9 | smg | 3 | S/B/A | 0.092 | 30 | 5 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.2 / 0 | 0.1 | 285 |
 | Primary_MP5A2 | smg | 2 | S/B/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.5 | -0.05 | 400 |
 | Primary_MP7 | smg | 2 | S/A | 0.063 | 40 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.08 | 0 | 300 |
 | Primary_SPC9 | smg | 2 | S/A | 0.056 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.08 | 0 | 300 |
+| Primary_MP5A3 | smg | 1 | S/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.5 | -0.05 | 400 |
 | Primary_MPL | smg | 1 | S/A | 0.1 | 30 | 0 | 0.1 | 0.01 | yes | 0 | 0.15 | - | 0.1 | 0.3 / 0.3 | 0 | 395.935 |
 | Primary_KRISSVector | smg | 0 | S/B/A | 0.05 | 30 | 5 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.11 / 0 | 0.1 | 285 |
-| Primary_MP5A3 | smg | 0 | S/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0.5 | -0.05 | 400 |
 | Secondary_TCR | smg | 0 | S | 0.1 | 12 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.48 / 0.1 | -0.04 | 200 |
 | Primary_AKM | rifle | 25 | S/A | 0.08 | 30 | 2 | 0.1 | 0 | yes | 0.2 | 0.2 | - | 0.1 | 0.45 / 0 | 0 | 991 |
 | Primary_AKS74U | rifle | 25 | S/A | 0.1 | 30 | 0.5 | 0.1 | 1.25 | yes | 0.05 | 18.8 | - | 0.1 | 0.45 / 0 | 0 | 991 |
-| Primary_M4A1 | rifle | 14 | S/A | 0.08 | 30 | 0 | 1 | 0.02 | no | 0 | 3 | - | 0 | 1.5 / 0 | 0 | 905.256 |
+| Primary_M4A1 | rifle | 16 | S/A | 0.08 | 30 | 0 | 1 | 0.02 | no | 0 | 3 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_FAL | rifle | 10 | S/A | 0.1 | 20 | 5 | 0 | 0 | yes | 0 | 0 | - | 0.5 | 3.8 / 0 | 0 | 840 |
+| Primary_M16A4 | rifle | 9 | S/B | 0.08 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.27 / 0 | 0 | 905.256 |
 | Primary_CAR | rifle | 8 | S/A | 0.08 | 30 | 2 | 0.1 | 0 | yes | 0.2 | 0.2 | - | 0.1 | 0.45 / 0 | 0 | 991 |
-| Primary_M16A4 | rifle | 8 | S/B | 0.08 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 0.27 / 0 | 0 | 905.256 |
+| Primary_M14 | rifle | 6 | S | 0.1 | 15 | 0 | 0 | 0 | yes | 0 | 0 | - | 0.1 | 5 / 0 | 0.55 | 850 |
 | Primary_S_AK103 | rifle | 6 | S/A | 0.1 | 30 | 0.5 | 0.1 | 1.25 | yes | 0.05 | 18.8 | - | 0.1 | 0.45 / 0 | 0 | 991 |
+| Primary_G3A3 | rifle | 5 | S/A | 0.11 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 3.25 / 0 | -0.03 | 870 |
 | Primary_MK18 | rifle | 5 | S/A | 0.075 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
-| Primary_G3A3 | rifle | 4 | S/A | 0.11 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 3.25 / 0 | -0.03 | 870 |
-| Primary_M14 | rifle | 4 | S | 0.1 | 15 | 0 | 0 | 0 | yes | 0 | 0 | - | 0.1 | 5 / 0 | 0.55 | 850 |
+| Primary_SBR | rifle | 5 | S/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.25 / 0 | 0 | 905.256 |
 | Primary_SLR47 | rifle | 4 | S/A | 0.092 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.75 / 0 | -0.03 | 905.256 |
 | Primary_S_MK18_VAR2 | rifle | 4 | S/A | 0.08 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_AK102 | rifle | 3 | S/A | 0.1 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.75 / 0 | -0.03 | 905.256 |
 | Primary_BCM_MK1 | rifle | 3 | S/A | 0.071 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2 / 0 | 0 | 920 |
-| Primary_SBR | rifle | 3 | S/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.25 / 0 | 0 | 905.256 |
 | Primary_S_G3A3 | rifle | 3 | S/A | 0.11 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 3.25 / 0 | -0.03 | 870 |
+| Primary_G36C | rifle | 2 | S/A | 0.08 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1.5 / 0 | -0.04 | 920 |
 | Primary_AR18 | rifle | 1 | S/A | 0.08 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0.1 | 2.1 / 0 | -0.03 | 991 |
-| Primary_G36C | rifle | 1 | S/A | 0.08 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1.5 / 0 | -0.04 | 920 |
 | Primary_LVAW | rifle | 1 | S/A | 0.071 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0.1 | 2.1 / 0 | -0.03 | 991 |
+| Primary_SCARL_v2 | rifle | 1 | S/A | 0.092 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_AK103 | rifle | 0 | S/A | 0.1 | 30 | 0.2 | 0 | 0.01 | yes | 0 | 0 | - | 0.1 | 0.92 / 0 | 0 | 905.256 |
 | Primary_AK104 | rifle | 0 | S/A | 0.1 | 30 | 0.5 | 0.1 | 1.25 | yes | 0.05 | 18.8 | - | 0.1 | 0.45 / 0 | 0 | 991 |
 | Primary_BRN180 | rifle | 0 | S/A | 0.075 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0.1 | 2.1 / 0 | -0.03 | 991 |
@@ -248,7 +304,6 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Primary_MK18_Blue | rifle | 0 | S/A | 0.08 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_QBZ | rifle | 0 | S/A | 0.1 | 30 | 0 | 0.1 | 0.01 | yes | 0 | 0.15 | - | 0.1 | 0.45 / 0 | 0 | 991 |
 | Primary_RTWC | rifle | 0 | S | 0.077 | 20 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 2.25 / 0 | -0.03 | 905.256 |
-| Primary_SCARL_v2 | rifle | 0 | S/A | 0.092 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_SR16 | rifle | 0 | S/A | 0.077 | 30 | 0 | 0 | 0 | yes | 0 | 0 | - | 0 | 1 / 0 | 0 | 905.256 |
 | Primary_S_MK18_VAR1 | rifle | 0 | S/A | 0.08 | 30 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0 | 0 | 905.256 |
 | Primary_TAC700 | rifle | 0 | S | 0.1 | 200 | 2 | 0.1 | 0 | yes | 0.2 | 0.2 | - | 0.1 | 0 / 0 | 0 | 100 |
@@ -258,11 +313,11 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Primary_S_MK18_VAR3_CMAG | lmg | 2 | S/A | 0.025 | 100 | 0 | 1 | 0 | no | 0 | 0 | - | 0 | 1.5 / 0.4 | 0 | 905.256 |
 | Primary_SawnOff | shotgun | 14 | S | 0.35 | 2 | 0.75 | 0.1 | 0 | yes | 0.075 | 0.075 | 0.1/0.2 x8 | 1 | 4.5 / 0 | 0 | 100 |
 | Primary_Trenchgun | shotgun | 9 | S/A | 0.4 | 8 | 0.35 | 0.1 | 0 | yes | 0.035 | 0.035 | 0.1/0.2 x8 | 1 | 4.5 / 0 | 0 | 100 |
+| Primary_Superbnova | shotgun | 5 | S | 0.04 | 8 | 0 | 1 | 0 | yes | 0 | 0 | 0.75/0.75 x8 | 0.7 | 7 / 0.5 | 0 | 253 |
 | Primary_870mcs | shotgun | 4 | S | 0.04 | 8 | 0 | 1 | 0 | yes | 0 | 0 | 0.75/0.75 x8 | 0.7 | 7 / 0.5 | 0 | 253 |
 | Primary_M37 | shotgun | 3 | S/A | 0.4 | 8 | 0.35 | 0.1 | 0 | yes | 0.035 | 0.035 | 0.1/0.2 x8 | 1 | 4.5 / 0 | 0 | 100 |
 | Primary_S590_Assault_v2 | shotgun | 2 | S | 0.25 | 7 | 0.75 | 1 | 0 | yes | 0.75 | 0.75 | 0.75/0.75 x8 | 1 | 7 / 0.5 | 0.55 | 253 |
 | Primary_Saiga12 | shotgun | 2 | S/A | 0.15 | 10 | 1 | 0.1 | 0.01 | yes | 0.1 | 0.25 | 0.075/0.075 x8 | 0.1 | 2.4 / 0.4 | 0 | 905.256 |
-| Primary_Superbnova | shotgun | 2 | S | 0.04 | 8 | 0 | 1 | 0 | yes | 0 | 0 | 0.75/0.75 x8 | 0.7 | 7 / 0.5 | 0 | 253 |
 | Primary_S_870mcs | shotgun | 1 | S | 0.04 | 8 | 0 | 1 | 0 | yes | 0 | 0 | 0.75/0.75 x8 | 0.7 | 7 / 0.5 | 0 | 253 |
 | BP_Primary_GA12_SBS | shotgun | 0 | S/A | 0.1 | 5 | 0 | 1 | 0 | yes | 0 | 0 | 0.75/0.75 x8 | 0.7 | 2.25 / 0.6 | 1 | 905.256 |
 | BP_Primary_GA12_SBSLL | shotgun | 0 | S/A | 0.1 | 5 | 0 | 1 | 0 | yes | 0 | 0 | - | 0.7 | 3.2 / 0 | 1 | 120 |
@@ -294,11 +349,13 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Secondary_S_G19 | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 0 |
 | Secondary_USP | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 5/10/15 | 15 |
 | Secondary_Tec9 | pistol | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
+| Secondary_P229 | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 15 |
 | Secondary_M1911_V2 | pistol | 0.6 | 0.6/0.875/0.5/0.05 | 3 / 1.5 | 10 | 0/0/0 | 0 |
+| Secondary_M45A1 | pistol | 1.2 | 0.6/0.4/0.4/0.2 | 0 / 0 | 0 | 10/10/6 | 17 |
 | Secondary_S_M1911 | pistol | 0.6 | 0.6/0.875/0.5/0.05 | 3 / 1.5 | 10 | 0/0/0 | 0 |
 | Secondary_Kimber1911 | pistol | 1.2 | 0.6/0.4/0.4/0.2 | 0 / 0 | 0 | 10/10/6 | 17 |
-| Secondary_P229 | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 15 |
 | Secondary_S_G18 | pistol | 0.6 | 0.6/0.875/0.5/0.05 | 4 / 2 | 20 | 0/0/0 | 0 |
+| Secondary_S_Python | pistol | 1.4 | 0.6/0.875/0.5/0.05 | 1 / 1.25 | 20 | 10/10/5 | 0 |
 | Secondary_Makarov_2Handed | pistol | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
 | BP_Pis_Secondary_S2011 | pistol | 1.2 | 0.6/0.4/0.4/0.2 | 0 / 0 | 0 | 10/10/6 | 0 |
 | BP_Secondary_G18C | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 15 |
@@ -307,47 +364,46 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Secondary_Flaregun | pistol | unset | 1/1/1/1 | 0 / 0 | 20 | 0/0/0 | 0 |
 | Secondary_G19_Blue | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 0 |
 | Secondary_M2011 | pistol | 1.2 | 0.6/0.4/0.4/0.2 | 0 / 0 | 0 | 10/10/6 | 0 |
-| Secondary_M45A1 | pistol | 1.2 | 0.6/0.4/0.4/0.2 | 0 / 0 | 0 | 10/10/6 | 17 |
 | Secondary_M92A3 | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 1 / 1.5 | 20 | 10/10/7 | 15 |
 | Secondary_M92FS_V2 | pistol | 0.6 | 0.6/0.875/0.5/0.05 | 1 / 1.5 | 20 | 10/10/7 | 0 |
 | Secondary_P99 | pistol | 0.6 | 0.6/0.875/0.5/0.05 | 5 / 2 | 20 | 10/10/8 | 0 |
 | Secondary_PFC9 | pistol | 0.6 | 0.6/0.4/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 0 |
-| Secondary_S_Python | pistol | 1.4 | 0.6/0.875/0.5/0.05 | 1 / 1.25 | 20 | 10/10/5 | 0 |
 | Primary_Uzi | smg | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
+| Primary_P90 | smg | 2.5 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/10/5 | 3 |
 | Primary_Calico | smg | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
 | Primary_M76 | smg | 3.29 | 1/1/1/1 | 2 / 1.5 | 20 | 5/10/10 | 0 |
 | Primary_MP9 | smg | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 19 |
 | Primary_MPX | smg | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 0 |
-| Primary_P90 | smg | 2.5 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/10/5 | 3 |
 | Primary_MP510 | smg | 2.55 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/5/5 | 3 |
 | Primary_UMP45_v2 | smg | 2.4 | 0.8/0.15/0.4/0.2 | 1.25 / 1 | 20 | 10/10/5 | 0 |
 | Primary_UMP9 | smg | 2.4 | 0.8/0.15/0.4/0.2 | 1.25 / 1 | 20 | 10/10/5 | 0 |
 | Primary_MP5A2 | smg | 2.55 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/5/5 | 3 |
 | Primary_MP7 | smg | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 7 |
 | Primary_SPC9 | smg | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 20 | 10/10/5 | 9 |
+| Primary_MP5A3 | smg | 2.55 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/5/5 | 3 |
 | Primary_MPL | smg | 1.8 | 1/1/1/1 | 4 / 2 | 20 | 10/10/5 | 0 |
 | Primary_KRISSVector | smg | 2.4 | 0.8/0.15/0.4/0.2 | 1.25 / 1 | 20 | 10/10/5 | 0 |
-| Primary_MP5A3 | smg | 2.55 | 0.8/0.15/0.4/0.2 | 1.5 / 1 | 20 | 10/5/5 | 3 |
 | Secondary_TCR | smg | 2.82 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 6 |
 | Primary_AKM | rifle | unset | 1/1/1/1 | 2 / 0 | 20 | 0/0/0 | 0 |
 | Primary_AKS74U | rifle | unset | 1/1/1/1 | 1 / 1.5 | 20 | 10/10/7 | 0 |
 | Primary_M4A1 | rifle | 2.8 | 1.6/0.3/0.8/0.4 | 5 / 3 | 3 | 10/10/5 | 0 |
 | Primary_FAL | rifle | 4.15 | 1/0.45/0.6/0.3 | 0 / 0 | 20 | 10/10/5 | 0 |
-| Primary_CAR | rifle | unset | 1/1/1/1 | 2 / 0 | 20 | 0/0/0 | 0 |
 | Primary_M16A4 | rifle | 3 | 1/1/1/1 | 5 / 2 | 20 | 0/0/0 | 0 |
-| Primary_S_AK103 | rifle | unset | 1/1/1/1 | 1 / 1.5 | 20 | 10/10/7 | 0 |
-| Primary_MK18 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 23 |
-| Primary_G3A3 | rifle | 3 | 1/1/1/1 | 2 / 1.5 | 20 | 10/10/5 | 200 |
+| Primary_CAR | rifle | unset | 1/1/1/1 | 2 / 0 | 20 | 0/0/0 | 0 |
 | Primary_M14 | rifle | 5.1 | 0.8/0.15/0.4/0.2 | 2 / 1.5 | 20 | 10/5/2 | 10 |
+| Primary_S_AK103 | rifle | unset | 1/1/1/1 | 1 / 1.5 | 20 | 10/10/7 | 0 |
+| Primary_G3A3 | rifle | 3 | 1/1/1/1 | 2 / 1.5 | 20 | 10/10/5 | 200 |
+| Primary_MK18 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 23 |
+| Primary_SBR | rifle | 3 | 0.15/0.4/0.4/0.2 | 0 / 0 | 1 | 10/10/5 | 10 |
 | Primary_SLR47 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_S_MK18_VAR2 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_AK102 | rifle | 2.8 | 1/1/1/1 | 2 / 1.5 | 20 | 10/10/5 | 0 |
 | Primary_BCM_MK1 | rifle | 2.82 | 1/0.8/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
-| Primary_SBR | rifle | 3 | 0.15/0.4/0.4/0.2 | 0 / 0 | 1 | 10/10/5 | 10 |
 | Primary_S_G3A3 | rifle | 3 | 1/1/1/1 | 2 / 1.5 | 20 | 10/10/5 | 0 |
-| Primary_AR18 | rifle | 2.9 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_G36C | rifle | 2.82 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 5 |
+| Primary_AR18 | rifle | 2.9 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_LVAW | rifle | 2.9 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 7 |
+| Primary_SCARL_v2 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 7 |
 | Primary_AK103 | rifle | 2.8 | 1/1/1/1 | 4 / 4.5 | 20 | 0/0/0 | 0 |
 | Primary_AK104 | rifle | unset | 1/1/1/1 | 1 / 1.5 | 20 | 10/10/7 | 0 |
 | Primary_BRN180 | rifle | 2.9 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 10 |
@@ -358,7 +414,6 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Primary_MK18_Blue | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_QBZ | rifle | unset | 1/1/1/1 | 1 / 1.5 | 20 | 10/10/7 | 0 |
 | Primary_RTWC | rifle | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 3 | 10/10/5 | 2 |
-| Primary_SCARL_v2 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 7 |
 | Primary_SR16 | rifle | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 3 | 10/10/5 | 2 |
 | Primary_S_MK18_VAR1 | rifle | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_TAC700 | rifle | 1.8 | 0.8/0.15/0.4/0.2 | 2 / 1.5 | 20 | 0/0/0 | 0 |
@@ -368,11 +423,11 @@ From the cooked blueprints with inheritance and native defaults resolved (`scrip
 | Primary_S_MK18_VAR3_CMAG | lmg | 2.8 | 0.8/0.15/0.4/0.2 | 1 / 1 | 3 | 10/10/5 | 0 |
 | Primary_SawnOff | shotgun | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
 | Primary_Trenchgun | shotgun | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
+| Primary_Superbnova | shotgun | 2.38 | 0.8/0.15/0.4/0.125 | 0 / 0 | 0 | 5/0/3 | 70 |
 | Primary_870mcs | shotgun | 2.38 | 0.8/0.15/0.4/0.125 | 0 / 0 | 0 | 5/0/3 | 0 |
 | Primary_M37 | shotgun | unset | 1/1/1/1 | 4 / 4 | 20 | 0/0/0 | 0 |
 | Primary_S590_Assault_v2 | shotgun | 2.38 | 1/1/1/1 | 1.75 / 1.2 | 20 | 5/0/3 | 0 |
 | Primary_Saiga12 | shotgun | 2.8 | 1/1/1/1 | 4 / 4 | 20 | 10/10/5 | 0 |
-| Primary_Superbnova | shotgun | 2.38 | 0.8/0.15/0.4/0.125 | 0 / 0 | 0 | 5/0/3 | 70 |
 | Primary_S_870mcs | shotgun | 2.38 | 0.8/0.15/0.4/0.125 | 0 / 0 | 0 | 5/0/3 | 0 |
 | BP_Primary_GA12_SBS | shotgun | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 3 | 10/10/5 | 2 |
 | BP_Primary_GA12_SBSLL | shotgun | 3 | 0.8/0.15/0.4/0.2 | 0 / 0 | 3 | 10/10/5 | 2 |
@@ -414,7 +469,7 @@ Weapon fields: scope +0xEB8, muzzle +0xEC0, underbarrel +0xEC8, overbarrel +0xED
 Ordered by how much they should move an AI's hit chance. "Game" means the running game already applies it to AI shots; everything else must be in the model or it does not happen.
 
 1. **Distance and visible silhouette** (not weapon data). A torso 40 cm wide is ±2.3 deg at 5 m, ±1.1 at 10 m, ±0.46 at 25 m. Every angle below is judged against this.
-2. **Movement and turning of the shooter** (model). The game adds nothing for most weapons. Scale the penalty by the weapon: `InertiaDragStrafeRotation` (strafing), `InertiaDragAimRotation x 0.022 x turn rate` (swinging onto a target), length from `GetLowReadyRange` minus its offsets, `ItemWeight` where set, else a class default.
+2. **Movement and turning of the shooter** (model). The game adds nothing for most weapons. Scale the penalty by the weapon: `InertiaDragStrafeRotation` (strafing), `InertiaDragAimRotation x 0.022 x turn rate` (swinging onto a target), muzzle-bone length (see "Size"), `ItemWeight` where set, else a class default.
 3. **The game's own spread** (game; subtract it, do not add it twice). Variance per axis is the sum of `(FSS x a)^2 / 3` over its uniform terms: `a` = SpreadPattern x attachments, ammo spread x attachments, `VSM x speed`. **`FSS` must be in this**: without it the velocity term is counted for weapons where the game applies none (FSS 0) and ten times too large where FSS is 0.1. With M4A1 or AKS74U-type weapons this term is large while moving, so stopping to shoot pays.
 4. **Recoil on rounds after the first** (model). Kick per round = pattern entry (0.1 - 8.7 deg), times `FirstShotRecoil` when `FirstShotResetTime > 0`, times attachment multipliers, times `1 + n x RecoilMultiplier`. For rifles the game drops yaw. A 1.5 deg kick is more than a torso half-width at 10 m, so burst length should depend on distance. The player's kick arrives with a 0.14 s time constant and is mostly not given back before the next round.
 5. **Pellets** (game). Eight independent draws of `FSS x ammo spread` (0.75 deg buckshot, 1 x 2 deg sawn-off load, both before FSS).
@@ -431,6 +486,6 @@ Not worth modelling: muzzle velocity and drag (hitscan), `BulletsFiredUntilFully
 | AI spread is exactly `FSS x ...` | Log `Server_OnFire` direction against `Multicast_OnFire` or the impact for an AI with a G19 (expect 0 deg) and an M4A1 walking (expect up to 3 deg per axis) |
 | First-shot flag stays set for the player when `FirstShotResetTime > 0` | Spray an AKM from the hip and compare the fan of rounds 2+ with round 1 |
 | Inertia offsets move the muzzle | Read `BulletSpawn` world rotation against control rotation while turning |
-| Measured `GetLowReadyRange` per weapon | Call it on each spawned weapon and log it |
+| Muzzle-bone length per weapon, and `GetLowReadyRange` | Log both on each spawned weapon |
 | Which attachments suspect weapons carry | Log the eight attachment fields at spawn |
 | Selector animation and replication when the mod writes `CurrentFireMode` | Watch a suspect in co-op |
