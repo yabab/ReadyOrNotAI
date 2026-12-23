@@ -1,0 +1,6 @@
+[submodule "third_party/MinHook"]
+	path = third_party/MinHook
+	url = https://github.com/TsudaKageyu/minhook.git
+[submodule "third_party/Dumper-7"]
+	path = third_party/Dumper-7
+	url = https://github.com/Encryqed/Dumper-7.git

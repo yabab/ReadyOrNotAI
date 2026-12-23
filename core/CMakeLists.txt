@@ -1,0 +1,8 @@
+file(GLOB NEOAI_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
+if(NEOAI_CORE_SOURCES)
+    add_library(neoai_core STATIC ${NEOAI_CORE_SOURCES})
+    target_include_directories(neoai_core PUBLIC include)
+else()
+    add_library(neoai_core INTERFACE)
+    target_include_directories(neoai_core INTERFACE include)
+endif()

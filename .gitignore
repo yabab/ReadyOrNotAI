@@ -1,0 +1,9 @@
+# builds
+build/
+out/
+
+# third-party downloads
+tools/
+
+# anything dumped or extracted from the game (copyrighted, never commit)
+research/
