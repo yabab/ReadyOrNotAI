@@ -21,6 +21,9 @@ enum class Event {
     Downed,            // object: the character killed or incapacitated
     Breach,            // object: the door blown or kicked in
     Posed,             // object: an anim instance whose pose has just been evaluated
+    PointDamage,       // object: the weapon (or character) reporting a hit, params: what it struck
+    DamageBlocked,     // object: the character whose armour stopped a round
+    Hitscan,           // object: the weapon, params: the shot's broadcast line
 };
 
 // A safe point, at most once a frame.

@@ -13,6 +13,7 @@
 #include "natives.h"
 #include "perf.h"
 #include "senses.h"
+#include "shotlog.h"
 
 namespace mod::fire {
 namespace {
@@ -205,9 +206,15 @@ bool LookAt(SDK::UWorld* world, Agent& agent, const Agent& target, const Ray& ra
     return true;
 }
 
+// Where the model pointed a round, and what it threw it off by.
+struct Laid {
+    neoai::AimSolution point;
+    neoai::AimOffset error;
+};
+
 // Points the trace where the model says the best chance is, thrown off by this round's
 // share of the error.
-void Aim(const Agent& agent, Ray& ray, const neoai::Vec3& chest, const neoai::ShooterState& shooter,
+Laid Aim(const Agent& agent, Ray& ray, const neoai::Vec3& chest, const neoai::ShooterState& shooter,
          const neoai::TargetView& view, int round, std::uint64_t seed) {
     const neoai::AimSolution point = neoai::SolveAim(shooter, view);
     const neoai::AimOffset error = neoai::SampleAddedError(shooter, view, round, seed);
@@ -217,7 +224,7 @@ void Aim(const Agent& agent, Ray& ray, const neoai::Vec3& chest, const neoai::Sh
     ray.direction = {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
     WriteAimTrace(agent, ray);
 
-    if (!Cfg().trace) return;
+    if (!Cfg().trace) return {point, error};
     static const char* const parts[neoai::kBodyParts] = {"head", "torso", "pelvis", "L.arm",
                                                          "R.arm", "L.leg", "R.leg"};
     const char* part = point.part >= 0 && point.part < neoai::kBodyParts ? parts[point.part] : "silhouette";
@@ -232,6 +239,32 @@ void Aim(const Agent& agent, Ray& ray, const neoai::Vec3& chest, const neoai::Sh
     Log("  aim round %d: sees %s, aims at %s (%.0f right %.0f up of the chest%s), odds %.2f, error yaw %.2f pitch "
         "%.2f deg",
         round + 1, seen, part, point.right, point.up, toHead, point.hitChance, error.yawDegrees, error.pitchDegrees);
+    return {point, error};
+}
+
+// [Debug] ShotLog: the round just aimed, with what was predicted for it.
+void Record(const Agent& agent, const Agent& target, SDK::ABaseMagazineWeapon* weapon, const Laid& laid,
+            const Ray& ray, const neoai::Vec3& chest, const neoai::ShooterState& shooter,
+            const neoai::TargetView& view, int round, int planned, neoai::FireMode mode, std::uint64_t seed,
+            float perceived, double now) {
+    if (!Cfg().shotLog) return;
+    shotlog::Aimed aimed;
+    aimed.shooter = &agent;
+    aimed.target = &target;
+    aimed.weapon = weapon;
+    aimed.state = &shooter;
+    aimed.view = &view;
+    aimed.aim = laid.point;
+    aimed.error = laid.error;
+    aimed.round = round;
+    aimed.planned = planned;
+    aimed.mode = mode;
+    aimed.seed = seed;
+    aimed.origin = ray.origin;
+    aimed.direction = ray.direction;
+    aimed.chest = chest;
+    aimed.perceived = perceived;
+    shotlog::Planned(aimed, now);
 }
 
 // Ends a string: the shooter takes a moment before the next pull.
@@ -291,7 +324,11 @@ bool ContinueVolley(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& tar
         return true;
     }
     agent.targetSeen = now;
-    if (Cfg().aimModel) Aim(agent, ray, chest, volley.shooter, view, volley.fired, volley.seed);
+    if (Cfg().aimModel) {
+        const Laid laid = Aim(agent, ray, chest, volley.shooter, view, volley.fired, volley.seed);
+        Record(agent, target, weapon, laid, ray, chest, volley.shooter, view, volley.fired, volley.planned,
+               volley.plan.mode, volley.seed, -1.0f, now);
+    }
     agent.Decide(now, "FIRING");
     Allow(pull, agent, weapon, Cfg().fireModes);
     return false;
@@ -500,7 +537,11 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     if (!strings) plan.rounds = 1;
 
     const std::uint64_t seed = neoai::MixSeed(agent.id, ++agent.shotSeed);
-    if (cfg.aimModel) Aim(agent, ray, chest, shooter, view, 0, seed);
+    if (cfg.aimModel) {
+        const Laid laid = Aim(agent, ray, chest, shooter, view, 0, seed);
+        Record(agent, target, gun.weapon, laid, ray, chest, shooter, view, 0, plan.rounds, plan.mode, seed, perceived,
+               now);
+    }
 
     if (strings) {
         volley = {};

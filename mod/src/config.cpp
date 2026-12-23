@@ -34,6 +34,7 @@ Config g_config;
 std::map<std::string, float> g_weights;
 std::map<std::string, Recoil> g_recoils;
 std::wstring g_path;
+std::wstring g_folder;
 FILETIME g_written{};
 std::map<std::string, neoai::Skill> g_skills;
 std::array<std::array<float, 3>, kKinds> g_weapons = kWeapons;
@@ -255,6 +256,8 @@ void Load() {
     Read(L"Mod", L"DecisionsPerFrame", c.decisionsPerFrame);
     Read(L"Debug", L"Trace", c.trace);
     Read(L"Debug", L"Survey", c.survey);
+    Read(L"Debug", L"ShotLog", c.shotLog);
+    Read(L"Debug", L"Stage", c.stage);
     g_config = c;
     LoadSkills();
     LoadWeapons();
@@ -274,6 +277,7 @@ bool WriteTime(FILETIME& out) {
 
 void ConfigInit(const std::wstring& path) {
     g_path = path;
+    g_folder = path.substr(0, path.find_last_of(L'\\') + 1);
     if (WriteTime(g_written)) {
         Load();
     } else {
@@ -294,6 +298,10 @@ bool ConfigPoll() {
 
 const Config& Cfg() {
     return g_config;
+}
+
+const std::wstring& ConfigFolder() {
+    return g_folder;
 }
 
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {

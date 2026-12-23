@@ -11,7 +11,8 @@
 namespace mod {
 namespace {
 
-enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach };
+enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach, PointDamage,
+                  Blocked, Hitscan };
 
 struct Seen {
     Kind kind = Kind::Ignore;
@@ -46,6 +47,10 @@ Kind Classify(const std::string& name) {
     if (name == "Multicast_TakeDamage") return Kind::Damaged;
     if (name == "Multicast_OnKilled" || name == "Multicast_OnIncapacitated") return Kind::Downed;
     if (name == "Multicast_ExplodeDoor") return Kind::Breach;
+    // For the shot telemetry only.
+    if (name == "Server_ApplyPointDamage") return Kind::PointDamage;
+    if (name == "Multicast_DamageBlocked") return Kind::Blocked;
+    if (name == "Multicast_PerformHitscan") return Kind::Hitscan;
     return Kind::Ignore;
 }
 
@@ -106,6 +111,12 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
             return director::OnEvent(director::Event::Downed, object, params);
         case Kind::Breach:
             return director::OnEvent(director::Event::Breach, object, params);
+        case Kind::PointDamage:
+            return director::OnEvent(director::Event::PointDamage, object, params);
+        case Kind::Blocked:
+            return director::OnEvent(director::Event::DamageBlocked, object, params);
+        case Kind::Hitscan:
+            return director::OnEvent(director::Event::Hitscan, object, params);
     }
     return false;
 }

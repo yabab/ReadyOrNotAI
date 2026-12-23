@@ -18,6 +18,8 @@
 #include "overlay.h"
 #include "perf.h"
 #include "senses.h"
+#include "shotlog.h"
+#include "stage.h"
 #include "weapons.h"
 
 namespace mod::director {
@@ -99,6 +101,8 @@ void EnterWorld(const SDK::UWorld* world) {
     weapons::Clear();
     lean::Reset();
     placement::Reset();
+    shotlog::Reset();
+    stage::Reset();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -290,11 +294,14 @@ void Frame() {
         g_live = false;
         g_roster.Clear();
         overlay::Hide();
+        stage::Frame(world, nullptr, 0);
         return;
     }
     const double now = game::Time(world);
     g_roster.Refresh(world, now);
     g_live = true;
+    stage::Frame(world, &g_roster, now);
+    shotlog::Flush(now);
 
     if (g_announced == 0 && g_roster.All().size() > 1) {
         g_announced = g_roster.All().size();
@@ -391,6 +398,7 @@ int GameTick(fire::Due* out, int capacity) {
     if (!g_live) return 0;
     SDK::UWorld* world = game::World();
     if (!world || world != g_world) return 0;
+    stage::Tick(world, g_roster, game::Time(world));
     return fire::DueRounds(g_roster, game::Time(world), g_change, out, capacity);
 }
 
@@ -408,6 +416,7 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             const Agent* owner = g_roster.Find(weapon->GetOwner());
             if (owner && owner->ai) ++g_shotsAllowed;
             fire::OnShot(g_roster, weapon, params, now);
+            shotlog::Fired(weapon, params, now);
             break;
         }
         case Event::WeaponEcho:
@@ -431,7 +440,19 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             }
             break;
         case Event::Damaged:
-            if (Agent* victim = g_roster.Find(object)) OnDamaged(*victim, params, now);
+            if (Agent* victim = g_roster.Find(object)) {
+                shotlog::Hurt(*victim, params, false);
+                OnDamaged(*victim, params, now);
+            }
+            break;
+        case Event::PointDamage:
+            shotlog::Damage(g_roster, object, params);
+            break;
+        case Event::DamageBlocked:
+            if (const Agent* victim = g_roster.Find(object)) shotlog::Hurt(*victim, params, true);
+            break;
+        case Event::Hitscan:
+            shotlog::Hitscan(object, params);
             break;
         case Event::Downed:
             if (Agent* victim = g_roster.Find(object)) OnDowned(world, *victim);

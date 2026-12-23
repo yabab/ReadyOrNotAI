@@ -161,6 +161,11 @@ bool Trace(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, S
 
 }  // namespace
 
+bool LineHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, SDK::AActor* ignoreA,
+             SDK::AActor* ignoreB, SDK::FHitResult& hit) {
+    return Trace(world, from, to, ignoreA, ignoreB, hit);
+}
+
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC, SDK::AActor* ignoreD) {
     SDK::FHitResult hit{};

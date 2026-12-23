@@ -60,6 +60,8 @@ struct Config {
     // [Debug]
     bool trace = false;                // log hook events and every AI shot
     bool survey = false;               // log every AI's raw game state periodically
+    bool shotLog = false;              // one record per AI round: odds, conditions, what it hit
+    bool stage = false;                // test staging from stage.cmd (scripts/tests); not for play
     std::string leanTest;              // a direction or "cycle": AI just lean, to look at
     std::string leanTestRole;          // suspect, civilian, swat; empty = all
 };
@@ -80,6 +82,8 @@ void ConfigInit(const std::wstring& path);
 // Returns true when the file changed and was read again. Game thread only.
 bool ConfigPoll();
 const Config& Cfg();
+// The folder NeoAI.ini is in, with a trailing backslash.
+const std::wstring& ConfigFolder();
 
 // From [Skills]: the archetype's own entry, else the role's default.
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role);
