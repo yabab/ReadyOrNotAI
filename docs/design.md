@@ -19,7 +19,7 @@ With `body.measured`, seven parts (head, torso, pelvis, two arms, two legs) are 
 `[body]` size, shrunk by `sqrt(visible share)` and placed at the visible centroid the mod measured
 (else standard anatomy). Overlaps count once; a side-on torso narrows to `side_depth`. `SolveAim`
 tries each visible part's middle and the points halfway between parts and takes the best, so a head
-over cover is a 16 x 22 cm target aimed at the head. Without `body.measured` the target is one
+over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the target is one
 `target_width` x `target_height_*` rectangle shrunk by `sqrt(visibleFraction)`.
 
 ### The shooter's error (normally distributed)
@@ -441,17 +441,17 @@ movement_scale_reference = 0
 movement_rotation_reference = 0
 
 [body]
-head = 16, 22, 35, 0
+head = 19, 28, 35, 0
 torso = 34, 48, 0, 0
 pelvis = 32, 20, -34, 0
-arm = 9, 60, -6, 21.5
-leg = 14, 82, -85, 8
-head_crouched = 16, 22, 31, 0
+arm = 16, 30, -6, 21.5
+leg = 14, 87, -85, 8
+head_crouched = 19, 28, 31, 0
 torso_crouched = 34, 40, 0, 0
 pelvis_crouched = 34, 18, -29, 0
-arm_crouched = 9, 45, -2, 21.5
-leg_crouched = 16, 40, -58, 9
-side_depth = 0.65
+arm_crouched = 16, 28, -2, 21.5
+leg_crouched = 16, 65, -58, 9
+side_depth = 0.85
 
 [recoil]
 control = 0.2, 0.35, 0.55, 0.7, 0.8

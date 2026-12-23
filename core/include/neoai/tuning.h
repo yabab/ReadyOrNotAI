@@ -101,18 +101,20 @@ struct Tuning {
     } handling;
 
     // Standing and crouched: head, torso, pelvis, one arm, one leg.
+    // Sizes measured off the game's own characters (scripts/tests/silhouette.ps1: head with
+    // helmet, arms as they are held round a gun, legs to the floor).
     struct Body {
-        PartSpec head{16, 22, 35, 0};
+        PartSpec head{19, 28, 35, 0};
         PartSpec torso{34, 48, 0, 0};
         PartSpec pelvis{32, 20, -34, 0};
-        PartSpec arm{9, 60, -6, 21.5f};
-        PartSpec leg{14, 82, -85, 8};
-        PartSpec headCrouched{16, 22, 31, 0};
+        PartSpec arm{16, 30, -6, 21.5f};
+        PartSpec leg{14, 87, -85, 8};
+        PartSpec headCrouched{19, 28, 31, 0};
         PartSpec torsoCrouched{34, 40, 0, 0};
         PartSpec pelvisCrouched{34, 18, -29, 0};
-        PartSpec armCrouched{9, 45, -2, 21.5f};
-        PartSpec legCrouched{16, 40, -58, 9};
-        float sideDepth = 0.65f;                // torso depth / width: what a side-on body shows
+        PartSpec armCrouched{16, 28, -2, 21.5f};
+        PartSpec legCrouched{16, 65, -58, 9};
+        float sideDepth = 0.85f;                // torso depth / width: what a side-on body shows
     } body;
 
     // Holding the muzzle down.

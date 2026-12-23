@@ -55,13 +55,13 @@ TEST(body, a_head_over_cover_is_aimed_at_and_sized_as_a_head) {
     CHECK_NEAR(aim.up, GetTuning().body.head[2], 0.5);
     CHECK_NEAR(aim.right, 0, 0.5);
 
-    // Exactly a 16 x 22 cm rectangle 10 m away, aimed at its middle.
+    // Exactly the head's [body] rectangle 10 m away, aimed at its middle.
     const double sigma = AimErrorDegrees(s, head);
     auto side = [&](float cm) { return std::erf(std::atan(cm / 2 / 1000.0) * 180 / 3.14159265 / (sigma * std::sqrt(2.0))); };
-    CHECK_NEAR(aim.hitChance, side(16) * side(22), 2e-3);
+    CHECK_NEAR(aim.hitChance, side(GetTuning().body.head[0]) * side(GetTuning().body.head[1]), 2e-3);
     CHECK_OP(aim.hitChance, ==, TrueHitChance(s, head));
 
-    CHECK_OP(TrueHitChance(s, head), <, TrueHitChance(s, WholeBody(10)) - 0.3f);
+    CHECK_OP(TrueHitChance(s, head), <, TrueHitChance(s, WholeBody(10)) - 0.2f);
     // The same share of a body-shaped blob would have been an easier, different shot.
     TargetView blob;
     blob.distance = 1000;
@@ -165,6 +165,43 @@ TEST(body, a_target_side_on_or_crouched_is_smaller) {
     TargetView crouched = front;
     crouched.stance = Stance::Crouched;
     CHECK_OP(TrueHitChance(Rifleman(), crouched), <, TrueHitChance(Rifleman(), front));
+}
+
+// The default part sizes against what a bullet can strike on the game's own characters:
+// traced grids over wholly visible targets (scripts/tests/silhouette.ps1), with the parts
+// where the mod's samples put them.
+TEST(body, the_default_sizes_cover_what_the_games_bodies_do) {
+    struct Measured {
+        Stance stance;
+        float facing, area;  // cm2
+        float at[kBodyParts][2];
+    };
+    const Measured kMeasured[] = {
+        {Stance::Standing, 0, 5670, {{-3, 34}, {1, -11}, {3, -38}, {4, 10}, {-20, 5}, {14, -83}, {-11, -86}}},
+        {Stance::Standing, 90, 5180, {{-6, 30}, {1, -9}, {3, -32}, {-19, -1}, {-4, 2}, {-12, -72}, {1, -74}}},
+        {Stance::Crouched, 0, 5080, {{-3, 32}, {1, -10}, {3, -37}, {2, 7}, {-21, 1}, {16, -66}, {-14, -72}}},
+        {Stance::Crouched, 90, 5190, {{-11, 33}, {3, -10}, {8, -37}, {-26, 3}, {-2, 3}, {-9, -74}, {9, -79}}},
+    };
+    for (const Measured& m : kMeasured) {
+        TargetView t = WholeBody(10);
+        t.stance = m.stance;
+        t.facingDegrees = m.facing;
+        for (int i = 0; i < kBodyParts; ++i) {
+            PartView& part = t.body.parts[static_cast<std::size_t>(i)];
+            part.placed = true;
+            part.right = m.at[i][0];
+            part.up = m.at[i][1];
+        }
+        // Cells of 2 x 2 cm at 10 m.
+        float area = 0;
+        for (int x = -60; x <= 60; x += 2) {
+            for (int z = -150; z <= 70; z += 2) {
+                const AimOffset at{std::atan(x / 1000.0f) * 57.29578f, std::atan(z / 1000.0f) * 57.29578f};
+                if (SilhouetteHit(t, at) >= 0) area += 4;
+            }
+        }
+        CHECK_NEAR(area / m.area, 1.0, 0.09);
+    }
 }
 
 TEST(body, the_formula_matches_sampled_shots) {
