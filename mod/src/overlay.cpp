@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "body.h"
 #include "config.h"
 #include "game.h"
 #include "log.h"
@@ -40,6 +41,21 @@ const char* RoleName(neoai::Role role) {
 const char* SkillName(neoai::Skill skill) {
     static const char* const names[] = {"untrained", "amateur", "trained", "professional", "elite"};
     return names[static_cast<int>(skill)];
+}
+
+// What the gun in hand is like to shoot: how big, how quick to bring round, how it kicks
+// and what its selector offers.
+void WeaponLine(const Gun& gun, char* out, int size) {
+    const neoai::WeaponHandling& h = gun.profile.handling;
+    std::string modes;
+    if (gun.profile.fireModes & neoai::kSingleFire) modes += "single ";
+    if (gun.profile.fireModes & neoai::kBurstFire) modes += "burst ";
+    if (gun.profile.fireModes & neoai::kAutoFire) modes += "auto ";
+    if (!modes.empty()) modes.pop_back();
+    char weight[16] = "";
+    if (h.weightKg > 0) snprintf(weight, sizeof weight, " %.1fkg", h.weightKg);
+    snprintf(out, static_cast<std::size_t>(size), "\n%s%s reach %.0fcm swing %.2fs kick %.1f [%s]", gun.name.c_str(), weight,
+             h.reachCm, h.swingSeconds, h.climbDegrees, modes.c_str());
 }
 
 const char* Awareness(const Agent& agent, double now) {
@@ -95,7 +111,7 @@ void Show(Block& block, float x, float y, int order) {
     slot.Offsets.Left = x;
     slot.Offsets.top = y;
     slot.Offsets.Right = 900;
-    slot.Offsets.bottom = 120;
+    slot.Offsets.bottom = 180;
     slot.ZOrder = order;
     slot.bAutoRemoveOnWorldRemoved = false;
     if (viewport->IsWidgetAdded(block.widget)) {
@@ -131,21 +147,34 @@ void SetColor(Block& block, float r, float g, float b) {
 }  // namespace
 
 std::string Describe(const Agent& agent, double now) {
-    char line[160];
+    char line[200];
     std::string text;
     snprintf(line, sizeof line, "%s %s  %s\n", RoleName(agent.role), SkillName(agent.skill),
              agent.down ? "down" : agent.compliant ? "compliant" : Awareness(agent, now));
     text += line;
     snprintf(line, sizeof line, "stress %.0f%%  morale %.0f%%", agent.stress * 100, agent.morale * 100);
     text += line;
-    const Gun gun = ReadGun(agent);
+    const Gun gun = ReadGun(agent, now);
     if (gun.weapon) {
         snprintf(line, sizeof line, "  ammo %d/%d +%d", gun.rounds, gun.profile.magazineCapacity, gun.spares);
+        text += line;
+        WeaponLine(gun, line, sizeof line);
         text += line;
     }
     if (now - agent.chanceAt < 3.0) {
         snprintf(line, sizeof line, "\nhit %.0f%% (believes %.0f%%)  shots %d held %d", agent.trueChance * 100,
                  agent.perceivedChance * 100, agent.fired, agent.held);
+        text += line;
+        char seen[64];
+        body::Describe(agent.look.body, seen, sizeof seen);
+        if (now - agent.planAt < 3.0) {
+            const char* mode = agent.planMode == neoai::FireMode::Auto    ? "AUTO"
+                               : agent.planMode == neoai::FireMode::Burst ? "BURST"
+                                                                          : "SINGLE";
+            snprintf(line, sizeof line, "\n%s x%d  sees %s", mode, agent.planRounds, seen);
+        } else {
+            snprintf(line, sizeof line, "\nsees %s", seen);
+        }
         text += line;
     } else if (agent.role == neoai::Role::Suspect && agent.surrenderOdds > 0 && !agent.compliant &&
                !agent.surrenderLatched) {
@@ -225,7 +254,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, const std::string& s
             }
         }
         // Nearer characters keep their spot; a label that would print over one moves up.
-        constexpr double kWide = 260, kTall = 64;
+        constexpr double kWide = 310, kTall = 96;
         SDK::FVector2D at{screen.X - 70, screen.Y - 50};
         for (bool moved = true; moved;) {
             moved = false;

@@ -30,6 +30,7 @@ target_compile_options(neoai_sdk PRIVATE /bigobj /W0 /MP)
 
 add_library(NeoAI SHARED
     src/agents.cpp
+    src/body.cpp
     src/config.cpp
     src/director.cpp
     src/events.cpp
@@ -41,7 +42,9 @@ add_library(NeoAI SHARED
     src/mind.cpp
     src/natives.cpp
     src/overlay.cpp
-    src/senses.cpp)
+    src/perf.cpp
+    src/senses.cpp
+    src/weapons.cpp)
 target_include_directories(NeoAI PRIVATE src)
 target_compile_options(NeoAI PRIVATE /W3 /MP /bigobj)
 target_compile_definitions(NeoAI PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

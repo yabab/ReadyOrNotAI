@@ -7,9 +7,6 @@
 
 namespace mod::senses {
 
-// Where the character is looking, as a unit vector.
-neoai::Vec3 ViewDirection(const SDK::AActor* actor);
-
 // `self` has just become aware of `threat`. `fresh` means it was not already tracking them;
 // only then is it measured for surprise.
 void Notice(Agent& self, const Agent& threat, bool fresh, double now);

@@ -36,9 +36,16 @@ float BearingDegrees(const neoai::Vec3& facing, const neoai::Vec3& from, const n
 
 // Where the character looks from.
 neoai::Vec3 Eyes(const SDK::AActor* character);
-// True when nothing blocks the straight line, ignoring the two actors given.
+// Unit vectors: where the character looks, and where the gun in their hands points (the
+// view when there is none).
+neoai::Vec3 ViewDirection(const SDK::AActor* character);
+neoai::Vec3 WeaponDirection(const SDK::AReadyOrNotCharacter* character);
+float AngleDegrees(const neoai::Vec3& a, const neoai::Vec3& b);
+
+// True when nothing blocks the straight line, ignoring the actors given (any may be null).
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
-               SDK::AActor* ignoreA, SDK::AActor* ignoreB);
+               SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC = nullptr,
+               SDK::AActor* ignoreD = nullptr);
 // What the straight line hits first, for diagnostics: "actor/component", or "clear".
 std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                     SDK::AActor* ignoreA, SDK::AActor* ignoreB);

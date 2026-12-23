@@ -16,16 +16,6 @@ constexpr float kWalkingSpeed = 150.0f;
 
 }  // namespace
 
-neoai::Vec3 ViewDirection(const SDK::AActor* actor) {
-    SDK::FVector location{};
-    SDK::FRotator rotation{};
-    actor->GetActorEyesViewPoint(&location, &rotation);
-    constexpr float kRadians = 0.017453292f;
-    const float pitch = static_cast<float>(rotation.Pitch) * kRadians;
-    const float yaw = static_cast<float>(rotation.Yaw) * kRadians;
-    return {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
-}
-
 bool IsFresh(const Agent& self, const Agent& other, double now) {
     const auto contact = self.memory.Recall(other.id, now);
     return !contact || now - std::max(contact->lastSeen, contact->lastHeard) > kForgetSightSeconds;
@@ -34,7 +24,7 @@ bool IsFresh(const Agent& self, const Agent& other, double now) {
 void Notice(Agent& self, const Agent& threat, bool fresh, double now) {
     if (fresh) {
         const float surprise = self.memory.Surprise(threat.id, self.location,
-                                                    ViewDirection(self.actor), threat.location, now);
+                                                    game::ViewDirection(self.actor), threat.location, now);
         if (surprise > self.Surprise(now)) {
             self.surprise = surprise;
             self.surpriseAt = now;
@@ -48,7 +38,7 @@ void Notice(Agent& self, const Agent& threat, bool fresh, double now) {
 void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
     const Config& cfg = Cfg();
     const neoai::Vec3 eyes = game::Eyes(self.actor);
-    const neoai::Vec3 view = ViewDirection(self.actor);
+    const neoai::Vec3 view = game::ViewDirection(self.actor);
 
     for (Agent* other : roster.All()) {
         if (other == &self || other->down || !IsThreat(self, *other)) continue;
@@ -63,7 +53,13 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                 seen = true;
                 const bool fresh = IsFresh(self, *other, now);
                 Sight& sight = self.sights[other->id];
-                if (now - sight.last > 0.6) sight.since = now;
+                if (now - sight.last > 0.6) {
+                    sight.since = now;
+                    // How far the gun has to come round, before the game starts bringing it.
+                    const neoai::Vec3 to{other->location.x - eyes.x, other->location.y - eyes.y,
+                                         other->location.z - eyes.z};
+                    sight.offAngle = game::AngleDegrees(game::WeaponDirection(self.actor), to);
+                }
                 sight.visible = visible;
                 sight.last = now;
 

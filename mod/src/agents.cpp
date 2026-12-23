@@ -7,6 +7,7 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "weapons.h"
 
 namespace mod {
 namespace {
@@ -64,22 +65,22 @@ bool IsThreat(const Agent& self, const Agent& other) {
     return police;
 }
 
-Gun ReadGun(const Agent& agent) {
+Gun ReadGun(const Agent& agent, double now) {
     Gun gun;
     SDK::ABaseMagazineWeapon* weapon = agent.actor->GetEquippedWeapon();
     if (!game::IsAlive(weapon)) return gun;
     gun.weapon = weapon;
-    // The game multiplies the whole spread by FirstShotSpread on every AI shot, so it
-    // belongs here too (docs\stock-ai\weapon-handling.md).
-    gun.movementSpread = gun.weapon->VelocitySpreadMultiplier * gun.weapon->FirstShotSpread;
-    gun.profile = WeaponDefaults(KindOf(weapon));
+
+    // The class supplies only what the weapon itself does not say: how long the sights take
+    // to settle, how much running adds, and a climb for the few with no recoil pattern.
+    neoai::WeaponProfile fallback = WeaponDefaults(KindOf(weapon));
     if (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
         weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal) {
-        gun.profile.lethal = false;
+        fallback.lethal = false;
     }
-    if (weapon->FireRate > 0.001f) gun.profile.roundsPerMinute = 60.0f / weapon->FireRate;
-    if (weapon->AmmoMax > 0) gun.profile.magazineCapacity = static_cast<int>(weapon->AmmoMax);
-    gun.profile.pelletsPerShot = std::max<int>(weapon->CurrentAmmoType.ProjectileCount, 1);
+    const weapons::Info& info = weapons::Read(weapon, now);
+    gun.name = info.name;
+    gun.profile = neoai::BuildWeaponProfile(weapons::Filled(info), fallback);
 
     const int count = std::min(weapon->Magazines.Num(), 32);
     for (int i = 0; i < count; ++i) {
@@ -95,6 +96,7 @@ Gun ReadGun(const Agent& agent) {
 }
 
 neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
+    constexpr double kQuietSeconds = 2.0;  // after this a string of fire is over
     const SDK::AReadyOrNotCharacter* c = agent.actor;
     neoai::ShooterState state;
     state.stance = c->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
@@ -108,7 +110,10 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     state.stress = agent.stress;
     state.health = agent.health;
     state.aimingDownSights = c->bAiming || now < agent.aimUntil;
-    state.recentShots = now - agent.lastShot > 0.5 ? 0 : agent.recentShots;
+    state.recentShots = now - agent.lastShot > kQuietSeconds ? 0 : agent.recentShots;
+    state.secondsSinceShot = agent.fired > 0 ? static_cast<float>(std::max(now - agent.lastShot, 0.0)) : -1.0f;
+    state.turnRate = agent.turnRate;
+    state.acquireDegrees = agent.acquireDegrees;
     state.roundsInMagazine = gun.rounds;
     state.spareMagazines = gun.spares;
     state.skill = agent.skill;

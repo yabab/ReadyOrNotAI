@@ -4,6 +4,11 @@
 
 #include "sdk.h"
 
+namespace mod::fire {
+struct Pull;
+struct Due;
+}
+
 namespace mod::director {
 
 enum class Event {
@@ -22,7 +27,12 @@ void Frame();
 // Called before the game handles the event. Returns true to stop it from happening, which
 // only ever applies to WeaponFired.
 bool OnEvent(Event event, const SDK::UObject* object, void* params);
-// An AI is about to pull the trigger on `target`. Returns true to keep its finger off it.
-bool HoldTrigger(const SDK::UObject* shooter, const SDK::UObject* target);
+// An AI is about to pull the trigger. Returns true to keep its finger off it.
+bool HoldTrigger(fire::Pull& pull);
+// The game's trigger function has returned from a pull NeoAI is following.
+void AfterPull(fire::Pull& pull);
+// Once a frame, from the game's own tick: the rounds of running bursts that are ready to
+// be fired are written to `out`; returns how many.
+int GameTick(fire::Due* out, int capacity);
 
 }  // namespace mod::director

@@ -10,4 +10,8 @@ void InstallNativeHooks();
 // False when AI fire could not be hooked: fire discipline and the aim model are then off.
 bool TriggerHooked();
 
+// Bursts and automatic fire need the trigger function hooked and the game's frame tick
+// arriving; without them every pull is one round, as the game chooses.
+bool CanString();
+
 }  // namespace mod

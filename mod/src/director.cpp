@@ -14,7 +14,9 @@
 #include "mind.h"
 #include "natives.h"
 #include "overlay.h"
+#include "perf.h"
 #include "senses.h"
+#include "weapons.h"
 
 namespace mod::director {
 namespace {
@@ -27,6 +29,7 @@ constexpr float kAllyDownRange = 2000.0f;
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
 constexpr double kSenseEverySeconds = 0.2;
 constexpr double kThinkEverySeconds = 0.1;
+constexpr int kLookTraces = 28;  // the most one character's look around is likely to cost
 
 Roster g_roster;
 const SDK::UWorld* g_world = nullptr;
@@ -75,11 +78,13 @@ std::string Status() {
     char text[320];
     snprintf(text, sizeof text,
              "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
-             "AI shots %d, held back %d, NeoAI surrenders %d\nstress:%s surrender:%s discipline:%s aim:%s",
+             "AI shots %d, held back %d, NeoAI surrenders %d\n"
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s",
              g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
-             !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off");
+             !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
+             !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off");
     return text;
 }
 
@@ -88,6 +93,7 @@ void EnterWorld(const SDK::UWorld* world) {
     g_live = false;
     g_roster.Clear();
     mind::Reset();
+    weapons::Clear();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -207,11 +213,30 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
     }
 }
 
+// How fast the character's view is swinging round, smoothed over a tenth of a second.
+void TrackAim(Agent& agent, double now) {
+    const double seconds = now - agent.viewAt;
+    if (seconds >= 0 && seconds < 0.03) return;
+    const neoai::Vec3 view = game::ViewDirection(agent.actor);
+    if (seconds >= 0.03 && seconds < 0.5) {
+        const float step = static_cast<float>(seconds);
+        const float rate = std::min(game::AngleDegrees(agent.lastView, view) / step, 720.0f);
+        agent.turnRate += (rate - agent.turnRate) * std::min(step / 0.1f, 1.0f);
+    } else {
+        agent.turnRate = 0;
+    }
+    agent.lastView = view;
+    agent.viewAt = now;
+}
+
 }  // namespace
 
 void Frame() {
     SDK::UWorld* world = game::World();
     if (!world) return;
+    // Without the game's tick to mark the frames, this has to do.
+    if (!CanString()) perf::NextFrame();
+    const perf::Scope timed;
     if (!g_started) {
         g_started = true;
         g_overlay = Cfg().overlay;
@@ -241,7 +266,15 @@ void Frame() {
     }
 
     for (Agent* agent : g_roster.All()) {
+        if (agent->ai && agent->Active()) TrackAim(*agent, now);
+    }
+
+    for (Agent* agent : g_roster.All()) {
         if (!agent->ai || !agent->Active() || now < agent->nextSense) continue;
+        if (!perf::HasTraces(kLookTraces, Cfg().traceBudget)) {
+            perf::CountDeferred();
+            break;  // the rest look next frame
+        }
         agent->nextSense = now + kSenseEverySeconds;
         senses::Look(world, g_roster, *agent, now);
     }
@@ -250,7 +283,12 @@ void Frame() {
     if (now - g_lastThink >= kThinkEverySeconds) {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
-        for (Agent* agent : g_roster.All()) mind::Think(world, g_roster, *agent, seconds, now, g_change);
+        for (Agent* agent : g_roster.All()) {
+            mind::Think(world, g_roster, *agent, seconds, now, g_change);
+            // So that every weapon's numbers are read, and logged, as soon as it is held.
+            auto* weapon = agent->actor->GetEquippedWeapon();
+            if (game::IsAlive(weapon)) weapons::Read(weapon, now);
+        }
     }
 
     if (g_overlay) overlay::Update(world, g_roster, now, Status());
@@ -270,24 +308,47 @@ void Frame() {
             Log("So far this level: %d AI shots, %d held back, %d NeoAI surrenders", g_shotsAllowed, g_shotsHeld,
                 mind::Surrenders());
         }
+        const std::string strings = fire::Report();
+        if (!strings.empty()) Log("%s", strings.c_str());
+        const std::string cost = perf::Report();
+        if (!cost.empty()) Log("%s", cost.c_str());
     }
 }
 
-bool HoldTrigger(const SDK::UObject* shooter, const SDK::UObject* target) {
+bool HoldTrigger(fire::Pull& pull) {
+    const perf::Scope timed;
     if (!g_live) return false;
     SDK::UWorld* world = game::World();
     if (!world || world != g_world) return false;
-    Agent* agent = g_roster.Find(shooter);
-    Agent* victim = g_roster.Find(target);
+    Agent* agent = g_roster.Find(pull.shooter);
+    Agent* victim = g_roster.Find(pull.target);
     if (!agent || !agent->ai || !victim || victim->down) return false;
 
     const int before = agent->held;
-    const bool hold = fire::HoldTrigger(world, g_roster, *agent, *victim, game::Time(world), g_change);
+    const bool hold = fire::HoldTrigger(world, g_roster, *agent, *victim, game::Time(world), g_change, &pull);
     g_shotsHeld += agent->held - before;
     return hold;
 }
 
+void AfterPull(fire::Pull& pull) {
+    const perf::Scope timed;
+    if (!g_live) return;
+    SDK::UWorld* world = game::World();
+    if (!world || world != g_world) return;
+    fire::AfterPull(g_roster, pull, game::Time(world));
+}
+
+int GameTick(fire::Due* out, int capacity) {
+    perf::NextFrame();
+    const perf::Scope timed;
+    if (!g_live) return 0;
+    SDK::UWorld* world = game::World();
+    if (!world || world != g_world) return 0;
+    return fire::DueRounds(g_roster, game::Time(world), g_change, out, capacity);
+}
+
 bool OnEvent(Event event, const SDK::UObject* object, void* params) {
+    const perf::Scope timed;
     if (!g_live) return false;
     SDK::UWorld* world = game::World();
     if (!world || world != g_world) return false;

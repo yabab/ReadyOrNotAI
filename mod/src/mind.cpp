@@ -40,7 +40,7 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
     input.health = self.health;
     input.morale = self.morale;
 
-    const neoai::Vec3 view = senses::ViewDirection(self.actor);
+    const neoai::Vec3 view = game::ViewDirection(self.actor);
     std::string pressure;  // who is leaning on them, for the trace
     for (const Agent* other : roster.All()) {
         if (other == &self || !other->Active()) continue;
@@ -57,7 +57,7 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
         const bool behind = game::BearingDegrees(view, self.location, other->location) > kBehindDegrees;
         if (distance > kAimedRange) continue;
         const neoai::Vec3 theirEyes = game::Eyes(other->actor);
-        const bool aiming = game::BearingDegrees(senses::ViewDirection(other->actor), other->location,
+        const bool aiming = game::BearingDegrees(game::ViewDirection(other->actor), other->location,
                                                  self.location) < kAimedDegrees;
         const bool close = behind && distance < kBehindRange;
         if ((!aiming && !close) || !game::ClearLine(world, theirEyes, game::Eyes(self.actor), other->actor, self.actor))
@@ -72,7 +72,7 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
         }
     }
 
-    const Gun gun = ReadGun(self);
+    const Gun gun = ReadGun(self, now);
     input.outOfAmmo = gun.weapon && gun.total == 0;
 
     // The stock AI already gives up in ordinary stand-offs (a shout, then its own scoring).

@@ -17,23 +17,26 @@ constexpr int kKinds = 7;
 const wchar_t* const kKindNames[kKinds] = {L"Pistol", L"Smg",    L"Rifle",     L"Shotgun",
                                           L"Lmg",    L"Sniper", L"LessLethal"};
 
-// Hip cone (degrees), ADS multiplier, multiplier at a run, degrees per recent shot, settle seconds.
-// The game's own spread fields are zero on almost every weapon the AI carries.
-constexpr std::array<std::array<float, 5>, kKinds> kWeapons{{
-    {1.0f, 0.55f, 2.0f, 0.9f, 0.25f},   // pistol
-    {1.0f, 0.50f, 2.2f, 0.45f, 0.35f},  // submachine gun
-    {0.8f, 0.40f, 3.0f, 0.7f, 0.45f},   // rifle
-    {1.2f, 0.60f, 2.2f, 1.5f, 0.40f},   // shotgun
-    {1.4f, 0.50f, 4.0f, 0.6f, 0.70f},   // machine gun
-    {0.5f, 0.20f, 5.0f, 2.0f, 0.80f},   // marksman rifle
-    {1.0f, 0.55f, 2.0f, 0.9f, 0.30f},   // less lethal
+// What the game's weapon numbers leave open: multiplier at a run, seconds for the sights
+// to settle (for a carbine-sized weapon; size scales it), degrees of spread a round adds
+// where the weapon has no recoil pattern.
+constexpr std::array<std::array<float, 3>, kKinds> kWeapons{{
+    {2.0f, 0.25f, 0.9f},   // pistol
+    {2.2f, 0.35f, 0.45f},  // submachine gun
+    {3.0f, 0.45f, 0.7f},   // rifle
+    {2.2f, 0.40f, 1.5f},   // shotgun
+    {4.0f, 0.70f, 0.6f},   // machine gun
+    {5.0f, 0.80f, 2.0f},   // marksman rifle
+    {2.0f, 0.30f, 0.9f},   // less lethal
 }};
 
 Config g_config;
+std::map<std::string, float> g_weights;
+std::map<std::string, Recoil> g_recoils;
 std::wstring g_path;
 FILETIME g_written{};
 std::map<std::string, neoai::Skill> g_skills;
-std::array<std::array<float, 5>, kKinds> g_weapons = kWeapons;
+std::array<std::array<float, 3>, kKinds> g_weapons = kWeapons;
 
 std::wstring Trimmed(std::wstring text) {
     const auto comment = text.find(L';');
@@ -113,14 +116,85 @@ void LoadSkills() {
 void LoadWeapons() {
     g_weapons = kWeapons;
     for (int kind = 0; kind < kKinds; ++kind) {
-        const std::wstring text = Text(L"Weapons", kKindNames[kind]);
+        const std::wstring text = Text(L"WeaponClass", kKindNames[kind]);
         if (text.empty()) continue;
-        std::array<float, 5> v{};
-        if (swscanf(text.c_str(), L"%f , %f , %f , %f , %f", &v[0], &v[1], &v[2], &v[3], &v[4]) == 5) {
+        std::array<float, 3> v{};
+        if (swscanf(text.c_str(), L"%f , %f , %f", &v[0], &v[1], &v[2]) == 3) {
             g_weapons[kind] = v;
         } else {
-            Log("NeoAI.ini [Weapons] %s needs five numbers", Narrow(kKindNames[kind]).c_str());
+            Log("NeoAI.ini [WeaponClass] %s needs three numbers", Narrow(kKindNames[kind]).c_str());
         }
+    }
+}
+
+// Weights for weapons the game gives none. The AK103 is the player's own; the machine
+// guns, which no player can carry, have their real weights.
+void LoadWeights() {
+    g_weights = {{"S_AK103", 2.8f}, {"M249", 7.5f}, {"RPD", 7.4f}};
+    std::vector<wchar_t> block(4096);
+    GetPrivateProfileSectionW(L"WeaponWeight", block.data(), static_cast<DWORD>(block.size()), g_path.c_str());
+    for (const wchar_t* line = block.data(); *line; line += wcslen(line) + 1) {
+        const std::wstring entry(line);
+        const auto equals = entry.find(L'=');
+        if (entry[0] == L';' || equals == std::wstring::npos) continue;
+        g_weights[Narrow(Trimmed(entry.substr(0, equals)))] =
+            static_cast<float>(_wtof(Trimmed(entry.substr(equals + 1)).c_str()));
+    }
+}
+
+// The machine guns have no recoil in the game's data. The M249 is given the M4A1's block
+// and the RPD the AKM's, which fires the same cartridge.
+std::map<std::string, Recoil> BuiltInRecoil() {
+    Recoil m249;
+    m249.pattern = {{-0.4f, 1.5f}, {0.4f, 1.5f}};
+    m249.ads = 1.2f;
+    Recoil rpd;
+    rpd.pattern = {{-0.4f, 1.0f}, {0.6f, 1.5f}, {1.0f, 0.5f}};
+    rpd.firstShot = 0.3f;
+    rpd.ads = 0.6f;
+    rpd.returnShare = 0.9f;
+    rpd.returnSpeed = 2.5f;
+    return {{"M249", m249}, {"RPD", rpd}};
+}
+
+// "pitch/yaw, pitch/yaw, ..."; "none" empties it.
+void ReadPattern(const wchar_t* section, std::vector<neoai::AimOffset>& out) {
+    const std::wstring text = Text(section, L"Pattern");
+    if (text.empty()) return;
+    std::vector<neoai::AimOffset> pattern;
+    if (_wcsicmp(text.c_str(), L"none") != 0) {
+        for (size_t start = 0; start < text.size();) {
+            size_t end = text.find(L',', start);
+            if (end == std::wstring::npos) end = text.size();
+            float pitch = 0, yaw = 0;
+            if (swscanf(text.substr(start, end - start).c_str(), L"%f / %f", &pitch, &yaw) < 1) {
+                Log("NeoAI.ini [%s] Pattern: cannot read it, kept the built-in one", Narrow(section).c_str());
+                return;
+            }
+            pattern.push_back({yaw, pitch});
+            start = end + 1;
+        }
+    }
+    out = std::move(pattern);
+}
+
+void LoadRecoil() {
+    g_recoils = BuiltInRecoil();
+    std::vector<wchar_t> names(8192);
+    GetPrivateProfileSectionNamesW(names.data(), static_cast<DWORD>(names.size()), g_path.c_str());
+    constexpr wchar_t kPrefix[] = L"WeaponRecoil.";
+    constexpr size_t kLength = 13;
+    for (const wchar_t* name = names.data(); *name; name += wcslen(name) + 1) {
+        if (_wcsnicmp(name, kPrefix, kLength) != 0) continue;
+        Recoil& recoil = g_recoils[Narrow(name + kLength)];
+        ReadPattern(name, recoil.pattern);
+        Read(name, L"FirstShot", recoil.firstShot);
+        Read(name, L"Ads", recoil.ads);
+        Read(name, L"GrowthPitch", recoil.growthPitch);
+        Read(name, L"GrowthYaw", recoil.growthYaw);
+        Read(name, L"Return", recoil.returnShare);
+        Read(name, L"ReturnSpeed", recoil.returnSpeed);
+        Read(name, L"DropYaw", recoil.dropYaw);
     }
 }
 
@@ -152,17 +226,22 @@ void Load() {
     Read(L"Features", L"SurpriseSurrender", c.surpriseSurrender);
     Read(L"Features", L"FireDiscipline", c.fireDiscipline);
     Read(L"Features", L"AimModel", c.aimModel);
+    Read(L"Features", L"FireModes", c.fireModes);
     Read(L"Features", L"Lean", c.lean);
     Read(L"Mod", L"OverlayRange", c.overlayRange);
     Read(L"Mod", L"OverlayMaxAgents", c.overlayMaxAgents);
     Read(L"Mod", L"SightRange", c.sightRange);
     Read(L"Mod", L"SightHalfAngle", c.sightHalfAngle);
     Read(L"Mod", L"SurrenderSurprise", c.surrenderSurprise);
+    Read(L"Mod", L"TraceBudget", c.traceBudget);
+    Read(L"Mod", L"DecisionsPerFrame", c.decisionsPerFrame);
     Read(L"Debug", L"Trace", c.trace);
     Read(L"Debug", L"Survey", c.survey);
     g_config = c;
     LoadSkills();
     LoadWeapons();
+    LoadWeights();
+    LoadRecoil();
     LoadTuning();
 }
 
@@ -180,6 +259,8 @@ void ConfigInit(const std::wstring& path) {
     if (WriteTime(g_written)) {
         Load();
     } else {
+        LoadWeights();
+        LoadRecoil();
         Log("No NeoAI.ini found, using defaults");
     }
 }
@@ -215,14 +296,22 @@ neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
     return skill;
 }
 
+float WeightFor(const std::string& weapon) {
+    const auto entry = g_weights.find(weapon);
+    return entry != g_weights.end() ? entry->second : 0.0f;
+}
+
+const Recoil* RecoilFor(const std::string& weapon) {
+    const auto entry = g_recoils.find(weapon);
+    return entry != g_recoils.end() && !entry->second.pattern.empty() ? &entry->second : nullptr;
+}
+
 neoai::WeaponProfile WeaponDefaults(WeaponKind kind) {
     const auto& v = g_weapons[static_cast<int>(kind)];
     neoai::WeaponProfile profile;
-    profile.baseSpreadDegrees = v[0];
-    profile.adsSpreadMultiplier = v[1];
-    profile.movingSpreadMultiplier = v[2];
-    profile.recoilDegrees = v[3];
-    profile.settleSeconds = v[4];
+    profile.movingSpreadMultiplier = v[0];
+    profile.settleSeconds = v[1];
+    profile.recoilDegrees = v[2];
     profile.lethal = kind != WeaponKind::LessLethal;
     return profile;
 }

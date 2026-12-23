@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "perf.h"
+
 namespace mod::game {
 namespace {
 
@@ -113,15 +115,44 @@ neoai::Vec3 Eyes(const SDK::AActor* character) {
     return ToCore(location);
 }
 
+neoai::Vec3 ViewDirection(const SDK::AActor* character) {
+    SDK::FVector location{};
+    SDK::FRotator rotation{};
+    character->GetActorEyesViewPoint(&location, &rotation);
+    constexpr float kRadians = kPi / 180.0f;
+    const float pitch = static_cast<float>(rotation.Pitch) * kRadians;
+    const float yaw = static_cast<float>(rotation.Yaw) * kRadians;
+    return {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+}
+
+neoai::Vec3 WeaponDirection(const SDK::AReadyOrNotCharacter* character) {
+    const SDK::ABaseMagazineWeapon* weapon = character->GetEquippedWeapon();
+    if (IsAlive(weapon) && IsAlive(weapon->BulletSpawn)) return ToCore(weapon->BulletSpawn->GetForwardVector());
+    return ViewDirection(character);
+}
+
+float AngleDegrees(const neoai::Vec3& a, const neoai::Vec3& b) {
+    const float lengths = std::sqrt((a.x * a.x + a.y * a.y + a.z * a.z) * (b.x * b.x + b.y * b.y + b.z * b.z));
+    if (lengths < 1e-6f) return 0.0f;
+    float dot = (a.x * b.x + a.y * b.y + a.z * b.z) / lengths;
+    if (dot > 1.0f) dot = 1.0f;
+    if (dot < -1.0f) dot = -1.0f;
+    return std::acos(dot) * 180.0f / kPi;
+}
+
 namespace {
 
 // Visibility-channel line trace. Returns true when something is in the way.
 bool Trace(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, SDK::AActor* ignoreA,
-           SDK::AActor* ignoreB, SDK::FHitResult& hit) {
-    SDK::AActor* ignored[2] = {ignoreA, ignoreB};
-    const int count = (ignoreA ? 1 : 0) + (ignoreB ? 1 : 0);
-    if (!ignoreA) ignored[0] = ignoreB;
-    const SDK::TArray<SDK::AActor*> ignore(ignored, count, 2);
+           SDK::AActor* ignoreB, SDK::FHitResult& hit, SDK::AActor* ignoreC = nullptr,
+           SDK::AActor* ignoreD = nullptr) {
+    SDK::AActor* ignored[4];
+    int count = 0;
+    for (SDK::AActor* actor : {ignoreA, ignoreB, ignoreC, ignoreD}) {
+        if (actor) ignored[count++] = actor;
+    }
+    const SDK::TArray<SDK::AActor*> ignore(ignored, count, 4);
+    perf::CountTrace();
     SDK::FLinearColor none{};
     return SDK::UKismetSystemLibrary::LineTraceSingle(
         world, ToGame(from), ToGame(to), SDK::ETraceTypeQuery::TraceTypeQuery1, true, ignore,
@@ -131,9 +162,9 @@ bool Trace(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, S
 }  // namespace
 
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
-               SDK::AActor* ignoreA, SDK::AActor* ignoreB) {
+               SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC, SDK::AActor* ignoreD) {
     SDK::FHitResult hit{};
-    return !Trace(world, from, to, ignoreA, ignoreB, hit);
+    return !Trace(world, from, to, ignoreA, ignoreB, hit, ignoreC, ignoreD);
 }
 
 std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
@@ -148,9 +179,9 @@ std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Ve
 
 float VisibleFraction(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer,
                       SDK::AReadyOrNotCharacter* target, neoai::Vec3* aim) {
-    static const SDK::FName kBones[] = {MakeName(L"head"),       MakeName(L"spine_03"), MakeName(L"pelvis"),
-                                        MakeName(L"upperarm_l"), MakeName(L"upperarm_r"),
-                                        MakeName(L"foot_l"),     MakeName(L"foot_r")};
+    static const SDK::FName kBones[] = {MakeName(L"head"),        MakeName(L"spine_3"), MakeName(L"pelvis"),
+                                        MakeName(L"upperarm_LE"), MakeName(L"upperarm_RI"),
+                                        MakeName(L"foot_LE"),     MakeName(L"foot_RI")};
     // Share of a standing body that each sample stands for.
     static constexpr float kWeight[] = {0.10f, 0.30f, 0.20f, 0.10f, 0.10f, 0.10f, 0.10f};
 

@@ -19,6 +19,30 @@ struct Sight {
     float visible = 0;     // 0..1 at the last look
     double since = 0;      // in view continuously since
     double last = -100;    // last look that saw anything
+    float offAngle = 0;    // degrees between the gun and them when they came into view
+};
+
+// A burst or a string of automatic fire being carried out, a round per TryFireWeapon call.
+struct Volley {
+    bool active = false;
+    neoai::ActorId target = 0;
+    const SDK::UObject* activity = nullptr;  // the game's combat activity that pulled the trigger
+    int activityIndex = -1;
+    const SDK::UObject* weapon = nullptr;
+    neoai::FirePlan plan;
+    neoai::ShooterState shooter;  // as it was when the trigger was pulled
+    std::uint64_t seed = 0;
+    int planned = 0, fired = 0;
+    int magazineBefore = 0;
+    double roundAt = 0;           // when the last round left, or the string began
+};
+
+// What was last made out of the target; kept briefly, the traces are the dear part.
+struct BodyCache {
+    neoai::ActorId target = 0;
+    double at = -100;
+    neoai::BodyView body;
+    float visible = 0;
 };
 
 struct Agent {
@@ -53,6 +77,15 @@ struct Agent {
     // Shooting.
     neoai::ActorId targetId = 0;
     double targetSince = 0, targetSeen = -100;
+    float acquireDegrees = 0;  // how far off the gun was when targetId was taken up
+    float turnRate = 0;        // deg/s the view is swinging, smoothed
+    neoai::Vec3 lastView;
+    double viewAt = -100;
+    BodyCache look;
+    Volley volley;
+    neoai::FireMode planMode = neoai::FireMode::Single;  // the last pull, for the readout
+    int planRounds = 0;
+    double planAt = -100;
     int recentShots = 0;
     double lastShot = -100;
     double aimUntil = 0;  // ImproveAim: the weapon counts as shouldered until then
@@ -83,14 +116,15 @@ bool IsThreat(const Agent& self, const Agent& other);
 
 struct Gun {
     SDK::ABaseMagazineWeapon* weapon = nullptr;
+    std::string name;
     neoai::WeaponProfile profile;
     int rounds = 0;       // in the weapon
     int spares = 0;       // spare magazines that still hold rounds
     int total = 0;
-    float movementSpread = 0;  // degrees per cm/s the game itself adds to every shot on the move
 };
-Gun ReadGun(const Agent& agent);
+Gun ReadGun(const Agent& agent, double now);
 
+// Everything but secondsOnTarget and clearanceCm, which depend on what is being aimed at.
 neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now);
 
 class Roster {
