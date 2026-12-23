@@ -38,7 +38,7 @@ void Fired(SDK::ABaseMagazineWeapon* weapon, const void* params, double now);
 void Damage(Roster& roster, const SDK::UObject* object, const void* params);
 // Multicast_TakeDamage or Multicast_DamageBlocked on a character.
 void Hurt(const Agent& victim, const void* params, bool blocked);
-// Multicast_PerformHitscan: the direction the game broadcasts for its own trace.
+// Multicast_PerformHitscan: the line of the game's own trace, one call per projectile.
 void Hitscan(const SDK::UObject* weapon, const void* params);
 // Writes out the rounds whose outcome is in. Call once a frame.
 void Flush(double now);

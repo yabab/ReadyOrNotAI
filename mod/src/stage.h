@@ -1,7 +1,7 @@
 // Test staging ([Debug] Stage=1, off by default, never for play). scripts/tests writes
 // commands to stage.cmd beside the ini; this carries them out and answers in the log with
-// "stage <seq> ok|fail|item ...". Verbs: open, status, list, navsample, park, place, scan,
-// motion, hold, set, arm, refill, god, release. See scripts/tests/lib/GameTest.psm1. Game thread only.
+// "stage <seq> ok|fail|item ...". Verbs: open, world, status, list, navsample, park, place,
+// scan, motion, hold, set, arm, refill, god, release. See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 
 #include "agents.h"

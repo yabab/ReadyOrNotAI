@@ -37,9 +37,10 @@ struct Record {
     std::string bone, others;
     float actualYaw = 0, actualPitch = 0;  // the hit's line, from what was sent
     float startOff = -1, impactCm = -1;
-    float echo = -1;           // angle of the broadcast direction from what was sent
+    float echo = -1;           // angle of the first projectile's broadcast line from what was sent
     std::string trace;         // our own line along what was sent
     float traceCm = -1;
+    std::string real;          // ...and along the broadcast lines: the target's if any strikes
     float sentOff = -1;        // the direction the server call carried, from what was planned
 };
 
@@ -71,25 +72,21 @@ const char* RoleName(neoai::Role role) {
     }
 }
 
-// Our own line along the direction sent, for comparison with what the game reports.
-void TraceAlong(Record& r) {
+// Our own line along a direction from the shot's origin: what it strikes first, and how far.
+std::string TraceAlong(const Record& r, const neoai::Vec3& direction, float* cm) {
     SDK::UWorld* world = game::World();
-    if (!world || !game::IsAlive(r.shooter)) return;
-    const neoai::Vec3 end{r.origin.x + r.direction.x * 20000, r.origin.y + r.direction.y * 20000,
-                          r.origin.z + r.direction.z * 20000};
+    if (!world || !game::IsAlive(r.shooter)) return {};
+    const neoai::Vec3 end{r.origin.x + direction.x * 20000, r.origin.y + direction.y * 20000,
+                          r.origin.z + direction.z * 20000};
     SDK::FHitResult hit{};
     auto* shooter = const_cast<SDK::AActor*>(r.shooter);
     auto* weapon = static_cast<SDK::AActor*>(const_cast<SDK::UObject*>(r.weapon));
-    if (!game::LineHit(world, r.origin, end, shooter, weapon, hit)) {
-        r.trace = "none";
-        return;
-    }
+    if (!game::LineHit(world, r.origin, end, shooter, weapon, hit)) return "none";
     SDK::UPrimitiveComponent* component = hit.Component.Get();
     SDK::AActor* actor = game::IsAlive(component) ? component->GetOwner() : nullptr;
-    r.traceCm = game::Distance(r.origin, game::ToCore(hit.ImpactPoint));
-    if (actor == r.target) r.trace = "target:" + hit.BoneName.ToString();
-    else if (game::IsA(actor, SDK::AReadyOrNotCharacter::StaticClass())) r.trace = "character";
-    else r.trace = "world";
+    if (cm) *cm = game::Distance(r.origin, game::ToCore(hit.ImpactPoint));
+    if (actor == r.target) return "target:" + hit.BoneName.ToString();
+    return game::IsA(actor, SDK::AReadyOrNotCharacter::StaticClass()) ? "character" : "world";
 }
 
 void Write(const Record& r) {
@@ -98,7 +95,7 @@ void Write(const Record& r) {
            r.impacts, r.hurt, r.blocked, r.bone.c_str(), r.others.c_str());
     Append(line, ",\"actual\":[%.3f,%.3f],\"startoff\":%.1f,\"impactcm\":%.0f,\"echo\":%.3f,\"sentoff\":%.3f",
            r.actualYaw, r.actualPitch, r.startOff, r.impactCm, r.echo, r.sentOff);
-    Append(line, ",\"trace\":\"%s\",\"tracecm\":%.0f}", r.trace.c_str(), r.traceCm);
+    Append(line, ",\"trace\":\"%s\",\"tracecm\":%.0f,\"real\":\"%s\"}", r.trace.c_str(), r.traceCm, r.real.c_str());
     Log("shot-record %s", line.c_str());
 }
 
@@ -164,6 +161,16 @@ void Planned(const Aimed& a, double now) {
 }
 
 void Fired(SDK::ABaseMagazineWeapon* weapon, const void* params, double now) {
+    // Whatever the weapon reports from here on belongs to this round, recorded or not: the
+    // earlier round's outcome is complete.
+    for (auto it = g_flying.begin(); it != g_flying.end();) {
+        if (it->weapon == weapon) {
+            Write(*it);
+            it = g_flying.erase(it);
+        } else {
+            ++it;
+        }
+    }
     const auto entry = g_aimed.find(weapon);
     if (entry == g_aimed.end()) return;
     const auto* shot = static_cast<const SDK::Params::BaseMagazineWeapon_Server_OnFire*>(params);
@@ -177,16 +184,7 @@ void Fired(SDK::ABaseMagazineWeapon* weapon, const void* params, double now) {
     if (!game::IsAlive(r.shooter) || !game::IsAlive(r.target)) return;
     r.sentOff = game::AngleDegrees(sent, r.direction);
     r.firedAt = now;
-    TraceAlong(r);
-    // One outcome per weapon at a time: the earlier round's is complete by now.
-    for (auto it = g_flying.begin(); it != g_flying.end();) {
-        if (it->weapon == weapon) {
-            Write(*it);
-            it = g_flying.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    r.trace = TraceAlong(r, r.direction, &r.traceCm);
     g_flying.push_back(std::move(r));
 }
 
@@ -240,7 +238,10 @@ void Hitscan(const SDK::UObject* weapon, const void* params) {
     const auto* shot = static_cast<const SDK::Params::BaseMagazineWeapon_Multicast_PerformHitscan*>(params);
     const neoai::Vec3 out = game::ToCore(shot->HitscanShot.Direction);
     const float length = std::sqrt(out.x * out.x + out.y * out.y + out.z * out.z);
-    if (length > 0.01f) r->echo = game::AngleDegrees(out, r->direction);
+    if (!(length > 0.01f)) return;
+    if (r->echo < 0) r->echo = game::AngleDegrees(out, r->direction);
+    const std::string struck = TraceAlong(*r, {out.x / length, out.y / length, out.z / length}, nullptr);
+    if (r->real.empty() || struck.compare(0, 7, "target:") == 0) r->real = struck;
 }
 
 void Flush(double now) {

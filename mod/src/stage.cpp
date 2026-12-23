@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -22,6 +23,7 @@ namespace {
 constexpr float kRadians = 0.017453292f;
 constexpr float kHalfHeight = 90.0f;       // of a standing character: actor location above the floor
 constexpr int kPairsPerFrame = 60;         // spot pairs a `place` tries in one frame
+constexpr float kPlayerStride = 100.0f;    // cm the player walks either side per second of period
 
 struct Command {
     std::string seq, verb;
@@ -44,6 +46,9 @@ struct Held {
     bool strafe = false;
     float period = 1.5f, scale = 1.0f;
     double since = 0;
+    neoai::Vec3 anchor;             // where the player's strafe is centred
+    int leg = -1;                   // which way the player is being walked
+    double toggled = -100;          // the player's crouch is a toggle: give it time to take
 };
 
 struct Search {
@@ -270,6 +275,7 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
         held.crouchSet = true;
         Held& other = g_held[KeyOf(*target)];
         other.hold = true;
+        held.since = other.since = 0;  // a new spot: strafe about it
         other.crouch = targetCrouched;
         other.crouchSet = true;
         Reply(c, "ok", "dist=%.0f cover=%.2f tried=%zu from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
@@ -335,9 +341,10 @@ int Refill(SDK::ABaseMagazineWeapon* weapon) {
 
 // The model part a struck bone belongs to, as a letter: head, torso, pelvis, a/A left and
 // right arm, l/L left and right leg, o anything else of theirs.
-char PartLetter(const std::string& bone) {
+char PartLetter(std::string bone) {
+    for (char& c : bone) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));  // "Head", "hand_LE"
     auto has = [&](const char* word) { return bone.find(word) != std::string::npos; };
-    const bool left = has("_LE");
+    const bool left = has("_le");
     if (has("head") || has("neck") || has("jaw") || has("eye")) return 'H';
     if (has("spine") || has("clavicle") || has("breast")) return 'T';
     if (has("pelvis")) return 'P';
@@ -362,7 +369,7 @@ void Scan(SDK::UWorld* world, Roster& roster, const Command& c) {
     const neoai::Vec3 chest = game::ToCore(target->actor->Mesh->GetSocketLocation(spine));
     neoai::TargetView view;
     view.distance = game::Distance(eyes, chest);
-    view.stance = target->actor->bIsCrouching ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    view.stance = game::Crouched(target->actor) ? neoai::Stance::Crouched : neoai::Stance::Standing;
     view.facingDegrees = game::BearingDegrees(game::Forward(target->actor), target->location, shooter->location);
     view.body = body::Measure(world, shooter->actor, target->actor, eyes, eyes, chest, view.facingDegrees);
     view.visibleFraction = view.body.measured ? neoai::VisibleShare(view) : 0.0f;
@@ -429,7 +436,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "opening %s", c.Text("map").c_str());
         return true;
     }
-    if (c.verb == "status") {
+    if (c.verb == "world") {
         Reply(c, "ok", "world=%s live=%d characters=%zu", game::Name(world).c_str(), roster != nullptr,
               roster ? roster->All().size() : 0);
         return true;
@@ -462,6 +469,23 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     }
     if (c.verb == "scan") {
         Scan(world, *roster, c);
+        return true;
+    }
+    if (c.verb == "status") {
+        Agent* who = Named(*roster, c.Text("who", "player"));
+        if (!who) {
+            Reply(c, "fail", "no such character");
+            return true;
+        }
+        static const SDK::FName head = game::MakeName(L"head"), foot = game::MakeName(L"foot_LE");
+        auto* mesh = who->actor->Mesh;
+        const float tall = game::IsAlive(mesh)
+                               ? game::ToCore(mesh->GetSocketLocation(head)).z - game::ToCore(mesh->GetSocketLocation(foot)).z
+                               : 0.0f;
+        const neoai::Vec3 v = game::Velocity(who->actor);
+        Reply(c, "ok", "crouch=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f",
+              static_cast<int>(game::Crouched(who->actor)), std::hypot(v.x, v.y), tall, who->location.x,
+              who->location.y, who->location.z);
         return true;
     }
     if (c.verb == "park") {
@@ -510,6 +534,9 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     Held& held = g_held[KeyOf(*who)];
     if (c.verb == "motion") {
         held.strafe = c.Text("mode", "strafe") == "strafe";
+        if (!held.strafe && who->role == neoai::Role::Player && game::IsAlive(who->actor->CharacterMovement)) {
+            who->actor->CharacterMovement->Velocity.X = who->actor->CharacterMovement->Velocity.Y = 0;
+        }
         held.period = c.Number("period", 1.5f);
         held.scale = c.Number("scale", 1.0f);
         held.since = 0;
@@ -572,9 +599,12 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         Agent* agent = key == -1 ? player : ByIndex(roster, key);
         if (!agent || !game::IsAlive(agent->actor, agent->index)) continue;
         SDK::AReadyOrNotCharacter* actor = agent->actor;
-        if (held.crouchSet && actor->bIsCrouching != held.crouch) {
-            if (held.crouch) actor->Crouch(false);
-            else actor->UnCrouch(false);
+        if (held.crouchSet && key != -1 && actor->bIsCrouching != held.crouch) {
+            actor->bIsCrouching = held.crouch;  // the AI's; the game takes it back unless held
+        } else if (held.crouchSet && key == -1 && actor->bIsCrouched != held.crouch &&
+                   (now - held.toggled > 0.8 || now < held.toggled)) {
+            held.toggled = now;
+            static_cast<SDK::APlayerCharacter*>(actor)->ToggleCrouch();  // the player's
         }
         if (held.stress >= 0) agent->stress = held.stress;
         if (held.suppression >= 0) agent->suppression = held.suppression;
@@ -582,14 +612,27 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         if (held.strafe) {
             const Agent* toward = key == -1 ? other : player;
             if (!toward) continue;
-            if (held.since == 0) held.since = now;
-            const bool right = std::fmod(now - held.since + held.period / 2, held.period * 2) < held.period;
-            const float dx = toward->location.x - agent->location.x, dy = toward->location.y - agent->location.y;
+            const bool start = held.since == 0;
+            if (start) {
+                held.since = now;
+                held.anchor = agent->location;
+                held.leg = -1;
+            }
+            const float dx = toward->location.x - held.anchor.x, dy = toward->location.y - held.anchor.y;
             const float length = std::max(std::hypot(dx, dy), 1.0f);
-            SDK::FVector direction{};
-            direction.X = (right ? -dy : dy) / length;
-            direction.Y = (right ? dx : -dx) / length;
-            actor->AddMovementInput(direction, held.scale, true);
+            const float rightX = -dy / length, rightY = dx / length;
+            if (game::IsAlive(actor->CharacterMovement)) {
+                // The player's pawn ignores added input and the AI fights it: set the walking
+                // speed itself, turning round this far either side of where it was put.
+                const float offset = (agent->location.x - held.anchor.x) * rightX +
+                                     (agent->location.y - held.anchor.y) * rightY;
+                const float reach = kPlayerStride * held.period;
+                if (held.leg < 0 || offset < -reach) held.leg = 1;
+                else if (offset > reach) held.leg = 0;
+                const float speed = actor->CharacterMovement->MaxWalkSpeed * held.scale * (held.leg ? 1.0f : -1.0f);
+                actor->CharacterMovement->Velocity.X = rightX * speed;
+                actor->CharacterMovement->Velocity.Y = rightY * speed;
+            }
         } else if (held.hold && key != -1) {
             StopMoving(actor);
         }
