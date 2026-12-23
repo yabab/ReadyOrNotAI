@@ -17,10 +17,15 @@ import sys
 from collections import defaultdict
 
 VIEW = re.compile(r'stage (\d+) item view (.*)$')
+JOINTS = re.compile(r'stage (\d+) item joints (\S+)\s*$')
+SAMPLES = re.compile(r'stage (\d+) item samples (\S+)\s*$')
 ROW = re.compile(r'stage (\d+) item row (\d+) (\S+) (\S+)\s*$')
 PARTS = ('head', 'torso', 'pelvis', 'arm', 'arm', 'leg', 'leg')   # [body] key of each part
 SIGNS = (0, 0, 0, 1, -1, 1, -1)                                   # unmeasured: beside the middle
 SIGMAS = (0.5, 1.0, 2.0, 4.0)                                     # degrees
+# Agreement is required from 1 degree: no round of 1,890 recorded in staged fights had less
+# than 0.96 degrees of error, so 0.5 is shown for interest only.
+ASSERTED = (1.0, 2.0, 4.0)
 DEG = 180 / math.pi
 
 
@@ -42,6 +47,18 @@ def load(paths):
                     scan['aim'] = [float(v) for v in values['aim'].split(',')]
                     scan['parts'] = [[float(v) for v in p.split(',')] for p in values['parts'].split(';')]
                     open_scans[found.group(1)] = scan
+                    continue
+                found = JOINTS.search(line.rstrip())
+                if found and found.group(1) in open_scans:
+                    open_scans[found.group(1)]['joints'] = {
+                        name: [float(v) for v in at.split(',')]
+                        for name, at in (j.split(':') for j in found.group(2).split(';'))}
+                    continue
+                found = SAMPLES.search(line.rstrip())
+                if found and found.group(1) in open_scans:
+                    open_scans[found.group(1)].setdefault('samples', []).extend(
+                        (int(part), *[float(v) for v in at.split(',')])
+                        for part, at in (p.split(':') for p in found.group(2).split(';')))
                     continue
                 found = ROW.search(line.rstrip())
                 if found and found.group(1) in open_scans:
@@ -155,9 +172,9 @@ def errors(scans, body):
     total = 0.0
     for scan in scans:
         model = raster(scan, body)
-        for s in SIGMAS:
+        for s in ASSERTED:
             total += (chance(scan, model, s) - scan['real_chance'][s]) ** 2
-    return total / (len(scans) * len(SIGMAS))
+    return total / (len(scans) * len(ASSERTED))
 
 
 def fit(scans, body, key_suffix):
@@ -243,17 +260,51 @@ def check(rows, args, scans):
         if name != 'all' and len(group) < 6:
             continue
         limit = args.gap if name == 'all' else args.bucket_gap
-        for sigma in SIGMAS:
+        for sigma in ASSERTED:
             gap = sum(s['model_chance'][sigma] - s['real_chance'][sigma] for s in group) / len(group)
             if abs(gap) > limit:
                 failures.append('%s %s, sigma %g: the model says %+.1f points against the real shape (limit %.0f)' %
                                 (name, bucket, sigma, 100 * gap, 100 * limit))
-    scatter = sum(abs(s['model_chance'][x] - s['real_chance'][x]) for s in scans for x in SIGMAS) / (
-        len(scans) * len(SIGMAS))
+    scatter = sum(abs(s['model_chance'][x] - s['real_chance'][x]) for s in scans for x in ASSERTED) / (
+        len(scans) * len(ASSERTED))
     print('mean absolute difference per scan and sigma: %.1f points' % (100 * scatter))
     if scatter > args.scatter:
         failures.append('mean absolute difference %.1f points (limit %.0f)' % (100 * scatter, 100 * args.scatter))
     return failures
+
+
+# Which scan letters are which part; arms and legs are two of each.
+LETTERS = (('head', 'H'), ('torso', 'T'), ('pelvis', 'P'), ('arm', 'aA'), ('leg', 'lL'))
+
+
+def part_sizes(scans, body):
+    """What each part of a wholly visible target measures: the area a bullet can strike it on
+    and how far that reaches across and up, beside the [body] rectangle for it. Nearer parts
+    hide farther ones, so a torso behind the arms measures smaller than it is."""
+    out = ['', 'measured parts of wholly visible targets (area cm2, extent across x up in cm)',
+           '%-16s %-10s %4s %6s %5s   %-9s %s' % ('part', 'seen from', 'n', 'area', 'sd', 'extent', '[body] w x h = area')]
+    median = lambda v: sorted(v)[len(v) // 2] if v else 0
+    for crouched in (0, 1):
+        for view, wanted in (('front/back', lambda f: f < 30 or f > 150), ('side', lambda f: 60 < f < 120)):
+            group = [s for s in scans if s['crouch'] == crouched and s['visible'] >= 0.97 and wanted(abs(s['facing']))]
+            if not group:
+                continue
+            for part, letters in LETTERS:
+                areas, across, upward = [], [], []
+                for s in group:
+                    for letter in letters:
+                        cells = [(i, j) for j, (real, _) in s['rows'].items() for i, c in enumerate(real) if c == letter]
+                        areas.append(len(cells) * s['step'] ** 2)
+                        if cells:
+                            across.append((max(i for i, _ in cells) - min(i for i, _ in cells) + 1) * s['step'])
+                            upward.append((max(j for _, j in cells) - min(j for _, j in cells) + 1) * s['step'])
+                mean = sum(areas) / len(areas)
+                sd = math.sqrt(sum((a - mean) ** 2 for a in areas) / len(areas))
+                name = part + ('_crouched' if crouched else '')
+                size = '%3.0f x %3.0f = %5.0f' % (body[name][0], body[name][1], body[name][0] * body[name][1]) if body else ''
+                out.append('%-16s %-10s %4d %6.0f %5.0f   %3.0f x %-3.0f %s' %
+                           (name, view, len(group), mean, sd, median(across), median(upward), size))
+    return '\n'.join(out)
 
 
 def replica(scans, body):
@@ -298,6 +349,7 @@ def main():
               (100 * replica(scans, body)))
     text, rows = table(scans)
     print(text)
+    print(part_sizes(scans, body))
     failures = check(rows, args, scans)
     for failure in failures:
         print('DISAGREES  ' + failure)

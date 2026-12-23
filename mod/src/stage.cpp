@@ -371,7 +371,8 @@ void Scan(SDK::UWorld* world, Roster& roster, const Command& c) {
     view.distance = game::Distance(eyes, chest);
     view.stance = game::Crouched(target->actor) ? neoai::Stance::Crouched : neoai::Stance::Standing;
     view.facingDegrees = game::BearingDegrees(game::Forward(target->actor), target->location, shooter->location);
-    view.body = body::Measure(world, shooter->actor, target->actor, eyes, eyes, chest, view.facingDegrees);
+    std::vector<body::Seen> seen;
+    view.body = body::Measure(world, shooter->actor, target->actor, eyes, eyes, chest, view.facingDegrees, &seen);
     view.visibleFraction = view.body.measured ? neoai::VisibleShare(view) : 0.0f;
 
     neoai::AimSolution aim;
@@ -395,6 +396,38 @@ void Scan(SDK::UWorld* world, Roster& roster, const Command& c) {
           view.distance, view.stance == neoai::Stance::Crouched, view.facingDegrees, view.visibleFraction,
           target->role == neoai::Role::Player ? "player" : target->role == neoai::Role::Suspect ? "suspect" : "other",
           aim.yawDegrees, aim.pitchDegrees, step, wide, high, columns, rows, parts.c_str());
+
+    // Where the joints are, cm right and up of the chest, for trying other shapes offline.
+    static const char* const kJoints[] = {"head",        "neck_1",      "spine_3",     "spine_1",     "pelvis",
+                                          "thigh_LE",    "thigh_RI",    "calf_LE",     "calf_RI",     "foot_LE",
+                                          "foot_RI",     "upperarm_LE", "upperarm_RI", "lowerarm_LE", "lowerarm_RI",
+                                          "hand_LE",     "hand_RI"};
+    const float acrossYaw = std::atan2(chest.y - eyes.y, chest.x - eyes.x);
+    std::string joints;
+    for (const char* bone : kJoints) {
+        const SDK::FName name = game::MakeName(Wide(bone).c_str());
+        if (!target->actor->Mesh->DoesSocketExist(name)) continue;
+        const neoai::Vec3 at = game::ToCore(target->actor->Mesh->GetSocketLocation(name));
+        char one[64];
+        std::snprintf(one, sizeof one, "%s%s:%.1f,%.1f", joints.empty() ? "" : ";", bone,
+                      -(at.x - chest.x) * std::sin(acrossYaw) + (at.y - chest.y) * std::cos(acrossYaw),
+                      at.z - chest.z);
+        joints += one;
+    }
+    Reply(c, "item", "joints %s", joints.c_str());
+
+    // The points the visibility came from, a dozen a line: part:cm right,cm up,clear.
+    std::string points;
+    for (std::size_t i = 0; i < seen.size(); ++i) {
+        char one[48];
+        std::snprintf(one, sizeof one, "%s%d:%.1f,%.1f,%d", points.empty() ? "" : ";", static_cast<int>(seen[i].part),
+                      seen[i].right, seen[i].up, static_cast<int>(seen[i].clear));
+        points += one;
+        if (i + 1 == seen.size() || i % 12 == 11) {
+            Reply(c, "item", "samples %s", points.c_str());
+            points.clear();
+        }
+    }
 
     const float yaw = std::atan2(chest.y - eyes.y, chest.x - eyes.x);
     const float pitch = std::atan2(chest.z - eyes.z, std::max(std::hypot(chest.x - eyes.x, chest.y - eyes.y), 1.0f));

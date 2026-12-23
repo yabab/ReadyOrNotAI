@@ -38,6 +38,9 @@ const Sample kPoints[kSamples] = {
     {BodyPart::Torso, kSpine3, kNeck, 0.5f, -1, 0}, {BodyPart::Torso, kSpine3, kNeck, 0.5f, 1, 0},
     {BodyPart::Torso, kSpine2, kSpine2, 0, -1, 0},  {BodyPart::Torso, kSpine2, kSpine2, 0, 1, 0},
     {BodyPart::Torso, kSpine1, kSpine1, 0, -1, 0},  {BodyPart::Torso, kSpine1, kSpine1, 0, 1, 0},
+    // Down the middle too, or a gap that shows only the middle of a chest reads as hidden.
+    {BodyPart::Torso, kSpine3, kNeck, 0.5f, 0, 0},  {BodyPart::Torso, kSpine2, kSpine2, 0, 0, 0},
+    {BodyPart::Torso, kSpine1, kSpine1, 0, 0, 0},
     {BodyPart::Pelvis, kPelvis, kPelvis, 0, 0, 0},  {BodyPart::Pelvis, kThighL, kThighL, 0, 0, 0},
     {BodyPart::Pelvis, kThighR, kThighR, 0, 0, 0},
     {BodyPart::LeftArm, kUpperArmL, kUpperArmL, 0, 0, 0},
@@ -86,7 +89,7 @@ unsigned BonesOf(const SDK::AReadyOrNotCharacter* target, const SDK::USkeletalMe
 
 neoai::BodyView Measure(SDK::UWorld* world, SDK::AReadyOrNotCharacter* shooter, SDK::AReadyOrNotCharacter* target,
                         const neoai::Vec3& eyes, const neoai::Vec3& muzzle, const neoai::Vec3& chest,
-                        float facingDegrees) {
+                        float facingDegrees, std::vector<Seen>* seen) {
     neoai::BodyView view;
     auto* mesh = target->Mesh;
     if (!game::IsAlive(mesh)) return view;
@@ -121,10 +124,13 @@ neoai::BodyView Measure(SDK::UWorld* world, SDK::AReadyOrNotCharacter* shooter, 
                                 a.z + (b.z - a.z) * sample.blend + sample.up};
         Sum& sum = sums[static_cast<int>(sample.part)];
         ++sum.total;
-        if (!game::ClearLine(world, eyes, point, shooter, target, mine, theirs)) continue;
-        if (apart && !game::ClearLine(world, muzzle, point, shooter, target, mine, theirs)) continue;
+        const bool clear = game::ClearLine(world, eyes, point, shooter, target, mine, theirs) &&
+                           (!apart || game::ClearLine(world, muzzle, point, shooter, target, mine, theirs));
+        const float right = (point.x - chest.x) * across.x + (point.y - chest.y) * across.y;
+        if (seen) seen->push_back({sample.part, right, point.z - chest.z, clear});
+        if (!clear) continue;
         ++sum.clear;
-        sum.right += (point.x - chest.x) * across.x + (point.y - chest.y) * across.y;
+        sum.right += right;
         sum.up += point.z - chest.z;
     }
 
