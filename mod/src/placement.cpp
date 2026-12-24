@@ -31,6 +31,7 @@ constexpr float kWorthLeaning = 0.2f;    // a lean has to hide, or show, this mu
 constexpr double kAfterNothing = 3.0;    // before looking again when standing was as good as it gets
 constexpr double kSearchEvery = 1.0, kReviewEvery = 2.5;
 constexpr float kMoved = 50.0f;  // own or threat's movement that makes a decision stale
+constexpr float kSameGoal = 75.0f;  // a path ends on the navmesh, not quite at the spot asked for
 // Having moved, no further move for this long, unless the threat shifts this much.
 constexpr double kStayPut = 8.0;
 constexpr float kThreatShift = 200.0f;
@@ -550,7 +551,13 @@ void Stop(Agent& agent, double now, double again) {
     State& s = agent.place;
     if (s.phase == Phase::Idle) return;
     if (auto* controller = ControllerOf(agent)) {
-        if (s.phase == Phase::Moving) controller->StopMovement();
+        // A move of ours that another order has replaced is left to run.
+        if (s.phase == Phase::Moving) {
+            auto* path = controller->GetPathFollowingComponent();
+            if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.goal) < kSameGoal) {
+                controller->StopMovement();
+            }
+        }
         // Only ours to take back: the game sets its own when it has something to look at.
         if (s.focused && game::Distance(game::ToCore(controller->GetFocalPoint()), s.focus) < 1) {
             controller->K2_ClearFocus();
