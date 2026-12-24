@@ -120,21 +120,64 @@ function Test-GameInFront {
     [void][NeoAITest.Window]::GetWindowThreadProcessId([NeoAITest.Window]::GetForegroundWindow(), [ref]$owner)
     $owner -eq (Get-GamePid)
 }
+# A real press says nothing when the game window is not the one listening: the player may be at
+# the computer and click elsewhere. Each press notes that, and the check of what it did then
+# fails as unmeasurable rather than blaming the mod.
+$script:away = ''       # who was in front instead, at a press since the last check
+$script:pressed = @()   # what has been pressed since the last check
+$script:pressMark = 0   # the log's length before the first of them
+function Get-FrontName {
+    $owner = [uint32]0
+    [void][NeoAITest.Window]::GetWindowThreadProcessId([NeoAITest.Window]::GetForegroundWindow(), [ref]$owner)
+    $process = Get-Process -Id $owner -ErrorAction SilentlyContinue
+    if ($process) { return $process.ProcessName }
+    return 'no window'
+}
+# True when the game is in front; if not, the next check is told.
+function Test-Listening {
+    if (Test-GameInFront) { return $true }
+    $script:away = Get-FrontName
+    return $false
+}
+function Add-Press([string]$Name) {
+    if (-not $script:pressed) { $script:pressMark = (Get-SessionLog).Count }
+    $script:pressed += $Name
+}
+# A check of what real presses did. A failure says which of them the game saw (the mod's trace
+# of the keys the player's controller holds).
+function Assert-Press([bool]$Passed, [string]$What) {
+    if ($script:away) {
+        Assert-That $false "$What (unmeasurable: the game window was not in front, $($script:away) was)"
+    }
+    else {
+        if (-not $Passed -and $script:pressed) {
+            $since = @((Get-SessionLog) | Select-Object -Skip $script:pressMark)
+            $seen = @($script:pressed | Where-Object { $name = $_; $since -match "Input: the game has $name down" })
+            $What = "$What [sent $($script:pressed -join ', '); the game saw $(if ($seen) { $seen -join ', ' } else { 'none of them' })]"
+        }
+        Assert-That $Passed $What
+    }
+    $script:away = ''; $script:pressed = @()
+}
 # Presses a key, only into the game.
 function Send-GameKey([string]$Name) {
     $code = Get-KeyCode $Name
-    if (-not $code -or -not (Test-GameInFront)) { return $false }
+    if (-not $code) { return $false }
+    Add-Press $Name
+    if (-not (Test-Listening)) { return $false }
     $scan = [byte][NeoAITest.Window]::MapVirtualKey($code, 0)
     $extended = [uint32]$(if ($Name -eq 'Insert' -or $Name -eq 'Home') { 1 } else { 0 })
     [NeoAITest.Window]::keybd_event([byte]$code, $scan, $extended, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 120
+    $held = Test-Listening
     [NeoAITest.Window]::keybd_event([byte]$code, $scan, $extended -bor 2, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 900
-    return $true
+    return $held
 }
 # A middle click in the middle of the game window, only into the game.
 function Send-GameClick {
-    if (-not (Test-GameInFront)) { return $false }
+    Add-Press 'MiddleMouseButton'
+    if (-not (Test-Listening)) { return $false }
     $window = (Get-Process -Id (Get-GamePid)).MainWindowHandle
     $size = New-Object NeoAITest.Window+Rect
     [void][NeoAITest.Window]::GetClientRect($window, [ref]$size)
@@ -144,9 +187,10 @@ function Send-GameClick {
     [void][NeoAITest.Window]::SetCursorPos($middle.X, $middle.Y)
     [NeoAITest.Window]::mouse_event(0x20, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 120
+    $held = Test-Listening
     [NeoAITest.Window]::mouse_event(0x40, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 900
-    return $true
+    return $held
 }
 # Opens the menu as a player does, with the OpenSwatCommand button. A player has also clicked
 # into the game window long before that; a mission the stage started never has been, and then a
@@ -409,17 +453,17 @@ try {
     Set-LookingAtNothing
     Start-Sleep -Seconds 1
     if (-not (Test-GameInFront)) {
-        Write-Host 'skip real key presses: the game window is not in front'
+        Assert-That $false "the real key presses (unmeasurable: the game window is not in front, $(Get-FrontName) is)"
     }
     else {
-        Assert-That (Open-ByButton) 'the OpenSwatCommand button opens the menu'
+        Assert-Press (Open-ByButton) 'the OpenSwatCommand button opens the menu'
         Close-Menu
         foreach ($bind in @{ Action = 'SelectElementRed'; Team = 1 }, @{ Action = 'SelectElementBlue'; Team = 2 },
             @{ Action = 'SelectElementGold'; Team = 5 }) {
             $key = Get-BoundKey $bind.Action
             $sent = Send-GameKey $key
             $menu = Get-Menu
-            Assert-That ($sent -and $menu.Open -and $menu.Team -eq $bind.Team) "$key ($($bind.Action)) opens the menu of team $($bind.Team)"
+            Assert-Press ($sent -and $menu.Open -and $menu.Team -eq $bind.Team) "$key ($($bind.Action)) opens the menu of team $($bind.Team)"
             Close-Menu
         }
         $size = New-Object NeoAITest.Window+Rect
@@ -427,9 +471,17 @@ try {
         foreach ($codename in 'Alpha', 'Bravo', 'Charlie', 'Delta') {
             if ($names -notcontains $codename) { continue }
             $key = Get-ModKey "${codename}Key"
-            $sent = Send-GameKey $key   # with the last member's menu still open
+            $sent = Send-GameKey $key   # with a menu still open
             $menu = Get-Menu
-            Assert-That ($sent -and $menu.Open -and $menu.Member -eq $codename) "$key opens $codename's menu"
+            Assert-Press ($sent -and $menu.Open -and $menu.Member -eq $codename) "$key opens $codename's menu"
+            # The game's own key, straight after: which member key, if any, leaves it deaf. Red and
+            # blue by turns, as a team key for the team already picked rebuilds nothing.
+            $other = if ($codename -in 'Alpha', 'Charlie') { @{ Action = 'SelectElementRed'; Team = 1 } }
+            else { @{ Action = 'SelectElementBlue'; Team = 2 } }
+            $sent = Send-GameKey (Get-BoundKey $other.Action)
+            $menu = Get-Menu
+            Assert-Press ($sent -and $menu.Open -and $menu.Member -eq 'none' -and $menu.Team -eq $other.Team) `
+                "after $key the game still takes $(Get-BoundKey $other.Action): team $($other.Team)'s menu replaces $codename's"
         }
         Start-Sleep -Seconds 2
         $now = New-Object NeoAITest.Window+Rect
@@ -438,7 +490,7 @@ try {
             "F11 leaves the window alone ($($size.Right)x$($size.Bottom) -> $($now.Right)x$($now.Bottom))"
         Close-Menu
         [void](Send-GameKey (Get-BoundKey 'SelectElementGold'))
-        Assert-That (Get-Menu).Open 'the game still gets its own keys after the member keys'
+        Assert-Press (Get-Menu).Open 'the game still gets its own keys after the member keys'
         Close-Menu
 
         if ($door) {
@@ -449,15 +501,15 @@ try {
             Start-Sleep -Seconds 1
             [void](Open-ByButton)
             $sub = @(Get-Top (Get-Menu) | Where-Object { $_.Subs -gt 0 })[0]
-            $inside = $out = [pscustomobject]@{ Depth = -1 }
+            $inside = $left = [pscustomobject]@{ Depth = -1 }
             if ($sub) {
                 [void](Send-GameKey (Get-BoundKey "SwatInputKey$($digits[[int]$sub.Path - 1])"))
                 $inside = Get-Menu
                 [void](Send-GameKey $back)
-                $out = Get-Menu
+                $left = Get-Menu
             }
-            Assert-That ($inside.Depth -eq 1 -and $out.Depth -eq 0) `
-                "control, the game's own menu: a number key opens $($sub.Text) and $back goes back (depth $($inside.Depth), then $($out.Depth))"
+            Assert-Press ($inside.Depth -eq 1 -and $left.Depth -eq 0) `
+                "control, the game's own menu: a number key opens $($sub.Text) and $back goes back (depth $($inside.Depth), then $($left.Depth))"
             Close-Menu
             Set-Feature 1
 
@@ -469,14 +521,14 @@ try {
             $first = (Get-Menu).BottomText
             [void](Send-GameKey $back)
             $second = (Get-Menu).BottomText
-            Assert-That ($first -eq 'TO CONTEXTUAL' -and $second -eq 'TO GENERIC') `
+            Assert-Press ($first -eq 'TO CONTEXTUAL' -and $second -eq 'TO GENERIC') `
                 "$back switches the pages ($first, then $second; $(Get-KeysHeard $mark) of 2 presses reached the menu)"
             Close-Menu
         }
 
         $mark = (Get-SessionLog).Count
         [void](Send-GameKey (Get-BoundKey 'SelectElementRed'))
-        Assert-That (Get-Menu).Open 'and the game still gets its keys after BACK'
+        Assert-Press (Get-Menu).Open 'and the game still gets its keys after BACK'
         Close-Menu
         $toggled = @((Get-SessionLog) | Select-Object -Skip $mark | Where-Object { $_ -match 'Behaviour changes' })
         Assert-That ($toggled.Count -eq 0) 'the red team key leaves the master switch alone'
@@ -485,7 +537,7 @@ try {
         [void](Send-GameKey $key)
         [void](Send-GameKey $key)
         $toggled = @((Get-SessionLog) | Select-Object -Skip $mark | Where-Object { $_ -match 'Behaviour changes' })
-        Assert-That ($toggled.Count -eq 2 -and $toggled[0] -match 'OFF' -and $toggled[1] -match 'ON') "$key is the master switch"
+        Assert-Press ($toggled.Count -eq 2 -and $toggled[0] -match 'OFF' -and $toggled[1] -match 'ON') "$key is the master switch"
     }
 
     Assert-That (Test-GameAlive) 'the game is still running'

@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <iterator>
 #include <map>
 #include <set>
 #include <type_traits>
@@ -51,6 +52,7 @@ static_assert(sizeof(Command) == 0x60);
 constexpr std::size_t kSubCommands = 0x50;   // TArray<FSwatCommand>, unreflected
 constexpr std::size_t kContextHit = 0x500;   // widget: weak pointer to what is looked at
 constexpr std::size_t kGamepad = 0x8B1;      // widget
+constexpr std::size_t kInputBlocked = 0x30D9;  // player: no order keys while set
 constexpr std::size_t kActivityCharacter = 0x208;
 constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
 // The SWAT controller's members that hold activities, first and last of each run. Other
@@ -157,7 +159,6 @@ struct Menu {
     Ref widget;
     Ref member;           // a member key's menu is about them
     SDK::ETeamType team{};  // the team picked when it was opened
-    bool labelled = false;  // the bottom line carries our words
 };
 
 struct Preference {
@@ -166,6 +167,7 @@ struct Preference {
 };
 
 Menu g_menu;
+bool g_labelled = false;  // the bottom line carries our words: outlasts the menu it was put on
 Ref g_pending;                            // the member whose key is opening the menu
 std::map<int, Preference> g_preferred;    // by the officer's object index
 std::map<std::pair<int, int>, std::array<std::uint8_t, kSlotSize>> g_ownSlots;  // officer, slot
@@ -746,12 +748,24 @@ void Arrange(Page& page) {
     NamePlaces(*page.list, about, squad);
 }
 
+SDK::APlayerCharacter* Player(SDK::UWorld* world);
+
+// The game goes on building the page of a closed menu. That one is left the game's own, and
+// what was known about the menu that closed (a member, the page switched to) is forgotten.
+bool Closed(void* widget) {
+    SDK::APlayerCharacter* player = Player(SDK::UWorld::GetWorld());
+    if (!player || player->SwatCommandWidget != widget || player->bIsSwatCommandOpen) return false;
+    g_menu = {};
+    return true;
+}
+
 void __fastcall SetPageDetour(void* widget, Array* list, std::uint8_t context) {
     std::uint8_t shown = context;
     bool ours = false;
     if (Active() && widget && list) {
         // Arranged on a copy, so that a fault leaves the game its own page to show.
         Guarded([&] {
+            if (Closed(widget)) return;
             Step("menu page: copy");
             Array copy = Copy(*list);
             Page page{static_cast<Widget*>(widget), &copy, context};
@@ -793,10 +807,10 @@ void Dress(Widget* widget) {
     if (label) {
         entry->SetVisibility(SDK::ESlateVisibility::HitTestInvisible);
         Show(entry->CommandText, Kept(label));
-        g_menu.labelled = true;
-    } else if (g_menu.labelled) {
+        g_labelled = true;
+    } else if (g_labelled) {
         Show(entry->CommandText, entry->SwatCommand.CommandText);
-        g_menu.labelled = false;
+        g_labelled = false;
     }
     if (Officer* member = Active() ? g_menu.member.Get<Officer>() : nullptr) {
         std::string name = Codename(member);
@@ -1122,6 +1136,37 @@ void OpenMemberShielded(void* context) {
     Shielded([&] { OpenMember(*static_cast<MemberPress*>(context)); });
 }
 
+// [Debug] Trace: which of these keys reach the player's controller, and whether the game
+// still has the keyboard. Tells a key that did nothing apart from one that never arrived.
+void WatchInput(SDK::UWorld* world) {
+    static const wchar_t* const kKeys[] = {L"F5",   L"F6",  L"F7",    L"F8",   L"F9",   L"F10", L"F11",
+                                           L"One",  L"Two", L"Three", L"Four", L"Five", L"Six", L"Seven",
+                                           L"Eight", L"Nine", L"Tab", L"Insert", L"MiddleMouseButton"};
+    static SDK::FName names[std::size(kKeys)];
+    static bool named = false, down[std::size(kKeys)] = {};
+    static int was = -1;
+    SDK::APlayerController* controller = SDK::UGameplayStatics::GetPlayerController(world, 0);
+    if (!game::IsAlive(controller)) return;
+    if (!named) {
+        for (std::size_t i = 0; i < std::size(kKeys); ++i) names[i] = game::MakeName(kKeys[i]);
+        named = true;
+    }
+    for (std::size_t i = 0; i < std::size(kKeys); ++i) {
+        SDK::FKey key{};
+        key.KeyName = names[i];
+        const bool now = controller->IsInputKeyDown(key);
+        if (now && !down[i]) Log("Input: the game has %ls down", kKeys[i]);
+        down[i] = now;
+    }
+    SDK::APlayerCharacter* player = Player(world);
+    const bool focus = GetFocus() != nullptr;  // a window of this thread has the keyboard
+    const bool cursor = controller->bShowMouseCursor;
+    const bool blocked = player && Byte(player, kInputBlocked) != 0;
+    const int state = (focus ? 1 : 0) | (cursor ? 2 : 0) | (blocked ? 4 : 0);
+    if (state != was) Log("Input: keyboard focus %d, mouse cursor %d, order keys blocked %d", focus, cursor, blocked);
+    was = state;
+}
+
 // The game toggles fullscreen on F11: not while F11 opens a member's menu.
 void HoldF11(bool hold) {
     static bool held = false, original = false;
@@ -1139,7 +1184,8 @@ void HoldF11(bool hold) {
 // After a fault: takes what is ours off the screen, from a quiet place.
 void Tidy(SDK::UWorld* world) {
     g_tidy = false;
-    const bool labelled = g_menu.labelled;
+    const bool labelled = g_labelled;
+    g_labelled = false;
     g_menu = {};
     g_pending = {};
     Shielded([&] {
@@ -1284,6 +1330,7 @@ void Frame(SDK::UWorld* world, bool live) {
         }
     }
     if (g_ready) HoldF11(f11 && live && Active());
+    if (g_ready && live && Cfg().trace) Shielded([&] { WatchInput(world); });
     if (g_tidy) Tidy(world);
 }
 
