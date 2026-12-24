@@ -656,6 +656,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
                 if (agent.blind.active) return;
                 if (!agent.blind.fired) return EndThrow(agent, now, "the launcher did not fire (P8)");
                 ++g_tally.launches;
+                Note(agent, "the launcher fired");
                 s.throwStage = ThrowStage::Recover;
                 s.throwAt = now;
                 break;

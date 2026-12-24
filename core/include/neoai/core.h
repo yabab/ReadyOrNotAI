@@ -38,6 +38,15 @@ struct AimOffset {
     float pitchDegrees = 0;
 };
 
+// A rotation as the game keeps one: a unit quaternion, forward +x, right +y, up +z.
+struct Quat {
+    double x = 0, y = 0, z = 0, w = 1;
+};
+Quat operator*(const Quat& a, const Quat& b);  // b first, then a
+Quat Conjugate(const Quat& q);                 // of a unit quaternion: the way back
+// The turn that carries what `rotation` points along `by` off it: put it before `rotation`.
+Quat Deflection(const Quat& rotation, AimOffset by);
+
 // ---- Fire modes --------------------------------------------------------------
 
 enum class FireMode { Single, Burst, Auto };
@@ -270,6 +279,11 @@ std::uint64_t MixSeed(std::uint64_t a, std::uint64_t b);
 // for the odds to be true. (Pellet scatter is separate and not included.) Recoil that
 // is still uncorrected is an offset on top: SampleStringShot includes it.
 float AimErrorDegrees(const ShooterState& shooter, const TargetView& target);
+// For somebody who lays their own sights (the player), whose crosshair the game honours: what
+// stress, injury and posture add to their error, as a standard deviation per axis in degrees.
+// It is what turns a steady pair of hands into what the model gives an AI's in the same state.
+// Nothing when they are calm, unhurt and upright; crouching takes some of the rest off.
+float PlayerPenaltyDegrees(const ShooterState& shooter);
 // The spread the game itself adds to an AI's bullet (FirstShotSpread x (weapon +
 // ammunition + movement spread), every round), as a standard deviation per axis. 0 for
 // pellet weapons, whose spread is all per pellet.

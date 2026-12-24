@@ -45,6 +45,15 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
 A `bUseLowReady` weapon closer to a wall than `GetLowReadyRange()` cannot be fired: chance 0.
 Stress and the other factors shake the hands; they do not widen the barrel's spread.
 
+**The player's own rounds** (`[Features] PlayerPenalties`, off). The game gives the player no
+stance, lean, stress or injury term. When on, NeoAI works out the player's stress as it does an
+AI's, and turns each round off its line by the part those factors add to the hands: with
+m = crouch × lean × stress × injury, an error of hand × √(max(m² − 1, 0)), hand being
+hand_error_degrees × hold(weapon), less down the sights. Standing, calm and unhurt (or only
+crouched) changes nothing: the rounds are never made steadier than the game has them. The same
+turn goes on every pellet of a shell. It is applied where the game spawns the round, the one
+place all of a player's fire passes.
+
 ### The weapon's spread (even distribution, per pellet)
     what the game puts on an AI's bullet = ±FirstShotSpread × (SpreadPattern × attachments
                                             + ammo SpreadPattern × attachments
@@ -658,13 +667,19 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
 * **Equip** puts the chosen carried weapon in their hands. It is remembered for the level: whenever
   the game's AI would draw its own choice of weapon or their primary, they draw this one, unless it
   has no ammunition left.
-* **Keys.** `[Orders] AlphaKey`..`DeltaKey` (F8..F11) open a member's menu. The game's team keys
-  open the menu as well as picking the team. NeoAI's master switch and readout moved to Insert and
+* **Keys.** Four action mappings, `NeoAI_MenuAlpha`..`NeoAI_MenuDelta`, open a member's menu.
+  The game's controls screen lists them under Teamwork (the mod adds the four entries as the
+  screen is built) and keeps them in `Input.ini` with the other bindings. `[Orders]
+  AlphaKey`..`DeltaKey` (F8..F11) are what each starts as, until the game has saved one. The
+  keys are watched by virtual-key code, so a gamepad button or the mouse wheel cannot open a
+  menu, and nothing opens while the game is paused or a screen with a mouse pointer is up. The
+  game's team keys open the menu as well as picking the team. NeoAI's master switch and readout moved to Insert and
   Home, since the game binds F5..F7 to the teams. With F11 as a member key the engine's F11
   fullscreen toggle is held off while NeoAI is on.
 * **Codenames.** Where the game writes "Alpha" for the first in a queue at a door and "Bravo" for
   the second ("Swap With Alpha"), the line reads "1. Charlie": the number is the place, the name is
   who holds it now ("(open)" if nobody). An officer's codename is their `SquadPosition`.
+  The squad list at the bottom right of the screen has it after each name: "Name (ALPHA)".
 
 **How.** The command menu is native code (`USwatCommandWidget`; the widget blueprint is only its
 layout). Addresses are of this build, each checked against its bytes before use:

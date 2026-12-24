@@ -7,12 +7,13 @@
 #include "director.h"
 #include "game.h"
 #include "log.h"
+#include "orders.h"
 
 namespace mod {
 namespace {
 
 enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach, DoorDamaged,
-                  PointDamage, Blocked, Hitscan, Swept, Meleed };
+                  PointDamage, Blocked, Hitscan, Swept, Meleed, ControlsScreen };
 
 struct Seen {
     Kind kind = Kind::Ignore;
@@ -73,6 +74,10 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
     if (added) {
         const std::string name = function->GetName();
         entry->second.kind = Classify(name);
+        // "Construct" is every widget's: only the controls screen's is wanted.
+        if (name == "Construct" && game::Name(function->Outer) == "W_Options_Controls_UE5_C") {
+            entry->second.kind = Kind::ControlsScreen;
+        }
         entry->second.follow = WorthFollowing(name);
         if (Cfg().trace) {
             Log("event %s.%s on %s %s", game::Name(function->Outer).c_str(), name.c_str(),
@@ -89,6 +94,9 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
 
     switch (kind) {
         case Kind::Ignore:
+            break;
+        case Kind::ControlsScreen:
+            orders::BeforeControlsScreen(const_cast<SDK::UObject*>(object));
             break;
         case Kind::Tick: {
             const ULONGLONG now = GetTickCount64();

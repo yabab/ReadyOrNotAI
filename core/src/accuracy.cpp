@@ -64,6 +64,25 @@ int RecentShots(const ShooterState& shooter) {
     return std::clamp(shooter.recentShots, 0, static_cast<int>(GetTuning().accuracy.recoilShotCap));
 }
 
+// The wobble of the hands that hold it.
+float HandError(const ShooterState& shooter) {
+    const auto& a = GetTuning().accuracy;
+    const WeaponHandling& handling = shooter.weapon.handling;
+    const float hand = a.handErrorDegrees * a.skillAimMultiplier[Index(shooter.skill)] *
+                       Clamp(handling.holdFactor, 0.1f, 10);
+    return hand * Sighted(shooter, a.handAdsMultiplier / std::pow(Clamp(handling.adsZoom, 1, 20), a.zoomExponent));
+}
+
+// What their state multiplies that by.
+float StateFactor(const ShooterState& shooter) {
+    const auto& a = GetTuning().accuracy;
+    float factor = shooter.stance == Stance::Crouched ? a.crouchMultiplier : 1.0f;
+    factor *= LeanMultiplier(a, shooter.lean);
+    const float stress = Clamp01(shooter.stress);
+    factor *= 1.0f + a.stressFactor * stress * stress;
+    return factor * (1.0f + a.injuryFactor * (1.0f - Clamp01(shooter.health)));
+}
+
 // Whether the player's weapon has its first-shot flag set for this round.
 bool FirstShot(const WeaponHandling& handling, bool first) { return first || handling.firstShotStays; }
 
@@ -247,9 +266,7 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     const float turnRate = Clamp(std::fabs(shooter.turnRate), 0, 1000);
 
     // The hands: wobble, a weapon floating off the view, a weapon bouncing with each step.
-    float hand = a.handErrorDegrees * a.skillAimMultiplier[Index(shooter.skill)] *
-                 Clamp(handling.holdFactor, 0.1f, 10);
-    hand *= Sighted(shooter, a.handAdsMultiplier / std::pow(Clamp(handling.adsZoom, 1, 20), a.zoomExponent));
+    const float hand = HandError(shooter);
 
     const float running =
         Clamp01(shooter.speed / (a.fullSpeed * Clamp(handling.speedScale, 0.25f, 2.0f)));
@@ -271,12 +288,7 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     const float moving = Clamp(weapon.movingDegrees, 0, 45) * Clamp(heft, 0.9f, 1.1f) * running *
                          a.skillAimMultiplier[Index(shooter.skill)] * Sighted(shooter, a.swayAdsMultiplier);
     float sigma = std::sqrt(hand * hand + floating * floating + moving * moving);
-    if (shooter.stance == Stance::Crouched) sigma *= a.crouchMultiplier;
-    sigma *= LeanMultiplier(a, shooter.lean);
-
-    const float stress = Clamp01(shooter.stress);
-    sigma *= 1.0f + a.stressFactor * stress * stress;
-    sigma *= 1.0f + a.injuryFactor * (1.0f - Clamp01(shooter.health));
+    sigma *= StateFactor(shooter);
     sigma *= 1.0f + a.suppressionFactor * Clamp01(shooter.suppression);
     sigma *= 1.0f + a.impairmentFactor * Clamp01(shooter.impairment);
 
@@ -555,6 +567,34 @@ float AimErrorDegrees(const ShooterState& shooter, const TargetView& target) {
         variance += (w.sigmaX * w.sigmaX + w.sigmaY * w.sigmaY) / 2 + (w.evenX * w.evenX + w.evenY * w.evenY) / 6;
     }
     return Clamp(std::sqrt(variance), detail::kMinSigma, 90.0f);
+}
+
+float PlayerPenaltyDegrees(const ShooterState& shooter) {
+    const float factor = detail::StateFactor(shooter);
+    return factor > 1.0f ? detail::HandError(shooter) * std::sqrt(factor * factor - 1.0f) : 0.0f;
+}
+
+Quat operator*(const Quat& a, const Quat& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+Quat Conjugate(const Quat& q) { return {-q.x, -q.y, -q.z, q.w}; }
+
+Quat Deflection(const Quat& q, AimOffset by) {
+    constexpr double kRadians = 3.14159265358979323846 / 180;
+    const double pitch = by.pitchDegrees * kRadians, yaw = by.yawDegrees * kRadians;
+    const double angle = std::hypot(pitch, yaw);
+    if (!(angle > 0)) return {};
+    // The two directions square to what it points along: turning about one raises it,
+    // about the other carries it sideways.
+    const double right[3] = {2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z),
+                             2 * (q.y * q.z + q.w * q.x)};
+    const double up[3] = {2 * (q.x * q.z + q.w * q.y), 2 * (q.y * q.z - q.w * q.x),
+                          1 - 2 * (q.x * q.x + q.y * q.y)};
+    const double scale = std::sin(angle / 2) / angle;
+    return {(right[0] * pitch + up[0] * yaw) * scale, (right[1] * pitch + up[1] * yaw) * scale,
+            (right[2] * pitch + up[2] * yaw) * scale, std::cos(angle / 2)};
 }
 
 float GameSpreadDegrees(const ShooterState& shooter) {

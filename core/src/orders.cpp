@@ -17,6 +17,26 @@ constexpr int kF1 = 0x70, kF24 = 0x87, kNumPad0 = 0x60;
 constexpr Named kKeys[] = {{"Insert", 0x2D}, {"Delete", 0x2E},   {"Home", 0x24},  {"End", 0x23},
                            {"PageUp", 0x21}, {"PageDown", 0x22}, {"Pause", 0x13}, {"ScrollLock", 0x91}};
 
+// The game's key names that are not a letter or F1..F12.
+constexpr Named kGameKeys[] = {
+    {"Zero", '0'},          {"One", '1'},           {"Two", '2'},          {"Three", '3'},
+    {"Four", '4'},          {"Five", '5'},          {"Six", '6'},          {"Seven", '7'},
+    {"Eight", '8'},         {"Nine", '9'},          {"NumPadZero", 0x60},  {"NumPadOne", 0x61},
+    {"NumPadTwo", 0x62},    {"NumPadThree", 0x63},  {"NumPadFour", 0x64},  {"NumPadFive", 0x65},
+    {"NumPadSix", 0x66},    {"NumPadSeven", 0x67},  {"NumPadEight", 0x68}, {"NumPadNine", 0x69},
+    {"Multiply", 0x6A},     {"Add", 0x6B},          {"Subtract", 0x6D},    {"Decimal", 0x6E},
+    {"Divide", 0x6F},       {"BackSpace", 0x08},    {"Tab", 0x09},         {"Enter", 0x0D},
+    {"Pause", 0x13},        {"CapsLock", 0x14},     {"SpaceBar", 0x20},    {"PageUp", 0x21},
+    {"PageDown", 0x22},     {"End", 0x23},          {"Home", 0x24},        {"Left", 0x25},
+    {"Up", 0x26},           {"Right", 0x27},        {"Down", 0x28},        {"Insert", 0x2D},
+    {"Delete", 0x2E},       {"NumLock", 0x90},      {"ScrollLock", 0x91},  {"LeftShift", 0xA0},
+    {"RightShift", 0xA1},   {"LeftControl", 0xA2},  {"RightControl", 0xA3}, {"LeftAlt", 0xA4},
+    {"RightAlt", 0xA5},     {"Semicolon", 0xBA},    {"Equals", 0xBB},      {"Comma", 0xBC},
+    {"Hyphen", 0xBD},       {"Period", 0xBE},       {"Slash", 0xBF},       {"Tilde", 0xC0},
+    {"LeftBracket", 0xDB},  {"Backslash", 0xDC},    {"RightBracket", 0xDD}, {"Apostrophe", 0xDE},
+    {"LeftMouseButton", 0x01},   {"RightMouseButton", 0x02},   {"MiddleMouseButton", 0x04},
+    {"ThumbMouseButton", 0x05},  {"ThumbMouseButton2", 0x06}};
+
 std::string Lower(const std::string& text) {
     std::string out = text;
     for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -96,9 +116,47 @@ std::string KeyName(int code) {
     return "key " + std::to_string(code);
 }
 
+int GameKeyCode(const std::string& name) {
+    if (name.size() == 1 && name[0] >= 'A' && name[0] <= 'Z') return name[0];
+    if (name.size() >= 2 && name[0] == 'F' && Digits(name.substr(1))) {
+        const int number = std::atoi(name.c_str() + 1);
+        return number >= 1 && number <= 12 ? kF1 + number - 1 : 0;
+    }
+    for (const Named& key : kGameKeys) {
+        if (name == key.name) return key.code;
+    }
+    return 0;
+}
+
+std::string GameKeyName(int code) {
+    if (code >= 'A' && code <= 'Z') return std::string(1, static_cast<char>(code));
+    if (code >= kF1 && code < kF1 + 12) return "F" + std::to_string(code - kF1 + 1);
+    for (const Named& key : kGameKeys) {
+        if (key.code == code) return key.name;
+    }
+    return "";
+}
+
 const char* MemberName(int position) {
     static const char* const names[] = {"Alpha", "Bravo", "Charlie", "Delta"};
     return position >= 0 && position < 4 ? names[position] : nullptr;
+}
+
+std::string WithCodename(const std::string& text, int position) {
+    const auto tail = [](int at) {
+        std::string word = MemberName(at);
+        for (char& c : word) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return " (" + word + ")";
+    };
+    std::string name = text;
+    for (int at = 0; at < 4; ++at) {
+        const std::string there = tail(at);
+        if (name.size() >= there.size() && name.compare(name.size() - there.size(), there.size(), there) == 0) {
+            name.erase(name.size() - there.size());
+            break;
+        }
+    }
+    return MemberName(position) && !name.empty() ? name + tail(position) : name;
 }
 
 bool PlaceOfCommand(int type, Place& place) {

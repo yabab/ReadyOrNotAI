@@ -9,15 +9,27 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "weapons.h"
 
 namespace mod::kit {
 namespace {
 
 constexpr std::uint64_t kRoll = 0x6772656e616465;  // a draw of its own, apart from every other
+constexpr std::uint64_t kLauncherRoll = 0x6c61756e636865;
 
-bool Listed(const std::vector<std::string>& list, const std::string& name) {
-    return std::any_of(list.begin(), list.end(),
-                       [&](const std::string& entry) { return _stricmp(entry.c_str(), name.c_str()) == 0; });
+int g_launchers = 0;  // given out this mission
+
+// True when this draw of theirs comes up.
+bool Drawn(const Agent& agent, std::uint64_t which, float chance) {
+    return static_cast<double>(neoai::MixSeed(agent.id, which) >> 11) * 0x1.0p-53 < chance;
+}
+
+// Whether every one the spawn point might have sent out is on the list.
+bool AllListed(const std::vector<std::string>& list, const std::vector<std::string>& rows) {
+    return !rows.empty() && std::all_of(rows.begin(), rows.end(), [&](const std::string& row) {
+        return std::any_of(list.begin(), list.end(),
+                           [&](const std::string& entry) { return _stricmp(entry.c_str(), row.c_str()) == 0; });
+    });
 }
 
 // Anything they could throw already, spent or not.
@@ -29,7 +41,67 @@ bool HasGrenade(const SDK::UInventoryComponent* inventory) {
     return false;
 }
 
+// A launcher for one of the soldiers, in place of their long gun unless KeepLongGun, and a
+// pistol to fall back on whatever happens.
+bool GiveLauncher(SDK::UWorld* world, Agent& agent, SDK::UInventoryComponent* inventory, const std::string& row) {
+    const Config& cfg = Cfg();
+    SDK::ABaseItem* pistol = nullptr;
+    std::vector<SDK::ABaseItem*> longGuns;
+    const SDK::TArray<SDK::ABaseItem*>& items = inventory->InventoryItems;
+    for (int i = 0; i < std::min(items.Num(), 32); ++i) {
+        SDK::ABaseItem* item = items[i];
+        if (!game::IsAlive(item) || !game::IsA(item, SDK::ABaseMagazineWeapon::StaticClass())) continue;
+        if (game::IsA(item, SDK::AGrenadeLauncher::StaticClass())) return false;  // has one already
+        const WeaponKind kind = weapons::KindOf(static_cast<const SDK::ABaseMagazineWeapon*>(item));
+        if (kind == WeaponKind::Pistol) pistol = item;
+        else if (kind != WeaponKind::LessLethal) longGuns.push_back(item);
+    }
+
+    std::string why;
+    auto spawn = [&](const std::string& name) -> SDK::ABaseItem* {
+        SDK::AActor* actor = SpawnItem(world, agent.actor, "revised", name, why);
+        if (!actor || !game::IsA(actor, SDK::ABaseMagazineWeapon::StaticClass())) {
+            Log("launchers: cannot give %s: %s", name.c_str(), actor ? "not a weapon" : why.c_str());
+            return nullptr;
+        }
+        auto* item = static_cast<SDK::ABaseItem*>(actor);
+        inventory->AddInventoryItem(item);
+        Refill(static_cast<SDK::ABaseMagazineWeapon*>(actor));
+        return item;
+    };
+
+    // The pistol first: without one they keep what they have.
+    if (!pistol) pistol = spawn(cfg.sidearmItem);
+    if (!pistol) return false;
+    SDK::ABaseItem* launcher = spawn(cfg.launcherItem);
+    if (!launcher) return false;
+
+    int removed = 0;
+    if (!cfg.launcherKeepsLongGun && !longGuns.empty()) {
+        // Never take the gun out of their hands unless the pistol has gone into them.
+        if (inventory->PutItemInHands(pistol, true, true, false)) {
+            for (SDK::ABaseItem* gun : longGuns) removed += inventory->DestroyInventoryItem(gun) ? 1 : 0;
+        }
+    }
+    Log("launchers: %s (%s) carries %s with %s to fall back on, long guns taken %d of %zu",
+        game::Name(agent.actor).c_str(), row.c_str(), game::ClassName(launcher).c_str(),
+        game::ClassName(pistol).c_str(), removed, longGuns.size());
+    return true;
+}
+
 }  // namespace
+
+int Refill(SDK::ABaseMagazineWeapon* weapon) {
+    int magazines = 0;
+    const int count = std::clamp(weapon->Magazines.Num(), 0, 32);
+    for (int i = 0; i < count; ++i) {
+        weapon->Magazines[i].Ammo = static_cast<std::uint16_t>(std::max(weapon->AmmoMax, 1.0f));
+        ++magazines;
+    }
+    return magazines;
+}
+
+void Reset() { g_launchers = 0; }
 
 SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
                        const std::string& name, std::string& why) {
@@ -80,14 +152,14 @@ void Issue(SDK::UWorld* world, Agent& agent) {
     agent.issued = true;
 
     const Config& cfg = Cfg();
+    // A spawn point that might have sent out someone not on a list arms nobody from it.
     const std::vector<std::string> rows = RosterRows(agent);
-    // A spawn point that might have sent out someone not on the list arms nobody.
-    if (rows.empty() || !std::all_of(rows.begin(), rows.end(),
-                                     [&](const std::string& row) { return Listed(cfg.grenadeRows, row); })) {
-        return;
+    if (g_launchers < cfg.launcherMax && AllListed(cfg.launcherRows, rows) &&
+        Drawn(agent, kLauncherRoll, cfg.launcherChance) && GiveLauncher(world, agent, inventory, rows.front())) {
+        ++g_launchers;
+        return;  // one or the other
     }
-    const double roll = static_cast<double>(neoai::MixSeed(agent.id, kRoll) >> 11) * 0x1.0p-53;
-    if (roll >= cfg.grenadeChance || HasGrenade(inventory)) return;
+    if (!AllListed(cfg.grenadeRows, rows) || !Drawn(agent, kRoll, cfg.grenadeChance) || HasGrenade(inventory)) return;
 
     std::string why;
     SDK::AActor* item = SpawnItem(world, agent.actor, "revised", cfg.grenadeItem, why);

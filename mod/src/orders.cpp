@@ -32,6 +32,9 @@
 #include "log.h"
 #include "natives.h"
 #include "sdk.h"
+#include "SDK/W_HumanCharacter_HUD_V2_classes.hpp"
+#include "SDK/W_Options_Controls_UE5_classes.hpp"
+#include "SDK/W_SWATTeamStatus_V2_classes.hpp"
 
 namespace mod::orders {
 namespace {
@@ -123,6 +126,7 @@ struct Functions {
     void(__fastcall* destroy)(void* command);
     void(__fastcall* grow)(Array* list, std::int32_t oldNum);
     void(__fastcall* free)(void* memory);
+    void*(__fastcall* realloc)(void* original, std::size_t size, std::uint32_t alignment);  // may be missing
     void(__fastcall* destroyText)(SDK::FText* text);
     void(__fastcall* weakSet)(void* weak, const SDK::UObject* object);
     SDK::UObject*(__fastcall* weakGet)(const void* weak);  // FWeakObjectPtr::Get, reads 8 bytes
@@ -1186,7 +1190,7 @@ void HoldF11(bool hold) {
 // A console a modding tool has switched on would open on a member key (UE4SS binds F10 to it,
 // and the game's own list has F11) and take the keyboard with it. While the keys are ours they
 // are off that list, looked at every frame as such a tool may write it again.
-void HoldConsoleKeys(bool hold) {
+void HoldConsoleKeys(const std::vector<int>& members, bool hold) {
     static std::vector<std::pair<int, SDK::FName>> taken;
     static std::array<SDK::FName, 12> functionKeys;
     static bool named = false;
@@ -1209,12 +1213,148 @@ void HoldConsoleKeys(bool hold) {
     }
     for (int at = 0; at < settings->ConsoleKeys.Num(); ++at) {
         SDK::FKey& key = settings->ConsoleKeys[at];
-        for (const int member : Cfg().memberKeys) {
+        for (const int member : members) {
             if (member < VK_F1 || member > VK_F12 || !(key.KeyName == functionKeys[member - VK_F1])) continue;
             taken.emplace_back(at, key.KeyName);
             key.KeyName = SDK::FName();
             break;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The keys that open a member's menu
+//
+// Four entries among the game's action mappings, so that its controls screen shows,
+// changes and saves them like any other key. NeoAI.ini's [Orders] keys are only what each
+// starts out as.
+
+constexpr int kMaxKeys = 4;  // per member: the screen offers two, Input.ini may hold more
+
+struct MenuAction {
+    const wchar_t* action;
+    const char* title;
+    const char* says;
+};
+
+constexpr MenuAction kMenuActions[4] = {
+    {L"NeoAI_MenuAlpha", "Alpha Command Menu", "Open the command menu for Alpha alone"},
+    {L"NeoAI_MenuBravo", "Bravo Command Menu", "Open the command menu for Bravo alone"},
+    {L"NeoAI_MenuCharlie", "Charlie Command Menu", "Open the command menu for Charlie alone"},
+    {L"NeoAI_MenuDelta", "Delta Command Menu", "Open the command menu for Delta alone"}};
+
+const SDK::FName& ActionName(int member) {
+    static const std::array<SDK::FName, 4> names = {
+        game::MakeName(kMenuActions[0].action), game::MakeName(kMenuActions[1].action),
+        game::MakeName(kMenuActions[2].action), game::MakeName(kMenuActions[3].action)};
+    return names[member];
+}
+
+// Gives an action the game has no word of its default. An unbound one stays unbound: the
+// game keeps it, with the key "None".
+void DefaultKeys() {
+    auto* settings = SDK::UInputSettings::GetDefaultObj();
+    if (!settings) return;
+    for (int member = 0; member < 4; ++member) {
+        bool listed = false;
+        for (const SDK::FInputActionKeyMapping& mapping : settings->ActionMappings) {
+            listed = listed || mapping.ActionName == ActionName(member);
+        }
+        if (listed) continue;
+        const std::string key = core::GameKeyName(Cfg().memberKeys[member]);
+        SDK::FInputActionKeyMapping mapping{};
+        mapping.ActionName = ActionName(member);
+        mapping.Key.KeyName = game::MakeName(key.empty() ? L"None" : Wide(key).c_str());
+        settings->AddActionMapping(mapping, false);
+        Log("Orders: %s is bound to %s, as NeoAI.ini has it", kMenuActions[member].title,
+            key.empty() ? "nothing" : key.c_str());
+    }
+}
+
+// The virtual-key codes that open `member`'s menu now; returns how many.
+int BoundKeys(int member, std::array<int, kMaxKeys>& out) {
+    int count = 0;
+    auto* settings = SDK::UInputSettings::GetDefaultObj();
+    if (!settings) return 0;
+    for (const SDK::FInputActionKeyMapping& mapping : settings->ActionMappings) {
+        if (count == kMaxKeys || !(mapping.ActionName == ActionName(member))) continue;
+        const int code = core::GameKeyCode(mapping.Key.KeyName.ToString());
+        if (code) out[count++] = code;
+    }
+    return count;
+}
+
+// A screen of the game's is up, one where a key may be being bound among them.
+bool InAScreen(SDK::UWorld* world) {
+    if (SDK::UGameplayStatics::IsGamePaused(world)) return true;
+    SDK::APlayerController* controller = SDK::UGameplayStatics::GetPlayerController(world, 0);
+    SDK::APlayerCharacter* player = Player(world);
+    return game::IsAlive(controller) && controller->bShowMouseCursor && !(player && player->bIsSwatCommandOpen);
+}
+
+// The controls screen lists the bindings of its arrays: the four go among the team keys.
+void ListKeys(SDK::UW_Options_Controls_UE5_C* screen) {
+    static_assert(sizeof(SDK::FKeyBinding) == 0x48);
+    DefaultKeys();
+    Array& list = AsArray(screen->TeamworkControls);
+    int at = list.num;
+    for (int i = 0; i < list.num; ++i) {
+        const auto& entry = reinterpret_cast<const SDK::FKeyBinding*>(list.data)[i];
+        if (entry.BindingName == ActionName(0)) return;  // already listed
+        if (entry.BindingName.ToString().rfind("SelectElement", 0) == 0) at = i + 1;
+    }
+    constexpr std::size_t kEach = sizeof(SDK::FKeyBinding);
+    auto* grown = static_cast<std::uint8_t*>(g_game.realloc(list.data, (list.num + 4) * kEach, 0));
+    if (!grown) return;
+    list.data = grown;
+    std::memmove(grown + (at + 4) * kEach, grown + at * kEach, (list.num - at) * kEach);
+    std::memset(grown + at * kEach, 0, 4 * kEach);
+    for (int member = 0; member < 4; ++member) {
+        auto& entry = reinterpret_cast<SDK::FKeyBinding*>(grown)[at + member];
+        entry.Enabled = true;
+        entry.BindingName = ActionName(member);
+        // The entry owns these two from here on: the screen's end frees them.
+        const SDK::FText title = MakeText(kMenuActions[member].title), says = MakeText(kMenuActions[member].says);
+        std::memcpy(&entry.FriendlyName, &title, sizeof title);
+        std::memcpy(&entry.Description, &says, sizeof says);
+        entry.AxisScale = 1.0f;
+        entry.InputKeyCategory = SDK::EInputKeyCategoryV2::KE_Shared;
+    }
+    list.num += 4;
+    list.max = list.num;
+    Log("Orders: the four member keys are listed on the controls screen");
+}
+
+// ---------------------------------------------------------------------------------------
+// The squad list at the bottom right: each officer's codename after their name
+
+std::vector<SDK::USwatCommandStatusWidget*> StatusRows(SDK::UWorld* world) {
+    std::vector<SDK::USwatCommandStatusWidget*> out;  // four to a list, Alpha first
+    SDK::APlayerCharacter* player = Player(world);
+    if (!player) return out;
+    auto* hud = reinterpret_cast<SDK::UW_HumanCharacter_HUD_V2_C*>(player->HumanCharacterWidget_V2);
+    if (!game::IsAlive(hud) || game::ClassName(hud) != "W_HumanCharacter_HUD_V2_C") return out;
+    for (SDK::UW_SWATTeamStatus_V2_C* list : {hud->SWATTeamStatus_V2, hud->SWATTeamStatus_V2_Gamepad}) {
+        if (!game::IsAlive(list)) continue;
+        for (SDK::USwatCommandStatusWidget* row :
+             {list->SWAT_Alpha_Status, list->SWAT_Beta_Status, list->SWAT_Charlie_Status, list->SWAT_Delta_Status}) {
+            out.push_back(game::IsAlive(row) ? row : nullptr);
+        }
+    }
+    return out;
+}
+
+// The game writes a name once and may write it again at any time, so this looks often.
+void NameSquadList(SDK::UWorld* world, bool wanted) {
+    const std::vector<SDK::USwatCommandStatusWidget*> rows = StatusRows(world);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (!rows[i]) continue;
+        const std::string shown = Shown(rows[i]->SwatName_Text);
+        const std::string named = core::WithCodename(shown, wanted ? static_cast<int>(i % 4) : -1);
+        if (named == shown) continue;
+        Show(rows[i]->SwatName_Text, Kept(named));
+        static int said = 0;
+        if (said < 40 && ++said) Log("Orders: the squad list says %s", named.c_str());
     }
 }
 
@@ -1327,6 +1467,10 @@ void InstallHooks() {
     g_ready = true;
 
     // Without these the menus still work.
+    if (!Find(g_game.realloc, 0xB8B370, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D",
+              "FMemory::Realloc")) {
+        Log("The member keys are not listed on the controls screen: set them in NeoAI.ini");
+    }
     const bool keys = g_selectAt[0] && g_selectAt[1] && g_selectAt[2] &&
                       Detour(kSelectRva[0], kSelect[0], reinterpret_cast<void*>(&SelectDetour<0>), g_select[0],
                              "the red team key") &&
@@ -1351,23 +1495,49 @@ bool Failed() {
     return g_off;
 }
 
+void BeforeControlsScreen(SDK::UObject* screen) {
+    if (!g_ready || g_off || !Cfg().orders || !g_game.realloc) return;
+    Guarded([&] {
+        Step("controls screen");
+        ListKeys(static_cast<SDK::UW_Options_Controls_UE5_C*>(screen));
+    });
+}
+
 void FaultNext() {
     g_faultNext = true;
 }
 
 void Frame(SDK::UWorld* world, bool live) {
-    static bool down[4] = {};
-    bool f11 = false;
-    for (int i = 0; i < 4; ++i) {
-        const int key = Cfg().memberKeys[i];
-        f11 = f11 || key == VK_F11;
-        if (director::KeyPressed(key, down[i]) && live && Active()) {
-            MemberPress press{world, i, false};
-            AsTheGame(&OpenMemberShielded, &press);
-        }
+    static bool down[4][kMaxKeys] = {};
+    static ULONGLONG named = 0;
+    std::vector<int> keys;  // every key that opens a menu
+    if (g_ready && !g_off) {
+        Shielded([&] {
+            Step("member keys");
+            DefaultKeys();
+            for (int member = 0; member < 4; ++member) {
+                std::array<int, kMaxKeys> bound{};
+                const int count = BoundKeys(member, bound);
+                for (int k = 0; k < count; ++k) {
+                    keys.push_back(bound[k]);
+                    if (director::KeyPressed(bound[k], down[member][k]) && live && Active() && !InAScreen(world)) {
+                        MemberPress press{world, member, false};
+                        AsTheGame(&OpenMemberShielded, &press);
+                    }
+                }
+            }
+        });
     }
+    if (g_ready && !g_off && live && GetTickCount64() - named >= 100) {
+        named = GetTickCount64();
+        Shielded([&] {
+            Step("squad list");
+            NameSquadList(world, Active());
+        });
+    }
+    const bool f11 = std::find(keys.begin(), keys.end(), VK_F11) != keys.end();
     if (g_ready) HoldF11(f11 && live && Active());
-    if (g_ready) HoldConsoleKeys(live && Active());
+    if (g_ready) HoldConsoleKeys(keys, live && Active());
     if (g_ready && live && Cfg().trace) Shielded([&] { WatchInput(world); });
     if (g_tidy) Tidy(world);
 }
@@ -1406,6 +1576,46 @@ std::vector<std::string> Squad(SDK::UWorld*) {
 }
 
 namespace {
+
+// The controls screen a test has open.
+Ref g_stageScreen;
+
+// The rows of that screen that hold a member's keys, two to an action.
+std::vector<SDK::UControlsBind*> KeyRows(const SDK::UObject* screen, int member) {
+    std::vector<SDK::UControlsBind*> out(2, nullptr);
+    auto* objects = SDK::UObject::GObjects.GetTypedPtr();
+    for (int i = 0; screen && i < objects->Num(); ++i) {
+        const SDK::UObject* object = objects->GetByIndex(i);
+        if (!game::IsAlive(object) || game::ClassName(object) != "W_ControlsBind_C") continue;
+        auto* row = static_cast<SDK::UControlsBind*>(const_cast<SDK::UObject*>(object));
+        if (static_cast<const SDK::UObject*>(row->SettingsMenu) != screen || !(row->BindName == ActionName(member))) {
+            continue;
+        }
+        if (row->BindIndex == 0 || row->BindIndex == 1) out[row->BindIndex] = row;
+    }
+    return out;
+}
+
+void DescribeKeys(const SDK::UObject* screen, std::vector<std::string>& out) {
+    for (int member = 0; member < 4; ++member) {
+        std::array<int, kMaxKeys> bound{};
+        const int count = BoundKeys(member, bound);
+        std::string keys;
+        for (int i = 0; i < count; ++i) keys += (keys.empty() ? "" : ",") + core::GameKeyName(bound[i]);
+        std::string line = "member=" + std::to_string(member) + " keys=" + (keys.empty() ? "none" : keys);
+        if (screen) {
+            const std::vector<SDK::UControlsBind*> rows = KeyRows(screen, member);
+            for (int i = 0; i < 2; ++i) {
+                std::string shown = "missing";
+                if (rows[i] && game::IsAlive(rows[i]->BindingText)) shown = ReadText(rows[i]->BindingText->GetText());
+                line += " row" + std::to_string(i) + "=" + (shown.empty() ? "blank" : shown);
+            }
+            // The title may hold spaces: last.
+            if (rows[0]) line += " title=" + ReadText(rows[0]->BindFriendlyName);
+        }
+        out.push_back(line);
+    }
+}
 
 void Describe(const Array& list, const std::string& path, std::vector<std::string>& out) {
     for (int i = 0; i < list.num; ++i) {
@@ -1561,6 +1771,57 @@ bool CloseMenu(SDK::UWorld* world) {
     if (!widget) return false;
     AsTheGame(&CloseShielded, widget);
     return true;
+}
+
+std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int member, const std::string& key) {
+    std::vector<std::string> out;
+    if (!g_ready || !world || member < 0 || member > 3) return out;
+    Shielded([&] {
+        Step("stage: screens");
+        if (act == "hud") {
+            const std::vector<SDK::USwatCommandStatusWidget*> rows = StatusRows(world);
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (!rows[i]) continue;
+                out.push_back("row=" + std::to_string(i) + " position=" +
+                              std::to_string(static_cast<int>(rows[i]->SquadPosition)) +
+                              " text=" + Shown(rows[i]->SwatName_Text));
+            }
+            return;
+        }
+        SDK::UUserWidget* screen = g_stageScreen.Get<SDK::UUserWidget>();
+        if (act == "controls" && !screen) {
+            SDK::UClass* type = SDK::UObject::FindClassFast("W_Options_Controls_UE5_C");
+            SDK::APlayerController* controller = SDK::UGameplayStatics::GetPlayerController(world, 0);
+            if (!type || !controller) return;
+            screen = SDK::UWidgetBlueprintLibrary::Create(world, type, controller);
+            if (!screen) return;
+            g_stageScreen.Set(screen);
+            screen->AddToViewport(1000);
+        }
+        if (act == "bind" && screen) {
+            SDK::UControlsBind* row = KeyRows(screen, member)[0];
+            if (!row) return;
+            SDK::FKey fresh{};
+            fresh.KeyName = game::MakeName(Wide(key).c_str());
+            row->RebindKey(fresh);
+            row->SetKeybindingText();
+        }
+        DescribeKeys(screen, out);
+        if (act == "controls" && screen) {
+            // The order the screen lists them in.
+            const Array& list = AsArray(static_cast<SDK::UW_Options_Controls_UE5_C*>(screen)->TeamworkControls);
+            for (int i = 0; i < list.num; ++i) {
+                const auto& entry = reinterpret_cast<const SDK::FKeyBinding*>(list.data)[i];
+                out.push_back("entry=" + std::to_string(i) + " name=" + entry.BindingName.ToString());
+            }
+        }
+        if (act == "shut" && screen) {
+            screen->RemoveFromParent();
+            g_stageScreen = {};
+            if (auto* settings = SDK::UInputSettings::GetDefaultObj()) settings->SaveKeyMappings();
+        }
+    });
+    return out;
 }
 
 }  // namespace mod::orders

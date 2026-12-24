@@ -62,13 +62,17 @@ has been played through a mission**: the checks place characters and ask one thi
   before going in; move from room to room; the practised pair up, the rest fight alone.
 - **Shooting through cover:** only at where they last saw or heard you.
 - **Throwables and launchers:** used when the suspect carries one. Soldier factions and the
-  terrorists of Neon Tomb and Relapse now and then carry a flashbang (15%).
-- **SWAT orders 1-5:** all five. Member keys are F8 to F11.
+  terrorists of Neon Tomb and Relapse now and then carry a flashbang (15%). A soldier may
+  carry a grenade launcher (5% each, at most one in a mission), with a pistol to fall back on.
+- **SWAT orders 1-5:** all five. Member keys are F8 to F11 to begin with.
+- **Member keys in the game's settings:** the controls screen lists one for each of Alpha to
+  Delta (Teamwork), saved with your other bindings.
+- **Codenames in the squad list:** each officer's codename stands beside their name at the
+  bottom right.
+- **Posture, stress and injury on your own rounds:** built, off (`PlayerPenalties=0`).
 - **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
   your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.
 
 **Cannot be done with what the game has:** suspects do not crouch (no animation for it).
 
-**Yours to decide:** whether any suspect should carry a launcher; whether the G3A3
-obeys its long low ready (`G3A3LowReady=1`); whether posture, stress and injury should weigh on the
-AI alone.
+**Yours to decide:** whether the G3A3 obeys its long low ready (`G3A3LowReady=1`; off).

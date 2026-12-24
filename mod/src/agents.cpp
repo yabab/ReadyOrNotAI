@@ -26,6 +26,8 @@ void ReadState(Agent& agent) {
 
 }  // namespace
 
+bool Agent::Feels() const { return ai || (role == neoai::Role::Player && Cfg().playerPenalties); }
+
 void Agent::Decide(double now, std::string text) {
     decision = std::move(text);
     decisionAt = now;

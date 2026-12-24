@@ -103,7 +103,7 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
 }  // namespace
 
 void Stress(Agent& agent, neoai::StressEvent event, float distance) {
-    if (!agent.ai || agent.down) return;
+    if (!agent.Feels() || agent.down) return;
     agent.stress = neoai::ApplyStress(agent.stress, event, distance, agent.skill);
 }
 

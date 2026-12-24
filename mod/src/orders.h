@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace SDK {
+class UObject;
 class UWorld;
 }
 
@@ -22,6 +23,9 @@ bool Hooked();
 bool Failed();
 // Once a frame. `live`: in a level NeoAI may change.
 void Frame(SDK::UWorld* world, bool live);
+// The game is about to build its controls screen (W_Options_Controls_UE5): the four member
+// keys go on it.
+void BeforeControlsScreen(SDK::UObject* screen);
 
 // For the test stage (scripts/tests/orders.ps1). The presses go through the game's own
 // handlers, as the keys do; false when they could not be made.
@@ -35,6 +39,11 @@ bool CloseMenu(SDK::UWorld* world);
 // The OpenSwatCommand button: the game's own way in, also while the menus are not ours, so a
 // test can ask the same of the game's menu.
 bool PressOpen(SDK::UWorld* world);
+// The settings screen and the squad list. `act`: "keys" (what each member's menu is bound
+// to), "controls" (open the game's controls screen and list its rows), "bind" (give
+// `member`'s first row the key named `key`), "shut" (close it and save the bindings),
+// "hud" (the names in the squad list).
+std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int member, const std::string& key);
 // The next member page faults half-way, to check what that leaves behind.
 void FaultNext();
 

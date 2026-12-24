@@ -1,5 +1,6 @@
 // What NeoAI adds to a suspect's kit: a flashbang, now and then, for the soldiers and
-// terrorists the game sends out without one. Game thread only.
+// terrorists the game sends out without one, and rarely a launcher for a soldier. Game thread
+// only.
 #pragma once
 
 #include <string>
@@ -21,8 +22,14 @@ SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const
 // there is none. Usually one.
 std::vector<std::string> RosterRows(const Agent& agent);
 
+// Fills the magazines of a weapon; returns how many.
+int Refill(SDK::ABaseMagazineWeapon* weapon);
+
 // Decides, once for each suspect and after the game has given them their weapons, whether
-// they get a grenade ([Grenades] in NeoAI.ini).
+// they get a launcher ([Launchers] in NeoAI.ini) or a grenade ([Grenades]).
 void Issue(SDK::UWorld* world, Agent& agent);
+
+// A new mission: the count of launchers starts again.
+void Reset();
 
 }  // namespace mod::kit

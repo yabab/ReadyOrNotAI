@@ -40,6 +40,9 @@ struct Config {
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
+    // Your own aim. The game puts nothing on the player's for stress, injury or posture; on,
+    // yours suffers what theirs does.
+    bool playerPenalties = false;
     // Suspect tactics (docs/design-tactics.md); all three need Senses.
     bool coverFire = true;        // fire through cover at where they sensed someone
     bool tactics = true;          // push, hold, give ground, take doors, stay together
@@ -65,6 +68,18 @@ struct Config {
         "sp_m_penthouse_rif", "sp_m_penthouse_smg", "sp_m_penthouse_pistol", "sp_m_penthouse_lmg",  // Ides of March
         "sp_m_club_01", "sp_m_club_02", "sp_m_club_03", "sp_m_club_03_Zahir",                   // Neon Tomb
         "sp_hospital_attackers", "sp_hospital_sneaky", "sp_hospital_elites"};                  // Relapse
+
+    // [Launchers]: now and then a soldier carries one, always with a pistol (kit.h).
+    float launcherChance = 0.05f;  // of each soldier; 0 gives none
+    int launcherMax = 1;           // in one mission
+    bool launcherKeepsLongGun = false;
+    std::string launcherItem = "Launcher_M320_Bang";
+    std::string sidearmItem = "Secondary_G19_V2";  // for one who has no pistol
+    std::vector<std::string> launcherRows{
+        "sp_m_mlo", "sp_m_mlo_guard", "sp_blacksentinel", "sp_blacksentinel_guard",  // A New America
+        "sp_m_hired", "sp_m_hired_pro",                                              // 3 Letter Triad
+        "sp_m_bankrobber_professional",                                              // All Gods Burn
+        "sp_m_penthouse_rif", "sp_m_penthouse_smg", "sp_m_penthouse_pistol", "sp_m_penthouse_lmg"};  // Ides of March
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm

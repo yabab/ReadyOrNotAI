@@ -262,20 +262,35 @@ void LoadTuning() {
 }
 
 // [Grenades]. The list of who is longer than the other settings' lines.
-void ReadGrenades(Config& c) {
-    const std::wstring item = Text(L"Grenades", L"Item");
-    if (!item.empty()) c.grenadeItem = Narrow(item);
+// Who= under `section`: the mission roster entries something is for.
+void ReadRows(const wchar_t* section, std::vector<std::string>& out) {
     wchar_t buffer[4096];
-    GetPrivateProfileStringW(L"Grenades", L"Who", L"", buffer, 4096, g_path.c_str());
+    GetPrivateProfileStringW(section, L"Who", L"", buffer, 4096, g_path.c_str());
     const std::wstring who = Trimmed(buffer);
     if (who.empty()) return;
-    c.grenadeRows.clear();
+    out.clear();
     for (std::size_t at = 0; at <= who.size();) {
         const std::size_t comma = std::min(who.find(L',', at), who.size());
         const std::wstring entry = Trimmed(who.substr(at, comma - at));
-        if (!entry.empty()) c.grenadeRows.push_back(Narrow(entry));
+        if (!entry.empty()) out.push_back(Narrow(entry));
         at = comma + 1;
     }
+}
+
+void ReadKit(Config& c) {
+    Read(L"Grenades", L"Chance", c.grenadeChance);
+    const std::wstring grenade = Text(L"Grenades", L"Item");
+    if (!grenade.empty()) c.grenadeItem = Narrow(grenade);
+    ReadRows(L"Grenades", c.grenadeRows);
+
+    Read(L"Launchers", L"Chance", c.launcherChance);
+    Read(L"Launchers", L"Max", c.launcherMax);
+    Read(L"Launchers", L"KeepLongGun", c.launcherKeepsLongGun);
+    const std::wstring launcher = Text(L"Launchers", L"Item");
+    if (!launcher.empty()) c.launcherItem = Narrow(launcher);
+    const std::wstring sidearm = Text(L"Launchers", L"Sidearm");
+    if (!sidearm.empty()) c.sidearmItem = Narrow(sidearm);
+    ReadRows(L"Launchers", c.launcherRows);
 }
 
 void Load() {
@@ -304,8 +319,8 @@ void Load() {
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
     ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
     CheckKeys(c);
-    Read(L"Grenades", L"Chance", c.grenadeChance);
-    ReadGrenades(c);
+    ReadKit(c);
+    Read(L"Features", L"PlayerPenalties", c.playerPenalties);
     Read(L"Features", L"ThreatChoice", c.threatChoice);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);

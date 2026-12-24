@@ -54,6 +54,21 @@ TEST(orders, key_names_go_both_ways) {
     CHECK_OP(orders::KeyCode("45"), ==, 45);
     CHECK_OP(orders::KeyCode("F25"), ==, 0);
     CHECK_OP(orders::KeyCode("Enter the dragon"), ==, 0);
+
+    // The game's own names, as its controls screen saves them.
+    CHECK_OP(orders::GameKeyCode("F8"), ==, 0x77);
+    CHECK_OP(orders::GameKeyCode("F"), ==, 'F');
+    CHECK_OP(orders::GameKeyCode("Four"), ==, '4');
+    CHECK_OP(orders::GameKeyCode("ThumbMouseButton"), ==, 0x05);
+    CHECK_OP(orders::GameKeyCode("None"), ==, 0);
+    CHECK_OP(orders::GameKeyCode("Gamepad_FaceButton_Bottom"), ==, 0);
+    CHECK_OP(orders::GameKeyCode("MouseScrollUp"), ==, 0);
+    CHECK_OP(orders::GameKeyCode("F13"), ==, 0);
+    for (int code = 1; code < 256; ++code) {
+        const std::string name = orders::GameKeyName(code);
+        if (!name.empty()) CHECK_OP(orders::GameKeyCode(name), ==, code);
+    }
+    CHECK(orders::GameKeyName(0x78) == std::string("F9"));
     CHECK_OP(orders::KeyCode(""), ==, 0);
     CHECK_OP(orders::KeyCode("999"), ==, 0);
     for (const char* name : {"F1", "F11", "Insert", "Home", "PageUp", "NumPad0", "ScrollLock"}) {
@@ -150,4 +165,13 @@ TEST(orders, back_switches_pages_only_where_there_is_a_context) {
     CHECK(pages.Back());
     pages.Reset();
     CHECK(!pages.Show(true));
+}
+
+TEST(orders, the_squad_list_names_each_member_once) {
+    CHECK(orders::WithCodename("Djz", 0) == std::string("Djz (ALPHA)"));
+    CHECK(orders::WithCodename("Djz (ALPHA)", 0) == std::string("Djz (ALPHA)"));
+    CHECK(orders::WithCodename("Djz (ALPHA)", 3) == std::string("Djz (DELTA)"));
+    CHECK(orders::WithCodename("Djz (CHARLIE)", -1) == std::string("Djz"));
+    CHECK(orders::WithCodename("Old Man (retired)", 1) == std::string("Old Man (retired) (BRAVO)"));
+    CHECK(orders::WithCodename("", 1) == std::string(""));
 }

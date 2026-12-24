@@ -293,8 +293,9 @@ omniscient again, so `Tactics` and `CoverFire` should require `Senses=1`.
 
 Decided: throwables and launchers are used by whoever carries one. Soldiers and terrorists the game
 arms without a grenade get a flashbang now and then (`[Grenades]`, 15%, `mod/src/kit.cpp`; who is
-named by mission roster entry, read at run time from the suspect's spawn point); nobody is given a
-launcher. Sharing stays as it is but for the two borrowed-position moves; the 4.5 cap is lifted
+named by mission roster entry, read at run time from the suspect's spawn point). A soldier now
+and then carries a grenade launcher (`[Launchers]`, 5%, one a mission) with a flashbang round, a
+pistol and no long gun. Sharing stays as it is but for the two borrowed-position moves; the 4.5 cap is lifted
 (`[Suspects] SuspectCoverCap=1` restores it).
 
 Differences from the above:

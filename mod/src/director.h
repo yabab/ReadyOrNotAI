@@ -4,6 +4,7 @@
 
 #include "sdk.h"
 
+
 namespace mod::fire {
 struct Pull;
 struct Due;
@@ -41,6 +42,9 @@ void AfterPull(fire::Pull& pull);
 // Once a frame, from the game's own tick: the rounds of running bursts that are ready to
 // be fired are written to `out`; returns how many.
 int GameTick(fire::Due* out, int capacity);
+// The aim error, degrees per axis, that the state of whoever holds `weapon` puts on its next
+// round: nothing unless it is the player's and [Features] PlayerPenalties is on.
+float ShotPenalty(SDK::AActor* weapon);
 // An AI is about to swing at `target`. Returns true to keep the swing back.
 bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target);
 // The game's swing function has returned.

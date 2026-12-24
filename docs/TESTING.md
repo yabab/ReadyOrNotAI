@@ -136,6 +136,11 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   flashbang: the Lily Order and Black Sentinel on A New America; the hired guns, not the pirates,
   on 3 Letter Triad; the bank professionals (All Gods Burn); the veterans (Ides of March); the
   terrorists of Neon Tomb and Relapse. `Chance=0` gives nobody any.
+* **Launchers for soldiers** (`[Launchers]`). A soldier (Lily Order, Black Sentinel, the hired
+  guns, the bank professionals, the Ides of March veterans) has a 5% chance of a grenade
+  launcher, at most one in a mission. Its round is a flashbang: the game has no lethal one. The
+  long gun gives way to the launcher and a pistol (`KeepLongGun=1` keeps it). `Chance=0` for
+  none.
 * **Fire through cover** (`CoverFire`). Just after losing you (or on hearing you, for the
   practised) they may put rounds through what is in the way, with real ammunition and the game's
   penetration figures. The green do not know what stops a bullet.
@@ -291,6 +296,10 @@ most of it; to look for yourself:
 2. Press **F8** to **F11**: the menu of Alpha to Delta, titled with their codename, ending in
    `Equip...`. F11 must not change the window, and no console may open (with UE4SS installed
    it would, on F10 and F11; the mod keeps its keys off the console's list).
+   In the game's settings, Controls, Teamwork: four entries, `Alpha Command Menu` to `Delta
+   Command Menu`, beside the team keys. Change one; the new key opens that menu, also after a
+   restart. The squad list at the bottom right reads each officer's name with their codename,
+   `(ALPHA)` to `(DELTA)`.
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
 4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
@@ -306,11 +315,12 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 | --- | --- |
 | **Insert** | every behaviour change off / on (`[General] MasterKey`) |
 | **Home** | readout off / on (`[General] OverlayKey`) |
-| **F8**..**F11** | the command menu for Alpha..Delta (`[Orders]`) |
+| **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
 | One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians` = 0; `[Placement] BeforeContact=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
+| Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |

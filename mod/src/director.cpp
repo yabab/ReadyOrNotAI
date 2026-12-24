@@ -118,6 +118,7 @@ void EnterWorld(const SDK::UWorld* world) {
     g_live = false;
     g_roster.Clear();
     mind::Reset();
+    kit::Reset();
     weapons::Clear();
     lean::Reset();
     placement::Reset();
@@ -180,16 +181,16 @@ void Scream(Agent& screamer, double now, const char* what) {
 void OnShout(SDK::UWorld* world, Agent& source, double now) {
     const neoai::Vec3 mouth = game::Eyes(source.actor);
     for (Agent* agent : g_roster.All()) {
-        if (agent == &source || !agent->ai || agent->down) continue;
+        if (agent == &source || !agent->Feels() || agent->down) continue;
         const float distance = game::Distance(source.location, agent->location);
         if (distance > kShoutRange) continue;
-        const bool fresh = senses::IsFresh(*agent, source, now);
-        senses::Hear(*agent, source, neoai::Noise::Shout, source.location, distance, now);
+        const bool fresh = agent->ai && senses::IsFresh(*agent, source, now);
+        if (agent->ai) senses::Hear(*agent, source, neoai::Noise::Shout, source.location, distance, now);
 
         if (!IsThreat(*agent, source)) continue;
         const float heard = Muffled(world, mouth, *agent, source.actor);
         mind::Stress(*agent, neoai::StressEvent::ShoutedAt, heard);
-        if (heard <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
+        if (agent->ai && heard <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
     }
 }
 
@@ -209,7 +210,7 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
     Log("Grenade type %d went off at %.0f %.0f %.0f (thrown by %s)", static_cast<int>(grenade->Type), at.x, at.y,
         at.z, thrower ? game::Name(thrower->actor).c_str() : "unknown");
     for (Agent* agent : g_roster.All()) {
-        if (!agent->ai || agent->down || game::Distance(at, agent->location) > kGrenadeHearRange) continue;
+        if (!agent->Feels() || agent->down || game::Distance(at, agent->location) > kGrenadeHearRange) continue;
         const float felt = Muffled(world, at, *agent, grenade);
         const float before = agent->stress;
         mind::Stress(*agent, event, felt);
@@ -222,7 +223,9 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         if (felt < 600.0f) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
         // It says nothing of where the thrower is, only that they are about (and an officer's
         // own side's grenade not even that).
-        if (thrower ? IsThreat(*agent, *thrower) : agent->role != neoai::Role::Swat) agent->memory.Startle(now);
+        if (agent->ai && (thrower ? IsThreat(*agent, *thrower) : agent->role != neoai::Role::Swat)) {
+            agent->memory.Startle(now);
+        }
     }
     if (thrower) tactics::OnDetonation(*thrower, now);
 }
@@ -257,7 +260,7 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
     victim.reportedDown = true;
     const neoai::Vec3 at = victim.location;
     for (Agent* agent : g_roster.All()) {
-        if (agent == &victim || !agent->ai || agent->down) continue;
+        if (agent == &victim || !agent->Feels() || agent->down) continue;
         const float distance = game::Distance(at, agent->location);
         if (distance > kAllyDownRange) continue;
         // Within a few metres you hear it happen (a wall halves that); further off you have
@@ -265,7 +268,9 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
         const bool clear = game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor);
         const bool heard = distance * (clear ? 1.0f : kWallMuffle) <= 500.0f;
         if (!heard && !(clear && senses::Faces(*agent, at))) continue;
-        if (agent->role == victim.role) {
+        // The player is one of the officers, whose role is not the player's.
+        const bool police = victim.role == neoai::Role::Swat || victim.role == neoai::Role::Player;
+        if (agent->role == victim.role || (agent->role == neoai::Role::Player && police)) {
             mind::Stress(*agent, neoai::StressEvent::AllyDown, distance);
             mind::Morale(*agent, neoai::MoraleEvent::AllyDown);
         } else if (IsThreat(*agent, victim)) {
@@ -565,6 +570,10 @@ void Frame() {
             if (g_change && Cfg().throwables && parts::On(parts::Part::Throwing)) {
                 parts::Run(parts::Part::Throwing, "arming a suspect", [&] { kit::Issue(world, *agent); });
             }
+            // The player has no mind of ours, but what stresses them wears off all the same.
+            if (!agent->ai) {
+                agent->stress = agent->Feels() ? neoai::DecayStress(agent->stress, seconds, agent->skill) : 0.0f;
+            }
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // So that every weapon's numbers are read, and logged, as soon as it is held.
             auto* weapon = agent->actor->GetEquippedWeapon();
@@ -736,6 +745,18 @@ void SwingStarted(const SDK::UObject* attacker) {
     SDK::UWorld* world = Live();
     if (!world) return;
     if (Agent* agent = g_roster.Find(attacker)) melee::Started(*agent, game::Time(world));
+}
+
+float ShotPenalty(SDK::AActor* weapon) {
+    if (!g_live || !g_change || !Cfg().playerPenalties || !game::IsAlive(weapon)) return 0;
+    SDK::UWorld* world = game::World();
+    Agent* agent = g_roster.Find(weapon->Owner);
+    if (!world || world != g_world || !agent || agent->ai || agent->down ||
+        !game::IsAlive(agent->actor, agent->index) || agent->actor->GetEquippedWeapon() != weapon) {
+        return 0;
+    }
+    const double now = game::Time(world);
+    return neoai::PlayerPenaltyDegrees(ShooterOf(*agent, ReadGun(*agent, now), now));
 }
 
 int GameTick(fire::Due* out, int capacity) {

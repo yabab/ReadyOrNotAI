@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <functional>
 #include <limits>
 
@@ -286,6 +288,63 @@ TEST(accuracy, pellets_beat_a_single_ball) {
     CHECK_OP(TrueHitChance(buckshot, At(10)), >, TrueHitChance(slug, At(10)) + 0.15f);
     // Monotonic for pellets too.
     ExpectFalling([&](int i) { return TrueHitChance(buckshot, At(1.0f + i)); }, 50);
+}
+
+TEST(accuracy, the_players_penalty_is_nothing_until_something_is_wrong) {
+    ShooterState s = Rifleman();
+    CHECK_OP(PlayerPenaltyDegrees(s), ==, 0.0f);
+    s.stance = Stance::Crouched;
+    CHECK_OP(PlayerPenaltyDegrees(s), ==, 0.0f);
+    s.stance = Stance::Standing;
+    s.lean = Lean::Left;
+    CHECK_OP(PlayerPenaltyDegrees(s), >, 0.0f);
+}
+
+TEST(accuracy, the_players_penalty_grows_with_stress_and_injury_and_less_so_crouched) {
+    ShooterState s = Rifleman();
+    s.aimingDownSights = false;
+    float previous = 0;
+    for (int i = 1; i <= 10; ++i) {
+        s.stress = 0.1f * i;
+        const float now = PlayerPenaltyDegrees(s);
+        CHECK_OP(now, >, previous);
+        previous = now;
+    }
+    s.health = 0.3f;
+    const float hurt = PlayerPenaltyDegrees(s);
+    CHECK_OP(hurt, >, previous);
+    s.stance = Stance::Crouched;
+    CHECK_OP(PlayerPenaltyDegrees(s), <, hurt);
+    s.stance = Stance::Standing;
+    s.aimingDownSights = true;  // the sights steady the hands, and so what the state adds
+    CHECK_OP(PlayerPenaltyDegrees(s), <, hurt);
+}
+
+TEST(accuracy, a_deflection_turns_the_way_something_points_by_that_much) {
+    const auto forward = [](const Quat& q) {
+        return std::array<double, 3>{1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.y + q.w * q.z),
+                                     2 * (q.x * q.z - q.w * q.y)};
+    };
+    // Level, turned a quarter, and tipped and rolled.
+    const Quat level;
+    const Quat quarter{0, 0, std::sqrt(0.5), std::sqrt(0.5)};
+    const Quat askew = quarter * Quat{std::sin(0.4), 0, 0, std::cos(0.4)} * Quat{0, std::sin(0.3), 0, std::cos(0.3)};
+    for (const Quat& q : {level, quarter, askew}) {
+        for (const AimOffset by : {AimOffset{2, 0}, AimOffset{0, -3}, AimOffset{-1.5f, 2.5f}}) {
+            const Quat turn = Deflection(q, by);
+            const Quat bent = turn * q;
+            const auto a = forward(q), b = forward(bent);
+            const double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            const double degrees = std::acos(std::min(dot, 1.0)) * 180 / 3.14159265358979323846;
+            CHECK_NEAR(degrees, std::hypot(by.yawDegrees, by.pitchDegrees), 0.001);
+            const Quat back = Conjugate(turn) * bent;
+            CHECK_NEAR(back.x, q.x, 1e-9);
+            CHECK_NEAR(back.y, q.y, 1e-9);
+            CHECK_NEAR(back.z, q.z, 1e-9);
+            CHECK_NEAR(back.w, q.w, 1e-9);
+        }
+    }
+    CHECK_OP(Deflection(level, {}).w, ==, 1.0);
 }
 
 TEST(accuracy, sampled_error_is_repeatable) {

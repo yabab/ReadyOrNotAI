@@ -808,7 +808,7 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
 
 bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, double now) {
     const float distance = game::Distance(listener.location, from);
-    if (!listener.ai || distance >= kGunshotRange) return false;
+    if (!listener.Feels() || distance >= kGunshotRange) return false;
     // Once every couple of seconds however many are shooting, and your own side's fire is
     // half as frightening.
     if (now - listener.gunfireHeardAt > 2.0) {
@@ -816,6 +816,7 @@ bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, do
         mind::Stress(listener, neoai::StressEvent::GunshotNearby,
                      listener.role == shooter.role ? distance * 2 : distance);
     }
+    if (!listener.ai) return false;  // the player hears for themselves
     senses::Hear(listener, shooter, neoai::Noise::Gunshot, from, distance, now, IsThreat(listener, shooter));
     return true;
 }

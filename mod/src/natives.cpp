@@ -3,8 +3,12 @@
 #include <MinHook.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+
+#include <neoai/core.h>
 
 #include "config.h"
 #include "director.h"
@@ -70,6 +74,11 @@ constexpr std::uint8_t kCapped = 0x77, kUncapped = 0xEB;  // ja, jmp
 // came through, ammunition). Watched in test runs only, to hold the cover model against the game.
 constexpr std::uintptr_t kDamageRva = 0x4986340;
 constexpr const char* kDamageBytes = "48 8B C4 57 41 56 48 81 EC 68 01 00 00 80 B9 ?? ?? ?? ?? 03";
+
+// SpawnProjectile: every round of everyone's, hitscan or not, goes through it, and it reads
+// the direction out of the transform it is given.
+constexpr std::uintptr_t kSpawnRva = 0x49A7F20;
+constexpr const char* kSpawnBytes = "40 55 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 38 02 00 00 48 8B 05";
 
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
@@ -215,6 +224,64 @@ std::uint64_t __fastcall DamageDetour(void* weapon, const SDK::FHitResult* hit, 
     const std::uint64_t result = g_damage(weapon, hit, distance, depth, ammunition);
     if (logged && Guard(&HasReached, &reached)) ++g_damagesLogged;
     return result;
+}
+
+using SpawnFn = void* (__fastcall*)(SDK::AActor* weapon, void* projectileClass, SDK::FTransform* transform,
+                                    std::uint8_t predicted, std::int32_t pellet, std::int32_t seed);
+SpawnFn g_spawn = nullptr;
+int g_bentLogged = 0;
+
+struct Bend {
+    SDK::AActor* weapon;
+    const SDK::FTransform* transform;
+    std::int32_t seed;
+    float degrees;          // the holder's penalty
+    neoai::Quat from, turn;  // what they pointed along, and the turn off it
+};
+
+bool Bending(void* context) {
+    auto* bend = static_cast<Bend*>(context);
+    bend->degrees = director::ShotPenalty(bend->weapon);
+    if (!(bend->degrees > 0)) return false;
+    const SDK::FQuat& r = bend->transform->Rotation;
+    bend->from = {r.X, r.Y, r.Z, r.W};
+    // The same for every pellet of a shell, and for the game's own repeat of a round.
+    const neoai::AimOffset off = neoai::SampleAimError(
+        bend->degrees, neoai::MixSeed(static_cast<std::uint64_t>(static_cast<std::uint32_t>(bend->seed)), 0x62656e64));
+    bend->turn = neoai::Deflection(bend->from, off);
+    return true;
+}
+
+void Set(SDK::FQuat& out, const neoai::Quat& q) { out.X = q.x, out.Y = q.y, out.Z = q.z, out.W = q.w; }
+
+// Degrees between what two rotations point along.
+float Apart(const neoai::Quat& a, const neoai::Quat& b) {
+    const double dot = (1 - 2 * (a.y * a.y + a.z * a.z)) * (1 - 2 * (b.y * b.y + b.z * b.z)) +
+                       4 * (a.x * a.y + a.w * a.z) * (b.x * b.y + b.w * b.z) +
+                       4 * (a.x * a.z - a.w * a.y) * (b.x * b.z - b.w * b.y);
+    return static_cast<float>(std::acos(std::clamp(dot, -1.0, 1.0)) * 180 / 3.14159265358979323846);
+}
+
+void* __fastcall SpawnDetour(SDK::AActor* weapon, void* projectileClass, SDK::FTransform* transform,
+                             std::uint8_t predicted, std::int32_t pellet, std::int32_t seed) {
+    Bend bend{weapon, transform, seed, 0, {}, {}};
+    if (!Cfg().playerPenalties || !weapon || !transform || !Guard(&Bending, &bend)) {
+        return g_spawn(weapon, projectileClass, transform, predicted, pellet, seed);
+    }
+    SDK::FTransform bent = *transform;
+    Set(bent.Rotation, bend.turn * bend.from);
+    void* spawned = g_spawn(weapon, projectileClass, &bent, predicted, pellet, seed);
+    // The game leaves the direction it fired along behind. Handed back without the bend, so
+    // that the next round starts from what it would have.
+    const neoai::Quat fired{bent.Rotation.X, bent.Rotation.Y, bent.Rotation.Z, bent.Rotation.W};
+    if ((Cfg().trace || Cfg().stage) && g_bentLogged < 600) {
+        ++g_bentLogged;
+        Log("penalty: %.2f deg of error on the player's round, which left %.2f deg off what was aimed",
+            bend.degrees, Apart(bend.from, fired));
+    }
+    *transform = bent;
+    Set(transform->Rotation, neoai::Conjugate(bend.turn) * fired);
+    return spawned;
 }
 
 struct DueList {
@@ -566,6 +633,9 @@ void InstallNativeHooks() {
         Hook(kDamageRva, kDamageBytes, reinterpret_cast<void*>(&DamageDetour), reinterpret_cast<void**>(&g_damage),
              "the damage of a round");
     }
+
+    Hook(kSpawnRva, kSpawnBytes, reinterpret_cast<void*>(&SpawnDetour), reinterpret_cast<void**>(&g_spawn),
+         "the spawning of a round");
 
     g_triggerHooked = Hook(kAimRva, kAimBytes, reinterpret_cast<void*>(&AimDetour), reinterpret_cast<void**>(&g_aim),
                            "ComputeAimAndTrace");

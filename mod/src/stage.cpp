@@ -391,16 +391,6 @@ SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const 
     return weapon;
 }
 
-int Refill(SDK::ABaseMagazineWeapon* weapon) {
-    int magazines = 0;
-    const int count = std::clamp(weapon->Magazines.Num(), 0, 32);
-    for (int i = 0; i < count; ++i) {
-        weapon->Magazines[i].Ammo = static_cast<std::uint16_t>(std::max(weapon->AmmoMax, 1.0f));
-        ++magazines;
-    }
-    return magazines;
-}
-
 // The model part a struck bone belongs to, as a letter: head, torso, pelvis, a/A left and
 // right arm, l/L left and right leg, o anything else of theirs.
 char PartLetter(std::string bone) {
@@ -639,12 +629,13 @@ bool Pull(SDK::UWorld* world, Roster& roster, const Command& c) {
     const int ammo = weapon->Magazines[weapon->MagIndex].Ammo;
     if (!g_trigger.active) {
         g_trigger = {true, false, now, pitch, 0, ammo};
-        who->PrimaryUse();
+        // As the game's own: a round fired in here still passes through the mod's hooks.
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->PrimaryUse(); }, who);
         return false;
     }
     const double since = now - g_trigger.start;
     if (!g_trigger.released && since >= c.Number("secs", 0.05f)) {
-        who->EndPrimaryUse();
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->EndPrimaryUse(); }, who);
         g_trigger.released = true;
     }
     g_trigger.peak = std::max(g_trigger.peak, pitch - g_trigger.base);
@@ -1098,7 +1089,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         auto* given = static_cast<SDK::ABaseItem*>(actor);
         who->actor->InventoryComp->AddInventoryItem(given);
         if (game::IsA(given, SDK::ABaseMagazineWeapon::StaticClass())) {
-            Refill(static_cast<SDK::ABaseMagazineWeapon*>(actor));
+            kit::Refill(static_cast<SDK::ABaseMagazineWeapon*>(actor));
         }
         Reply(c, "ok", "given=%s", game::ClassName(actor).c_str());
     } else if (c.verb == "doing") {
@@ -1617,6 +1608,14 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "members=%zu", lines.size());
         return true;
     }
+    if (c.verb == "screens") {  // the controls screen's member keys, and the squad list's names
+        const std::string act = c.Text("do", "keys");
+        const std::vector<std::string> lines =
+            orders::Screens(world, act, static_cast<int>(c.Number("member", 0)), c.Text("key", "F7"));
+        for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
+        Reply(c, lines.empty() ? "fail" : "ok", "%s", act.c_str());
+        return true;
+    }
     if (c.verb == "menu") {  // presses the menu's keys, and lists the page it shows
         const std::string act = c.Text("do", "show");
         bool done = true;
@@ -1806,14 +1805,14 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         if (!weapon) Reply(c, "fail", "%s", why.c_str());
         else {
             const int magazines = game::IsA(weapon, SDK::ABaseMagazineWeapon::StaticClass())
-                                      ? Refill(static_cast<SDK::ABaseMagazineWeapon*>(weapon))
+                                      ? kit::Refill(static_cast<SDK::ABaseMagazineWeapon*>(weapon))
                                       : 0;
             Reply(c, "ok", "weapon=%s magazines=%d", game::ClassName(weapon).c_str(), magazines);
         }
     } else if (c.verb == "refill") {
         SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon();
         if (!game::IsAlive(weapon)) Reply(c, "fail", "no weapon");
-        else Reply(c, "ok", "magazines=%d", Refill(weapon));
+        else Reply(c, "ok", "magazines=%d", kit::Refill(weapon));
     } else {
         Reply(c, "fail", "unknown verb %s", c.verb.c_str());
     }

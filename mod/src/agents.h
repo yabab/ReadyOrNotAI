@@ -182,6 +182,9 @@ struct Agent {
     float Surprise(double now) const;
     // 0..1: flashbang, gas, sting or taser still in effect.
     float Impairment() const;
+    // Whether stress is kept for them: every AI, and the player when [Features]
+    // PlayerPenalties puts it on their aim.
+    bool Feels() const;
     // Flashed, so seeing nothing. Gas and the rest leave the eyes working.
     bool Blinded() const;
 };

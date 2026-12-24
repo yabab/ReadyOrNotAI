@@ -14,11 +14,20 @@ namespace neoai::orders {
 int KeyCode(const std::string& name);
 // The name of a key code; "key N" when it has none here.
 std::string KeyName(int code);
+// The same for the game's names of keys (FKey: "F8", "One", "A", "ThumbMouseButton"...), as
+// its controls screen saves them. 0, or "", for one the mod cannot watch: a gamepad button,
+// the mouse wheel, "None".
+int GameKeyCode(const std::string& name);
+std::string GameKeyName(int code);
 
 // --- Team members ---------------------------------------------------------------------
 // The codename of the SWAT member at a squad position (the game's ESquadPosition, 0..3),
 // or nullptr.
 const char* MemberName(int position);
+// `text` with the codename of the member at `position` after it, as the squad list shows a
+// name: "Djz (ALPHA)". A codename already there is replaced; position -1 only takes it
+// off. No name, no codename.
+std::string WithCodename(const std::string& text, int position);
 
 // The commands whose text names a place in a queue.
 struct Place {
