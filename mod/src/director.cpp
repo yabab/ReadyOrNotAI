@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include <neoai/orders.h>
+
 #include "agents.h"
 #include "config.h"
 #include "fire.h"
@@ -46,8 +48,8 @@ constexpr int kLookTraces = 28;  // the most one character's look around is like
 Roster g_roster;
 const SDK::UWorld* g_world = nullptr;
 bool g_live = false;    // in a level we may change
-bool g_change = true;   // master switch (F7)
-bool g_overlay = true;  // F8
+bool g_change = true;   // master switch (Insert)
+bool g_overlay = true;  // Home
 bool g_acting = false;  // the senses are steering the stock AI
 int g_breaches = 0, g_screams = 0, g_noises = 0;
 bool g_started = false;
@@ -89,12 +91,13 @@ std::string Status() {
         else ++swat;
     }
     const Config& cfg = Cfg();
-    char text[320];
+    char text[360];
     snprintf(text, sizeof text,
-             "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
+             "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
              "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s",
-             g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
+             g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
+             neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
@@ -464,7 +467,7 @@ void Frame() {
     g_roster.Refresh(world, now);
     g_live = true;
     const bool acting = g_change && Cfg().senses;
-    if (g_acting && !acting) targeting::Restore(g_roster);  // F7 or Senses=0: the stock AI again
+    if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again
     g_acting = acting;
     timed.reset();  // test commands, navmesh sampling among them, are not the mod's cost
     stage::Frame(world, &g_roster, now);
@@ -495,7 +498,7 @@ void Frame() {
     if (now - g_lastThink >= kThinkEverySeconds) {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
-        if (!g_change) weapons::RestoreTuned();  // F7: the game's own recoil again
+        if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
         for (Agent* agent : g_roster.All()) {
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // So that every weapon's numbers are read, and logged, as soon as it is held.

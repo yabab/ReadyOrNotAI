@@ -27,7 +27,7 @@ void Position(Agent& self, const Agent& other, const SDK::ACyberneticController*
 bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
 // Whether `self` has had `other` in view lately (their own eyes, or being hurt by them).
 bool Sees(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
-// Gives back everything hidden: Senses switched off, or F7.
+// Gives back everything hidden: Senses switched off, or the master switch.
 void Restore(Roster& roster);
 
 // What has been done since the last call; empty if nothing was looked at.

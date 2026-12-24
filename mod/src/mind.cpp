@@ -146,7 +146,7 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
         if (agent.gameStress < 0) agent.gameStress = theirs;
         cybernetic->Stress = agent.writtenStress = agent.stress;
     } else if (agent.gameStress >= 0) {
-        // F7, Stress=0 or ShareStress=0: give the game its own value back.
+        // Insert, Stress=0 or ShareStress=0: give the game its own value back.
         cybernetic->Stress = agent.writtenStress = agent.gameStress;
         agent.gameStress = -1;
     } else {
