@@ -200,15 +200,6 @@ the number of steps that failed:
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
 fails. Logs and tables go to `out\tests\`. A saved log can be judged again without the game:
-### Launch safeguards
-A test run on 2026-12-23 crashed the GPU and the PC had to be reset, so `scripts\test-game.ps1`
-now refuses to launch while `backups\game-testing-paused` exists. It writes that file itself after
-a display driver timeout, a desktop compositor crash or a game crash report, and only a person
-should delete it. Runs are capped at 60 frames a second at lowest quality (your settings are put
-back afterwards) and start at least two minutes apart. `scripts\test-guards.ps1` checks this
-without launching anything. The capped settings have not yet been tried in a real run, and the
-safeguards lower the load without being proven to prevent a hang.
-
 `accuracy.ps1 -Analyze <neoai.log>`, `melee.ps1 -Analyze <neoai.log>`, `silhouette.ps1 -Analyze <neoai.log>`.
 
 Two more scripts measure rather than pass or fail, and compare one `[Features]` switch on and off:

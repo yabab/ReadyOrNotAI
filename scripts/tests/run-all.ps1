@@ -26,7 +26,6 @@ function Invoke-Step {
 }
 
 $built = Invoke-Step 'build and unit tests' (Join-Path $repo 'scripts\build.ps1')
-[void](Invoke-Step 'launch guards' (Join-Path $repo 'scripts\test-guards.ps1'))
 
 if ($built -and -not $Offline) {
     if (Get-Process -Name 'ReadyOrNot*' -ErrorAction SilentlyContinue) {

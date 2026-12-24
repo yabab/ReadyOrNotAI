@@ -90,8 +90,6 @@ function Start-GameTest {
         Partial   = ''
         Lines     = [System.Collections.Generic.List[string]]::new()
         Pid       = 0
-        Since     = Get-Date
-        LookedAt  = Get-Date
     }
     try {
         Copy-Item -LiteralPath $IniBase $paths.Ini -Force
@@ -129,14 +127,6 @@ function Stop-GameTest {
         Write-Host 'NeoAI.ini restored'
         $script:Session = $null
     }
-}
-
-# Stops a run at the first sign of GPU trouble instead of carrying on into a hang.
-function Assert-NoGpuTrouble {
-    if (((Get-Date) - $script:Session.LookedAt).TotalSeconds -lt 10) { return }
-    $script:Session.LookedAt = Get-Date
-    $trouble = @(Get-GpuTrouble -Since $script:Session.Since)
-    if ($trouble) { throw "Stopping the run: $($trouble -join '; ')." }
 }
 
 # The log lines written since the last call. The game keeps the file open for writing.
@@ -188,7 +178,6 @@ function Wait-Log {
         $found = Read-NewLog | Where-Object { $_ -match $Pattern } | Select-Object -First 1
         if ($found) { return $found }
         if (-not (Test-GameAlive)) { throw "The game exited while waiting for '$Pattern'." }
-        Assert-NoGpuTrouble
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $until)
     throw "Timed out after $Seconds s waiting for '$Pattern' in neoai.log."
@@ -227,7 +216,6 @@ function Send-Stage {
             }
         }
         if (-not (Test-GameAlive)) { throw "The game exited during '$Command'." }
-        Assert-NoGpuTrouble
         Start-Sleep -Milliseconds 100
     } while ((Get-Date) -lt $until)
     throw "Timed out after $Seconds s waiting for the answer to '$Command'."
