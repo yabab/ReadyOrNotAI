@@ -51,8 +51,12 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
 bool BlindPull(fire::Pull& pull);
 // The game has worked out that round's line: turn it onto the string's point.
 bool AimBlind(fire::Pull& pull);
-// The master switch (F7), for the test stage.
+// The master switch (Insert): whether NeoAI may change anything.
+bool Changing();
+// The master switch (Insert), for the test stage.
 void SetMaster(bool on);
+// Whether `key` went down since the last call with this `wasDown`, in a window of the game.
+bool KeyPressed(int key, bool& wasDown);
 
 // The stock targeting component's tick, before (`after` false) and after it has run.
 void TargetingTick(const SDK::UObject* component, bool after);
@@ -64,6 +68,12 @@ bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor);
 // targeting component when NeoAI has not seen that target, so that the target can be taken
 // away for the call; else null.
 SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller);
+// The stock AI is handing over a noise made at `made`, seconds ago perhaps, and is about to
+// report `place` with it: moved back to `made` when it says where the maker is by now.
+void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector& place);
+// Its hearing handler has run for a noise of `source`'s: their present place is not to stay
+// behind as the last known position of someone `controller` has not seen.
+void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made);
 // The stock AI `controller` heard a noise.
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator);

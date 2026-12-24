@@ -22,6 +22,7 @@
 #include "log.h"
 #include "melee.h"
 #include "natives.h"
+#include "orders.h"
 #include "rooms.h"
 #include "tactics.h"
 #include "targeting.h"
@@ -1200,14 +1201,34 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         Reply(c, "ok", "%s", report.empty() ? "senses: nothing to report" : report.c_str());
     } else {
         Agent* who = Named(roster, c.Text("who", "player"));
-        if (c.verb == "face") {
-            // At somebody, or at pos= (where somebody is yet to be).
+        if (c.verb == "atdoor") {  // stands them `dist` cm from a door's panel, looking at it
+            SDK::ADoor* door = nullptr;
+            for (SDK::ADoor* one : Doors(world)) {
+                if (one->Index == static_cast<int>(c.Number("id", -1))) door = one;
+            }
+            if (!who || !door) Reply(c, "fail", "no such door or character");
+            else {
+                SDK::FVector origin{}, extent{};
+                door->GetActorBounds(true, &origin, &extent, false);
+                const neoai::Vec3 middle = game::ToCore(origin);
+                const float side = c.Number("side", 1) < 0 ? -1.0f : 1.0f;
+                // Across the panel: the narrower of its two level sides.
+                neoai::Vec3 to = middle;
+                if (extent.X < extent.Y) to.x += side * c.Number("dist", 150);
+                else to.y += side * c.Number("dist", 150);
+                StopMoving(who->actor);
+                who->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+                Face(who->actor, middle, c.Number("pitch", -5));
+                Reply(c, "ok", "pos=%.0f,%.0f,%.0f", to.x, to.y, to.z);
+            }
+        } else if (c.verb == "face") {
+            // At somebody, or at pos= (where somebody is yet to be); pitch= tilts the view.
             neoai::Vec3 towards;
             const bool given = ReadPoint(c, "pos", towards);
             Agent* at = given ? nullptr : Named(roster, c.Text("at", "player"));
             if (!who || (!given && !at)) Reply(c, "fail", "no such pair");
             else {
-                Face(who->actor, given ? towards : at->location, 0, c.Number("turn", 0));
+                Face(who->actor, given ? towards : at->location, c.Number("pitch", 0), c.Number("turn", 0));
                 Reply(c, "ok", "turned=%.0f", c.Number("turn", 0));
             }
         } else if (c.verb == "teleport") {
@@ -1454,9 +1475,28 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "mark=%s", c.Text("label").c_str());
         return true;
     }
-    if (c.verb == "master") {  // what F7 does
+    if (c.verb == "master") {  // what the master switch key does
         director::SetMaster(c.Number("on", 1) > 0);
         Reply(c, "ok", "master=%d", static_cast<int>(c.Number("on", 1) > 0));
+        return true;
+    }
+    if (c.verb == "squad") {  // codename, queue place and weapons of each SWAT member
+        const std::vector<std::string> lines = orders::Squad(world);
+        for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
+        Reply(c, "ok", "members=%zu", lines.size());
+        return true;
+    }
+    if (c.verb == "menu") {  // presses the menu's keys, and lists the page it shows
+        const std::string act = c.Text("do", "show");
+        bool done = true;
+        if (act == "member") done = orders::PressMember(world, static_cast<int>(c.Number("pos", 0)));
+        else if (act == "team") done = orders::PressTeam(world, static_cast<int>(c.Number("team", 5)));
+        else if (act == "back") done = orders::PressBack(world);
+        else if (act == "line") done = orders::PressLine(world, static_cast<int>(c.Number("line", 1)));
+        else if (act == "close") done = orders::CloseMenu(world);
+        else if (act != "show") done = false;
+        for (const std::string& line : orders::Menu(world)) Reply(c, "item", "%s", line.c_str());
+        Reply(c, done ? "ok" : "fail", "%s", act.c_str());
         return true;
     }
     if (c.verb == "arena") return FindArena(world, *roster, c);

@@ -10,6 +10,7 @@
 #include "events.h"
 #include "log.h"
 #include "natives.h"
+#include "orders.h"
 #include "sdk.h"
 
 namespace mod {
@@ -168,6 +169,7 @@ bool InstallHook() {
     }
     Log("Hooked ProcessEvent, game thread %lu", g_gameThread);
     InstallNativeHooks();
+    orders::InstallHooks();
     return true;
 }
 

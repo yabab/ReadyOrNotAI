@@ -3,6 +3,7 @@
 // tuning (core/include/neoai/tuning.h).
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -14,8 +15,8 @@ struct Config {
     // [General]
     bool enabled = true;          // 0: the DLL loads but hooks nothing
     bool overlay = true;          // overlay visible at start
-    int overlayKey = 0x77;        // F8
-    int masterKey = 0x76;         // F7: turns every behaviour change off and on
+    int overlayKey = 0x24;        // Home
+    int masterKey = 0x2D;         // Insert: turns every behaviour change off and on
 
     // [Features]
     bool stress = true;
@@ -28,6 +29,10 @@ struct Config {
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
     bool melee = true;            // suspects and civilians swing only when they think it will land
+    bool orders = true;           // the SWAT order menus and member keys (docs/design.md, "SWAT orders")
+
+    // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
+    std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance

@@ -1,0 +1,1161 @@
+// The game builds its command menu in native code (USwatCommandWidget, the widget blueprint
+// is only its layout): every 0.15 s while open it makes the list of commands for what the
+// player looks at and hands it to one "show this page" function. The hooks are there and on
+// the few functions that act on a choice. Offsets and addresses are those of this build
+// (every address is checked against its bytes first).
+#include "orders.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <map>
+#include <utility>
+
+#include <neoai/orders.h>
+
+#include "config.h"
+#include "director.h"
+#include "game.h"
+#include "hook.h"
+#include "log.h"
+#include "natives.h"
+#include "sdk.h"
+
+namespace mod::orders {
+namespace {
+
+namespace core = neoai::orders;
+using Command = SDK::FSwatCommand;
+using Officer = SDK::ASWATCharacter;
+using Widget = SDK::USwatCommandWidget;
+
+// ---------------------------------------------------------------------------------------
+// The game's data
+
+struct Array {  // TArray
+    std::uint8_t* data = nullptr;
+    std::int32_t num = 0;
+    std::int32_t max = 0;
+};
+
+static_assert(sizeof(Command) == 0x60);
+constexpr std::size_t kSubCommands = 0x50;   // TArray<FSwatCommand>, unreflected
+constexpr std::size_t kContextHit = 0x500;   // widget: weak pointer to what is looked at
+constexpr std::size_t kGamepad = 0x8B1;      // widget
+constexpr std::size_t kActivityCharacter = 0x208;
+constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
+// The SWAT controller's activity pointers.
+constexpr std::size_t kFirstActivity = 0x0A08, kLastActivity = 0x0B68;
+// USWATManager: the data of the last order to each team, three fixed slots (red, blue,
+// gold) that the officers' activities read.
+constexpr std::size_t kTeamSlots = 0x0A58, kSlotStride = 0x60, kSlotValue = 8, kSlotSize = 0x50;
+constexpr std::size_t kSlotCount = 0x0B78;
+
+Command* At(const Array& list, int i) {
+    return reinterpret_cast<Command*>(list.data + static_cast<std::size_t>(i) * sizeof(Command));
+}
+
+Array& Subs(Command* command) {
+    return *reinterpret_cast<Array*>(reinterpret_cast<std::uint8_t*>(command) + kSubCommands);
+}
+
+template <class T>
+Array& AsArray(T& array) {
+    static_assert(sizeof(T) == sizeof(Array));
+    return *reinterpret_cast<Array*>(&array);
+}
+
+std::uint8_t Byte(const void* object, std::size_t offset) {
+    return static_cast<const std::uint8_t*>(object)[offset];
+}
+
+// An object kept across frames.
+struct Ref {
+    const SDK::UObject* object = nullptr;
+    int index = -1;
+
+    void Set(const SDK::UObject* o) {
+        object = o;
+        index = o ? o->Index : -1;
+    }
+    template <class T>
+    T* Get() const {
+        return object && game::IsAlive(object, index) ? static_cast<T*>(const_cast<SDK::UObject*>(object)) : nullptr;
+    }
+};
+
+// ---------------------------------------------------------------------------------------
+// The game's functions
+
+struct Functions {
+    void(__fastcall* buildPage)(void* widget);
+    void(__fastcall* buildTeam)(void* widget, Array* out);
+    void(__fastcall* buildMember)(void* widget, Officer* officer, Array* out, SDK::FString* name);
+    void(__fastcall* assignKeys)(void* widget, Array* page);
+    void(__fastcall* refresh)(void* widget);
+    void(__fastcall* openCommand)(void* player);  // the OpenSwatCommand key's handler
+    void(__fastcall* close)(void* widget);
+    void(__fastcall* inputKey)(void* widget, void* outKey, std::uint64_t action);
+    void*(__fastcall* makeCommand)(void* out, SDK::FText* text, std::uint8_t type, const SDK::UObject* target,
+                                   std::uint8_t grabContext, std::uint8_t enabled, std::uint8_t hold,
+                                   std::uint8_t textAsIssued);
+    void*(__fastcall* makeMenu)(void* out, SDK::FText* text, std::uint8_t type, Array* subs, std::uint8_t enabled,
+                                std::uint8_t hold, std::uint8_t textAsIssued);
+    void*(__fastcall* copy)(void* out, const void* command);
+    void(__fastcall* destroy)(void* command);
+    void(__fastcall* grow)(Array* list, std::int32_t oldNum);
+    void(__fastcall* free)(void* memory);
+    void(__fastcall* destroyText)(SDK::FText* text);
+    void(__fastcall* weakSet)(void* weak, const SDK::UObject* object);
+    SDK::UObject*(__fastcall* weakGet)(const void* weak);
+    void(__fastcall* equipSpecific)(void* activity, SDK::ABaseItem* item);
+} g_game{};
+
+using SetPageFn = void(__fastcall*)(void* widget, Array* page, std::uint8_t context);
+using TickFn = void(__fastcall*)(void* widget, void* geometry, float seconds);
+using KeyFn = void(__fastcall*)(void* widget, void* key, std::uint8_t pressed);
+using OpenFn = void(__fastcall*)(void* widget, std::uint8_t gamepad);
+using IssueFn = std::uint64_t(__fastcall*)(void* widget, Command* command, std::uint8_t queued, std::uint8_t extra);
+using DoCommandFn = std::uint64_t(__fastcall*)(void* widget, Command* command, std::uint8_t fromQueue,
+                                               std::uint8_t team, void* context);
+using SelectFn = void(__fastcall*)(void* player);
+using EquipWeaponFn = std::uint64_t(__fastcall*)(void* activity);
+using EquipItemFn = std::uint64_t(__fastcall*)(void* activity, std::uint8_t category);
+
+SetPageFn g_setPage = nullptr;
+TickFn g_tick = nullptr;
+KeyFn g_key = nullptr;
+OpenFn g_open = nullptr;
+IssueFn g_issue = nullptr;
+DoCommandFn g_doCommand = nullptr;
+SelectFn g_select[3] = {};
+void* g_selectAt[3] = {};  // red, blue, gold: called for the test stage, as the key binding does
+void* g_keyAt = nullptr;
+EquipWeaponFn g_equipWeapon = nullptr;
+EquipItemFn g_equipItem = nullptr;
+bool g_ready = false;
+
+// ---------------------------------------------------------------------------------------
+// State
+
+struct Menu {
+    core::PageSwitch pages;
+    Ref widget;
+    Ref member;           // a member key's menu is about them
+    SDK::ETeamType team{};  // the team picked when it was opened
+    bool labelled = false;  // the bottom line carries our words
+};
+
+struct Preference {
+    Ref officer;
+    Ref weapon;
+};
+
+Menu g_menu;
+Ref g_pending;                            // the member whose key is opening the menu
+std::map<int, Preference> g_preferred;    // by the officer's object index
+std::map<std::pair<int, int>, std::array<std::uint8_t, kSlotSize>> g_ownSlots;  // officer, slot
+int g_restricting = 0;                    // inside an order that reaches one officer
+std::map<std::string, SDK::FText> g_texts;
+
+bool Active() {
+    return g_ready && !Disabled() && director::Changing() && Cfg().orders;
+}
+
+// ---------------------------------------------------------------------------------------
+// Text
+
+std::wstring Wide(const std::string& text) {
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+    std::wstring out(size > 0 ? size : 1, L'\0');
+    if (size > 0) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out.data(), size);
+    out.resize(wcslen(out.c_str()));
+    return out;
+}
+
+// A new FText, carrying one reference.
+SDK::FText MakeText(const std::string& text) {
+    const std::wstring wide = Wide(text);
+    return SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(wide.c_str()));
+}
+
+// The same words kept for good, for widgets: they take their own reference.
+const SDK::FText& Kept(const std::string& text) {
+    auto it = g_texts.find(text);
+    if (it == g_texts.end()) it = g_texts.emplace(text, MakeText(text)).first;
+    return it->second;
+}
+
+std::string ReadText(const SDK::FText& text) {
+    SDK::FString read = SDK::UKismetTextLibrary::Conv_TextToString(text);
+    const std::string out = read.ToString();
+    if (void* data = AsArray(read).data) g_game.free(data);  // the engine allocated it
+    return out;
+}
+
+void SetCommandText(Command* command, const std::string& text) {
+    SDK::FText fresh = MakeText(text);
+    g_game.destroyText(&command->CommandText);
+    std::memcpy(&command->CommandText, &fresh, sizeof fresh);
+}
+
+void Show(SDK::UTextWidget* widget, const SDK::FText& text) {
+    if (!game::IsAlive(widget) || !game::IsAlive(widget->txt_Text)) return;
+    reinterpret_cast<SDK::UTextBlock*>(widget->txt_Text)->SetText(text);
+}
+
+std::string Shown(SDK::UTextWidget* widget) {
+    if (!game::IsAlive(widget) || !game::IsAlive(widget->txt_Text)) return {};
+    return ReadText(reinterpret_cast<SDK::UTextBlock*>(widget->txt_Text)->GetText());
+}
+
+// ---------------------------------------------------------------------------------------
+// The squad
+
+SDK::USWATManager* Manager() {
+    SDK::UWorld* world = game::World();
+    if (!world) return nullptr;
+    auto* manager = static_cast<SDK::USWATManager*>(
+        SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
+    return game::IsAlive(manager) ? manager : nullptr;
+}
+
+// Those who can be given an order.
+std::vector<Officer*> Officers(SDK::USWATManager* manager) {
+    std::vector<Officer*> out;
+    if (!manager) return out;
+    for (Officer* officer : manager->SwatAI) {
+        if (game::IsAlive(officer) && game::IsA(officer, SDK::ASWATCharacter::StaticClass()) &&
+            !officer->IsDeadOrUnconscious()) {
+            out.push_back(officer);
+        }
+    }
+    return out;
+}
+
+Officer* AsOfficer(const SDK::UObject* object, const std::vector<Officer*>& squad) {
+    for (Officer* officer : squad) {
+        if (officer == object) return officer;
+    }
+    return nullptr;
+}
+
+int Position(const Officer* officer) {
+    const int position = static_cast<int>(officer->SquadPosition);
+    return position >= 0 && position < 4 ? position : -1;
+}
+
+const char* Codename(const Officer* officer) {
+    const char* name = core::MemberName(Position(officer));
+    return name ? name : "?";
+}
+
+SDK::ASWATController* Controller(const Officer* officer) {
+    auto* controller = officer->Controller;
+    return game::IsAlive(controller) && game::IsA(controller, SDK::ASWATController::StaticClass())
+               ? static_cast<SDK::ASWATController*>(controller)
+               : nullptr;
+}
+
+// Where in a queue at a door an officer stands.
+struct Stacked {
+    SDK::ADoor* door = nullptr;
+    SDK::AStackUpActor* spot = nullptr;
+    int area = 0;  // EStackupGenArea: front left 1, front right 2, back left 3, back right 4
+};
+
+SDK::TArray<SDK::AStackUpActor*>* Spots(SDK::ADoor* door, int area) {
+    switch (area) {
+        case 1: return &door->FrontLeftStackUpPoints;
+        case 2: return &door->FrontRightStackUpPoints;
+        case 3: return &door->BackLeftStackUpPoints;
+        case 4: return &door->BackRightStackUpPoints;
+        default: return nullptr;
+    }
+}
+
+int OtherSide(int area) {
+    return area == 1 ? 2 : area == 2 ? 1 : area == 3 ? 4 : area == 4 ? 3 : 0;
+}
+
+bool StackOf(const Officer* officer, Stacked& out) {
+    SDK::ASWATController* controller = Controller(officer);
+    if (!controller) return false;
+    auto* activity = controller->StackUpActivity;
+    if (!game::IsAlive(activity)) return false;
+    SDK::AStackUpActor* spot = activity->OccupiedStackUpActor;
+    // AStackUpActor::OccupiedBy (private): the activity keeps its spot after leaving.
+    if (!game::IsAlive(spot) ||
+        *reinterpret_cast<SDK::AController* const*>(reinterpret_cast<const std::uint8_t*>(spot) + 0x2B8) !=
+            controller) {
+        return false;
+    }
+    SDK::ADoor* door = spot->LinkedDoor;
+    if (!game::IsAlive(door)) return false;
+    for (int area = 1; area <= 4; ++area) {
+        for (SDK::AStackUpActor* other : *Spots(door, area)) {
+            if (other != spot) continue;
+            out = {door, spot, area};
+            return true;
+        }
+    }
+    return false;
+}
+
+// The squad position of whoever holds place `place` in line at `area` of the door, or -1.
+int Occupant(const std::vector<Officer*>& squad, const SDK::ADoor* door, int area, int place) {
+    for (Officer* officer : squad) {
+        Stacked stacked;
+        if (StackOf(officer, stacked) && stacked.door == door && stacked.area == area &&
+            static_cast<int>(stacked.spot->StackUpPosition) == place) {
+            return Position(officer);
+        }
+    }
+    return -1;
+}
+
+std::vector<SDK::ABaseWeapon*> Weapons(const Officer* officer) {
+    std::vector<SDK::ABaseWeapon*> out;
+    auto* inventory = officer->InventoryComp;
+    if (!game::IsAlive(inventory)) return out;
+    for (SDK::ABaseItem* item : inventory->InventoryItems) {
+        if (game::IsAlive(item) && game::IsA(item, SDK::ABaseWeapon::StaticClass())) {
+            out.push_back(static_cast<SDK::ABaseWeapon*>(item));
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------
+// An order that reaches one officer
+//
+// The game's orders go to a team: whoever of USWATManager::SwatAI is on it. For the length
+// of the call that list holds only the officer meant. The team's slot, which the order
+// overwrites, gets its old data back, and the officer's activity reads a copy of the new:
+// others of the team keep following what they were told.
+
+class Restricted {
+public:
+    Restricted(SDK::USWATManager* manager, Officer* officer, Widget* widget)
+        : manager_(reinterpret_cast<std::uint8_t*>(manager)), officer_(officer), widget_(widget) {
+        Array& list = AsArray(manager->SwatAI);
+        auto* members = reinterpret_cast<Officer**>(list.data);
+        for (int i = 0; i < list.num; ++i) {
+            if (members[i] != officer) continue;
+            std::swap(members[0], members[i]);
+            swapped_ = i;
+            count_ = list.num;
+            data_ = list.data;
+            list.num = 1;
+            break;
+        }
+        if (widget_) {
+            team_ = widget_->ActiveTeamType;
+            widget_->ActiveTeamType = officer->GetTeam();
+        }
+        slots_ = *reinterpret_cast<const std::int32_t*>(manager_ + kSlotCount) == 3;
+        for (int i = 0; slots_ && i < 3; ++i) std::memcpy(before_[i].data(), Slot(i), kSlotSize);
+        ++g_restricting;
+    }
+
+    ~Restricted() {
+        --g_restricting;
+        for (int i = 0; slots_ && i < 3; ++i) {
+            if (std::memcmp(before_[i].data(), Slot(i), kSlotSize) == 0) continue;
+            auto& own = g_ownSlots[{officer_->Index, i}];
+            std::memcpy(own.data(), Slot(i), kSlotSize);
+            std::memcpy(Slot(i), before_[i].data(), kSlotSize);
+            Repoint(Slot(i), own.data());
+        }
+        if (widget_) widget_->ActiveTeamType = team_;
+        if (swapped_ < 0) return;
+        Array& list = AsArray(reinterpret_cast<SDK::USWATManager*>(manager_)->SwatAI);
+        if (list.data != data_ || list.num != 1) {
+            Log("Orders: the squad list changed during an order");
+            return;
+        }
+        auto* members = reinterpret_cast<Officer**>(list.data);
+        list.num = count_;
+        std::swap(members[0], members[swapped_]);
+    }
+
+    Restricted(const Restricted&) = delete;
+    Restricted& operator=(const Restricted&) = delete;
+
+private:
+    std::uint8_t* Slot(int i) const { return manager_ + kTeamSlots + i * kSlotStride + kSlotValue; }
+
+    void Repoint(const std::uint8_t* from, std::uint8_t* to) const {
+        const auto* controller = reinterpret_cast<const std::uint8_t*>(Controller(officer_));
+        if (!controller) return;
+        for (std::size_t at = kFirstActivity; at <= kLastActivity; at += sizeof(void*)) {
+            auto* activity = *reinterpret_cast<SDK::UObject* const*>(controller + at);
+            if (!game::IsAlive(activity) || !activity->Class ||
+                activity->Class->Size < static_cast<int>(kActivityTeamState + sizeof(void*))) {
+                continue;
+            }
+            auto*& state = *reinterpret_cast<const std::uint8_t**>(reinterpret_cast<std::uint8_t*>(activity) +
+                                                                   kActivityTeamState);
+            if (state == from) state = to;
+        }
+    }
+
+    std::uint8_t* manager_;
+    Officer* officer_;
+    Widget* widget_;
+    std::uint8_t* data_ = nullptr;
+    int swapped_ = -1, count_ = 0;
+    SDK::ETeamType team_{};
+    bool slots_ = false;
+    std::array<std::array<std::uint8_t, kSlotSize>, 3> before_{};
+};
+
+// ---------------------------------------------------------------------------------------
+// Pages
+
+Command* Append(Array& list) {
+    const std::int32_t old = list.num;
+    list.num = old + 1;
+    if (list.num > list.max) g_game.grow(&list, old);
+    return At(list, old);
+}
+
+void Empty(Array& list) {
+    for (int i = 0; i < list.num; ++i) g_game.destroy(At(list, i));
+    if (list.data) g_game.free(list.data);
+    list = {};
+}
+
+void Replace(Array& list, Array& fresh) {
+    Empty(list);
+    list = fresh;
+    fresh = {};
+}
+
+// The breach variants have their own use for CommandTarget2: they cannot carry a mark.
+bool IsBreachVariant(const Command* command) {
+    const int type = static_cast<int>(command->CommandType);
+    return type >= 0x89 && type <= 0x8F;
+}
+
+// Marks commands as being for one officer: CommandTarget2, which the team's commands leave
+// empty, travels with the command into the queue.
+void Mark(Array& list, Officer* officer) {
+    for (int i = 0; i < list.num; ++i) {
+        Command* command = At(list, i);
+        if (!IsBreachVariant(command) && !g_game.weakGet(&command->CommandTarget2)) {
+            g_game.weakSet(&command->CommandTarget2, officer);
+        }
+        Mark(Subs(command), officer);
+    }
+}
+
+std::vector<core::Entry> Convert(const Array& list, std::vector<const Command*>& sources) {
+    std::vector<core::Entry> out;
+    for (int i = 0; i < list.num; ++i) {
+        Command* command = At(list, i);
+        core::Entry entry;
+        entry.type = static_cast<int>(command->CommandType);
+        entry.label = ReadText(command->CommandText);
+        entry.source = static_cast<int>(sources.size());
+        sources.push_back(command);
+        entry.subs = Convert(Subs(command), sources);
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+void MakeMenu(Command* slot, const std::string& label) {
+    SDK::FText text = MakeText(label);
+    Array none;
+    g_game.makeMenu(slot, &text, 0, &none, 1, 0, 0);
+}
+
+void Emit(const std::vector<core::Entry>& page, const std::vector<const Command*>& sources, Array& out) {
+    for (const core::Entry& entry : page) {
+        Command* slot = Append(out);
+        if (entry.source >= 0) g_game.copy(slot, sources[entry.source]);
+        else MakeMenu(slot, entry.label);
+        if (!entry.Menu()) continue;
+        Empty(Subs(slot));
+        Emit(entry.subs, sources, Subs(slot));
+    }
+}
+
+// The one menu of a single officer: the team's commands told to reach only them, their own,
+// and which weapon to use.
+Array MemberPage(Widget* widget, Officer* officer, SDK::USWATManager* manager) {
+    Array team, own, weapons, holder;
+    {
+        const Restricted only(manager, officer, widget);
+        g_game.buildTeam(widget, &team);
+    }
+    Mark(team, officer);
+    SDK::FString name;  // consumed; the game puts the officer's last name in the title
+    g_game.buildMember(widget, officer, &own, &name);
+
+    std::vector<std::string> labels;
+    for (SDK::ABaseWeapon* weapon : Weapons(officer)) {
+        const std::string label = ReadText(weapon->ItemName);
+        if (std::find(labels.begin(), labels.end(), label) != labels.end()) continue;
+        labels.push_back(label);
+        Command* slot = Append(weapons);
+        SDK::FText text = MakeText(label);
+        g_game.makeCommand(slot, &text, 0, weapon, 0, 1, 0, 0);
+        g_game.weakSet(&slot->CommandTarget2, officer);
+    }
+    MakeMenu(Append(holder), "Equip...");
+
+    std::vector<const Command*> sources;
+    const std::vector<core::Entry> teamEntries = Convert(team, sources);
+    const std::vector<core::Entry> ownEntries = Convert(own, sources);
+    core::Entry equip;
+    equip.label = "Equip...";
+    equip.subs = Convert(weapons, sources);
+    equip.source = static_cast<int>(sources.size());
+    sources.push_back(At(holder, 0));
+
+    core::Entry more;
+    more.label = "More...";
+    Array out;
+    Emit(core::Paginate(core::MemberMenu(teamEntries, ownEntries, &equip), more), sources, out);
+    Empty(team);
+    Empty(own);
+    Empty(weapons);
+    Empty(holder);
+    return out;
+}
+
+// The game calls the first in any queue "Alpha", the second "Bravo": say who it is.
+void NamePlaces(Array& list, Officer* about, const std::vector<Officer*>& squad) {
+    for (int i = 0; i < list.num; ++i) {
+        Command* command = At(list, i);
+        NamePlaces(Subs(command), about, squad);
+        core::Place place;
+        if (!core::PlaceOfCommand(static_cast<int>(command->CommandType), place)) continue;
+        Officer* subject = AsOfficer(g_game.weakGet(&command->CommandTarget), squad);
+        if (!subject) subject = about;
+        Stacked stacked;
+        if (!subject || !StackOf(subject, stacked)) continue;
+        const int area = place.mirrored ? OtherSide(stacked.area) : stacked.area;
+        const std::string text = ReadText(command->CommandText);
+        const std::string named =
+            core::NameThePlace(text, place.position, Occupant(squad, stacked.door, area, place.position));
+        if (named != text) SetCommandText(command, named);
+    }
+}
+
+struct Page {
+    Widget* widget;
+    Array* list;
+    std::uint8_t context;  // 1 queued orders, 2 a character, 3 a door, 0 anything else
+};
+
+bool Arrange(void* context) {
+    Page& page = *static_cast<Page*>(context);
+    Widget* widget = page.widget;
+    if (g_menu.widget.object != widget) {
+        g_menu = {};
+        g_menu.widget.Set(widget);
+    }
+    if (page.context == 1) {  // Execute and Cancel: nothing to change
+        g_menu.pages.Show(false);
+        return true;
+    }
+    SDK::USWATManager* manager = Manager();
+    if (!manager) return true;
+    const std::vector<Officer*> squad = Officers(manager);
+    Officer* looked =
+        AsOfficer(g_game.weakGet(reinterpret_cast<const std::uint8_t*>(widget) + kContextHit), squad);
+
+    Officer* member = g_menu.member.Get<Officer>();
+    if (g_menu.member.object && (!AsOfficer(member, squad) || widget->ActiveTeamType != g_menu.team)) {
+        g_menu.member = {};  // they fell, or another team was picked
+        member = nullptr;
+    }
+
+    Officer* about = looked;
+    if (member) {
+        about = member;
+        // A door or a suspect has its own page, told to the member alone.
+        const bool contextual = page.context == 3 || (page.context == 2 && !looked);
+        if (g_menu.pages.Show(contextual) || !contextual) {
+            Array fresh = MemberPage(widget, member, manager);
+            Replace(*page.list, fresh);
+            if (contextual) page.context = 0;
+        } else {
+            Mark(*page.list, member);
+        }
+    } else if (g_menu.pages.Show(page.context == 2 || page.context == 3)) {
+        Array team;
+        g_game.buildTeam(widget, &team);
+        Replace(*page.list, team);
+        page.context = 0;
+    } else if (page.context == 2 && looked) {
+        Array fresh = MemberPage(widget, looked, manager);
+        Replace(*page.list, fresh);
+    }
+    NamePlaces(*page.list, about, squad);
+    return true;
+}
+
+void __fastcall SetPageDetour(void* widget, Array* list, std::uint8_t context) {
+    Page page{static_cast<Widget*>(widget), list, context};
+    if (Active() && widget && list) Guard(&Arrange, &page);
+    g_setPage(widget, list, page.context);
+}
+
+// The bottom line of the menu is the game's BACK entry, which it hides on a first page.
+bool Dress(void* context) {
+    Widget* widget = static_cast<Widget*>(context);
+    if (g_menu.widget.object != widget) return true;
+    SDK::USwatCommandEntryWidget* entry = widget->Back;
+    if (!game::IsAlive(entry)) return true;
+    const char* label = Active() && widget->LastSubCommandPageIndex == 0 ? g_menu.pages.Label() : nullptr;
+    if (label) {
+        entry->SetVisibility(SDK::ESlateVisibility::HitTestInvisible);
+        Show(entry->CommandText, Kept(label));
+        g_menu.labelled = true;
+    } else if (g_menu.labelled) {
+        Show(entry->CommandText, entry->SwatCommand.CommandText);
+        g_menu.labelled = false;
+    }
+    if (Officer* member = Active() ? g_menu.member.Get<Officer>() : nullptr) {
+        std::string name = Codename(member);
+        for (char& c : name) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        Show(widget->CommandDirectoryText, Kept(name));
+    }
+    return true;
+}
+
+void __fastcall TickDetour(void* widget, void* geometry, float seconds) {
+    g_tick(widget, geometry, seconds);
+    if (g_ready && widget) Guard(&Dress, widget);
+}
+
+struct KeyPress {
+    Widget* widget;
+    const SDK::FKey* key;
+    bool switched;
+};
+
+bool SwitchPages(void* context) {
+    KeyPress& press = *static_cast<KeyPress*>(context);
+    Widget* widget = press.widget;
+    if (g_menu.widget.object != widget || widget->LastSubCommandPageIndex != 0) return true;
+    // As the game itself recognises BACK.
+    const SDK::FName action =
+        game::MakeName(Byte(widget, kGamepad) ? L"GamepadCommandWheelCancel" : L"SwatInputKeyBack");
+    std::uint64_t packed = 0;
+    static_assert(sizeof action == sizeof packed);
+    std::memcpy(&packed, &action, sizeof packed);
+    SDK::FKey back{};
+    g_game.inputKey(widget, &back, packed);
+    if (std::memcmp(&back.KeyName, &press.key->KeyName, sizeof back.KeyName) != 0) return true;
+    press.switched = g_menu.pages.Back();
+    return true;
+}
+
+void __fastcall KeyDetour(void* widget, void* key, std::uint8_t pressed) {
+    KeyPress press{static_cast<Widget*>(widget), static_cast<const SDK::FKey*>(key), false};
+    if (Active() && widget && key) Guard(&SwitchPages, &press);
+    if (press.switched) {  // outside the guard: building the page comes back to SetPageDetour
+        g_game.buildPage(widget);
+        g_game.assignKeys(widget, &AsArray(press.widget->ActiveCommandPage));
+        g_game.refresh(widget);
+    }
+    g_key(widget, key, pressed);
+}
+
+bool Opened(void* context) {
+    Widget* widget = static_cast<Widget*>(context);
+    g_menu = {};
+    g_menu.widget.Set(widget);
+    if (g_pending.object) {
+        g_menu.member = g_pending;
+        g_menu.team = widget->ActiveTeamType;
+    }
+    return true;
+}
+
+void __fastcall OpenDetour(void* widget, std::uint8_t gamepad) {
+    if (Active() && widget) Guard(&Opened, widget);
+    g_open(widget, gamepad);
+}
+
+// ---------------------------------------------------------------------------------------
+// Orders
+
+void Equip(Officer* officer, SDK::ABaseWeapon* weapon) {
+    auto* inventory = officer->InventoryComp;
+    if (!game::IsAlive(inventory)) return;
+    Preference& preference = g_preferred[officer->Index];
+    preference.officer.Set(officer);
+    preference.weapon.Set(weapon);
+    inventory->EquipItemOfClass(weapon->Class, false);
+    Log("Order: %s takes %s", Codename(officer), ReadText(weapon->ItemName).c_str());
+}
+
+// Whom a command is for, when it is for one officer.
+Officer* Marked(Command* command, const std::vector<Officer*>& squad) {
+    if (IsBreachVariant(command)) return nullptr;
+    return AsOfficer(g_game.weakGet(&command->CommandTarget2), squad);
+}
+
+struct Order {
+    Widget* widget;
+    Command* command;
+    SDK::USWATManager* manager;
+    Officer* officer;
+    bool done;  // carried out here
+};
+
+bool Weigh(void* context) {
+    Order& order = *static_cast<Order*>(context);
+    order.manager = Manager();
+    if (!order.manager) return true;
+    const std::vector<Officer*> squad = Officers(order.manager);
+    Command* command = order.command;
+    if (static_cast<int>(command->CommandType) == 0 && Subs(command).num == 0) {
+        SDK::UObject* item = g_game.weakGet(&command->CommandTarget);
+        Officer* officer = AsOfficer(g_game.weakGet(&command->CommandTarget2), squad);
+        if (officer && item && game::IsA(item, SDK::ABaseWeapon::StaticClass())) {
+            Equip(officer, static_cast<SDK::ABaseWeapon*>(item));
+            g_game.close(order.widget);
+            order.done = true;
+            return true;
+        }
+    }
+    if (g_restricting) return true;
+    order.officer = Marked(command, squad);
+    // Unmarked from a member's menu are that officer's own orders, which the game already
+    // aims (some need a second officer), and the breach variants, which reach them alone
+    // by the menu they came from.
+    if (!order.officer && IsBreachVariant(command) && g_menu.widget.object == order.widget) {
+        order.officer = AsOfficer(g_menu.member.Get<Officer>(), squad);
+    }
+    return true;
+}
+
+std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_t queued, std::uint8_t extra) {
+    Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false};
+    if (Active() && widget && command) Guard(&Weigh, &order);
+    if (order.done) {
+        g_game.destroy(command);  // passed by value: the callee's to destroy
+        return 0;
+    }
+    if (!order.officer) return g_issue(widget, command, queued, extra);
+    const Restricted only(order.manager, order.officer, order.widget);
+    return g_issue(widget, command, queued, extra);
+}
+
+// The order itself, also when it comes off the queue later.
+bool WeighCommand(void* context) {
+    Order& order = *static_cast<Order*>(context);
+    order.manager = Manager();
+    if (order.manager) order.officer = Marked(order.command, Officers(order.manager));
+    return true;
+}
+
+std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::uint8_t fromQueue, std::uint8_t team,
+                                         void* context) {
+    Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false};
+    if (Active() && widget && command) Guard(&WeighCommand, &order);
+    if (!order.officer) return g_doCommand(widget, command, fromQueue, team, context);
+    // Out of the game's way, which would read it as the breach's second officer.
+    std::memset(&command->CommandTarget2, 0, sizeof command->CommandTarget2);
+    if (g_restricting) return g_doCommand(widget, command, fromQueue, team, context);
+    const auto own = static_cast<std::uint8_t>(order.officer->GetTeam());
+    const Restricted only(order.manager, order.officer, order.widget);
+    return g_doCommand(widget, command, fromQueue, own, context);
+}
+
+// The team keys pick a team; here they open its menu too.
+template <int Which>
+void __fastcall SelectDetour(void* player) {
+    g_menu.member = {};  // before the game rebuilds an open menu for the team
+    g_select[Which](player);
+    if (!Active() || !player) return;
+    auto* character = static_cast<SDK::APlayerCharacter*>(player);
+    if (!character->bIsSwatCommandOpen) g_game.openCommand(player);
+}
+
+// ---------------------------------------------------------------------------------------
+// The weapon an officer was told to use: what they draw whenever they would draw a rifle
+// or their weapon of choice.
+
+struct Draw {
+    const std::uint8_t* activity;
+    SDK::ABaseItem* item;
+};
+
+bool Pick(void* context) {
+    Draw& draw = *static_cast<Draw*>(context);
+    auto* character = *reinterpret_cast<SDK::UObject* const*>(draw.activity + kActivityCharacter);
+    if (!game::IsAlive(character)) return true;
+    const auto it = g_preferred.find(character->Index);
+    if (it == g_preferred.end() || it->second.officer.Get<Officer>() != character) return true;
+    auto* weapon = it->second.weapon.Get<SDK::ABaseWeapon>();
+    if (!weapon) return true;
+    const std::vector<SDK::ABaseWeapon*> carried = Weapons(static_cast<Officer*>(character));
+    if (std::find(carried.begin(), carried.end(), weapon) == carried.end()) return true;
+    if (game::IsA(weapon, SDK::ABaseMagazineWeapon::StaticClass()) &&
+        !static_cast<SDK::ABaseMagazineWeapon*>(weapon)->HasAnyAmmo()) {
+        return true;
+    }
+    draw.item = weapon;
+    return true;
+}
+
+std::uint64_t __fastcall EquipWeaponDetour(void* activity) {
+    Draw draw{static_cast<const std::uint8_t*>(activity), nullptr};
+    if (Active() && activity && !g_preferred.empty()) Guard(&Pick, &draw);
+    if (!draw.item) return g_equipWeapon(activity);
+    g_game.equipSpecific(activity, draw.item);
+    return 0;
+}
+
+std::uint64_t __fastcall EquipItemDetour(void* activity, std::uint8_t category) {
+    Draw draw{static_cast<const std::uint8_t*>(activity), nullptr};
+    const bool primary = category == static_cast<std::uint8_t>(SDK::EItemCategory::IC_Primary);
+    if (primary && Active() && activity && !g_preferred.empty()) Guard(&Pick, &draw);
+    if (!draw.item) return g_equipItem(activity, category);
+    g_game.equipSpecific(activity, draw.item);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------
+// Keys
+
+SDK::APlayerCharacter* Player(SDK::UWorld* world) {
+    auto* pawn = world ? SDK::UGameplayStatics::GetPlayerPawn(world, 0) : nullptr;
+    return game::IsAlive(pawn) && game::IsA(pawn, SDK::APlayerCharacter::StaticClass())
+               ? static_cast<SDK::APlayerCharacter*>(pawn)
+               : nullptr;
+}
+
+struct MemberPress {
+    SDK::UWorld* world;
+    int position;
+    bool shown;
+};
+
+void OpenMember(void* context) {
+    MemberPress& press = *static_cast<MemberPress*>(context);
+    SDK::APlayerCharacter* player = Player(press.world);
+    if (!player || !game::IsAlive(player->SwatCommandWidget)) return;
+    Officer* officer = nullptr;
+    for (Officer* one : Officers(Manager())) {
+        if (Position(one) == press.position) officer = one;
+    }
+    const char* codename = core::MemberName(press.position);
+    if (!officer) {
+        Log("Orders: no %s to command", codename ? codename : "such member");
+        return;
+    }
+    if (player->bIsSwatCommandOpen) {
+        if (g_menu.widget.object == player->SwatCommandWidget && g_menu.member.object == officer) {
+            press.shown = true;
+            return;
+        }
+        g_game.close(player->SwatCommandWidget);
+    }
+    g_pending.Set(officer);
+    g_game.openCommand(player);
+    g_pending = {};
+    press.shown = player->bIsSwatCommandOpen;
+}
+
+// The game toggles fullscreen on F11: not while F11 opens a member's menu.
+void HoldF11(bool hold) {
+    static bool held = false, original = false;
+    auto* settings = SDK::UInputSettings::GetDefaultObj();
+    if (!settings || hold == held) return;
+    if (hold) {
+        original = settings->bF11TogglesFullscreen;
+        settings->bF11TogglesFullscreen = false;
+    } else {
+        settings->bF11TogglesFullscreen = original;
+    }
+    held = hold;
+}
+
+template <class Fn>
+bool Find(Fn& out, std::uintptr_t rva, const char* bytes, const char* what) {
+    out = reinterpret_cast<Fn>(Code(rva, bytes, what));
+    return out != nullptr;
+}
+
+template <class Fn>
+bool Detour(std::uintptr_t rva, const char* bytes, void* detour, Fn& original, const char* what) {
+    return Hook(rva, bytes, detour, reinterpret_cast<void**>(&original), what);
+}
+
+}  // namespace
+
+void InstallHooks() {
+    Functions& f = g_game;
+    // Non-short-circuit: every mismatch is logged.
+    const bool found =
+        Find(f.buildPage, 0x4CE95E0, "48 89 4C 24 08 55 56 48 8D AC 24 38 FA FF FF 48 81 EC C8 06 00 00",
+             "the command menu's builder") &
+        Find(f.buildTeam, 0x4CB51D0, "40 55 53 41 54 41 55 48 8D AC 24 A8 F2 FF FF 48 81 EC 58 0E 00 00",
+             "the team page") &
+        Find(f.buildMember, 0x4CBAAB0, "40 55 56 41 55 41 56 41 57 48 8D AC 24 50 E8 FF FF B8 B0 18 00 00",
+             "the character page") &
+        Find(f.assignKeys, 0x4CE0E80, "40 55 53 56 57 41 56 48 8B EC 48 81 EC 80 00 00 00 4C 89 64 24 78",
+             "the menu's key assignment") &
+        Find(f.refresh, 0x4CD9980,
+             "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 A8 48 81 EC 58 01 00 00 48 8B 81 A8 07 00 00",
+             "the menu's refresh") &
+        Find(f.openCommand, 0x4B82C20, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 84 C0 74 2F 80 BB D9 30 00 00 00",
+             "the command menu key") &
+        Find(f.close, 0x4CC1680, "48 89 5C 24 08 57 48 83 EC 40 48 8B D9 C6 81 B1 08 00 00 00",
+             "the menu's close") &
+        Find(f.inputKey, 0x4CCBAD0, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 49 8B D8 48 8B FA",
+             "the menu's key lookup") &
+        Find(f.makeCommand, 0x4CB3380,
+             "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 20 48 8B 05 "
+             "?? ?? ?? ?? 4D 8B F1",
+             "the command constructor") &
+        Find(f.makeMenu, 0x4CB34B0,
+             "41 56 48 83 EC 40 48 8B 05 ?? ?? ?? ?? 4C 8B F1 48 89 5C 24 50 48 89 6C 24 58 49 8B E9",
+             "the submenu constructor") &
+        Find(f.copy, 0x4769920, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B 02 48 8B F1",
+             "the command copy") &
+        Find(f.destroy, 0x476A400, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 8B 79 58 48 8B F1 48 8B 59 50",
+             "the command destructor") &
+        Find(f.grow, 0xBD0590, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 63 59 08 8B F2 48 8B F9 3B DA",
+             "the command array's growth") &
+        Find(f.free, 0xB7C9D0, "48 85 C9 74 2E 53 48 83 EC 20 48 8B D9 48 8B 0D", "FMemory::Free") &
+        Find(f.destroyText, 0xB6C350, "40 53 48 83 EC 20 48 8B 59 08 48 85 DB 74 38", "the text destructor") &
+        Find(f.weakSet, 0xE6EE90, "40 53 48 83 EC 20 48 8B D9 48 85 D2 74 1A 8B 52 0C 89 11",
+             "the weak pointer assignment") &
+        Find(f.weakGet, 0x2EEE940, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 84 C0 74 0D 48 8B CB",
+             "the weak pointer read") &
+        Find(f.equipSpecific, 0x4CFFC00, "48 89 5C 24 08 57 48 83 EC 30 48 8B D9 48 8B FA 48 8B 89 08 02 00 00",
+             "the activity's equip");
+    if (!found) {
+        Log("The SWAT order menus stay the game's");
+        return;
+    }
+
+    g_keyAt = Code(0x4CD1000, "44 88 44 24 18 48 89 54 24 10 55 57 41 54 41 55 41 57 48 8D AC 24 70 FF FF FF",
+                   "the menu's key handler");
+    constexpr const char* kSelect[3] = {
+        "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 70 1D 00 00 48 85 C9 74 0C B2 01",
+        "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 70 1D 00 00 48 85 C9 74 0C B2 02",
+        "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 70 1D 00 00 48 85 C9 74 0C B2 05"};
+    constexpr std::uintptr_t kSelectRva[3] = {0x4B746B0, 0x4B74650, 0x4B74680};
+    for (int i = 0; i < 3; ++i) g_selectAt[i] = Code(kSelectRva[i], kSelect[i], "a team key");
+
+    const bool hooked =
+        Detour(0x4CDF510, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 80 B9 B1 08 00 00 00",
+               reinterpret_cast<void*>(&SetPageDetour), g_setPage, "the menu's page") &&
+        Detour(0x4CD8FE0, "40 53 56 57 48 81 EC C0 00 00 00 0F 29 B4 24 A0 00 00 00 33 DB",
+               reinterpret_cast<void*>(&TickDetour), g_tick, "the menu's tick") &&
+        g_keyAt && Detour(0x4CD1000, "44 88 44 24 18 48 89 54 24 10", reinterpret_cast<void*>(&KeyDetour), g_key,
+                          "the menu's keys") &&
+        Detour(0x4CDAF50, "4C 8B DC 55 53 56 57 41 55 41 56 49 8D AB 28 FD FF FF 48 81 EC A8 03 00 00",
+               reinterpret_cast<void*>(&OpenDetour), g_open, "the menu's opening") &&
+        Detour(0x4CC81B0, "48 8B C4 48 89 58 20 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 78 FD FF FF",
+               reinterpret_cast<void*>(&IssueDetour), g_issue, "the order given") &&
+        Detour(0x4CC3820, "48 8B C4 48 89 58 18 44 88 48 20 48 89 50 10 48 89 48 08",
+               reinterpret_cast<void*>(&DoCommandDetour), g_doCommand, "DoCommand");
+    if (!hooked) {
+        Log("The SWAT order menus stay the game's");
+        return;
+    }
+    g_ready = true;
+
+    // Without these the menus still work.
+    const bool keys = g_selectAt[0] && g_selectAt[1] && g_selectAt[2] &&
+                      Detour(kSelectRva[0], kSelect[0], reinterpret_cast<void*>(&SelectDetour<0>), g_select[0],
+                             "the red team key") &&
+                      Detour(kSelectRva[1], kSelect[1], reinterpret_cast<void*>(&SelectDetour<1>), g_select[1],
+                             "the blue team key") &&
+                      Detour(kSelectRva[2], kSelect[2], reinterpret_cast<void*>(&SelectDetour<2>), g_select[2],
+                             "the gold team key");
+    if (!keys) Log("The team keys only pick the team, as in the game");
+    const bool weapons =
+        Detour(0x4CFFC70, "40 53 48 83 EC 20 48 8B D9 48 8B 89 08 02 00 00 E8",
+               reinterpret_cast<void*>(&EquipWeaponDetour), g_equipWeapon, "the activity's weapon draw") &&
+        Detour(0x4CFFA80, "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 0F B6 FA 48 8B 89 08 02 00 00",
+               reinterpret_cast<void*>(&EquipItemDetour), g_equipItem, "the activity's item draw");
+    if (!weapons) Log("A weapon picked with Equip may be put away again by the AI");
+}
+
+bool Hooked() {
+    return g_ready;
+}
+
+void Frame(SDK::UWorld* world, bool live) {
+    static bool down[4] = {};
+    bool f11 = false;
+    for (int i = 0; i < 4; ++i) {
+        const int key = Cfg().memberKeys[i];
+        f11 = f11 || key == VK_F11;
+        if (director::KeyPressed(key, down[i]) && live && Active()) {
+            MemberPress press{world, i, false};
+            AsTheGame(&OpenMember, &press);
+        }
+    }
+    if (g_ready) HoldF11(f11 && live && Active());
+}
+
+// ---------------------------------------------------------------------------------------
+// The test stage
+
+std::vector<std::string> Squad(SDK::UWorld*) {
+    std::vector<std::string> out;
+    if (!g_ready) return out;
+    for (Officer* officer : Officers(Manager())) {
+        std::string weapons;
+        for (SDK::ABaseWeapon* weapon : Weapons(officer)) {
+            weapons += (weapons.empty() ? "" : "|") + ReadText(weapon->ItemName);
+        }
+        Stacked stacked;
+        const bool queued = StackOf(officer, stacked);
+        auto* held = officer->GetEquippedWeapon();
+        SDK::ASWATController* controller = Controller(officer);
+        SDK::UBaseActivity* activity = controller ? controller->CurrentActivity : nullptr;
+        const neoai::Vec3 at = game::Location(officer);
+        // The two names may hold spaces: last, in this order.
+        char line[640];
+        snprintf(line, sizeof line,
+                 "name=%s codename=%s team=%d area=%d place=%d activity=%s pos=%.0f,%.0f,%.0f held=%s weapons=%s",
+                 game::Name(officer).c_str(), Codename(officer), static_cast<int>(officer->GetTeam()),
+                 queued ? stacked.area : 0, queued ? static_cast<int>(stacked.spot->StackUpPosition) : -1,
+                 game::IsAlive(activity) ? game::ClassName(activity).c_str() : "none", at.x, at.y, at.z,
+                 game::IsAlive(held) ? ReadText(held->ItemName).c_str() : "none", weapons.c_str());
+        out.push_back(line);
+    }
+    return out;
+}
+
+namespace {
+
+void Describe(const Array& list, const std::string& path, std::vector<std::string>& out) {
+    for (int i = 0; i < list.num; ++i) {
+        Command* command = At(list, i);
+        const std::string at = path + std::to_string(i + 1);
+        SDK::UObject* target = g_game.weakGet(&command->CommandTarget);
+        SDK::UObject* target2 = g_game.weakGet(&command->CommandTarget2);
+        char line[640];
+        snprintf(line, sizeof line, "line=%s type=%d subs=%d target=%s target2=%s text=%s", at.c_str(),
+                 static_cast<int>(command->CommandType), Subs(command).num,
+                 target ? game::Name(target).c_str() : "none", target2 ? game::Name(target2).c_str() : "none",
+                 ReadText(command->CommandText).c_str());
+        out.push_back(line);
+        Describe(Subs(command), at + ".", out);
+    }
+}
+
+Widget* OpenMenu(SDK::UWorld* world) {
+    SDK::APlayerCharacter* player = Player(world);
+    if (!player || !player->bIsSwatCommandOpen || !game::IsAlive(player->SwatCommandWidget)) return nullptr;
+    return player->SwatCommandWidget;
+}
+
+// A copy of an FKey for a callee that destroys its argument.
+SDK::FKey CopyKey(const SDK::FKey& key) {
+    SDK::FKey copy;
+    std::memcpy(&copy, &key, sizeof copy);
+    if (auto* controller = *reinterpret_cast<std::uint8_t**>(reinterpret_cast<std::uint8_t*>(&copy) + 0x10)) {
+        InterlockedIncrement(reinterpret_cast<volatile LONG*>(controller + 8));
+    }
+    return copy;
+}
+
+struct Press {
+    Widget* widget;
+    SDK::FKey key;
+};
+
+void PressKey(void* context) {
+    Press& press = *static_cast<Press*>(context);
+    reinterpret_cast<KeyFn>(g_keyAt)(press.widget, &press.key, 1);
+}
+
+}  // namespace
+
+std::vector<std::string> Menu(SDK::UWorld* world) {
+    std::vector<std::string> out;
+    Widget* widget = g_ready ? OpenMenu(world) : nullptr;
+    if (!widget) return {"open=0"};
+    SDK::USwatCommandEntryWidget* back = widget->Back;
+    Officer* member = g_menu.member.Get<Officer>();
+    char line[640];
+    // The two texts may hold spaces: last, in this order.
+    snprintf(line, sizeof line, "open=1 team=%d depth=%d member=%s bottom=%d bottomtext=%s title=%s",
+             static_cast<int>(widget->ActiveTeamType), widget->LastSubCommandPageIndex,
+             member ? Codename(member) : "none",
+             game::IsAlive(back) ? static_cast<int>(back->GetVisibility()) : -1,
+             game::IsAlive(back) ? Shown(back->CommandText).c_str() : "",
+             Shown(widget->CommandDirectoryText).c_str());
+    out.push_back(line);
+    Describe(AsArray(widget->ActiveCommandPage), "", out);
+    return out;
+}
+
+bool PressMember(SDK::UWorld* world, int position) {
+    if (!Active()) return false;
+    MemberPress press{world, position, false};
+    AsTheGame(&OpenMember, &press);
+    return press.shown;
+}
+
+bool PressTeam(SDK::UWorld* world, int team) {
+    const int which = team == 1 ? 0 : team == 2 ? 1 : team == 5 ? 2 : -1;
+    SDK::APlayerCharacter* player = Player(world);
+    if (!g_ready || which < 0 || !player || !g_selectAt[which]) return false;
+    struct Call {
+        void* at;
+        void* player;
+    } call{g_selectAt[which], player};
+    AsTheGame(
+        [](void* context) {
+            const Call& c = *static_cast<Call*>(context);
+            reinterpret_cast<SelectFn>(c.at)(c.player);
+        },
+        &call);
+    return true;
+}
+
+bool PressBack(SDK::UWorld* world) {
+    Widget* widget = g_ready ? OpenMenu(world) : nullptr;
+    if (!widget) return false;
+    const SDK::FName action =
+        game::MakeName(Byte(widget, kGamepad) ? L"GamepadCommandWheelCancel" : L"SwatInputKeyBack");
+    std::uint64_t packed = 0;
+    std::memcpy(&packed, &action, sizeof packed);
+    Press press{widget, {}};
+    g_game.inputKey(widget, &press.key, packed);
+    AsTheGame(&PressKey, &press);
+    return true;
+}
+
+bool PressLine(SDK::UWorld* world, int line) {
+    Widget* widget = g_ready ? OpenMenu(world) : nullptr;
+    if (!widget) return false;
+    const Array& page = AsArray(widget->ActiveCommandPage);
+    if (line < 1 || line > page.num) return false;
+    Press press{widget, CopyKey(At(page, line - 1)->InputKey)};
+    AsTheGame(&PressKey, &press);
+    return true;
+}
+
+bool CloseMenu(SDK::UWorld* world) {
+    Widget* widget = g_ready ? OpenMenu(world) : nullptr;
+    if (!widget) return false;
+    AsTheGame([](void* context) { g_game.close(context); }, widget);
+    return true;
+}
+
+}  // namespace mod::orders

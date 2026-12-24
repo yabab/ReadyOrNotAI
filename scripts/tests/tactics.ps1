@@ -1,27 +1,39 @@
-# Fighting and searching from what each AI knows, in one mission:
-#   - common suspects are Untrained;
+# Fighting and searching from what each AI knows:
+#   - common suspects are Untrained (in a second mission: the first has none);
 #   - the game's target is the enemy NeoAI chose, with one enemy in view and with two;
 #   - a suspect who loses the player goes to look where they were seen, not where they are,
 #     and does not with Search=0;
 #   - a suspect who has only heard something takes up a position on a way in, and does not
 #     with BeforeContact=0;
-#   - the G3A3's 200 cm low-ready offset is left out, and is obeyed with G3A3LowReady=1.
+#   - the G3A3's 200 cm low-ready offset is left out, and is obeyed with G3A3LowReady=1 (read
+#     off one put in the player's hands).
 # Reads the mod's state through the stage (tactics, mind, beliefs). Who goes to look and who
-# waits is each character's own, so several get the chance. Exit 1 on any failure.
-# About eight minutes.
+# waits is each character's own, so several get the chance. The session log is kept however
+# the run ends. Exit 1 on any failure. About ten minutes.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# A mission whose suspects are all of the common kind.
+$commonMission = 'RoN_Dealer_BarricadedSuspects_Core'
 
 $failures = [System.Collections.Generic.List[string]]::new()
 function Assert-That([bool]$Condition, [string]$What) {
     Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
     if (-not $Condition) { $failures.Add($What) }
 }
-function Get-State($Who) { ConvertFrom-StageText (Send-Stage "state who=$Who").Message }
-function Get-Mind($Who) { ConvertFrom-StageText (Send-Stage "mind who=$Who").Message }
-function Get-Belief($Who, $About) { ConvertFrom-StageText (Send-Stage "beliefs who=$Who about=$About").Message }
-function Get-Tactics($Who) { ConvertFrom-StageText (Send-Stage "tactics who=$Who").Message }
+# The mod no longer knows a character who has been parked under the map, or has gone: what is
+# asked about one reads as nothing going on.
+function Read-About([string]$Command, [hashtable]$Gone) {
+    $answer = Send-Stage $Command -AllowFail
+    if ($answer.Ok) { return ConvertFrom-StageText $answer.Message }
+    return $Gone
+}
+function Get-State($Who) { Read-About "state who=$Who" @{} }
+function Get-Mind($Who) { Read-About "mind who=$Who" @{} }
+function Get-Belief($Who, $About) { Read-About "beliefs who=$Who about=$About" @{ sightAge = '-1' } }
+function Get-Tactics($Who) {
+    Read-About "tactics who=$Who" @{ search = 'idle'; place = 'idle'; approach = '0'; chosen = '-1'; tracked = '-1' }
+}
 function Get-Gap([string]$A, [string]$B) {
     $x = $A -split ','; $y = $B -split ','
     [math]::Round([math]::Sqrt([math]::Pow([double]$x[0] - [double]$y[0], 2) +
@@ -34,7 +46,6 @@ function Set-Setting($Section, $Key, $Value) {
 
 # The next suspect still up for it. Each is taken once: what one has seen stays with them.
 $script:queue = [System.Collections.Generic.Queue[int]]::new()
-$script:used = [System.Collections.Generic.List[int]]::new()
 function Get-Next {
     while ($script:queue.Count) {
         $id = $script:queue.Dequeue()
@@ -44,7 +55,6 @@ function Get-Next {
     return $null
 }
 function Remove-FromPlay($Id) {
-    $script:used.Add([int]$Id)
     [void]$script:pool.Remove([int]$Id)
     [void](Send-Stage "park keep=$((@($script:pool) + $script:keep) -join ',')")
 }
@@ -95,11 +105,33 @@ try {
     Assert-That ($suspects.Count -ge 12 -and $officers.Count -ge 1) `
         "characters to use ($($suspects.Count) armed suspects, $($officers.Count) SWAT)"
 
-    # ---- common suspects ---------------------------------------------------------------
-    $common = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.archetype -eq 'Suspect_Common' })
-    $skills = @($common | ForEach-Object { (Get-Mind $_.id).skill } | Where-Object { $_ -ne '0' })
-    Assert-That ($common.Count -ge 1 -and $skills.Count -eq 0) `
-        "common suspects are Untrained ($($common.Count) here, $($skills.Count) are not)"
+    # ---- the G3A3's offset -------------------------------------------------------------
+    # One in the player's hands: the figure is read the same way whoever holds the gun, and
+    # no suspect is spent or changed.
+    $pattern = "weapon G3A3 .*low ready \d at ([\d.]+) cm \(the game's offset ([\d.]+)"
+    foreach ($obey in 0, 1) {
+        Set-Setting 'Features' 'G3A3LowReady' $obey
+        $from = (Get-SessionLog).Count
+        $armed = Send-Stage 'arm who=player folder=revised weapon=Primary_G3A3' -AllowFail
+        if (-not $armed.Ok) { Assert-That $false "a G3A3 for the player ($($armed.Message))"; continue }
+        $line = $null
+        foreach ($i in 1..20) {
+            Start-Sleep -Milliseconds 500
+            $log = Get-SessionLog   # (piped straight from the call, the log would be a single object)
+            $line = $log | Select-Object -Skip $from | Where-Object { $_ -match $pattern } | Select-Object -First 1
+            if ($line) { break }
+        }
+        if (-not $line -or $line -notmatch $pattern) {
+            Assert-That $false "a line in the log for the G3A3 (G3A3LowReady=$obey)"
+            continue
+        }
+        $at = [double]$Matches[1]; $offset = [double]$Matches[2]
+        if ($obey) {
+            Assert-That ($offset -ge 100 -and $at -ge $offset) "obeyed with G3A3LowReady=1 (low ready at $at cm, offset $offset)"
+        }
+        else { Assert-That ($offset -ge 100 -and $at -lt 150) "left out by default (low ready at $at cm, offset $offset)" }
+    }
+    Set-Setting 'Features' 'G3A3LowReady' 0
 
     [void](Send-Stage 'navsample count=600 radius=7000' -Seconds 120)
     $script:pool = [System.Collections.Generic.List[int]]@($suspects | ForEach-Object { [int]$_.id })
@@ -235,28 +267,15 @@ try {
     }
     Set-Setting 'Placement' 'BeforeContact' 1
 
-    # ---- the G3A3's offset -------------------------------------------------------------
-    [void](Send-Stage 'release')
-    $spare = [System.Collections.Generic.Queue[int]]::new()
-    foreach ($id in $script:used) { if ((Get-State $id).down -eq '0') { $spare.Enqueue($id) } }
-    foreach ($obey in 0, 1) {
-        Set-Setting 'Features' 'G3A3LowReady' $obey
-        $id = Get-Next
-        if ($null -eq $id -and $spare.Count) { $id = $spare.Dequeue() }
-        if ($null -eq $id) { Assert-That $false 'a suspect to give a G3A3'; break }
-        $from = (Get-SessionLog).Count
-        [void](Send-Stage "arm who=$id folder=revised weapon=Primary_G3A3")
-        Start-Sleep -Seconds 2
-        $line = @(Get-SessionLog | Select-Object -Skip $from |
-            Where-Object { $_ -match "weapon G3A3 .*low ready \d at ([\d.]+) cm \(the game's offset ([\d.]+)" }) |
-            Select-Object -First 1
-        if ($line -and $line -match "low ready \d at ([\d.]+) cm \(the game's offset ([\d.]+)") {
-            $at = [double]$Matches[1]; $offset = [double]$Matches[2]
-            if ($obey) { Assert-That ($offset -ge 100 -and $at -ge $offset) "obeyed with G3A3LowReady=1 (low ready at $at cm, offset $offset)" }
-            else { Assert-That ($offset -ge 100 -and $at -lt 150) "left out by default (low ready at $at cm, offset $offset)" }
-        }
-        else { Assert-That $false "a line for suspect ${id}'s G3A3 (G3A3LowReady=$obey)" }
-    }
+    # ---- common suspects ---------------------------------------------------------------
+    [void](Send-Stage 'open map=MainMenu_V2')
+    Start-Sleep -Seconds 40
+    Open-Mission -Map $commonMission
+    [void](Send-Stage 'god on=1')
+    $common = @(Get-Characters | Where-Object { $_.role -eq 'suspect' -and $_.archetype -eq 'Suspect_Common' })
+    $others = @($common | ForEach-Object { (Get-Mind $_.id).skill } | Where-Object { $_ -ne '0' })
+    Assert-That ($common.Count -ge 1 -and $others.Count -eq 0) `
+        "common suspects are Untrained ($($common.Count) on $commonMission, $($others.Count) are not)"
 
     # ---- what the log says -------------------------------------------------------------
     Start-Sleep -Seconds 31   # one more summary
@@ -265,9 +284,14 @@ try {
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
     $log | Where-Object { $_ -match '\] (search:|placement:|Placement:)|choices \d+' } | Select-Object -Last 8 |
         ForEach-Object { Write-Host "  $_" }
-    Write-Host "log: $(Save-SessionLog $out)"
+}
+catch {
+    Assert-That $false "the run stopped: $($_.Exception.Message)"
+    Write-Host $_.ScriptStackTrace
 }
 finally {
+    try { Write-Host "log: $(Save-SessionLog $out)" }
+    catch { Write-Host "log not saved: $($_.Exception.Message)" }
     Stop-GameTest
 }
 

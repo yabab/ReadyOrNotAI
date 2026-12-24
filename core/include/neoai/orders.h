@@ -1,0 +1,95 @@
+// The SWAT order menus and NeoAI's key names: the parts that need no engine
+// (docs/design.md, "SWAT orders").
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace neoai::orders {
+
+// --- Keys -----------------------------------------------------------------------------
+// The key names NeoAI.ini takes: F1..F24, Insert, Delete, Home, End, PageUp, PageDown,
+// Pause, ScrollLock, NumPad0..NumPad9 (any case), or a Windows virtual-key code as a
+// number. Returns 0 for anything else.
+int KeyCode(const std::string& name);
+// The name of a key code; "key N" when it has none here.
+std::string KeyName(int code);
+
+// --- Team members ---------------------------------------------------------------------
+// The codename of the SWAT member at a squad position (the game's ESquadPosition, 0..3),
+// or nullptr.
+const char* MemberName(int position);
+
+// The commands whose text names a place in a queue.
+struct Place {
+    int position = 0;       // 0..3: the place in line
+    bool mirrored = false;  // on the other side of the door from the officer told to go
+};
+// False when `type` (an ESwatCommand) is not one of them.
+bool PlaceOfCommand(int type, Place& place);
+// The game writes "Alpha" for whoever is first in line, "Bravo" for the second, and so
+// on. That word of `text` becomes "N. Codename" of `occupant` (a squad position), or
+// "N. (open)" when nobody holds the place (occupant -1).
+std::string NameThePlace(const std::string& text, int position, int occupant);
+
+// --- A member's menu ------------------------------------------------------------------
+// The ESwatCommand values the merge looks at.
+namespace command {
+constexpr int kNone = 0;
+constexpr int kMoveTo = 1;
+constexpr int kSearchAndSecure = 0x22;
+constexpr int kSearchRoom = 0x23;
+constexpr int kSearchIndividual = 0x24;
+constexpr int kMoveHereIndividual = 0x5B;
+}  // namespace command
+
+constexpr int kPageSize = 9;  // the keys One..Nine
+
+// One line of a menu: a command, or with `subs` a page of its own.
+struct Entry {
+    int type = command::kNone;
+    std::string label;
+    int source = -1;  // the caller's handle for the command it stands for
+    std::vector<Entry> subs;
+
+    bool Menu() const { return !subs.empty(); }
+};
+
+// The team's commands first, in the team menu's order, then what only one officer can be
+// told, then `equip` (may be null). A command the team menu already has is left out,
+// pages of the same name are joined, and the officer's "Move..." page takes the place of
+// the team's plain "Move To".
+std::vector<Entry> MemberMenu(const std::vector<Entry>& team, const std::vector<Entry>& own, const Entry* equip);
+// No page, at any depth, holds more than `limit` lines: what does not fit goes behind a
+// last line `more`.
+std::vector<Entry> Paginate(std::vector<Entry> page, const Entry& more, int limit = kPageSize);
+
+// --- Generic and contextual -----------------------------------------------------------
+// Which first page a menu shows while the game offers a contextual one, and what BACK
+// does there.
+class PageSwitch {
+public:
+    void Reset() { generic_ = contextual_ = false; }  // the menu was opened
+    // A first page is due; `contextual` says the game built one for what is looked at.
+    // Returns true when the generic page is to be shown instead of it.
+    bool Show(bool contextual) {
+        contextual_ = contextual;
+        return contextual && generic_;
+    }
+    // BACK on the first page. True when the pages changed over.
+    bool Back() {
+        if (!contextual_) return false;
+        generic_ = !generic_;
+        return true;
+    }
+    // The text of the bottom line; nullptr: there is nothing to switch to.
+    const char* Label() const {
+        if (!contextual_) return nullptr;
+        return generic_ ? "TO CONTEXTUAL" : "TO GENERIC";
+    }
+
+private:
+    bool generic_ = false, contextual_ = false;
+};
+
+}  // namespace neoai::orders

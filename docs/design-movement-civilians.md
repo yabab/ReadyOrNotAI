@@ -1,0 +1,236 @@
+# Design: movement and civilian routines
+
+Research and evidence: [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Nothing here
+is implemented yet.
+
+## What is wrong, and what the user will see instead
+
+| Stock | After |
+| --- | --- |
+| Any move over 3.5 m becomes a jog: suspects 300 cm/s with rifles, civilians 400, sprint 500. The player walks at 240 and sprints at about 416 | Nobody outruns what the player can do. With a gun up and a target, AI move at walking pace; they run only to get somewhere, and do not shoot while running |
+| A crouched AI moves as fast as a standing one | Crouched is half speed, as for the player |
+| Rounds hitting around an AI do not make it get down | Under fire they duck, stay low for a while, and move low |
+| AI step aside only once the player is already bumping into them; they stop in doorways; SWAT walk across your muzzle | SWAT clear your path before you reach them, nobody loiters in a doorway, and a SWAT member waits or goes behind rather than crossing a line of fire |
+| Civilians: one trigger for running or hiding (heard something violent), no freezing, a hiding spot counts as near through a wall, all of a kind alike | Civilians differ. Some freeze and cower, some run, some hide, some do as told at once, a few argue. They run from where they heard or saw the danger, not past it |
+
+Left alone because they are not faults: turning (about 0.5 s for 90 degrees), how stack-ups and door
+orders move, stock surrender, restraint and escort.
+
+No weapon or armour weight is invented. In this game weight changes nobody's speed, the player's
+included, so it changes no AI's.
+
+## Rules
+
+All numbers are defaults in `NeoAI.ini` (`[Movement]`, `[Civilians]`), except the yardstick speeds,
+which are read from the player's character where a property exists (`RunSpeed`,
+`SpeedModifier_Crouch`, `SpeedModifier_SprintMax`) with these as fall-backs.
+
+### 1. Speed (all AI)
+
+Cap = the fastest the player could go doing the same thing:
+
+| Situation | cm/s |
+| --- | --- |
+| weapon up with a target (engaged, or aiming) | 240 |
+| crouched | x0.5 |
+| otherwise | 416 |
+| civilian, calm | 170 |
+| civilian, hurrying / running | 320 / 416 |
+| escorting somebody | x0.6 |
+
+`multiplier = base x min(1, cap / gait speed)`, where `base` is what the game had set (armour,
+compliance). Never raise a speed. Compliant, arrested, escorted and injured-style characters are left
+alone.
+
+**Running and shooting**: a shot is held while the shooter moves faster than 260 cm/s, and for 0.25 s
+after (the gun has to come back up). The player cannot fire while sprinting at all. Joins the
+existing `TryFireWeapon` fire discipline.
+
+### 2. Getting down (all AI)
+
+- Crouch when suppression reaches 0.45 (rounds passing within 2.5 m, the player's too, which the mod
+  already counts in `fire.cpp`); stand again when it has been under 0.2 for 1.5 s. Never toggle faster than that.
+- A flashed, stunned or compliant character is left to the game's animations.
+- Cover spots chosen by placement keep their own stance; this rule applies when idle or moving.
+
+### 3. Room for others
+
+- **Doorway**: standing (under 20 cm/s) within a door opening for 1.5 s, and not acting on that door
+  (breach, stack, open, peek order): step out, to the side nearer to where they were going.
+- **Player's way** (SWAT; calm civilians too): the player is moving, or aiming through a doorway, and
+  somebody is within 250 cm ahead in a corridor 60 cm each side of the player's heading: step
+  sideways; where there is no room, keep going ahead until there is.
+- **Line of fire** (SWAT): a shooting line is from a player or SWAT member who is aiming, or fired in
+  the last second, to what they aim at (or 15 m). A moving SWAT member whose next 150 cm crosses one
+  (within 45 cm) waits, at most 1.5 s, then goes behind the shooter. One standing in it steps out.
+- Spots NeoAI chooses itself keep 90 cm from others and never lie in a doorway.
+- Suspects give way to nobody hostile to them; nobody compliant or down is moved.
+
+A wait is a speed multiplier of 0 and a step is the stock `PushMoveToActivity`, so an order in
+progress resumes by itself. Neither cancels anything.
+
+### 4. Civilians
+
+**Temperament**, fixed per civilian, drawn from the archetype's weights and the character's seed:
+
+| Temperament | Common | Hostile |
+| --- | --- | --- |
+| Complier: does as told, stays put, faces the danger | 35 | 10 |
+| Freezer: stops, cowers | 25 | 10 |
+| Hider: gets out of sight and stays | 20 | 15 |
+| Runner: leaves, away from the danger | 15 | 10 |
+| Defiant: argues, stays on their feet, may strike | 5 | 55 |
+
+**Inputs**, only from what that civilian has sensed (NeoAI's memory), plus their own state: police
+and gunmen seen or heard (how long ago, how far, aiming at them or not); gunfire (age, distance, how
+much); a shout at them; stress; health; whether any refuge exists.
+
+**Decision**, first that applies (a state is held at least 3 s):
+
+1. Surrendered, arrested, escorted, held hostage, down, playing dead, or a prisoner or training
+   archetype: **stock, untouched**.
+2. Police shouted at them in the last 3 s, or aim at them within 8 m: **Addressed**. Stock surrender
+   and non-compliance stay open, always. A Complier, or anyone with stress 0.6 or more, also gives up
+   through NeoAI's surrender odds after their reaction time. Running off is vetoed (except a Runner,
+   not aimed at, more than 5 m away).
+3. A gunman aims at them or is within 4 m: **Freeze** (stock surrender-to-suspects where the
+   archetype has it).
+4. Stress above 0.85 with danger near: **Freeze**, whatever the temperament.
+5. Gunfire or a gunman within 10 m: Freezer and Complier **Cower** where they are; Hider **Hide** if a
+   refuge is within 6 m of walking, else cower; Runner **Flee**; Defiant stock.
+6. Gunfire or a gunman farther off: Runner **Flee**; Hider **Hide**; Freezer **Alert** (stop, look);
+   Complier **Cower** behind something.
+7. Police seen, no danger: stay, face them.
+8. Nothing for 30 s: **Shaken** (stays or walks; no carefree roaming for 60 s more), then stock.
+
+**A refuge** is a navmesh point 6 to 25 m of walking away that: is farther from the danger than here;
+is reached by a path that never comes within 3 m of the danger or more than 1 m nearer to it than the
+start; cannot be seen from where the danger was (preferred, required for Hide); is 90 cm from others
+and not in a doorway. "The danger" is where they last sensed it, not where it is. No refuge: cower.
+
+**Carrying it out** (NeoAI decides, the game animates):
+
+- *Flee / Hide*: veto the stock Flee, Hide, Hard Cover and Hesitate actions in `GateDetour`, then move
+  with `MoveToLocation` to the refuge at a capped speed; crouch at the end of a Hide.
+- *Freeze / Cower*: veto the movement actions, speed 0, `StopMovement`, crouch.
+- *Addressed, stock*: no veto but the movement ones; the yell path is the game's.
+- Hide and watch (a peek from the refuge) is `placement`'s existing civilian `lookOnly`.
+- Differences the user will hear: the existing screams; stock barks follow the stock actions.
+
+## Core (unit-tested, no game types)
+
+`core/include/neoai/movement.h`, `core/src/movement.cpp`:
+
+- `SpeedCap(situation)`, `SpeedMultiplier(base, cap, gaitSpeed)`
+- `MayFireAtSpeed(speed, secondsSinceRunning)`
+- `CrouchUnderFire(suppression, crouched, secondsHeld, secondsLow)`
+- geometry: `InDoorway`, `AheadInCorridor`, `CrossesLine` (segment against a shooting line),
+  `SidestepCandidates`
+
+`core/include/neoai/civilian.h`, `core/src/civilian.cpp`:
+
+- `PickTemperament(weights, seed)`
+- `DecideCivilian(inputs, state, secondsInState)`
+- `RefugeScore(candidate, danger)` (negative: not allowed)
+
+Tests (`tests/test_movement.cpp`, `tests/test_civilian.cpp`): the caps never exceed the player's table
+and never raise a speed; hysteresis does not flap on a noisy input; each geometry case at and beyond
+its edge; rule order (compliance beats everything, a police shout is never answered with flight by a
+Complier); same seed gives the same temperament; a refuge behind the danger or past it is refused; no
+input of `DecideCivilian` carries a position that was not sensed.
+
+## Files to change
+
+| File | Change |
+| --- | --- |
+| `core/.../movement.h/.cpp`, `civilian.h/.cpp`, `tests/*` | new |
+| `mod/src/movement.cpp/.h` | new: speed multiplier and its restore, crouch, doorway, yield, line of fire |
+| `mod/src/civilian.cpp/.h` | new: inputs from `Agent` memory, state, refuge search (one path query a frame), moves |
+| `mod/src/natives.cpp` | `GateDetour` also asks `civilian` before letting a movement action open |
+| `mod/src/director.cpp`, `agents.h` | call both; civilian state and movement bookkeeping on `Agent` |
+| `mod/src/mind.cpp` | civilian surrender through `neoai::SurrenderChance` |
+| `mod/src/placement.cpp` (another agent's) | one test in `Able()`: skip civilians whose state is not Hide or watching |
+| `mod/src/config.*`, `overlay.cpp`, `mod/CMakeLists.txt` | `[Features] Movement, Yield, CrouchUnderFire, Civilians`; labels (pace, civilian state and temperament) |
+| `mod/src/stage.cpp` | verbs `pace`, `set crouch=`, `civ` (report); `walk` keeps a held crouch |
+| `scripts/tests/movement.ps1`, `civilians.ps1` | new |
+| `docs/design.md`, `TESTING.md`, `stock-ai/weapon-handling.md` | record; correct the "no reader of `MovementSpeedMultiplier`" statement |
+
+F7 and each feature switch must give back exactly what was taken: the previous multipliers, the
+crouch flag NeoAI set (only that), no vetoes.
+
+## Scripted checks
+
+`movement.ps1`:
+
+1. A suspect walks 15 m with no target: speed never above 416; with a target: never above 240.
+2. A calm civilian ordered to walk: never above 170. Master off: stock speeds return.
+3. `set suppression=0.8`: crouched within 0.5 s, speed at most half; standing again 1.5 s after.
+4. SWAT standing in a doorway: out of it within 3 s; while breaching it: stays.
+5. Player strafes or walks at a SWAT member in the arena: they are gone from the path before contact.
+6. SWAT ordered across the aiming player's line: does not enter the 45 cm band while the player aims.
+7. A compliant character is never moved, crouched or slowed by any of the above.
+8. No AI shot in the shot log with shooter speed above 260.
+
+`civilians.ps1`:
+
+1. Each temperament (forced by a staging option): gunshot 15 m off behind a wall; check state, that a
+   flee ends farther from the noise than it began and never passes within 3 m of it.
+2. Gunshot at 5 m: Freezer's position unchanged and crouched; Runner moving.
+3. Gunman 3 m ahead aiming: no movement.
+4. A civilian who has sensed nothing, with a suspect behind a wall: stays calm (no omniscience).
+5. Player yells at each temperament in turn, repeatedly: all but Defiant surrender; then restrain and
+   escort work as before.
+6. `Civilians=0`: behaviour as stock (the veto trace is silent).
+
+## Order of work
+
+1. Staging verbs, then probes 1 to 8 of the research note. Probes 2, 3, 5 and 8 can change the design:
+   settle them before writing rules.
+2. Core movement and tests.
+3. Speed caps and fire-on-the-move; `movement.ps1` 1, 2, 8.
+4. Crouch under fire; check 3.
+5. Doorways, yielding, line of fire; checks 4 to 7.
+6. Core civilian and tests.
+7. Civilian module, veto, surrender, the placement line; `civilians.ps1`.
+8. Docs.
+
+Steps 2 to 5 and 6 to 7 are independent once step 1 is done.
+
+## Risks
+
+- **The game overrides the multiplier** (compliant activity, armour at spawn). Rewrite on change only,
+  keep the game's value as `base`, leave compliant characters alone.
+- **Feet slide** at low multipliers. If probe 3 shows it, switch style or gait
+  (`SetMovementGaitByName walk`) for the large reductions and keep the multiplier for small ones.
+- **No moving crouch animation** for most suspects (probe 2). Fall-back: crouch only while still, and
+  stop rather than creep.
+- **A stock activity re-issues its move** after `StopMovement`. The speed multiplier of 0 holds
+  regardless; vetoing the action is what stops the source.
+- **Mission logic**: hostages, VIPs and scripted civilians moved away from where an objective expects
+  them. Rule 1's list, plus any character in a scripted activity; check the hostage and VIP missions.
+- **Cost**: refuge path queries. One a frame, cached until the danger moves 3 m.
+- **SWAT AI and the player's orders** get in each other's way if yielding is eager. Separate switch,
+  and only waits and single steps.
+- Merge: `director`, `natives`, `config`, `stage` and `CMakeLists` are edited by others too; start
+  after their work is in.
+
+## Where this touches other work
+
+- **Suspect tactics** (`design-tactics.md`, which hands this design `{goal, posture, urgency}`):
+  tactics moves the suspect with its own activities; `movement` takes
+  `Want(agent, urgency, posture)` and applies it until the move ends. Urgency `walk` = stock walking
+  gait, `hurry` = stock jog capped at 320, `run` = `SetMovementGaitByName("sprint", true)`, refreshed
+  inside its 1 s hold, capped at 416. No request: the rules above. Door actions must be declared to
+  the doorway rule. Civilian moves use its `mod/src/activities` if that is merged, else
+  `MoveToLocation`. Suspects scaring or ordering civilians would be a new input to `DecideCivilian`.
+- **Search, targets, placement**: civilian movement moves from `placement` to the civilian module
+  (placement keeps the peek). The doorway test and the 90 cm spacing are worth sharing with
+  `placement`'s `Claimed`.
+- **SWAT order menus**: orders are untouched; yielding and waiting never cancel one. SWAT commands on
+  civilians (restrain, move and clear) need no change.
+
+## Open
+
+- Should SWAT also be held to walking pace while following the player, so they stay behind? Stock jog
+  (300) is faster than the player's walk. Proposed: no, the player can sprint; revisit after play.
+- Temperament weights and the 0.85 / 0.6 stress thresholds are guesses until played.

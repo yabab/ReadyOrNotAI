@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include <neoai/orders.h>
+
 #include "agents.h"
 #include "config.h"
 #include "cover.h"
@@ -19,6 +21,7 @@
 #include "melee.h"
 #include "mind.h"
 #include "natives.h"
+#include "orders.h"
 #include "overlay.h"
 #include "perf.h"
 #include "rooms.h"
@@ -51,8 +54,8 @@ constexpr int kLookTraces = 28;  // the most one character's look around is like
 Roster g_roster;
 const SDK::UWorld* g_world = nullptr;
 bool g_live = false;    // in a level we may change
-bool g_change = true;   // master switch (F7)
-bool g_overlay = true;  // F8
+bool g_change = true;   // master switch (Insert)
+bool g_overlay = true;  // Home
 bool g_acting = false;  // the senses are steering the stock AI
 int g_breaches = 0, g_screams = 0, g_noises = 0;
 bool g_started = false;
@@ -61,16 +64,6 @@ double g_nextSurvey = 0, g_nextSummary = 0;
 ULONGLONG g_nextPoll = 0;
 size_t g_announced = 0;
 int g_shotsAllowed = 0, g_shotsHeld = 0;
-
-bool KeyPressed(int key, bool& wasDown) {
-    const bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
-    const bool pressed = down && !wasDown;
-    wasDown = down;
-    if (!pressed) return false;
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId();
-}
 
 void Keys() {
     static bool overlayDown = false, masterDown = false;
@@ -94,19 +87,21 @@ std::string Status() {
         else ++swat;
     }
     const Config& cfg = Cfg();
-    char text[320];
+    char text[360];
     snprintf(text, sizeof text,
-             "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
+             "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s",
-             g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s",
+             g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
+             neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
              !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
              cfg.lean && cfg.placement ? "on" : "off",
              !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off",
-             !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off");
+             !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
+             !orders::Hooked() ? "UNAVAILABLE" : cfg.orders ? "on" : "off");
     return text;
 }
 
@@ -392,6 +387,23 @@ SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller) {
     return targeting::MayReadTarget(*self, *other, brain, game::Time(world)) ? nullptr : targeting;
 }
 
+void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector& place) {
+    if (!g_change || !Cfg().senses || !maker || !Live()) return;
+    if (neoai::TellsWhereTheyAreNow(game::ToCore(place), game::ToCore(made), game::Location(maker))) place = made;
+}
+
+void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made) {
+    if (!g_change || !Cfg().senses) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    const Agent* other = g_roster.Find(source);
+    if (!other) return;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (self && self != other) targeting::AfterHearing(*self, *other, brain, made, game::Time(world));
+}
+
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator) {
     if ((!Cfg().senses && !Cfg().stress) || !controller) return;
@@ -484,14 +496,16 @@ void Frame() {
         g_roster.Clear();
         overlay::Hide();
         timed.reset();
+        orders::Frame(world, false);
         stage::Frame(world, nullptr, 0);
         return;
     }
     const double now = game::Time(world);
     g_roster.Refresh(world, now);
     g_live = true;
+    orders::Frame(world, true);
     const bool acting = g_change && Cfg().senses;
-    if (g_acting && !acting) targeting::Restore(g_roster);  // F7 or Senses=0: the stock AI again
+    if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again
     g_acting = acting;
     timed.reset();  // test commands, navmesh sampling among them, are not the mod's cost
     stage::Frame(world, &g_roster, now);
@@ -530,7 +544,7 @@ void Frame() {
     if (now - g_lastThink >= kThinkEverySeconds) {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
-        if (!g_change) weapons::RestoreTuned();  // F7: the game's own recoil again
+        if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
         for (Agent* agent : g_roster.All()) {
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // So that every weapon's numbers are read, and logged, as soon as it is held.
@@ -640,6 +654,20 @@ bool MeleeWanted(const SDK::UObject* controller) {
 }
 
 }  // namespace
+
+bool Changing() {
+    return g_change;
+}
+
+bool KeyPressed(int key, bool& wasDown) {
+    const bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
+    const bool pressed = down && !wasDown;
+    wasDown = down;
+    if (!pressed) return false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId();
+}
 
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);

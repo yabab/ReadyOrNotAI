@@ -82,6 +82,12 @@ constexpr const char* kPickBytes = "48 8B C4 48 89 70 20 55 48 8D 6C 24 80 48 81
 // (docs/stock-ai/attacks-and-noises.md).
 constexpr std::uintptr_t kHeardRva = 0x4B3C440;
 constexpr const char* kHeardBytes = "48 8B C4 55 56 41 57 48 8D 68 D8 48 81 EC 10 01 00 00";
+// The controller's hearing handler (virtual slot 312), run once the reaction delay is over,
+// which can be seconds after the noise. It reports a character's noise with where they stand
+// by then; the stimulus it is given says where the noise was made, which is all that was heard.
+constexpr std::uintptr_t kHearingRva = 0x4B5C4C0;
+constexpr const char* kHearingBytes =
+    "48 85 D2 0F 84 ?? ?? ?? ?? 55 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC 80 00 00 00";
 // bool AReadyOrNotCharacter::PlayRawVO(line, speaker, ...): every spoken line and cry.
 constexpr std::uintptr_t kVoiceRva = 0x4EA9DD0;
 constexpr const char* kVoiceBytes =
@@ -180,12 +186,15 @@ using PositionFn = SDK::FVector*(__fastcall*)(void* controller, SDK::FVector* ou
 using PickFn = SDK::AActor*(__fastcall*)(void* const* component, void* list);
 using HeardFn = void(__fastcall*)(void* controller, const SDK::FName* tag, const SDK::FVector* location,
                                   std::uint8_t friendly, SDK::AActor* instigator, float expiry);
+using HearingFn = void(__fastcall*)(void* controller, SDK::AActor* source, const SDK::FName* tag,
+                                    const SDK::FAIStimulus* stimulus, float expiry);
 using VoiceFn = std::uint64_t(__fastcall*)(SDK::AActor* character, const SDK::FString* key, void* speaker,
                                            std::uint64_t ignoreIfPlaying);
 TargetTickFn g_targetTick = nullptr;
 PositionFn g_position = nullptr;
 PickFn g_pick = nullptr;
 HeardFn g_heard = nullptr;
+HearingFn g_hearing = nullptr;
 VoiceFn g_voice = nullptr;
 bool g_sensesHooked = false;
 bool g_coverCapped = true;  // as the game has it until patched
@@ -258,8 +267,51 @@ bool Listened(void* context) {
     return true;
 }
 
+// The noise the hearing handler is handing over, game thread only.
+struct Handed {
+    const void* controller;
+    const SDK::UObject* source;
+    SDK::FVector made;
+};
+const Handed* g_handed = nullptr;
+
+struct Report {
+    const SDK::AActor* maker;
+    SDK::FVector made, place;
+};
+
+bool Reporting(void* context) {
+    auto* report = static_cast<Report*>(context);
+    director::HandedOver(report->maker, report->made, report->place);
+    return true;
+}
+
+bool Heeded(void* context) {
+    const auto* handed = static_cast<const Handed*>(context);
+    director::AfterHearing(static_cast<const SDK::UObject*>(handed->controller), handed->source, handed->made);
+    return true;
+}
+
+void __fastcall HearingDetour(void* controller, SDK::AActor* source, const SDK::FName* tag,
+                              const SDK::FAIStimulus* stimulus, float expiry) {
+    if (!controller || !source || !stimulus) return g_hearing(controller, source, tag, stimulus, expiry);
+    Handed handed{controller, source, stimulus->StimulusLocation};
+    const Handed* const outer = g_handed;
+    g_handed = &handed;
+    g_hearing(controller, source, tag, stimulus, expiry);
+    g_handed = outer;
+    Guard(&Heeded, &handed);
+}
+
 void __fastcall HeardDetour(void* controller, const SDK::FName* tag, const SDK::FVector* location,
                             std::uint8_t friendly, SDK::AActor* instigator, float expiry) {
+    Report report{instigator, {}, {}};
+    if (location && g_handed && g_handed->controller == controller) {
+        report.made = g_handed->made;
+        report.place = *location;
+        // The game and NeoAI are both told the same place.
+        if (Guard(&Reporting, &report)) location = &report.place;
+    }
     g_heard(controller, tag, location, friendly, instigator, expiry);
     if (!tag || !location) return;
     Noise noise{static_cast<const SDK::UObject*>(controller), tag, location, instigator};
@@ -384,6 +436,9 @@ void __fastcall FlankStartDetour(void* activity, void* a, void* b, void* c) {
 void __fastcall FlankSpotDetour(void* activity, void* a, void* b, void* c) {
     Flank(g_flankSpot, activity, a, b, c);
 }
+}  // namespace
+
+namespace {
 
 bool Matches(const std::uint8_t* at, const char* pattern) {
     for (const char* p = pattern; *p;) {
@@ -398,12 +453,18 @@ bool Matches(const std::uint8_t* at, const char* pattern) {
     return true;
 }
 
-bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, const char* what) {
+}  // namespace
+
+void* Code(std::uintptr_t rva, const char* bytes, const char* what) {
     auto* target = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)) + rva;
-    if (!Matches(target, bytes)) {
-        Log("%s does not match its signature, not touched", what);
-        return false;
-    }
+    if (Matches(target, bytes)) return target;
+    Log("%s does not match its signature, not touched", what);
+    return nullptr;
+}
+
+bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, const char* what) {
+    void* target = Code(rva, bytes, what);
+    if (!target) return false;
     if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
         Log("Could not detour %s", what);
         return false;
@@ -411,8 +472,6 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
     Log("Detoured %s", what);
     return true;
 }
-
-}  // namespace
 
 void InstallNativeHooks() {
     g_sensesHooked = Hook(kTargetTickRva, kTargetTickBytes, reinterpret_cast<void*>(&TargetTickDetour),
@@ -431,6 +490,8 @@ void InstallNativeHooks() {
     }
     Hook(kHeardRva, kHeardBytes, reinterpret_cast<void*>(&HeardDetour), reinterpret_cast<void**>(&g_heard),
          "AddExposedToStimulusTag");
+    Hook(kHearingRva, kHearingBytes, reinterpret_cast<void*>(&HearingDetour), reinterpret_cast<void**>(&g_hearing),
+         "the hearing handler");
     Hook(kVoiceRva, kVoiceBytes, reinterpret_cast<void*>(&VoiceDetour), reinterpret_cast<void**>(&g_voice),
          "PlayRawVO");
     g_meleeHooked = Hook(kMeleeRva, kMeleeBytes, reinterpret_cast<void*>(&MeleeDetour),

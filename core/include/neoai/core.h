@@ -398,6 +398,12 @@ struct Stimulus {
 // seed. Anything but hearing is where it was perceived. Feed Observe with this.
 Vec3 HeardLocation(const Stimulus& stimulus, std::uint64_t seed);
 
+// A noise may be handed to a listener long after it was made, along with the place where its
+// maker stands by then, which nobody heard. True if `reported` tells that: it lies nearer to
+// where the maker is now (`maker`) than to where the noise was made (`made`). Such a place is
+// to be put back to `made`.
+bool TellsWhereTheyAreNow(Vec3 reported, Vec3 made, Vec3 maker);
+
 struct Contact {
     ActorId id = 0;
     Role role = Role::Player;
