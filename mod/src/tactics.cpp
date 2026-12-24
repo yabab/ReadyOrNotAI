@@ -511,7 +511,6 @@ bool BeginThrow(SDK::UWorld*, Agent& agent, SDK::ABaseItem* item, bool launcher,
     s.itemIndex = item->Index;
     s.throwPoint = at;
     s.launcher = launcher;
-    s.montage = false;
     s.resumeDoor = resumeDoor;
     s.throwAt = s.lastThrow = now;
     ++g_tally.throws;
@@ -552,17 +551,6 @@ void EndThrow(Agent& agent, double now, const char* failed) {
     s.forced = false;
 }
 
-// Out of the hand by the item's own throw, on a flat-ish lob towards the point.
-void ThrowDirect(Agent& agent, SDK::ABaseGrenade* grenade, const Vec3& at) {
-    const Vec3 eyes = game::Eyes(agent.actor);
-    const float flat = std::max(Flat(eyes, at), 1.0f);
-    const float pitch = std::atan2(at.z - eyes.z, flat) + 0.35f;
-    const Vec3 direction{(at.x - eyes.x) / flat * std::cos(pitch), (at.y - eyes.y) / flat * std::cos(pitch),
-                         std::sin(pitch)};
-    const Vec3 start{eyes.x + direction.x * 40, eyes.y + direction.y * 40, eyes.z};
-    grenade->Throw(false, true, game::ToGame(direction), game::ToGame(start));
-}
-
 void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.tactic;
     SDK::UInventoryComponent* inventory = InventoryOf(agent);
@@ -598,12 +586,12 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
             parts::At("throwing");
             character->PendingThrownItem = s.item;
             character->PendingThrowFocalPoint = game::ToGame(Up(s.throwPoint, 30));
+            // The throwing animation is what lets go: the game starts the fuse as it releases.
+            // Thrown straight from the hand a grenade flies and never goes off (P5).
             static const SDK::FName montage = game::MakeName(L"tp_throw_grenade");
-            s.montage = Cfg().throwMontage &&
-                        character->PlayMontageFromTableWithFocalPoint(montage, game::ToGame(Up(s.throwPoint, 30)));
-            if (!s.montage) {
+            if (!character->PlayMontageFromTableWithFocalPoint(montage, game::ToGame(Up(s.throwPoint, 30)))) {
                 character->PendingThrownItem = nullptr;
-                ThrowDirect(agent, static_cast<SDK::ABaseGrenade*>(s.item), s.throwPoint);
+                return EndThrow(agent, now, "they have no throwing animation");
             }
             break;
         }
@@ -624,7 +612,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
                 s.throwStage = ThrowStage::Recover;
                 s.throwAt = now;
             } else if (now - s.throwAt > kReleaseSeconds) {
-                EndThrow(agent, now, s.montage ? "the throw never let go (P5: ThrowMontage=0)" : "it stayed in the hand");
+                EndThrow(agent, now, "the throw never let go");
             }
             break;
         }

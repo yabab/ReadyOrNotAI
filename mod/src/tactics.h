@@ -74,7 +74,6 @@ struct State {
     neoai::Vec3 throwPoint;
     double throwAt = 0;
     bool launcher = false;
-    bool montage = false;
     bool resumeDoor = false;                        // back to the door once it is thrown
 
     double lastThrow = -100, lastString = -100;

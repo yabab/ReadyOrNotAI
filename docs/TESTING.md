@@ -141,7 +141,7 @@ All of it goes only by what that suspect has seen or heard, and needs `Senses`.
 
 `[Suspects]` in the ini says how each is carried out; each switches one piece for another way of
 doing it, or off: `UseActivities`, `VetoStockMoves`, `KickActivity`, `FlashActivity`,
-`ThrowMontage`, `Launchers`, `RoomMoves`. Numbers are under `[tactics]` and `[penetration]`.
+`Launchers`, `RoomMoves`. Numbers are under `[tactics]` and `[penetration]`.
 The overlay adds a `tactics:` line, and the log `TACTICS` lines and a `tactics:` count.
 
 An error in one of these switches off only that part until the game restarts: the tactics, the
@@ -154,21 +154,28 @@ everything else in NeoAI carry on.
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 
 About 20 minutes; answers in `out\probes\<time>\answers.txt`; what could not be staged is listed
-there as `NOT STAGED`. Answered so far: P1 (only the Tower mission's squads have breach rules,
-of the two looked at), the first case of P2 (a wall stopped a round as predicted; through a
-door the player lost health), P2's cover figures (sensible; its staged rounds are now aimed dead
-on, so damage can be compared) and one case of P3 (they open the door). P3 onwards is otherwise
-unanswered: a run that drops the player off the map ends the mission, after which the game
-refuses every activity; the probes now keep the player on floor. The questions are in
-[stock-ai/tactics.md](stock-ai/tactics.md) 8.
+there as `NOT STAGED`. The questions are in [stock-ai/tactics.md](stock-ai/tactics.md) 8.
+All switches stay on. Where that stands:
+
+* **Answered:** P1 (only the Tower mission's squads have breach rules, of the two looked at); P3,
+  one case (they open the door); P5 (a throw with the animation goes off 1.4 to 4.2 m from the
+  aim; a grenade thrown straight from the hand never goes off, so that way was taken out); P7
+  (the cover fire check saw 3 of 3 rounds go out).
+* **Open, P2:** single rounds through a door or wall that should have passed took no health off
+  the player. Either the game stopped them or the player's armour did. The probe now aims at the
+  legs, fires the same shot with the door open, and logs `round reached ...` for each round the
+  game's damage step sees.
+* **Not yet tried in a running mission, P3's other cases, P4, P6, P8.** In the last run the player
+  died during P2, which ends the mission; the game then takes every AI out of play, so they
+  refused every activity and did not fire. The probes now notice and open the mission again.
 
 | | question | if the answer is no |
 | --- | --- | --- |
 | P1 | which squads breach with a flash, on which maps | nothing to change: informs only |
 | P2 | does the cover figure match a real round | `CoverFire=0` until the traces are fixed |
 | P3 | do alerted AI open doors on a move order | nothing to change: NeoAI opens them itself |
-| P4 | can any suspect run the game's kick and flash activities | `KickActivity=0`, `FlashActivity=0` |
-| P5 | does the throw animation let go, and where does it land | `ThrowMontage=0`, or `Throwables=0` |
+| P4 | can any suspect run the game's kick and flash activities | `KickActivity=0`, `FlashActivity=0` (a refusal already falls back to opening the door) |
+| P5 | does the throw animation let go, and where does it land | `Throwables=0` |
 | P6 | whom a suspect's own flashbang stuns | raise `friendBlastCm` under `[tactics]` |
 | P7 | does scripted fire send rounds through cover | `CoverFire=0` |
 | P8 | can AI fire a launcher | `Launchers=0` |

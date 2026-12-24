@@ -2,7 +2,8 @@
 # game, stages each question, and puts everything back. Do not use the computer while it
 # runs, and close the game first. Answers: out\probes\<time>\answers.txt, with the log.
 # Anything that could not be staged is listed as NOT STAGED, and the exit code is then 1.
-# Should the player die, which ends the mission, the next question opens it again.
+# Should the player die, the mission ends and the game takes every AI out of play (they then
+# refuse activities and do not fire): that is checked for, and the mission opened again.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 #   ... -Only P3,P4                  some of them
@@ -52,10 +53,14 @@ function Need-AtDoor {
 # Onto floor an AI can walk, or not at all: whoever is put past the edge of the map falls, and
 # when the player does the mission ends and every answer after it is worthless.
 function Move-To($Who, $P) { (Stage "teleport who=$Who pos=$(Join-Point $P) nav=1").Ok }
+# The player on their feet and the mission still running: nothing seen otherwise counts.
 function Test-Player {
     $r = Stage 'state who=player'
-    return $r.Ok -and (ConvertFrom-StageText $r.Message).down -eq '0'
+    if (-not ($r.Ok -and (ConvertFrom-StageText $r.Message).down -eq '0')) { return $false }
+    $m = Stage 'mission'
+    return $m.Ok -and (ConvertFrom-StageText $m.Message).over -eq '0'
 }
+function Assert-Live { if (-not (Test-Player)) { throw 'the player died or the mission ended: not answered from here on' } }
 function Get-Fit($Who) {
     $s = Fields "state who=$Who"
     "down=$($s.down) surrendered=$($s.surrendered)"
@@ -92,16 +97,59 @@ function Say-Lines([int]$From, [string]$Pattern) {
     foreach ($line in @(Get-Lines $From $Pattern)) { Say "      $($line -replace '^.*?\] ', '')" }
 }
 
+# $P moved $Cm sideways of the line from $At.mine to $At.beyond.
+function Get-Aside($At, $P, [double]$Cm) {
+    $ux = $At.beyond[0] - $At.mine[0]; $uy = $At.beyond[1] - $At.mine[1]
+    $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1)
+    , @(($P[0] - $uy / $n * $Cm), ($P[1] + $ux / $n * $Cm), $P[2])
+}
+# The player's legs: no armour there to take the round and hide what the cover did.
+function Get-Legs { $p = Point (Fields 'state who=player').pos; , @($p[0], $p[1], ($p[2] - 50)) }
+# Puts the shooter at $From and the player at $To; the cover between the gun and the player's
+# legs, or nothing when either has no floor there.
+function Set-Sides($Who, $From, $To) {
+    [void](Stage 'release')
+    if (-not ((Move-To $Who $From) -and (Move-To 'player' $To))) { return $null }
+    [void](Stage "face who=$Who at=player"); [void](Stage "hold who=$Who"); [void](Stage "refill who=$Who")
+    Start-Sleep -Seconds 1
+    $aim = Get-Legs
+    $cover = Stage "cover who=$Who at=$(Join-Point $aim)"
+    if (-not $cover.Ok) { return $null }
+    return [pscustomobject]@{ aim = $aim; cover = $cover; facts = ConvertFrom-StageText $cover.Message }
+}
+# One round at the player's legs, and what it did.
+function Invoke-Shot([string]$Label, $Who, $Sides) {
+    Say "  ${Label}: $($Sides.cover.Message)"
+    foreach ($item in $Sides.cover.Items) { Say "      $item" }
+    $shooter = (Fields "state who=$Who").name
+    $from = Get-LogMark
+    [void](Stage 'god on=0')
+    $before = [double](Fields 'state who=player').health
+    $fired = [int](Fields "state who=$Who").fired
+    [void](Stage "firethrough who=$Who at=$(Join-Point $Sides.aim) rounds=1")
+    Start-Sleep -Milliseconds 1500
+    $after = [double](Fields 'state who=player').health
+    [void](Stage 'god on=1')
+    Say ("      rounds fired {0}, player health {1:0.00} -> {2:0.00}" -f `
+        ([int](Fields "state who=$Who").fired - $fired), $before, $after)
+    $reached = @(Get-Lines $from "round reached .* from ${shooter}:")
+    foreach ($line in $reached) { Say "      $($line -replace '^.*?\] ', '')" }
+    if (-not $reached.Count) { Say "      (the game's damage step never saw this round: stopped before anything it hurts)" }
+    Assert-Live
+    # Healed for the next; `set` holds the figure it wrote until released.
+    [void](Stage 'set who=player health=1'); [void](Stage 'release')
+}
+
 function Invoke-Probe([string]$Name, [scriptblock]$Body) {
     if ($Only -notcontains $Name) { return }
     $script:probe = $Name
     Say "`n== $Name"
     try {
         if (-not (Test-GameAlive)) { throw 'the game is gone' }
-        if (-not (Test-Player)) { Say '  (the player is gone: opening the mission again)'; Open-Stage }
+        if (-not (Test-Player)) { Say '  (the mission is over: opening it again)'; Open-Stage }
         [void](Stage 'release')
         & $Body
-        if (-not (Test-Player)) { throw 'the player died or fell: do not trust the answers above from that point on' }
+        if (-not (Test-Player)) { throw 'the player died or the mission ended: do not trust the answers above' }
     }
     catch { Skip-Case $_.Exception.Message }
 }
@@ -138,47 +186,49 @@ try {
 
     # ---- P2: does our cover model match what a real round does? -----------------------
     Invoke-Probe 'P2' {
+        if (-not @(Get-Lines 0 'Detoured the damage of a round').Count) {
+            Say '  (the damage step is not watched: health alone tells what arrived)'
+        }
         foreach ($case in 1..3) {
             $at = Need-AtDoor
-            [void](Stage 'release')
             $who = $at.who
-            $ux = $at.beyond[0] - $at.mine[0]; $uy = $at.beyond[1] - $at.mine[1]
-            $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1); $ux /= $n; $uy /= $n
-            # Counted round both shots: a stage command apiece is too slow to do it twice.
+            # Counted round the shots: a stage command apiece is too slow to do it each time.
             $others = @($script:castInPlay | Where-Object { $_ -ne $who })
             $noise = Get-Fired $others
-            foreach ($shot in @(@('through the door', 0), @('through the wall beside it', 160))) {
-                $mine = @(($at.mine[0] - $uy * $shot[1]), ($at.mine[1] + $ux * $shot[1]), $at.mine[2])
-                $beyond = @(($at.beyond[0] - $uy * $shot[1]), ($at.beyond[1] + $ux * $shot[1]), $at.beyond[2])
-                if (-not ((Move-To $who $mine) -and (Move-To 'player' $beyond))) {
-                    Skip-Case "$($shot[0]): no floor to stand on there"; continue
-                }
-                [void](Stage "face who=$who at=player"); [void](Stage "hold who=$who"); [void](Stage "refill who=$who")
-                Start-Sleep -Seconds 1
-                $cover = Stage "cover who=$who at=player"
-                Say "  $($shot[0]): $($cover.Message)"
-                foreach ($item in $cover.Items) { Say "      $item" }
-                [void](Stage 'god on=0')
-                $before = [double](Fields 'state who=player').health
-                $fired = [int](Fields "state who=$who").fired
-                [void](Stage "firethrough who=$who at=player rounds=1")
-                Start-Sleep -Seconds 3
-                $after = [double](Fields 'state who=player').health
-                [void](Stage 'god on=1')
-                Say ("      rounds fired {0}, player health {1:0.00} -> {2:0.00}" -f `
-                    ([int](Fields "state who=$who").fired - $fired), $before, $after)
-                # Healed for the next; `set` holds the figure it wrote until released.
-                [void](Stage 'set who=player health=1'); [void](Stage 'release')
+
+            $sides = Set-Sides $who $at.mine $at.beyond
+            if (-not $sides -or [int]$sides.facts.solids -eq 0) {
+                Skip-Case "door $($at.door): no floor either side, or nothing between them"
             }
-            if ((Get-Fired $others) -ne $noise) { Say '      (others fired too: the health figures above may not be these rounds)' }
+            else {
+                Invoke-Shot 'through the door' $who $sides
+                # The same shot with nothing in the way: what the health lost is measured against.
+                [void](Stage "door id=$($at.door) action=open who=$who")
+                Start-Sleep -Seconds 2
+                $open = Set-Sides $who $at.mine $at.beyond
+                if ($open) { Invoke-Shot 'the same, door open' $who $open }
+                [void](Stage "door id=$($at.door) action=close who=$who")
+                Start-Sleep -Seconds 2
+            }
+
+            $wall = $null
+            foreach ($aside in 160, -160, 120, -120, 220, -220) {
+                $try = Set-Sides $who (Get-Aside $at $at.mine $aside) (Get-Aside $at $at.beyond $aside)
+                if ($try -and [int]$try.facts.solids -gt 0 -and $try.facts.stopped -eq '0') { $wall = $try; break }
+            }
+            if ($wall) { Invoke-Shot 'through the wall beside it' $who $wall }
+            else { Skip-Case "door $($at.door): no spot beside it with floor both sides and cover a round passes" }
+
+            if ((Get-Fired $others) -ne $noise) { Say '      (others fired too: go by the "round reached" lines)' }
         }
-        Say '  Compare health lost (of 1.00) with capped/uncapped damage above; armour takes some.'
-        Say '  The staged rounds are aimed dead on: none lost where factor > 0 means the game stopped it.'
+        Say '  factor is the share of the damage our model lets through: compare each shot with the open-door one.'
+        Say '  "round reached" with no health lost: armour or the cover cap. No such line: the game stopped it.'
     }
 
     # ---- P3: do alerted AI open closed doors on a move order? -------------------------
     Invoke-Probe 'P3' {
         foreach ($case in 1..3) {
+            Assert-Live
             $at = Need-AtDoor
             [void](Stage 'release')
             if (-not ((Move-To $at.who $at.mine) -and (Move-To 'player' $at.beyond))) {
@@ -202,6 +252,7 @@ try {
     # ---- P4: can any suspect run the kick-door activity, and still shoot? ------------
     Invoke-Probe 'P4' {
         foreach ($case in 1..3) {
+            Assert-Live
             $at = Need-AtDoor
             [void](Stage 'release')
             if (-not ((Move-To $at.who $at.mine) -and (Move-To 'player' $at.beyond))) {
@@ -215,6 +266,7 @@ try {
             foreach ($line in $seen) { Say "      $line" }
         }
         foreach ($case in 1..2) {
+            Assert-Live
             $at = Need-AtDoor
             [void](Stage 'release')
             if (-not (Move-To $at.who $at.mine)) { Skip-Case "flash, door $($at.door): no floor"; continue }
@@ -229,30 +281,27 @@ try {
 
     # ---- P5: does the throw work, and where does it land? ----------------------------
     Invoke-Probe 'P5' {
-        foreach ($montage in 1, 0) {
-            Set-Setting 'Suspects' 'ThrowMontage' $montage
-            foreach ($distance in 500, 1000, 1500) {
-                $who = Need-Suspect
-                [void](Stage 'release')
-                $placed = Stage "place shooter=$who target=player dist=$distance covermin=0.95 seed=$distance" 120
-                if (-not $placed.Ok) { Skip-Case "$distance cm, montage=${montage}: no open spot ($($placed.Message))"; continue }
-                $aim = Point (ConvertFrom-StageText $placed.Message).at
-                [void](Stage "give who=$who item=Grenade_Flashbang_V2")
-                $from = Get-LogMark
-                $r = Stage "throwat who=$who at=player"
-                if (-not $r.Ok) { Skip-Case "$distance cm, montage=${montage}: no throw ($($r.Message))"; continue }
-                $seen = Watch $who 6 $null
-                $bang = @(Get-Lines $from 'Grenade type \d+ went off at')
-                $landed = 'no bang'
-                if ($bang.Count -and $bang[-1] -match 'went off at (-?\d+) (-?\d+)') {
-                    $landed = 'went off {0:0} cm from the aim' -f (Gap @([double]$Matches[1], [double]$Matches[2]) $aim)
-                }
-                Say "  montage=$montage, $distance cm: $($r.Message); $landed"
-                foreach ($line in $seen) { Say "      $line" }
-                Say-Lines $from 'TACTICS'
+        foreach ($distance in 500, 1000, 1500) {
+            Assert-Live
+            $who = Need-Suspect
+            [void](Stage 'release')
+            $placed = Stage "place shooter=$who target=player dist=$distance covermin=0.95 seed=$distance" 120
+            if (-not $placed.Ok) { Skip-Case "$distance cm: no open spot ($($placed.Message))"; continue }
+            $aim = Point (ConvertFrom-StageText $placed.Message).at
+            [void](Stage "give who=$who item=Grenade_Flashbang_V2")
+            $from = Get-LogMark
+            $r = Stage "throwat who=$who at=player"
+            if (-not $r.Ok) { Skip-Case "$distance cm: no throw ($($r.Message))"; continue }
+            $seen = Watch $who 6 $null
+            $bang = @(Get-Lines $from 'Grenade type \d+ went off at')
+            $landed = 'no bang'
+            if ($bang.Count -and $bang[-1] -match 'went off at (-?\d+) (-?\d+)') {
+                $landed = 'went off {0:0} cm from the aim' -f (Gap @([double]$Matches[1], [double]$Matches[2]) $aim)
             }
+            Say "  $distance cm: $($r.Message); $landed"
+            foreach ($line in $seen) { Say "      $line" }
+            Say-Lines $from 'TACTICS'
         }
-        Set-Setting 'Suspects' 'ThrowMontage' 1
     }
 
     # ---- P6: whom does a suspect's flashbang stun? ------------------------------------
@@ -264,9 +313,13 @@ try {
         $p = ConvertFrom-StageText $placed.Message
         $a = Point $p.from; $b = Point $p.to
         $middle = @((($a[0] + $b[0]) / 2), (($a[1] + $b[1]) / 2), $a[2])
-        if (-not (Move-To $friend @(($middle[0] - ($b[1] - $a[1])), ($middle[1] + ($b[0] - $a[0])), ($a[2] + 92)))) {
-            Skip-Case 'no floor beside them for the friend'; return
+        # Beside the middle of the line, by parts of its length: the first with floor.
+        $there = $false
+        foreach ($part in 1.0, -1.0, 0.66, -0.66, 0.4, -0.4) {
+            $spot = @(($middle[0] - ($b[1] - $a[1]) * $part), ($middle[1] + ($b[0] - $a[0]) * $part), ($a[2] + 92))
+            if (Move-To $friend $spot) { $there = $true; break }
         }
+        if (-not $there) { Skip-Case 'no floor beside them for the friend'; return }
         [void](Stage "give who=$who item=Grenade_Flashbang_V2")
         [void](Stage "face who=$who at=player"); [void](Stage "face who=$friend at=$who")
         Start-Sleep -Seconds 1
@@ -282,25 +335,34 @@ try {
     # ---- P7: does scripted fire through cover send rounds? ----------------------------
     Invoke-Probe 'P7' {
         foreach ($distance in 50, 300, 1000) {
-            $at = Need-AtDoor
-            [void](Stage 'release')
-            $ux = $at.beyond[0] - $at.mine[0]; $uy = $at.beyond[1] - $at.mine[1]
-            $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1); $ux /= $n; $uy /= $n
-            $back = @(($at.mid[0] - $ux * $distance), ($at.mid[1] - $uy * $distance), $at.mine[2])
-            if (-not ((Move-To $at.who $back) -and (Move-To 'player' $at.beyond))) {
-                Skip-Case "$distance cm behind the door: no floor there"; continue
+            Assert-Live
+            # Behind something a round goes through: a door and a sideways step that give it,
+            # trying a few doors. A frame or a lock plate stops it, and then nothing is tested.
+            $found = $null
+            foreach ($door in 1..4) {
+                $at = Need-AtDoor
+                $ux = $at.beyond[0] - $at.mine[0]; $uy = $at.beyond[1] - $at.mine[1]
+                $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1); $ux /= $n; $uy /= $n
+                $back = @(($at.mid[0] - $ux * $distance), ($at.mid[1] - $uy * $distance), $at.mine[2])
+                foreach ($aside in 0, 30, -30, 60, -60) {
+                    $try = Set-Sides $at.who (Get-Aside $at $back $aside) (Get-Aside $at $at.beyond $aside)
+                    if ($try -and [int]$try.facts.solids -gt 0 -and $try.facts.stopped -eq '0' -and
+                        [double]$try.facts.factor -gt 0) {
+                        $found = $try; break
+                    }
+                }
+                if ($found) { break }
             }
-            [void](Stage "face who=$($at.who) at=player"); [void](Stage "hold who=$($at.who)")
-            [void](Stage "refill who=$($at.who)")
-            Start-Sleep -Seconds 1
-            $cover = (Stage "cover who=$($at.who) at=player").Message
+            if (-not $found) { Skip-Case "$distance cm behind a door: no spot with cover a round passes"; continue }
             $fired = [int](Fields "state who=$($at.who)").fired
-            $r = Stage "firethrough who=$($at.who) at=player rounds=3"
+            $from = Get-LogMark
+            $r = Stage "firethrough who=$($at.who) at=$(Join-Point $found.aim) rounds=3"
             $seen = Watch $at.who 5 $null
             $rounds = [int](Fields "state who=$($at.who)").fired - $fired
             Say "  $distance cm behind the door: $($r.Message); $rounds of 3 rounds fired"
-            Say "      $cover"
+            Say "      $($found.cover.Message)"
             foreach ($line in $seen) { Say "      $line" }
+            Say-Lines $from 'through cover|round reached'
         }
     }
 

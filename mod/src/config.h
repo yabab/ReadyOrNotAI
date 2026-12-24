@@ -52,7 +52,6 @@ struct Config {
     bool vetoStockMoves = true;    // no stock combat move is picked while NeoAI is moving them
     bool kickActivity = true;      // the game's kick-door activity; false: just open
     bool flashActivity = true;     // the game's throw-through-door activity; false: open, then throw
-    bool throwMontage = true;      // throw with the game's animation; false: straight from the item
     bool launchers = true;         // fire a launcher a suspect carries
     bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
 

@@ -188,8 +188,9 @@ Tower MLO rows with three flashbangs; nobody else, and no launchers.
 Execution: `EquipItemOfClass` -> wait for the equip to end -> write `PendingThrownItem` ->
 `PlayMontageFromTableWithFocalPoint("tp_throw_grenade", point)`; the anim notify releases it.
 Verify the item left within 2 s, else clear the pending item and re-equip the gun. Arc clear:
-three segments, hand -> apex -> point, traced by the mod. If **P5** shows poor accuracy or no
-montage, call `ABaseGrenade::Throw(false, true, direction, start)` with a solved arc.
+three segments, hand -> apex -> point, traced by the mod. There is no direct throw to fall back
+on: `ABaseGrenade::Throw` sends the grenade but never starts its fuse (**P5**), so without the
+montage nothing is thrown.
 
 Launchers: same decision with range 8 to 40 m and a straighter arc; equip, one `TryFireWeapon` at
 the point (**P8**). Never put a launcher through the ballistic aim model. Build only if a carrier
@@ -304,8 +305,7 @@ Differences from the above:
 * Rooms come from the level's threat awareness actors and each door's two sides; an opening without
   a door joins rooms whose points lead straight to each other.
 * Every stock piece has a way round it in `[Suspects]`: a plain move order instead of the move
-  activity, the door's own functions instead of the kick and throw activities, a direct throw
-  instead of the montage.
+  activity, the door's own functions instead of the kick and throw activities.
 * Movement: `tactics::RequestOf` hands out goal, posture and urgency; nothing uses it yet, and gait
   is the game's.
 * Not built: the cheap additions of section 7, and a tool or launcher ranking before a kick.

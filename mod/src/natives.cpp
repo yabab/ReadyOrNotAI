@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "config.h"
 #include "director.h"
 #include "fire.h"
+#include "game.h"
 #include "hook.h"
 #include "log.h"
 #include "sdk.h"
@@ -63,6 +65,11 @@ constexpr std::uintptr_t kCoverCapRva = 0x49864C6;
 constexpr const char* kCoverCapBytes = "84 C0 74 25 0F 2F 35 ?? ?? ?? ?? ?? 1C F3 0F 10 84 24 80 01 00 00";
 constexpr std::uintptr_t kCoverCapJump = 11;
 constexpr std::uint8_t kCapped = 0x77, kUncapped = 0xEB;  // ja, jmp
+
+// The damage a round does to what it reaches: (weapon, hit, distance, the depth of cover it
+// came through, ammunition). Watched in test runs only, to hold the cover model against the game.
+constexpr std::uintptr_t kDamageRva = 0x4986340;
+constexpr const char* kDamageBytes = "48 8B C4 57 41 56 48 81 EC 68 01 00 00 80 B9 ?? ?? ?? ?? 03";
 
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
@@ -156,6 +163,58 @@ bool __fastcall AimDetour(void* activity, SDK::AActor* target) {
     alone.target = target;
     fire::Pull* pull = g_pull && g_pull->activity == activity ? g_pull : &alone;
     return !Guard(&Decide, pull);
+}
+
+using DamageFn = std::uint64_t(__fastcall*)(void* weapon, const SDK::FHitResult* hit, float distance, float depth,
+                                            void* ammunition);
+DamageFn g_damage = nullptr;
+int g_damagesLogged = 0;
+
+struct Reached {
+    const SDK::AActor* weapon;
+    const SDK::FHitResult* hit;
+    float distance, depth;
+    float before = -1;
+    const SDK::AReadyOrNotCharacter* character = nullptr;
+};
+
+float HealthOf(const SDK::AReadyOrNotCharacter* character) {
+    if (!character || !game::IsAlive(character->CharacterHealth)) return -1;
+    return character->CharacterHealth->Resource;
+}
+
+bool Reaching(void* context) {
+    auto* reached = static_cast<Reached*>(context);
+    const SDK::UPrimitiveComponent* component = reached->hit->Component.Get();
+    const SDK::AActor* target = game::IsAlive(component) ? component->GetOwner() : nullptr;
+    if (game::IsAlive(target) && game::IsA(target, SDK::AReadyOrNotCharacter::StaticClass())) {
+        reached->character = static_cast<const SDK::AReadyOrNotCharacter*>(target);
+    }
+    reached->before = HealthOf(reached->character);
+    return true;
+}
+
+bool HasReached(void* context) {
+    const auto* reached = static_cast<const Reached*>(context);
+    const SDK::UPrimitiveComponent* component = reached->hit->Component.Get();
+    const SDK::AActor* target = game::IsAlive(component) ? component->GetOwner() : nullptr;
+    const SDK::AActor* shooter = game::IsAlive(reached->weapon) ? reached->weapon->GetOwner() : nullptr;
+    Log("round reached %s (%s) from %s: bone %s, %.0f cm, through %.1f of cover, health %.1f -> %.1f",
+        game::IsAlive(target) ? game::Name(target).c_str() : "nothing",
+        game::IsAlive(component) ? game::Name(component).c_str() : "-",
+        game::IsAlive(shooter) ? game::Name(shooter).c_str() : "?", reached->hit->BoneName.ToString().c_str(),
+        reached->distance, reached->depth, reached->before, HealthOf(reached->character));
+    return true;
+}
+
+std::uint64_t __fastcall DamageDetour(void* weapon, const SDK::FHitResult* hit, float distance, float depth,
+                                      void* ammunition) {
+    Reached reached{static_cast<const SDK::AActor*>(weapon), hit, distance, depth};
+    const bool logged = (Cfg().trace || Cfg().stage) && weapon && hit && g_damagesLogged < 1500 &&
+                        Guard(&Reaching, &reached);
+    const std::uint64_t result = g_damage(weapon, hit, distance, depth, ammunition);
+    if (logged && Guard(&HasReached, &reached)) ++g_damagesLogged;
+    return result;
 }
 
 struct DueList {
@@ -498,6 +557,11 @@ void InstallNativeHooks() {
                          reinterpret_cast<void**>(&g_melee), "AI_DoMelee");
     Hook(kGateRva, kGateBytes, reinterpret_cast<void*>(&GateDetour), reinterpret_cast<void**>(&g_gate),
          "the action gates");
+
+    if (Cfg().trace || Cfg().stage) {
+        Hook(kDamageRva, kDamageBytes, reinterpret_cast<void*>(&DamageDetour), reinterpret_cast<void**>(&g_damage),
+             "the damage of a round");
+    }
 
     g_triggerHooked = Hook(kAimRva, kAimBytes, reinterpret_cast<void*>(&AimDetour), reinterpret_cast<void**>(&g_aim),
                            "ComputeAimAndTrace");

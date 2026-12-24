@@ -1661,6 +1661,19 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         if (done) g_search.active = false;
         return done;
     }
+    if (c.verb == "mission") {
+        // Whether the mission still runs: once it is over the game takes every AI out of play,
+        // and they refuse activities and do not fire.
+        SDK::AGameStateBase* state = SDK::UGameplayStatics::GetGameState(world);
+        if (!game::IsAlive(state) || !game::IsA(state, SDK::AReadyOrNotGameState::StaticClass())) {
+            Reply(c, "fail", "no game state");
+            return true;
+        }
+        const SDK::EMatchState match = static_cast<SDK::AReadyOrNotGameState*>(state)->MatchState;
+        Reply(c, "ok", "state=%d over=%d", static_cast<int>(match),
+              static_cast<int>(match >= SDK::EMatchState::MS_RoundEnded));
+        return true;
+    }
     if (c.verb == "god") {
         Agent* player = Player(*roster);
         if (!player) {
@@ -1723,7 +1736,8 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.health = c.Number("health", held.health);
         // The character's own too: what NeoAI reads of it is read again every frame. Written to
         // the pool itself: the game's DecreaseHealth faults on someone who has never been hit.
-        if (const float share = c.Number("health", -1.0f); share >= 0) {
+        // Never on the dead: bringing the player back would hide that the mission has ended.
+        if (const float share = c.Number("health", -1.0f); share >= 0 && !who->down) {
             SDK::UCharacterHealthComponent* pool = who->actor->CharacterHealth;
             if (game::IsAlive(pool) && pool->MaxResource > 0) {
                 if (share >= 1 && pool->Resource < pool->MaxResource) who->actor->ResetHealth();  // what bleeds too
