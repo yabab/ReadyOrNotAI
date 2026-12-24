@@ -369,7 +369,9 @@ void Consequences(Roster& roster, Agent& shooter, const Ray& ray, double now) {
             senses::Hear(*other, shooter, neoai::Noise::Gunshot, shooter.location, distance, now,
                          IsThreat(*other, shooter));
         }
-        if (nearMiss && other->ai && IsThreat(*other, shooter)) senses::Notice(*other, shooter, fresh, now);
+        if (nearMiss && other->ai && IsThreat(*other, shooter)) {
+            senses::Notice(*other, shooter, fresh, false, now);
+        }
     }
 }
 
@@ -429,9 +431,9 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     const neoai::Vec3 eyes = game::Eyes(agent.actor);
 
     Acquire(agent, target, chest, now);
-    if (view.visibleFraction > 0) {
+    if (view.visibleFraction > 0 && !agent.Blinded()) {
         agent.targetSeen = now;
-        senses::Notice(agent, target, senses::IsFresh(agent, target, now), now);
+        senses::Notice(agent, target, senses::IsFresh(agent, target, now), true, now);
     }
 
     neoai::ShooterState shooter = ShooterOf(agent, gun, now);
@@ -504,10 +506,18 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
         } else if (input.friendlyInLine || engagement.plan.bystanderRisk > 0.05f) {
             agent.Decide(now, "HOLD: friendly in the way");
         } else if (decision == neoai::FireDecision::ImproveAim) {
-            agent.Decide(now, "AIMING: stop and settle");
-            agent.aimUntil = now + 2.0;
-            auto* controller = static_cast<SDK::ACyberneticCharacter*>(agent.actor)->GetCyberneticsController();
-            if (game::IsAlive(controller) && shooter.speed > 50.0f) controller->StopMovement();
+            auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+            if (character->bIsFleeing) {
+                agent.Decide(now, "HOLD: fleeing");  // nothing stops them, or makes them aim
+            } else {
+                // An officer is under orders: they aim on the move and are never stopped.
+                const bool swat = agent.role == neoai::Role::Swat;
+                agent.Decide(now, swat ? "AIMING: settle" : "AIMING: stop and settle");
+                agent.aimUntil = now + 2.0;
+                UpdateAim(agent, now, change);
+                auto* controller = character->GetCyberneticsController();
+                if (!swat && game::IsAlive(controller) && shooter.speed > 50.0f) controller->StopMovement();
+            }
         } else {
             agent.Decide(now, "HOLD: odds too low");
         }

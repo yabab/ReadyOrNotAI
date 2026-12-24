@@ -206,7 +206,9 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 | | |
 | --- | --- |
 | Sight | NeoAI's own look, five times a second: the game's sight range and angle for that AI, and at least one body sample in view |
-| Gunfire, shouts, grenades, footsteps | as they happen |
+| Gunfire, shouts, footsteps | as they happen; a footstep through a wall or floor counts as twice as far, and is then lost beyond its range |
+| Grenades | only alarm and stress: where one burst says nothing of where the thrower is |
+| Being hit | from past arm's reach, placed only as well as the shot's noise would place it |
 | Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone |
 
 ### 4b. What the stock AI is allowed to know (`[Features] Senses`)
@@ -250,6 +252,19 @@ go to the believed place about as the stock AI does after its own loss of sight.
 So: stranger in front 0.6, stranger behind 1.0, watched target 0, expected target behind 0.3.
 `Alertness` is `e^(−t / alert_seconds)` since the last gunshot, explosion or shout.
 
+**The muster time** (`Memory::Alarm`, `muster_seconds` = 3). A sign of the other side within 20 m
+(a kick, ram or charge, a flashbang, shot, shout, footsteps, or the sight of them) starts it.
+Whoever appears before it has run is met with no warning, whatever was heard: `surprise = unknown
+× (1 − alert_relief × alertness before the alarm)`, so 0.6 in front and 1.0 behind. After it they
+are braced: `unknown` becomes `behind` (a stranger in front is 0, one behind still 1). A bang after
+only quiet signs (steps, a door used) starts the time again; nothing of it passes while they are
+flashed or stunned; `stand_down_seconds` (30) without a sign ends the alarm. Three seconds covers
+a breach followed straight in (1–2 s), and is past an amateur's surprised reaction (about 1.1 s)
+and short of the surprise hold (4 s).
+
+A flash takes the eyes: a flashed AI makes no sightings (it still hears), and what it saw before
+counts as not being watched afterwards. Gas, stingers and the rest leave sight working.
+
 ## 5. Stress, morale, suppression, reaction
     reach  = 1 inside full radius, 0 beyond zero radius, linear between
     stress = stress + (1 − stress) × min(gain × reach × susceptibility, 1)
@@ -263,6 +278,10 @@ as a door event, and within 2 s only the first counts. One cry is one scream: de
 pain, flash, gas, taser and stun barks, hostage pleas and calls while fleeing count (heard when the
 game plays them), again after 4 s; refusals and hesitation do not.
 
+The mod writes its stress into the game (`ShareStress`) and keeps what the game's own value would
+have been (the game's later changes applied to it), to give back on F7, `Stress=0` or
+`ShareStress=0`.
+
 * **Morale** (1 → 0): adds the event's value; losses are scaled by `susceptibility`; recovers toward 1.
 * **Suppression**: a round passing within `radius` adds `(1 − s) × gain × (1 − miss / radius)`;
   halves every `half_life_seconds`.
@@ -275,7 +294,8 @@ game plays them), again after 4 s; refusals and hesitation do not.
 
 `base` is `suspect_base[skill]` or `civilian_base`. SWAT and players: 0. No visible threat, not aimed
 at, none behind: 0. `WouldSurrender` compares the chance with a fixed per-actor nerve, so calling it
-every tick does not add up to a certainty.
+every tick does not add up to a certainty. Only those seen or heard in the last 5 s count as aiming
+at them or being behind them.
 
 | amateur is… | 2 allies | alone | stress 0.8 | ambushed from behind |
 | --- | --- | --- | --- | --- |
@@ -303,6 +323,10 @@ Ambushed by skill: 97 / 96 / 92 / 84 / 66%.
    Otherwise Fire.
 
 `Ammo` counts magazines like the player's gear: a reload keeps the partial magazine.
+
+In the mod, ImproveAim raises the sights over the weapon's `settleSeconds` (`sightsUp` blends every
+effect of aiming down them) and sets the character's aim state. SWAT are never stopped to do it,
+and someone fleeing neither stops nor aims; both just hold fire.
 
 ## 7b. Burst and automatic fire (`PlanFire`, `FireStringOdds`)
 Rounds of a string are **not** independent. `aim_correlation` of the shooter's error is common to
@@ -396,12 +420,15 @@ so the actor takes cover. Someone only looking (`lookOnly`, civilians) is paid
 
 ## 9. What the mod must do for this to work
 * **Scatter AI shots** as the odds assume (see *Integration: aim model v2*), or the odds are fiction.
-* Honour `ImproveAim`: set `aimingDownSights`, stop moving. Otherwise the AI waits forever.
+* Honour `ImproveAim`: set `aimingDownSights`, raise them over time (`sightsUp`), stop moving
+  where that is the shooter's to decide. Otherwise the AI waits forever.
 * Track ammunition (game count or `Ammo`) and play a reload only when `CanReload()`.
 * Latch surrender once `WouldSurrender` returns true. Keep the surprise value from first contact
   for a few seconds, since surprise falls once the threat has been taken in.
 * Wait `ReactionSeconds` after first noticing a threat before acting on it.
 * One `Memory` per actor per level, fed from a clock that never runs backwards.
+* Call `Alarm` for signs of the other side (`Startle` for a blast from nobody), after asking
+  `Surprise` about an appearance that brought one; `Stun` while flashed or stunned.
 * Include the current pose among the peek options (`travelDistance` 0).
 
 ## Integration: aim model v2
@@ -649,6 +676,8 @@ unknown_in_front = 0.6
 known_behind = 0.3
 alert_seconds = 20
 alert_relief = 0.25
+muster_seconds = 3
+stand_down_seconds = 30
 
 [stress]
 shouted_at = 0.1, 300, 1500
