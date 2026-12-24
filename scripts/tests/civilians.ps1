@@ -7,27 +7,24 @@
 #   4 an armed suspect they have not seen or heard: nothing happens;
 #   5 you shouting at them: the complier gives up, and nobody runs off meanwhile;
 #   6 Civilians=0: the game's civilians.
-# Where a check cannot be set up (too few civilians, no way to stage it) it is reported as
-# skipped, not as passed. Exit 1 on any failure. About six minutes.
+# A case that cannot be staged fails, and says what was missing. Exit 1 on any failure. About
+# eight minutes (an estimate).
 param([string[]]$Mission = @('RoN_Valley_BarricadedSuspects_Core', 'RoN_Dealer_BarricadedSuspects_Core',
         'RoN_Gas_BarricadedSuspects_Core'))
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+. (Join-Path $PSScriptRoot 'lib\Cast.ps1')   # Stage, Fields, Point, Get-Lines and the like
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $failures = [System.Collections.Generic.List[string]]::new()
-$skipped = [System.Collections.Generic.List[string]]::new()
 function Assert-That([bool]$Condition, [string]$What) {
     Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
     if (-not $Condition) { $failures.Add($What) }
 }
-function Skip-Check([string]$What) { Write-Host "skip $What"; $skipped.Add($What) }
-function Stage([string]$Command, [double]$Seconds = 60) { Send-Stage $Command -Seconds $Seconds -AllowFail }
-function Fields([string]$Command) { ConvertFrom-StageText (Stage $Command).Message }
+function Fail-Unstaged([string]$What) { Assert-That $false "$What (could not be staged)" }
 function Civ($Who) { Fields "civ who=$Who" }
-function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]$_ }) }
-function Join-Point($P) { '{0:0},{1:0},{2:0}' -f $P[0], $P[1], $P[2] }
-function Gap($A, $B) { [math]::Sqrt([math]::Pow($A[0] - $B[0], 2) + [math]::Pow($A[1] - $B[1], 2)) }
+# The seconds in 'age@distance', negative for never.
+function Get-Age([string]$Text) { [double](($Text -split '@')[0]) }
 function Get-Where($Who) { Point (Fields "status who=$Who").pos }
 function Move-To($Who, $P) { [void](Stage "teleport who=$Who pos=$(Join-Point $P)") }
 
@@ -63,15 +60,38 @@ function Get-Civilian {
 function New-Civilian([string]$Temper) {
     $id = Get-Civilian
     if ($null -eq $id) { return $null }
+    [void](Stage 'release')
     [void](Stage "civ who=$id temper=$Temper reset=1")
     return $id
 }
+
+# The suspects kept to stage with. A parked character is gone for good, to the stage too, so
+# whoever is to make a shot or hold a gun on someone is never parked.
+$script:gunmen = @()
+function Get-Gunman {
+    foreach ($id in $script:gunmen) {
+        $state = Fields "state who=$id"
+        if ($state.down -eq '0' -and $state.surrendered -eq '0') { return $id }
+    }
+    return $null
+}
+# The gunman somewhere $From cannot see them, and held there.
+function Hide-Gunman($From) {
+    $gunman = Get-Gunman
+    if ($null -eq $gunman) { return $false }
+    foreach ($range in @(@(1500, 3000), @(800, 1500))) {
+        if ((Stage "hide who=$gunman from=$From min=$($range[0]) max=$($range[1])" 120).Ok) { return $true }
+    }
+    return $false
+}
 # A shot heard `$Away` cm to one side of them, made by a suspect who is nowhere near.
-function Send-Shot($Civ, $Suspect, [double]$Away) {
+# Nothing when it could not be made.
+function Send-Shot($Civ, [double]$Away) {
     $at = Get-Where $Civ
     $bang = @(($at[0] + $Away), $at[1], $at[2])
-    [void](Stage "noise who=$Suspect pos=$(Join-Point $bang) tag=Gunshot")
-    return $bang
+    $made = Stage "noise who=$(Get-Gunman) pos=$(Join-Point $bang) tag=Gunshot"
+    if (-not $made.Ok) { return $null }
+    return , $bang
 }
 
 $out = Join-Path $repo ('out\tests\civilians-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -92,173 +112,236 @@ try {
 
     [void](Stage 'god on=1')
     $characters = @(Get-Characters)
-    $player = [int]@($characters | Where-Object { $_.role -eq 'player' })[0].id
     $suspects = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' -and $_.down -eq '0' } |
             ForEach-Object { [int]$_.id })
     $civilians = @($characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } |
             ForEach-Object { [int]$_.id })
+    $officers = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     Assert-That ($civilians.Count -ge 3 -and $suspects.Count -ge 1) `
         "characters to use ($($civilians.Count) civilians, $($suspects.Count) armed suspects)"
     foreach ($id in $civilians) { $script:turns.Enqueue($id) }
     $base = Get-Where 'player'
     $arrested = $false
-    $gunman = $suspects[0]
+    $script:gunmen = @($suspects | Select-Object -First 3)
     # The other suspects out of the way; officers stay where they are.
-    $keep = @($civilians) + @($gunman) + @($characters | Where-Object { $_.role -eq 'swat' } | ForEach-Object { [int]$_.id })
+    $keep = @($civilians) + $script:gunmen + @($officers)
     [void](Stage "park keep=$($keep -join ',')")
+    [void](Stage 'navsample count=600 radius=7000' 120)
 
     # ---- 4 first, before any noise: what is not sensed does nothing --------------------
-    [void](Stage 'navsample count=600 radius=7000' 120)
-    $who = Get-Civilian
-    $hidden = Stage "hide who=$gunman from=$who min=600 max=1500"
-    if (-not $hidden.Ok) { Skip-Check "4: nowhere to hide the gunman ($($hidden.Message))" }
-    else {
-        [void](Stage "hold who=$gunman on=1")
+    $done = $false; $why = 'no civilian left'
+    foreach ($try in 1..4) {
+        $who = Get-Civilian
+        if ($null -eq $who) { break }
+        [void](Stage 'release')
+        if (-not (Hide-Gunman $who)) { $why = 'the gunman could not be hidden from them'; continue }
         [void](Stage "civ who=$who reset=1")
         $start = Get-Where $who
         $samples = Watch-Civilian $who 3
+        $civ = Civ $who
+        # Seen or heard after all (they walked, or somebody fired): not this case.
+        if ((Get-Age $civ.gunman) -ge 0 -or (Get-Age $civ.gunfire) -ge 0) { $why = 'they saw or heard something'; continue }
         $states = @($samples | ForEach-Object { $_.state } | Select-Object -Unique)
         # Seeing an officer is allowed to make them watch; nothing else may.
         $other = @($states | Where-Object { $_ -notin 'stock', 'watch' })
         $moved = Gap $start $samples[$samples.Count - 1].at
         Assert-That ($other.Count -eq 0) ("4: an unseen, unheard gunman changes nothing ({0}, moved {1:0} cm)" -f ($states -join ','), $moved)
+        $done = $true
+        break
     }
+    if (-not $done) { Fail-Unstaged "4: an unseen, unheard gunman: $why" }
     [void](Stage 'release')
 
     # ---- 3: a gunman in front of them --------------------------------------------------
-    $who = New-Civilian 'runner'
-    if ($null -eq $who) { Skip-Check '3: no civilian left' }
-    else {
-        $at = Get-Where $who
-        $seen = $false
-        foreach ($offset in @(@(300, 0), @(-300, 0), @(0, 300), @(0, -300))) {
-            $spot = @(($at[0] + $offset[0]), ($at[1] + $offset[1]), $at[2])
-            Move-To $gunman $spot
-            [void](Stage "hold who=$gunman on=1")
+    $done = $false; $why = 'no civilian left'
+    foreach ($try in 1..4) {
+        $who = New-Civilian 'runner'
+        if ($null -eq $who) { break }
+        $gunman = Get-Gunman
+        if ($null -eq $gunman) { $why = 'no suspect left standing'; break }
+        # 3 m apart with nothing between them.
+        $placed = Stage "place shooter=$gunman target=$who dist=300 covermin=0.95 seed=$try" 120
+        if (-not $placed.Ok) { $why = $placed.Message; continue }
+        [void](Stage 'release')   # the civilian free to do as they will,
+        [void](Stage "hold who=$gunman on=1")   # the gunman not to wander off
+        [void](Stage "civ who=$who reset=1")
+        [void](Stage "face who=$gunman at=$who")
+        [void](Stage "face who=$who at=$gunman")
+        [void](Stage "aim who=$gunman seconds=20")
+        $civ = $null
+        foreach ($poll in 1..10) {
+            Start-Sleep -Milliseconds 300
+            $civ = Civ $who
+            if ((Get-Age $civ.gunman) -ge 0) { break }
             [void](Stage "face who=$who at=$gunman")
-            [void](Stage "face who=$gunman at=$who")
-            [void](Stage "aim who=$gunman seconds=20")
-            Start-Sleep -Milliseconds 1600
-            if ([double]((Civ $who).gunman -split '@')[0] -ge 0) { $seen = $true; break }
         }
-        if (-not $seen) { Skip-Check '3: the civilian never saw the gunman' }
-        else {
-            $start = Get-Where $who
-            $samples = Watch-Civilian $who 3
-            $moved = Gap $start $samples[$samples.Count - 1].at
-            $state = $samples[$samples.Count - 1].state
-            Assert-That ($state -eq 'freeze' -and $moved -lt 60) ("3: a gun on them, they freeze ({0}, moved {1:0} cm)" -f $state, $moved)
-        }
+        if ((Get-Age $civ.gunman) -lt 0) { $why = 'the civilian never saw the gunman, face to face at 3 m'; continue }
+        $start = Get-Where $who
+        $samples = Watch-Civilian $who 3
+        $moved = Gap $start $samples[$samples.Count - 1].at
+        $state = $samples[$samples.Count - 1].state
+        Assert-That ($state -eq 'freeze' -and $moved -lt 60) ("3: a gun on them, they freeze ({0}, moved {1:0} cm)" -f $state, $moved)
+        $done = $true
+        break
     }
+    if (-not $done) { Fail-Unstaged "3: a gun on them: $why" }
     [void](Stage 'release')
-    # Out of the way for good: from here on only the source of the shots.
-    [void](Stage "park keep=$(@($keep | Where-Object { $_ -ne $gunman }) -join ',')")
 
     # ---- 1: a shot far off, by temperament ---------------------------------------------
     # Hearing places a shot only roughly: believed within 10 m it counts as close.
     $far = @{ complier = 'cower'; freezer = 'alert'; hider = 'hide'; runner = 'flee'; defiant = 'stock' }
     $close = @{ complier = 'cower'; freezer = 'cower'; hider = 'hide'; runner = 'flee'; defiant = 'stock' }
     foreach ($temper in 'complier', 'freezer', 'hider', 'runner', 'defiant') {
-        $who = New-Civilian $temper
-        if ($null -eq $who) { Skip-Check "1: no civilian left for the $temper"; continue }
-        [void](Stage "set who=$who stress=0.1")
-        $start = Get-Where $who
-        $bang = Send-Shot $who $gunman 1500
-        Start-Sleep -Milliseconds 600
-        $civ = Civ $who
-        $heard = @($civ.gunfire -split '@')
-        if ([double]$heard[0] -lt 0) {
-            Skip-Check "1: the $temper did not hear it"
+        $done = $false; $why = 'no civilian left'
+        foreach ($try in 1..3) {
+            $who = New-Civilian $temper
+            if ($null -eq $who) { break }
+            if (-not (Hide-Gunman $who)) { $why = 'the gunman could not be hidden from them'; continue }
             [void](Stage "civ who=$who reset=1")
-            continue
-        }
-        $expect = if ([double]$heard[1] -lt 1000) { $close } else { $far }
-        Assert-That ($civ.state -eq $expect[$temper]) "1: $temper, a shot 15 m off (believed $($heard[1]) cm): $($civ.state) (expected $($expect[$temper]))"
-        if ($temper -in 'runner', 'hider' -and $civ.state -eq $expect[$temper]) {
-            $samples = Watch-Civilian $who 8
-            $nearest = ($samples | ForEach-Object { Gap $_.at $bang } | Measure-Object -Minimum).Minimum
-            $end = $samples[$samples.Count - 1]
-            $went = Gap $start $end.at
-            if ($end.refuge -eq 'nowhere') { Skip-Check "1: the $temper found no refuge there" }
-            else {
+            [void](Stage "set who=$who stress=0.1")
+            $start = Get-Where $who
+            $bang = Send-Shot $who 1500
+            if (-not $bang) { $why = 'the shot could not be made'; break }
+            Start-Sleep -Milliseconds 600
+            $civ = Civ $who
+            if ((Get-Age $civ.gunfire) -lt 0) {
+                Assert-That $false "1: the $temper hears a shot 15 m off"
+                $done = $true
+                break
+            }
+            if ((Get-Age $civ.gunman) -ge 0) { $why = 'they saw the gunman after all'; continue }
+            $believed = [double](($civ.gunfire -split '@')[1])
+            $expect = if ($believed -lt 1000) { $close[$temper] } else { $far[$temper] }
+            $goes = $temper -in 'runner', 'hider' -and $civ.state -eq $expect
+            if ($goes) {
+                $samples = Watch-Civilian $who 8
+                if ($samples[$samples.Count - 1].refuge -eq 'nowhere') { $why = 'no refuge to be found from there'; continue }
+            }
+            Assert-That ($civ.state -eq $expect) "1: $temper, a shot 15 m off (believed $believed cm): $($civ.state) (expected $expect)"
+            if ($goes) {
+                $nearest = ($samples | ForEach-Object { Gap $_.at $bang } | Measure-Object -Minimum).Minimum
+                $end = $samples[$samples.Count - 1]
+                $went = Gap $start $end.at
                 Assert-That ($went -gt 50) ("1: the {0} goes somewhere ({1:0} cm, {2})" -f $temper, $went, $end.refuge)
                 Assert-That ($nearest -ge 300) ("1: the {0} never passes within 3 m of the shot (nearest {1:0} cm)" -f $temper, $nearest)
             }
+            $done = $true
+            break
         }
+        if (-not $done) { Fail-Unstaged "1: the ${temper}: $why" }
         [void](Stage 'release')
-        [void](Stage "civ who=$who reset=1")
     }
 
     # ---- 2: a shot close by ------------------------------------------------------------
     foreach ($temper in 'freezer', 'runner') {
-        $who = New-Civilian $temper
-        if ($null -eq $who) { Skip-Check "2: no civilian left for the $temper"; continue }
-        [void](Stage "set who=$who stress=0.1")
-        Start-Sleep -Milliseconds 500
-        $start = Get-Where $who
-        [void](Send-Shot $who $gunman 500)
-        $samples = Watch-Civilian $who 4
-        if ([double]((Civ $who).gunfire -split '@')[0] -lt 0) {
-            Skip-Check "2: the $temper did not hear it"
+        $done = $false; $why = 'no civilian left'
+        foreach ($try in 1..3) {
+            $who = New-Civilian $temper
+            if ($null -eq $who) { break }
+            if (-not (Hide-Gunman $who)) { $why = 'the gunman could not be hidden from them'; continue }
             [void](Stage "civ who=$who reset=1")
-            continue
+            [void](Stage "set who=$who stress=0.1")
+            Start-Sleep -Milliseconds 500
+            $start = Get-Where $who
+            if (-not (Send-Shot $who 500)) { $why = 'the shot could not be made'; break }
+            $samples = Watch-Civilian $who 4
+            $civ = Civ $who
+            if ((Get-Age $civ.gunfire) -lt 0) {
+                Assert-That $false "2: the $temper hears a shot 5 m off"
+                $done = $true
+                break
+            }
+            $moved = Gap $start $samples[$samples.Count - 1].at
+            if ($temper -eq 'freezer') {
+                $down = @($samples | Where-Object { $_.crouch -eq '1' }).Count
+                Assert-That ($moved -lt 60 -and $down -gt 0) ("2: the freezer stays and gets down (moved {0:0} cm, down in {1} samples)" -f $moved, $down)
+            }
+            else {
+                if ($samples[$samples.Count - 1].refuge -eq 'nowhere') { $why = 'the runner found nowhere to run to'; continue }
+                $ran = @($samples | Where-Object { $_.speed -gt 50 }).Count
+                Assert-That ($ran -gt 0) "2: the runner moves (speeds over 50 in $ran samples)"
+            }
+            $done = $true
+            break
         }
-        $moved = Gap $start $samples[$samples.Count - 1].at
-        if ($temper -eq 'freezer') {
-            $down = @($samples | Where-Object { $_.crouch -eq '1' }).Count
-            Assert-That ($moved -lt 60 -and $down -gt 0) ("2: the freezer stays and gets down (moved {0:0} cm, down in {1} samples)" -f $moved, $down)
-        }
-        else {
-            $ran = @($samples | Where-Object { $_.speed -gt 50 }).Count
-            if ($samples[$samples.Count - 1].refuge -eq 'nowhere') { Skip-Check '2: the runner found nowhere to run to' }
-            else { Assert-That ($ran -gt 0) "2: the runner moves (speeds over 50 in $ran samples)" }
-        }
+        if (-not $done) { Fail-Unstaged "2: the ${temper}: $why" }
         [void](Stage 'release')
-        [void](Stage "civ who=$who reset=1")
     }
 
     # ---- 5: you shout at them ----------------------------------------------------------
     foreach ($temper in 'complier', 'freezer', 'hider', 'runner') {
-        $who = New-Civilian $temper
-        if ($null -eq $who) { Skip-Check "5: no civilian left for the $temper"; continue }
-        $at = Get-Where $who
-        Move-To 'player' @(($at[0] + 250), $at[1], $at[2])
-        [void](Stage "face who=player at=$who")
-        [void](Stage "face who=$who at=player")
-        $gave = $false
-        foreach ($shout in 1..8) {
-            [void](Stage 'yell who=player')
-            Start-Sleep -Seconds 2
-            if ((Fields "state who=$who").surrendered -eq '1') { $gave = $true; break }
+        $taken = $false; $gave = $false; $why = 'no civilian left'; $at = $null
+        foreach ($try in 1..4) {
+            $who = New-Civilian $temper
+            if ($null -eq $who) { break }
+            # 2.5 m in front of them with nothing between: the game's shout only reaches
+            # someone you can see.
+            $placed = Stage "place shooter=player target=$who dist=250 covermin=0.95 seed=$(10 + $try)" 120
+            if (-not $placed.Ok) { $why = $placed.Message; continue }
+            [void](Stage 'release')
+            [void](Stage "civ who=$who reset=1")
+            [void](Stage "face who=$who at=player")
+            $at = Get-Where $who
+            foreach ($shout in 1..8) {
+                [void](Stage "face who=player at=$who")
+                [void](Stage 'yell who=player')
+                Start-Sleep -Seconds 2
+                if ((Get-Age (Civ $who).shout) -ge 0) { $taken = $true }
+                if ((Fields "state who=$who").surrendered -eq '1') { $gave = $true; $taken = $true; break }
+                if (-not $taken -and $shout -ge 3) { break }   # not reaching them from here
+            }
+            if ($taken) { break }
+            $why = 'no shout of yours registered with them'
         }
+        if (-not $taken) { Fail-Unstaged "5: shouting at the ${temper}: $why"; Move-To 'player' $base; continue }
         $fled = (Gap $at (Get-Where $who)) -gt 250
         if ($temper -eq 'complier') { Assert-That $gave "5: the complier gives up when shouted at" }
         else { Write-Host "info 5: $temper gave up: $gave" }
         Assert-That (-not $fled) "5: the $temper does not run off while you are on them"
         if ($gave -and -not $arrested) {
-            [void](Stage "order kind=restrain target=$who")
-            $until = (Get-Date).AddSeconds(40)
-            while ((Get-Date) -lt $until -and (Fields "state who=$who").arrested -ne '1') { Start-Sleep -Seconds 1 }
-            if ((Fields "state who=$who").arrested -eq '1') { $arrested = $true; Assert-That $true '5: and your officers restrain them as before' }
-            else { Skip-Check '5: the officers did not restrain them in 40 s' }
+            if (-not $officers.Count) { Fail-Unstaged '5: your officers restrain them: there are none' }
+            else {
+                # The officers to where you stand, 2.5 m from the civilian: from the start
+                # of the mission the way there can be longer than the wait.
+                $mine = Get-Where 'player'
+                $theirs = Get-Where $who
+                $length = [math]::Max((Gap $mine $theirs), 1)
+                $across = @((-($theirs[1] - $mine[1]) / $length), (($theirs[0] - $mine[0]) / $length))
+                $k = 0
+                foreach ($officer in $officers) {
+                    $offset = 70 * ($k - ($officers.Count - 1) / 2.0)
+                    Move-To $officer @(($mine[0] + $across[0] * $offset), ($mine[1] + $across[1] * $offset), $mine[2])
+                    $k++
+                }
+                Move-To 'player' $base
+                Start-Sleep -Seconds 1
+                [void](Stage "order kind=restrain target=$who")
+                $until = (Get-Date).AddSeconds(60)
+                while ((Get-Date) -lt $until -and (Fields "state who=$who").arrested -ne '1') { Start-Sleep -Seconds 2 }
+                $done = (Fields "state who=$who").arrested -eq '1'
+                if ($done) { $arrested = $true }
+                Assert-That $done '5: and your officers restrain them as before (within 60 s, from 2.5 m)'
+            }
         }
         Move-To 'player' $base
     }
 
     # ---- 6: switched off ---------------------------------------------------------------
-    Set-IniValue -Path (Get-TestPaths).Ini -Section 'Features' -Key 'Civilians' -Value 0
-    Start-Sleep -Seconds 2.5
+    Set-Setting 'Features' 'Civilians' 0
     $who = Get-Civilian
-    if ($null -eq $who) { Skip-Check '6: no civilian left' }
+    if ($null -eq $who) { Fail-Unstaged '6: Civilians=0: no civilian left' }
     else {
+        [void](Stage 'release')
         [void](Stage "civ who=$who temper=runner reset=1")
-        $from = (Get-SessionLog).Count
-        [void](Send-Shot $who $gunman 500)
-        $samples = Watch-Civilian $who 3
-        $lines = @(Get-SessionLog | Select-Object -Skip $from | Where-Object { $_ -match 'civilian .*(->|the game weighs|refuge)' })
-        $states = @($samples | ForEach-Object { $_.state } | Select-Object -Unique)
-        Assert-That ($states.Count -eq 1 -and $states[0] -eq 'stock' -and $lines.Count -eq 0) `
-            "6: with Civilians=0 nothing is done to them ($($states -join ','), $($lines.Count) log lines)"
+        $from = Get-LogMark
+        if (-not (Send-Shot $who 500)) { Fail-Unstaged '6: Civilians=0: the shot could not be made' }
+        else {
+            $samples = Watch-Civilian $who 3
+            $lines = @(Get-Lines $from 'civilian .*(->|the game weighs|refuge)')
+            $states = @($samples | ForEach-Object { $_.state } | Select-Object -Unique)
+            Assert-That ($states.Count -eq 1 -and $states[0] -eq 'stock' -and $lines.Count -eq 0) `
+                "6: with Civilians=0 nothing is done to them ($($states -join ','), $($lines.Count) log lines)"
+        }
     }
 }
 finally {
@@ -266,6 +349,5 @@ finally {
     Stop-GameTest
 }
 Write-Host "log in $out"
-if ($skipped.Count) { Write-Host "skipped:"; $skipped | ForEach-Object { Write-Host "  $_" } }
 if ($failures.Count) { Write-Host "$($failures.Count) failed"; exit 1 }
 Write-Host 'all passed'

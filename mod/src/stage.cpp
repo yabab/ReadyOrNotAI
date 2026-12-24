@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <set>
@@ -112,6 +113,13 @@ void Reply(const Command& c, const char* kind, const char* format, ...) {
     va_start(args, format);
     std::vsnprintf(text, sizeof text, format, args);
     va_end(args);
+    // The replies alone do not say what was asked. Its own line, so that nothing that reads
+    // the reply takes the arguments for part of it.
+    if (std::strcmp(kind, "fail") == 0) {
+        std::string asked = c.verb;
+        for (const auto& [key, value] : c.args) asked += " " + key + "=" + value;
+        Log("stage %s was: %s", c.seq.c_str(), asked.c_str());
+    }
     Log("stage %s %s %s", c.seq.c_str(), kind, text);
 }
 
@@ -1297,6 +1305,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 if (c.Number("reset", 0) > 0) {
                     civilian::Release(*who, "reset by the test");
                     who->civ.shoutedAt = -1000;
+                    who->civ.inputs = {};  // or the reply shows what was sensed before
                     who->bangAt = -1000;
                     who->stress = 0;
                     who->memory = neoai::Memory{};
@@ -1679,6 +1688,11 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
             held.crouchSet = crouch != "free";
             held.crouch = crouch == "1";
             if (!held.crouchSet && game::IsAlive(who->actor)) who->actor->bIsCrouching = false;
+        }
+        // uecrouch=1 or 0: the engine's own crouch, to compare with the flag above.
+        if (const std::string crouch = c.Text("uecrouch"); !crouch.empty() && game::IsAlive(who->actor)) {
+            if (crouch == "1") who->actor->Crouch(false);
+            else who->actor->UnCrouch(false);
         }
         // aim=1 holds the sights up, aim=0 lowers them and lets go.
         if (const std::string aim = c.Text("aim"); !aim.empty()) {
