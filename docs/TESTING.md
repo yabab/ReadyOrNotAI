@@ -244,6 +244,8 @@ the budget of 200 is checked before each look, which can run a little over).
 * AI do not pass NeoAI's knowledge to each other; the game's own squad sharing still hands out
   targets, which are now held back until seen.
 * An AI far from the player that the game has put to sleep keeps its last state until it wakes.
-* Not tested: co-op, the F7/F8 keys themselves (editing the settings file live was tested),
+* If NeoAI switches itself off after a fault mid-mission, targets it was withholding are not handed
+  back; the AI get them when they next lose and regain sight.
+* Not tested: co-op, the F7/F8 keys themselves (editing the settings file live was tested), and
   breaching with the ram, charge or shotgun in a player's hands (the doors were told to break by the
-  script), and a suspect dying in a real fight (its death scream was staged by the noise it makes).
+  script).
