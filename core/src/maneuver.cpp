@@ -143,7 +143,8 @@ ThrowDecision DecideThrow(const ThrowInput& input) {
                           : input.skill == Skill::Untrained ? m.throwMinUntrainedCm
                                                             : m.throwMinCm;
     const float farthest = input.launcher ? m.launcherMaxCm : m.throwMaxCm;
-    if (input.distance < nearest) return no("too close");
+    // Through a door the wall is between them and the blast, so no distance is too short.
+    if (!input.throughDoor && input.distance < nearest) return no("too close");
     if (input.distance > farthest) return no("too far");
     if (!input.arcClear) return no("no clear arc");
 

@@ -184,6 +184,8 @@ TEST(maneuver, throws_only_with_reason_and_range) {
     ThrowInput in = ReadyToThrow(Skill::Trained);
     in.distance = 300;
     CHECK_NEAR(ThrowShare(in), 0, 0);  // too close
+    in.throughDoor = true;
+    CHECK_OP(ThrowShare(in), >, 0.5f);  // ...but not through a door
     in = ReadyToThrow(Skill::Trained);
     in.friendNear = true;
     CHECK_NEAR(ThrowShare(in), 0, 0);
