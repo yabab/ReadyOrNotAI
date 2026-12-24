@@ -1,12 +1,13 @@
 # The behaviour rules that only show in play, with surprise surrender and placement on.
 #
 # Stages, in one mission, one suspect at a time:
+#   - F7, ShareStress=0 and Stress=0 give the game its own stress value back (first, while
+#     nothing has raised it);
 #   - the player appears at once after a gunshot (still a surprise), five seconds after it (no
 #     longer), and with no warning at all;
 #   - a flashbanged suspect stops seeing the player; a gassed one does not;
 #   - a flashbang frightens, and does not tell anyone where the thrower is;
 #   - steps in the open behind a suspect are heard, steps behind a wall are not;
-#   - F7, ShareStress=0 and Stress=0 give the game its own stress value back;
 #   - the aim state NeoAI raises is lowered again, by time and by F7;
 #   - [Skills] is re-read while the level runs;
 #   - a move ordered over one of placement's is not stopped when placement lets go.
@@ -73,11 +74,39 @@ try {
     $characters = @(Get-Characters)
     $suspects = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' -and $_.down -eq '0' })
     Assert-That ($suspects.Count -ge 12) "armed suspects to stage with ($($suspects.Count))"
-    $spots = @($characters | ForEach-Object { $_.pos })   # reachable places to send people to
     [void](Send-Stage 'navsample count=600 radius=7000' -Seconds 120)
     # Only suspects stay: no officer's steps or voice may put anyone on guard.
     [void](Send-Stage "park keep=$(@($suspects | ForEach-Object { $_.id }) -join ',')")
     foreach ($s in $suspects) { $script:pool.Enqueue([int]$s.id) }
+
+    # ---- the game gets its own stress back ----------------------------------------------
+    # The game only ever adds to its value (gunshots, being aimed at), and keeps it, while
+    # NeoAI's calms down again: once there has been shooting, the game's own may well be 1
+    # whatever NeoAI's says. So this comes first, and F7 off shows what the game's own is.
+    $s = Get-Subject
+    Start-Sleep -Seconds 3
+    Set-Master 0
+    $base = [double](Get-Mind $s.id).gamestress
+    Set-Master 1
+    [void](Send-Stage "set who=$($s.id) stress=0.95")
+    Start-Sleep -Seconds 1
+    $written = [double](Get-Mind $s.id).gamestress
+    Assert-That ($written -ge 0.9 -and $base -lt 0.7) "NeoAI's stress is written into the game ($base -> $written)"
+    Set-Master 0
+    $v = [double](Get-Mind $s.id).gamestress
+    Assert-That ($v -le $base + 0.15) "F7 gives the game its own value back ($v, was $base)"
+    Set-Master 1
+    Assert-That ([double](Get-Mind $s.id).gamestress -ge 0.9) 'and F7 again writes ours'
+    Set-Setting 'Features' 'ShareStress' 0
+    $v = [double](Get-Mind $s.id).gamestress
+    Assert-That ($v -le $base + 0.15) "ShareStress=0 gives it back too ($v)"
+    Set-Setting 'Features' 'ShareStress' 1
+    Assert-That ([double](Get-Mind $s.id).gamestress -ge 0.9) '  (and on again)'
+    Set-Setting 'Features' 'Stress' 0
+    $v = [double](Get-Mind $s.id).gamestress
+    Assert-That ($v -le $base + 0.15) "Stress=0 gives it back ($v)"
+    Set-Setting 'Features' 'Stress' 1
+    [void](Send-Stage 'release')
 
     # ---- surprise and the muster time --------------------------------------------------
     $s = Get-Subject
@@ -107,11 +136,18 @@ try {
 
     # ---- flash blinds, gas does not ----------------------------------------------------
     foreach ($kind in 'flash', 'gas') {
-        $s = Get-Subject
-        Show-Player $s
-        Start-Sleep -Seconds 1
-        [void](Send-Stage "face who=$($s.id) at=player")
-        Start-Sleep -Milliseconds 600
+        # Mustered first, so that NeoAI offers no surrender: one who has given up sees nothing
+        # and cannot be stunned.
+        for ($try = 0; $try -lt 3; $try++) {
+            $s = Get-Subject
+            Send-Gunshot $s.id
+            Start-Sleep -Seconds 5
+            Show-Player $s
+            Start-Sleep -Seconds 1
+            [void](Send-Stage "face who=$($s.id) at=player")
+            Start-Sleep -Milliseconds 600
+            if ((Get-State $s.id).surrendered -eq '0') { break }
+        }
         $before = Get-Belief $s.id
         Assert-That ([double]$before.sightAge -ge 0 -and [double]$before.sightAge -lt 0.6) "before the ${kind}: the player is in view"
         $stun = ConvertFrom-StageText (Send-Stage "stun who=$($s.id) type=$kind seconds=10").Message
@@ -142,7 +178,8 @@ try {
     Assert-That $bang.Ok "a flashbang can be set off ($($bang.Message))"
     if ($bang.Ok) {
         Start-Sleep -Seconds 2
-        $lines = @(Get-SessionLog | Select-Object -Skip $from)
+        $log = Get-SessionLog   # a list handed over whole: piped straight from, it is one object
+        $lines = @($log | Select-Object -Skip $from)
         Assert-That ([bool]($lines -match '\] Grenade type ')) 'the mod is told it went off'
         $m = Get-Mind $s.id
         Assert-That ([double]$m.stress -ge [double]$calm.stress + 0.1) "a flashbang beside them frightens ($($calm.stress) -> $($m.stress))"
@@ -152,17 +189,34 @@ try {
     }
 
     # ---- footsteps ---------------------------------------------------------------------
-    # In the open behind their back: heard.
-    $s = Get-Subject 500
-    Start-Sleep -Seconds 1
-    [void](Send-Stage "teleport who=player pos=$($s.at)")
-    [void](Send-Stage "face who=$($s.id) at=player turn=180")
-    Start-Sleep -Seconds 6
-    [void](Send-Stage 'motion who=player mode=strafe period=0.8')
-    Start-Sleep -Seconds 3
-    $b = Get-Belief $s.id
-    [void](Send-Stage 'motion who=player mode=stop')
-    Assert-That ([double]$b.heardAge -ge 0 -and [double]$b.heardAge -lt 2) "steps in the open behind them are heard (heard $($b.heardAge) s ago)"
+    # In the open behind their back: heard. They are turned away before the player is put
+    # there: one who has seen the player turns back to them, and the steps of somebody in view
+    # are not listened for.
+    $judged = $false
+    for ($try = 0; $try -lt 4 -and -not $judged; $try++) {
+        $s = Get-Subject 500
+        [void](Send-Stage "face who=$($s.id) pos=$($s.at) turn=180")
+        Start-Sleep -Seconds 1
+        [void](Send-Stage "teleport who=player pos=$($s.at)")
+        [void](Send-Stage 'motion who=player mode=strafe period=0.8')
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $walked = $false; $heard = $false; $seen = $false
+        while (-not $heard -and -not $seen -and $clock.Elapsed.TotalSeconds -lt 4) {
+            Start-Sleep -Milliseconds 200
+            $b = Get-Belief $s.id
+            $status = ConvertFrom-StageText (Send-Stage 'status who=player').Message
+            if ([double]$status.speed -gt 150) { $walked = $true }
+            # Only what has happened since the player got there.
+            $since = $clock.Elapsed.TotalSeconds + 0.5
+            $heard = [double]$b.heardAge -ge 0 -and [double]$b.heardAge -le $since
+            $seen = [double]$b.sightAge -ge 0 -and [double]$b.sightAge -le $since
+        }
+        [void](Send-Stage 'motion who=player mode=stop')
+        if (-not $walked -or ($seen -and -not $heard)) { continue }
+        $judged = $true
+        Assert-That $heard "steps in the open behind them are heard (heard $($b.heardAge) s ago)"
+    }
+    Assert-That $judged 'a place was found to walk unseen behind somebody''s back'
     # Behind a wall, as far off again: not heard. A spot from which they were seen proves nothing.
     $judged = $false
     for ($try = 0; $try -lt 3 -and -not $judged; $try++) {
@@ -184,30 +238,6 @@ try {
         Assert-That ($b.known -eq '0') "steps behind a wall 5 to 7 m off are not heard (known=$($b.known), heard $($b.heardAge) s ago)"
     }
     Assert-That $judged 'a place was found to walk unseen behind a wall'
-
-    # ---- the game gets its own stress back ----------------------------------------------
-    $s = Get-Subject
-    Start-Sleep -Seconds 3
-    $base = [double](Get-Mind $s.id).gamestress
-    [void](Send-Stage "set who=$($s.id) stress=0.95")
-    Start-Sleep -Seconds 1
-    $written = [double](Get-Mind $s.id).gamestress
-    Assert-That ($written -ge 0.9 -and $base -lt 0.7) "NeoAI's stress is written into the game ($base -> $written)"
-    Set-Master 0
-    $v = [double](Get-Mind $s.id).gamestress
-    Assert-That ($v -le $base + 0.15) "F7 gives the game its own value back ($v, was $base)"
-    Set-Master 1
-    Assert-That ([double](Get-Mind $s.id).gamestress -ge 0.9) 'and F7 again writes ours'
-    Set-Setting 'Features' 'ShareStress' 0
-    $v = [double](Get-Mind $s.id).gamestress
-    Assert-That ($v -le $base + 0.15) "ShareStress=0 gives it back too ($v)"
-    Set-Setting 'Features' 'ShareStress' 1
-    Assert-That ([double](Get-Mind $s.id).gamestress -ge 0.9) '  (and on again)'
-    Set-Setting 'Features' 'Stress' 0
-    $v = [double](Get-Mind $s.id).gamestress
-    Assert-That ($v -le $base + 0.15) "Stress=0 gives it back ($v)"
-    Set-Setting 'Features' 'Stress' 1
-    [void](Send-Stage 'release')
 
     # ---- the aim state ------------------------------------------------------------------
     $s = Get-Subject
@@ -236,8 +266,10 @@ try {
     $judged = $false
     for ($try = 0; $try -lt 4 -and -not $judged; $try++) {
         $s = Get-Subject 800
+        Send-Gunshot $s.id
+        Start-Sleep -Seconds 5                              # mustered: no surrender to offer
+        [void](Send-Stage "hold who=$($s.id) on=0")         # a held one's move is stopped every frame
         Show-Player $s
-        [void](Send-Stage 'release')
         $walking = $false
         for ($i = 0; $i -lt 40 -and -not $walking; $i++) {
             Start-Sleep -Milliseconds 500
@@ -245,12 +277,8 @@ try {
             $walking = $m.placing -eq '1' -and [double]$m.speed -gt 30
         }
         if (-not $walking) { continue }
-        $here = (Get-State $s.id).pos
-        $far = $spots | Where-Object { (Get-Gap $_ $here) -gt 500 -and (Get-Gap $_ $here) -lt 3000 } |
-            Sort-Object { Get-Gap $_ $here } | Select-Object -First 1
-        if (-not $far) { continue }
-        $walk = Send-Stage "walk who=$($s.id) pos=$far" -AllowFail
-        if (-not $walk.Ok -or (ConvertFrom-StageText $walk.Message).result -ne '2') { continue }
+        $walk = Send-Stage "walk who=$($s.id) min=600 max=2500" -AllowFail
+        if (-not $walk.Ok) { Write-Host "     ($($walk.Message))"; continue }
         $judged = $true
         Set-Master 0      # placement lets go of everyone
         $m = Get-Mind $s.id
