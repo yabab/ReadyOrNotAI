@@ -18,8 +18,10 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <neoai/orders.h>
 
@@ -1181,6 +1183,41 @@ void HoldF11(bool hold) {
     held = hold;
 }
 
+// A console a modding tool has switched on would open on a member key (UE4SS binds F10 to it,
+// and the game's own list has F11) and take the keyboard with it. While the keys are ours they
+// are off that list, looked at every frame as such a tool may write it again.
+void HoldConsoleKeys(bool hold) {
+    static std::vector<std::pair<int, SDK::FName>> taken;
+    static std::array<SDK::FName, 12> functionKeys;
+    static bool named = false;
+    auto* settings = SDK::UInputSettings::GetDefaultObj();
+    if (!settings) return;
+    if (!hold) {
+        for (const auto& [at, name] : taken) {
+            if (at < settings->ConsoleKeys.Num() && settings->ConsoleKeys[at].KeyName.IsNone()) {
+                settings->ConsoleKeys[at].KeyName = name;
+            }
+        }
+        taken.clear();
+        return;
+    }
+    if (!named) {
+        for (std::size_t i = 0; i < functionKeys.size(); ++i) {
+            functionKeys[i] = game::MakeName((L"F" + std::to_wstring(i + 1)).c_str());
+        }
+        named = true;
+    }
+    for (int at = 0; at < settings->ConsoleKeys.Num(); ++at) {
+        SDK::FKey& key = settings->ConsoleKeys[at];
+        for (const int member : Cfg().memberKeys) {
+            if (member < VK_F1 || member > VK_F12 || !(key.KeyName == functionKeys[member - VK_F1])) continue;
+            taken.emplace_back(at, key.KeyName);
+            key.KeyName = SDK::FName();
+            break;
+        }
+    }
+}
+
 // After a fault: takes what is ours off the screen, from a quiet place.
 void Tidy(SDK::UWorld* world) {
     g_tidy = false;
@@ -1330,6 +1367,7 @@ void Frame(SDK::UWorld* world, bool live) {
         }
     }
     if (g_ready) HoldF11(f11 && live && Active());
+    if (g_ready) HoldConsoleKeys(live && Active());
     if (g_ready && live && Cfg().trace) Shielded([&] { WatchInput(world); });
     if (g_tidy) Tidy(world);
 }

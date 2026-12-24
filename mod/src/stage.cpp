@@ -19,6 +19,7 @@
 #include "config.h"
 #include "cover.h"
 #include "director.h"
+#include "fire.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
@@ -1309,6 +1310,20 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                                                         c.Number("range", 0), game::MakeName(Wide(tag).c_str()));
                 Reply(c, "ok", "%s at %.0f,%.0f,%.0f", tag.c_str(), at.x, at.y, at.z);
             }
+        } else if (c.verb == "shot") {
+            // What a round fired at pos= by `who` is to whoever hears it, without one being
+            // fired: the game's hearing hands a staged gunshot on to few listeners.
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                neoai::Vec3 at = who->location;
+                ReadPoint(c, "pos", at);
+                int heard = 0;
+                for (Agent* other : roster.All()) {
+                    if (other == who || other->down) continue;
+                    if (fire::HearShot(*other, *who, at, game::Time(world))) ++heard;
+                }
+                Reply(c, "ok", "heard by %d", heard);
+            }
         } else if (c.verb == "voice") {
             if (!who) Reply(c, "fail", "no such character");
             else {
@@ -1546,6 +1561,17 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
     return true;
 }
 
+// The game puts characters far from the player to sleep: they neither walk nor animate.
+bool Relevant(SDK::UWorld* world, const SDK::AActor* actor) {
+    const auto* manager = static_cast<const SDK::UReadyOrNotSignificanceManager*>(
+        SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::UReadyOrNotSignificanceManager::StaticClass()));
+    if (!game::IsAlive(manager)) return true;
+    for (int i = 0; i < manager->ActorsMadeIrrelevant.Num(); ++i) {
+        if (manager->ActorsMadeIrrelevant[i] == actor) return false;
+    }
+    return true;
+}
+
 // True when the command is finished.
 bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     SDK::APlayerController* pc = Controller(world);
@@ -1641,9 +1667,9 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         const neoai::Vec3 v = game::Velocity(who->actor);
         const bool cowering = who->role == neoai::Role::Civilian &&
                               who->actor->IsTableMontagePlayingByName(game::MakeName(L"tp_civ_cower"));
-        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f",
+        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
-              who->location.x, who->location.y, who->location.z);
+              who->location.x, who->location.y, who->location.z, static_cast<int>(Relevant(world, who->actor)));
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is

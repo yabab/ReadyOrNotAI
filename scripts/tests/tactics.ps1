@@ -77,6 +77,9 @@ function Watch-Loss($Id, [double]$Seconds = 22) {
     [void](Send-Stage 'release')
     $hidden = Send-Stage "hide who=player from=$Id min=700 max=2500" -AllowFail
     if (-not $hidden.Ok) { return $null }
+    # Who goes to look is each one's own, and the frightened mostly stay: held calm (until the
+    # next release), so that enough of them are of a mind to.
+    [void](Send-Stage "set who=$Id stress=0.05" -AllowFail)
     $result = [pscustomobject]@{ hiddenAt = (ConvertFrom-StageText $hidden.Message).pos; first = $null; from = $null
         moved = 0; states = [System.Collections.Generic.List[string]]::new() }
     $until = (Get-Date).AddSeconds($Seconds)

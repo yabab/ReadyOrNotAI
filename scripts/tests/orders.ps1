@@ -250,7 +250,9 @@ function Test-StockStack($Door) {
     if (-not $stack) { Write-Host "     control: the game's own menu offers no Stack Up here" }
     else {
         Press-Path $stack.Path
-        Write-Host "     control, the game's own Stack Up: $(Format-Queue @(Wait-Stacked $names))"
+        $stood = @(Wait-Stacked $names)
+        $script:stockStacked = @($stood | Where-Object { $_.Area -ne 0 }).Count
+        Write-Host "     control, the game's own Stack Up: $(Format-Queue $stood)"
     }
     Close-Menu
     Set-Feature 1
@@ -378,8 +380,9 @@ try {
             [void](Wait-Stacked $names)
         }
         $after = @(Get-Squad)
-        $everyone = @($after | Where-Object { $_.Area -ne 0 }).Count -eq $after.Count
-        Assert-That $everyone "the squad stacks up ($(Format-Queue $after))"
+        $count = @($after | Where-Object { $_.Area -ne 0 }).Count
+        $everyone = $count -eq $after.Count
+        $full = "the squad stacks up ($(Format-Queue $after))"
         $seen = 0; $wrong = @()
         foreach ($officer in $after | Where-Object { $_.Area -ne 0 }) {
             [void](Invoke-Menu 'member' "pos=$($positions[$officer.Codename])")
@@ -401,8 +404,11 @@ try {
         }
         Assert-That ($seen -ge 1 -and $wrong.Count -eq 0) "places in the queue carry who holds them ($seen lines; $($wrong -join ' / '))"
 
-        # Is a failed stack up the mod's doing? The same from the game's own menu tells.
+        # Is a failed stack up the mod's doing? The same from the game's own menu tells: not
+        # every door has a place for all.
+        $script:stockStacked = 0
         if (-not ($alone -and $everyone)) { Test-StockStack $door }
+        Assert-That ($everyone -or ($script:stockStacked -gt 0 -and $count -ge $script:stockStacked)) $full
     }
 
     # ---- Equip --------------------------------------------------------------------------

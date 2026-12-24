@@ -117,6 +117,13 @@ try {
     $screamer = @(Get-Characters | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' -and $_.id -ne $listener.id } |
             Select-Object -First 1)[0]
     $screamerName = (Get-State $screamer.id).name
+    # Only the two of them from here on: in a fire fight the listener gets shot, and the
+    # screamer's own cries make the staged ones part of the same scream. (A parked character
+    # is out of the game for good, which is why the screams come last.)
+    [void](Send-Stage "park keep=$($listener.id),$($screamer.id)")
+    # A listener already as frightened as they can be would not be seen to hear anything.
+    [void](Send-Stage "set who=$($listener.id) stress=0.2")
+    [void](Send-Stage "set who=$($listener.id) stress=-1")
     [void](Send-Stage "place shooter=$($listener.id) target=$($screamer.id) dist=300 covermin=0.5 seed=8" -Seconds 120)
     [void](Send-Stage 'release')
     $p = (Get-State $listener.id).pos -split ','
@@ -151,8 +158,15 @@ try {
     Assert-That (Test-Spoken $lines '[BARK]Hesitating') 'a hesitation is spoken'
     Assert-That (-not ($lines | Where-Object { $_ -match "scream: $screamerName \(\[BARK\]Hesitating" })) '  and is not a scream'
     Start-Sleep -Seconds 4
-    $lines = Get-LogDuring { [void](Send-Stage "noise who=$($screamer.id) tag=DeathScream loud=2") } 1.5
-    Assert-That ([bool]($lines | Where-Object { $_ -match "scream: $screamerName \(death\)" })) 'a death scream is heard'
+    # A cry of the screamer's own a moment before makes this one part of it: once more then.
+    $died = $false
+    foreach ($try in 1..2) {
+        $lines = Get-LogDuring { [void](Send-Stage "noise who=$($screamer.id) tag=DeathScream loud=2") } 1.5
+        $died = [bool]($lines | Where-Object { $_ -match "scream: $screamerName \(death\)" })
+        if ($died) { break }
+        Start-Sleep -Seconds 5
+    }
+    Assert-That $died 'a death scream is heard'
 
     $log = Get-SessionLog
     $faults = @($log | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })

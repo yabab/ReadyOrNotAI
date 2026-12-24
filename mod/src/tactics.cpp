@@ -39,7 +39,7 @@ constexpr float kLeaderMoved = 150.0f;
 constexpr float kFacing = 0.7f;           // cosine: facing the way in, near enough
 constexpr double kDoorWait = 8.0;         // for whoever got to the door first
 constexpr double kPeekSeconds = 1.2;
-constexpr double kEquipSeconds = 2.5, kReleaseSeconds = 2.0, kRecoverSeconds = 0.8, kBangSeconds = 3.0;
+constexpr double kAskSeconds = 2.0, kEquipSeconds = 4.0, kReleaseSeconds = 2.0, kRecoverSeconds = 0.8, kBangSeconds = 3.0;
 constexpr double kSquadEvery = 1.0;
 constexpr int kProbesPerFrame = 2;        // cover measurements
 constexpr int kLogLines = 80;             // without [Debug] Trace, per level
@@ -512,7 +512,7 @@ bool BeginThrow(SDK::UWorld*, Agent& agent, SDK::ABaseItem* item, bool launcher,
     s.throwPoint = at;
     s.launcher = launcher;
     s.resumeDoor = resumeDoor;
-    s.throwAt = s.lastThrow = now;
+    s.throwAt = s.askedAt = s.lastThrow = now;
     ++g_tally.throws;
     Focus(agent, s, Up(at, 60));
     if (inventory->GetEquippedItem() != item) {
@@ -565,7 +565,25 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
             parts::At("getting it in hand");
             const bool inHand = inventory->GetEquippedItem() == s.item && !inventory->IsEquippingItem();
             if (!inHand) {
-                if (now - s.throwAt > kEquipSeconds) EndThrow(agent, now, "could not get it out");
+                if (now - s.throwAt > kEquipSeconds) {
+                    Note(agent, "holds %s, drawing %d, may equip %d, busy %d",
+                         game::ClassName(inventory->GetEquippedItem()).c_str(),
+                         static_cast<int>(inventory->IsEquippingItem()), static_cast<int>(inventory->CanEquip(s.item)),
+                         static_cast<int>(inventory->IsAnyBlockingAnimationPlaying()));
+                    return EndThrow(agent, now, "could not get it out");
+                }
+                // The game's own combat code draws the gun again over it: asked for once more,
+                // and after a while put there, unless something being played on them is in the way.
+                if (!inventory->IsEquippingItem() && now - s.askedAt > 0.6) {
+                    s.askedAt = now;
+                    if (now - s.throwAt > kAskSeconds && !inventory->IsAnyBlockingAnimationPlaying()) {
+                        inventory->PutItemInHands(s.item, false, true, false);
+                    } else if (SDK::ABaseItem* taken = inventory->EquipItemOfClass(s.item->Class, false);
+                               game::IsAlive(taken)) {
+                        s.item = taken;
+                        s.itemIndex = taken->Index;
+                    }
+                }
                 return;
             }
             if (now - s.throwAt < 0.3) return;

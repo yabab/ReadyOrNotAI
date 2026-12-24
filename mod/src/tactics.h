@@ -72,7 +72,7 @@ struct State {
     SDK::ABaseItem* item = nullptr;
     int itemIndex = -1;
     neoai::Vec3 throwPoint;
-    double throwAt = 0;
+    double throwAt = 0, askedAt = 0;               // the stage began; the item was last asked for
     bool launcher = false;
     bool resumeDoor = false;                        // back to the door once it is thrown
 

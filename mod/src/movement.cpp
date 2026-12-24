@@ -288,6 +288,14 @@ void Duck(Agent& agent, double now, bool change, bool theirs) {
         return;
     }
     const bool free = change && theirs;
+    // The pose holds a civilian to the spot: one told to go somewhere comes out of it,
+    // whoever put them in it.
+    if (free && cfg.civilians && agent.role == neoai::Role::Civilian && agent.civ.urgency != Urgency::None &&
+        DownAlready(agent)) {
+        GetUp(agent);
+        s.down = false;
+        return;
+    }
     bool want = false;
     if (free && cfg.crouchUnderFire) {
         const auto& m = neoai::GetTuning().movement;

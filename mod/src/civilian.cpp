@@ -199,13 +199,25 @@ void StopWalk(Agent& agent) {
     if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.spot) < 75.0f) controller->StopMovement();
 }
 
+// The move by itself, with no activity around it.
+void Walk(Agent& agent) {
+    State& s = agent.civ;
+    if (auto* controller = ControllerOf(agent)) {
+        const auto result =
+            controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, true);
+        if (Cfg().trace || Cfg().stage) {
+            Log("civilian %s: told to move, result %d", game::Name(agent.actor).c_str(),
+                static_cast<int>(result));
+        }
+    }
+}
+
 void Order(SDK::UWorld* world, Agent& agent) {
     State& s = agent.civ;
+    // The activity takes the place of whatever of the game's they are at, which could walk
+    // them elsewhere. It does not start a civilian walking: the move does.
     s.walk = activities::MoveTo(world, agent, s.spot);
-    if (s.walk.Any()) return;
-    if (auto* controller = ControllerOf(agent)) {
-        controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, false);
-    }
+    Walk(agent);
 }
 
 void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
@@ -332,6 +344,26 @@ void Enter(Agent& agent) {
     }
 }
 
+// For the trace: what a civilian who is not getting anywhere is doing instead.
+void LogStuck(const Agent& agent) {
+    auto* controller = agent.actor->Controller;
+    if (!controller || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return;
+    auto* brain = static_cast<SDK::ACyberneticController*>(controller);
+    const SDK::UObject* doing = brain->CurrentActivity;
+    static const SDK::FName cower = game::MakeName(L"tp_civ_cower");
+    Log("civilian %s: not moving: cower pose %d, activity %s, move status %d, speed %.0f",
+        game::Name(agent.actor).c_str(), static_cast<int>(agent.actor->IsTableMontagePlayingByName(cower)),
+        doing ? game::ClassName(doing).c_str() : "-", static_cast<int>(brain->GetMoveStatus()),
+        std::hypot(agent.velocity.x, agent.velocity.y));
+    if (!game::IsAlive(doing)) return;
+    auto* activity = static_cast<const SDK::UBaseActivity*>(doing);
+    Log("civilian %s: its activity: ours %d, started %d, paused %d, state %s, pause in combat %d, pause tracking %d",
+        game::Name(agent.actor).c_str(), static_cast<int>(activities::Ours(agent, agent.civ.walk)),
+        static_cast<int>(activity->HasStartedActivity()), static_cast<int>(activity->IsActivityPaused()),
+        activity->GetActiveStateName().ToString().c_str(), static_cast<int>(activity->bPauseIfRecentlyInCombat),
+        static_cast<int>(activity->bPauseIfTrackingEnemy));
+}
+
 // What the state asks of them now, and how their walk is getting on.
 void Carry(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.civ;
@@ -377,9 +409,11 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
         } else {
             if (Speed2d(agent.velocity) > 20) s.movedAt = now;
             if (now > s.deadline || now - s.movedAt > 2.0) {
+                if (Cfg().trace || Cfg().stage) LogStuck(agent);
                 if (s.reissues++ < 1 && now <= s.deadline) {
+                    // Once more, with nothing around the move.
                     activities::Finish(agent, s.walk);
-                    Order(world, agent);
+                    Walk(agent);
                     s.movedAt = now;
                 } else {
                     StopWalk(agent);

@@ -11,6 +11,8 @@ Close the game, then from `myMods\NeoAI`:
 
 Run `scripts\build.ps1` first only if the code has changed. Install also adds UE4SS, which NeoAI
 does not need. To leave it out: `scripts\uninstall.ps1`, then `scripts\install.ps1 -NoUe4ss`.
+UE4SS switches the game's console on (tilde, F10, F11) and binds keys of its own, Insert among
+them.
 
 Start the game as usual and load a mission. It was tested on `RoN_Valley_BarricadedSuspects_Core`.
 
@@ -105,7 +107,7 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
 
 ## Whom they fight, and looking for you
 
-New, and **not yet run in the game**: only the rules behind it are unit-tested.
+Passes its staged check (`scripts\tests\tactics.ps1`); not yet played through a mission.
 
 * **Choice of target** (`ThreatChoice`). Among those they can see they weigh how near each is,
   whether their weapon is on them (the trained read this; a ganger barely does), who is firing and
@@ -117,8 +119,8 @@ New, and **not yet run in the game**: only the rules behind it are unit-tested.
 
 ## Suspect tactics
 
-New, and **not yet run in the game**: the rules are unit-tested, the mod builds, nothing else.
-All of it goes only by what that suspect has seen or heard, and needs `Senses`.
+Passes its staged checks (`maneuver.ps1`, `coverfire.ps1`, `throwables.ps1`); not yet played
+through a mission. All of it goes only by what that suspect has seen or heard, and needs `Senses`.
 
 * **Push, hold or give ground** (`Tactics`). A suspect with a fresh idea of where you are weighs
   nerve, training, wounds, stress, friends in sight and ammunition. The result is to advance on
@@ -154,31 +156,19 @@ everything else in NeoAI carry on.
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 
 About 20 minutes; answers in `out\probes\<time>\answers.txt`; what could not be staged is listed
-there as `NOT STAGED`. The questions are in [stock-ai/tactics.md](stock-ai/tactics.md) 8.
-All switches stay on. Where that stands:
+there as `NOT STAGED`. The questions are in [stock-ai/tactics.md](stock-ai/tactics.md) 8. All have
+an answer from the run of 2026-12-24, so every switch is on:
 
-* **Answered:** P1 (only the Tower mission's squads have breach rules, of the two looked at); P3,
-  one case (they open the door); P5 (a throw with the animation goes off 1.4 to 4.2 m from the
-  aim; a grenade thrown straight from the hand never goes off, so that way was taken out); P7
-  (the cover fire check saw 3 of 3 rounds go out).
-* **Open, P2:** single rounds through a door or wall that should have passed took no health off
-  the player. Either the game stopped them or the player's armour did. The probe now aims at the
-  legs, fires the same shot with the door open, and logs `round reached ...` for each round the
-  game's damage step sees.
-* **Not yet tried in a running mission, P3's other cases, P4, P6, P8.** In the last run the player
-  died during P2, which ends the mission; the game then takes every AI out of play, so they
-  refused every activity and did not fire. The probes now notice and open the mission again.
-
-| | question | if the answer is no |
+| | question | answer |
 | --- | --- | --- |
-| P1 | which squads breach with a flash, on which maps | nothing to change: informs only |
-| P2 | does the cover figure match a real round | `CoverFire=0` until the traces are fixed |
-| P3 | do alerted AI open doors on a move order | nothing to change: NeoAI opens them itself |
-| P4 | can any suspect run the game's kick and flash activities | `KickActivity=0`, `FlashActivity=0` (a refusal already falls back to opening the door) |
-| P5 | does the throw animation let go, and where does it land | `Throwables=0` |
-| P6 | whom a suspect's own flashbang stuns | raise `friendBlastCm` under `[tactics]` |
-| P7 | does scripted fire send rounds through cover | `CoverFire=0` |
-| P8 | can AI fire a launcher | `Launchers=0` |
+| P1 | which squads breach with a flash, on which maps | only the Tower mission's, of the two looked at |
+| P2 | does the cover figure match a real round | yes where tried: a round through a wooden door (factor 0.84) took the player from 1.00 to 0.76 health; a solid armoured door stopped it |
+| P3 | do alerted AI open doors on a move order | sometimes (one of three got through in time); NeoAI opens them itself |
+| P4 | can suspects run the game's kick and flash activities | yes: three of three kicked the door open, and both took the flash activity |
+| P5 | does the throw animation let go, and where does it land | yes, 0.7 to 4.2 m from the aim; a grenade thrown straight from the hand never goes off, so that way was taken out. A suspect the game starts complying mid-throw never lets go |
+| P6 | whom a suspect's own flashbang stuns | the thrower and a friend beside it, not a player further off |
+| P7 | does scripted fire send rounds through cover | yes: 3 of 3 from 3 m behind a door, 1 of 3 from 0.5 m |
+| P8 | can AI fire a launcher | yes (M320) |
 
 If walks fail (`gives up going` in the log), `UseActivities=0` uses plain move orders; if
 suspects dither between NeoAI's walk and the game's, keep `VetoStockMoves=1`; `RoomMoves=0`
@@ -229,7 +219,7 @@ have no such animation, so NeoAI bends their pose itself (how it looks is under 
 
 **Before anyone turns up** (`BeforeContact` under `[Placement]`), a suspect who has heard something,
 and some who have merely stood about for a while, take up a spot and a lean on the way they expect
-you: the nearest doorway on the way from the noise. This too is **not yet run in the game**.
+you: the nearest doorway on the way from the noise.
 
 Someone who knows of a threat within 35 m picks a pose, and sometimes a spot, that shows the
 threat to them while showing less of themselves:
@@ -296,7 +286,8 @@ most of it; to look for yourself:
    reads `TO GENERIC`; press **Tab**: the team page, `TO CONTEXTUAL`. Watch whether Tab also brings
    up the tablet or scoreboard.
 2. Press **F8** to **F11**: the menu of Alpha to Delta, titled with their codename, ending in
-   `Equip...`. F11 must not change the window.
+   `Equip...`. F11 must not change the window, and no console may open (with UE4SS installed
+   it would, on F10 and F11; the mod keeps its keys off the console's list).
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
 4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
@@ -369,10 +360,10 @@ the number of steps that failed:
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
-| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
+| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. All passed |
 | `movement.ps1` | about 7 min (an estimate) | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. Run twice on 2026-12-24; after the second the multiplier, surrendered and open-ground cases and everything about getting down were rewritten, **not yet run** in this form. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
 | `civilians.ps1` | about 8 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. In its second run no staged shot was heard: the shots named a suspect as their maker, which the game hands to nobody. They are now made by the suspect's gun; **not yet run** since |
-| `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
+| `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
@@ -445,12 +436,14 @@ the budget of 200 is checked before each look, which can run a little over).
 * Choice of target works by withholding nearer enemies from the game, so an AI may look past
   someone at arm's length for one further off who is the greater danger.
 * A suspect whose game orders keep moving them does not search; the game's move comes first.
-* Searching, choice of target, placement before contact and the change to flanking have not been
-  run in the game.
+* Searching, choice of target, placement before contact and flanking have only been run in staged
+  checks, not through a mission.
 * The suspect tactics leave out: locking a door behind them when falling back, stepping out of a
   grenade's way for all the practised (the game does it for one type), reloading only out of
   sight, choosing cover by what stops rifle rounds, and breaching with a tool or launcher (no
   suspect carries one). Their walks take the gait the game picks, within the speed cap.
+* A suspect the game starts complying while taking out or throwing a grenade drops the throw.
+* Suspects do not get down under fire: the game has no animation for it.
 * Movement and civilian routines have not been run in the game. Civilians do not react to
   suspects ordering them about, and no weapon or armour weight is made up: the game's weight
   changes nobody's speed, yours included.

@@ -131,10 +131,14 @@ try {
         # What every limit rests on, shown directly: two walks from the same spot.
         $from = Point (Get-Status $walk.who).pos
         $speeds = foreach ($mult in -1, 0.5) {
-            Move-To $walk.who $from
-            Start-Sleep -Milliseconds 500
-            [void](Stage "pace who=$($walk.who) mult=$mult")
-            $steady = Get-Settled $walk.who
+            $steady = $null
+            foreach ($try in 1..4) {   # a way with many corners never settles: another one
+                Move-To $walk.who $from
+                Start-Sleep -Milliseconds 500
+                [void](Stage "pace who=$($walk.who) mult=$mult")
+                $steady = Get-Settled $walk.who
+                if ($steady) { break }
+            }
             if ($steady) { $steady } else { 0 }
         }
         [void](Stage "pace who=$($walk.who) mult=-1")
@@ -330,6 +334,7 @@ try {
         $west = @(($floor[0] - 300), $floor[1], $z)
 
         $officer = $officers[0]
+        foreach ($other in $officers | Where-Object { $_ -ne $officer }) { Move-To $other $base }
         Move-To $officer $middle
         Move-To 'player' $west
         [void](Stage "face who=player at=$officer")
@@ -353,12 +358,21 @@ try {
 
         $south = @($floor[0], ($floor[1] - 250), $z)
         $north = @($floor[0], ($floor[1] + 250), $z)
-        Move-To $officer $south
         Move-To 'player' $west
         [void](Stage "face who=player pos=$(Join-Point @(($floor[0] + 300), $floor[1], $z))")
         [void](Stage 'set who=player aim=1')
-        Start-Sleep -Milliseconds 500
-        $walk = Stage "walk who=$officer to=$(Join-Point $north)"
+        # One falling in on their leader takes no other move: whichever officer will.
+        $walk = $null
+        foreach ($candidate in $officers) {
+            if ($walk) { Move-To $officer $base }   # the one who would not, out of the way
+            $officer = $candidate
+            Move-To $officer $south
+            Start-Sleep -Milliseconds 500
+            $walk = Stage "walk who=$officer to=$(Join-Point $north)"
+            if ($walk.Ok) { break }
+        }
+        # All of them busy with something: the move an order gives them takes its place.
+        if (-not $walk.Ok) { $walk = Stage "activity who=$officer kind=move pos=$(Join-Point $north)" }
         if (-not $walk.Ok) { Fail-Unstaged "6: your line of fire: the officer would not walk ($($walk.Message))" }
         else {
             $clear = 1e9; $waited = $false; $came = -1e9

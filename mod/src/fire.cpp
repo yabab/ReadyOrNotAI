@@ -364,17 +364,7 @@ void Consequences(Roster& roster, Agent& shooter, const Ray& ray, double now) {
                 mind::Stress(*other, neoai::StressEvent::ShotAt, distance);
             }
         }
-        if (loud && other->ai && distance < kGunshotRange) {
-            // Once every couple of seconds however many are shooting, and your own side's
-            // fire is half as frightening.
-            if (now - other->gunfireHeardAt > 2.0) {
-                other->gunfireHeardAt = now;
-                mind::Stress(*other, neoai::StressEvent::GunshotNearby,
-                             other->role == shooter.role ? distance * 2 : distance);
-            }
-            senses::Hear(*other, shooter, neoai::Noise::Gunshot, shooter.location, distance, now,
-                         IsThreat(*other, shooter));
-        }
+        if (loud) HearShot(*other, shooter, shooter.location, now);
         if (nearMiss && other->ai && IsThreat(*other, shooter)) {
             senses::Notice(*other, shooter, fresh, false, now);
         }
@@ -814,6 +804,20 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
         }
     }
     return count;
+}
+
+bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, double now) {
+    const float distance = game::Distance(listener.location, from);
+    if (!listener.ai || distance >= kGunshotRange) return false;
+    // Once every couple of seconds however many are shooting, and your own side's fire is
+    // half as frightening.
+    if (now - listener.gunfireHeardAt > 2.0) {
+        listener.gunfireHeardAt = now;
+        mind::Stress(listener, neoai::StressEvent::GunshotNearby,
+                     listener.role == shooter.role ? distance * 2 : distance);
+    }
+    senses::Hear(listener, shooter, neoai::Noise::Gunshot, from, distance, now, IsThreat(listener, shooter));
+    return true;
 }
 
 void OnShot(Roster& roster, SDK::ABaseMagazineWeapon* weapon, void* params, double now) {

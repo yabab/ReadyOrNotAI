@@ -66,6 +66,10 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity);
 // who hears it.
 void OnShot(Roster& roster, SDK::ABaseMagazineWeapon* weapon, void* params, double now);
 
+// What one listener makes of a shot by `shooter` made at `from`: the fright, and the noise
+// to remember. False when they are not one to hear it.
+bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, double now);
+
 // Trace only. `params` is BaseMagazineWeapon.Multicast_OnFire's: logs how far the direction
 // the game broadcasts is from the one planned, which shows any spread it adds itself.
 void OnEcho(void* params);

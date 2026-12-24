@@ -6,7 +6,8 @@
 #   3 a gunman 3 m in front aiming: no movement;
 #   4 an armed suspect they have not seen or heard: nothing happens;
 #   5 you shouting at them: the complier gives up, and nobody runs off meanwhile;
-#   6 Civilians=0: the game's civilians.
+#   6 Civilians=0: the game's civilians;
+#   7 a round you really fire is heard.
 # A case that cannot be staged fails, and says what was missing. Exit 1 on any failure. About
 # eight minutes (an estimate).
 param([string[]]$Mission = @('RoN_Valley_BarricadedSuspects_Core', 'RoN_Dealer_BarricadedSuspects_Core',
@@ -65,6 +66,14 @@ function New-Civilian([string]$Temper) {
     return $id
 }
 
+# The game puts characters far from you to sleep, and they neither walk nor cower: you go
+# near, out of their sight. $false when that could not be done.
+function Come-Near($Who) {
+    if (-not (Stage "hide who=player from=$Who min=600 max=1500" 120).Ok) { return $false }
+    Start-Sleep -Seconds 1
+    return (Fields "status who=$Who").relevant -eq '1'
+}
+
 # The suspects kept to stage with. A parked character is gone for good, to the stage too, so
 # whoever is to make a shot or hold a gun on someone is never parked.
 $script:gunmen = @()
@@ -84,17 +93,16 @@ function Hide-Gunman($From) {
     }
     return $false
 }
-# A shot heard `$Away` cm to one side of them, made by a suspect who is nowhere near: by the
-# gun in their hand (gun=1), as the game reports gunfire. Nothing when it could not be made.
+# A shot heard `$Away` cm to one side of them, made by a suspect who is nowhere near: as a
+# round of theirs is heard (check 7 fires a real one). Nothing when it could not be made.
 function Send-Shot($Civ, [double]$Away) {
     $at = Get-Where $Civ
     $bang = @(($at[0] + $Away), $at[1], $at[2])
-    $made = Stage "noise who=$(Get-Gunman) pos=$(Join-Point $bang) tag=Gunshot gun=1"
+    $made = Stage "shot who=$(Get-Gunman) pos=$(Join-Point $bang)"
     if (-not $made.Ok) { return $null }
     return , $bang
 }
-# What they know once they have heard it: the game lets a shot through only after the
-# listener's reaction time, so it is waited for rather than looked for once.
+# What they know once they have heard it, waited for rather than looked for once.
 function Wait-Heard($Who) {
     $until = (Get-Date).AddSeconds(4)
     do {
@@ -194,6 +202,9 @@ try {
         $samples = Watch-Civilian $who 3
         $moved = Gap $start $samples[$samples.Count - 1].at
         $state = $samples[$samples.Count - 1].state
+        # A gunman who walks out of reach despite being held is a different case.
+        $apart = Gap (Get-Where $gunman) (Get-Where $who)
+        if ($apart -gt 380) { $why = 'the gunman walked off ({0:0} cm)' -f $apart; continue }
         Assert-That ($state -eq 'freeze' -and $moved -lt 60) ("3: a gun on them, they freeze ({0}, moved {1:0} cm)" -f $state, $moved)
         $done = $true
         break
@@ -210,6 +221,7 @@ try {
         foreach ($try in 1..3) {
             $who = New-Civilian $temper
             if ($null -eq $who) { break }
+            if (-not (Come-Near $who)) { $why = 'you could not get near enough to wake them'; continue }
             if (-not (Hide-Gunman $who)) { $why = 'the gunman could not be hidden from them'; continue }
             [void](Stage "civ who=$who reset=1")
             [void](Stage "set who=$who stress=0.1")
@@ -252,6 +264,7 @@ try {
         foreach ($try in 1..3) {
             $who = New-Civilian $temper
             if ($null -eq $who) { break }
+            if (-not (Come-Near $who)) { $why = 'you could not get near enough to wake them'; continue }
             if (-not (Hide-Gunman $who)) { $why = 'the gunman could not be hidden from them'; continue }
             [void](Stage "civ who=$who reset=1")
             [void](Stage "set who=$who stress=0.1")
@@ -343,12 +356,37 @@ try {
         Move-To 'player' $base
     }
 
+    # ---- 7: a round really fired -------------------------------------------------------
+    $done = $false; $why = 'no civilian left'
+    foreach ($try in 1..3) {
+        $who = New-Civilian 'complier'
+        if ($null -eq $who) { break }
+        # Near enough that there is no question of range.
+        $placed = Stage "place shooter=player target=$who dist=600 covermin=0.5 seed=$(30 + $try)" 120
+        if (-not $placed.Ok) { $why = $placed.Message; continue }
+        [void](Stage 'release')
+        [void](Stage "civ who=$who reset=1")
+        # Into the air: the round is for hearing, not for them.
+        $me = (Fields 'state who=player').pos
+        [void](Stage "face who=player pos=$me pitch=80")
+        Start-Sleep -Milliseconds 300
+        $pulled = Stage 'trigger secs=0.05' 30
+        if (-not $pulled.Ok -or $pulled.Message -notmatch 'rounds=[1-9]') { $why = "no round left your gun ($($pulled.Message))"; break }
+        $civ = Wait-Heard $who
+        Assert-That ((Get-Age $civ.gunfire) -ge 0) "7: a shot you really fire is heard (gunfire $($civ.gunfire))"
+        $done = $true
+        break
+    }
+    if (-not $done) { Fail-Unstaged "7: a shot you fire is heard: $why" }
+    Move-To 'player' $base
+
     # ---- 6: switched off ---------------------------------------------------------------
     Set-Setting 'Features' 'Civilians' 0
     $who = Get-Civilian
     if ($null -eq $who) { Fail-Unstaged '6: Civilians=0: no civilian left' }
     else {
         [void](Stage 'release')
+        [void](Come-Near $who)
         [void](Stage "civ who=$who temper=runner reset=1")
         $from = Get-LogMark
         if (-not (Send-Shot $who 500)) { Fail-Unstaged '6: Civilians=0: the shot could not be made' }

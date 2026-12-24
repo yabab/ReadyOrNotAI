@@ -115,6 +115,8 @@ try {
         foreach ($attempt in 1..6) {
             if (-not $queue.Count -or $tested) { break }
             $id = $queue.Peek()
+            # Shot since they were queued (the officers fight on): no such one to ask about.
+            if (-not (Send-Stage "beliefs who=$id about=player" -AllowFail).Ok) { [void]$queue.Dequeue(); continue }
             $hidden = Send-Stage "hide who=player from=$id min=400 max=900" -AllowFail
             if ($hidden.Ok) {
                 Start-Sleep -Seconds 1
