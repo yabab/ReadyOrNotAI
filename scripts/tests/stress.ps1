@@ -123,6 +123,9 @@ try {
     [void](Send-Stage "teleport who=player pos=$([double]$p[0] + 150),$([double]$p[1] + 150),$($p[2])")
     Start-Sleep -Seconds 5
     $pattern = "scream: $screamerName \((.+)\) heard by $($listener.name) at (\d+) cm, stress ([\d.]+) -> ([\d.]+)"
+    # Released, the screamer may have walked off by now: back beside the listener for the cry.
+    $p = (Get-State $listener.id).pos -split ','
+    [void](Send-Stage "teleport who=$($screamer.id) pos=$([double]$p[0] + 200),$($p[1]),$($p[2])")
     $lines = Get-LogDuring { [void](Send-Stage "voice who=$($screamer.id) key=[BARK]Pain") } 1.5
     $heard = @($lines | Where-Object { $_ -match $pattern })
     Assert-That ($heard.Count -eq 1) "a cry of pain is a scream to someone near ($($heard.Count))"
