@@ -134,6 +134,7 @@ try {
         'Debug/Trace'                = [int][bool]$TraceLog
         'Features/SurpriseSurrender' = 0
         'Features/Placement'         = 0
+        'Features/Search'            = 0
         'Features/FireDiscipline'    = 0   # long shots are samples too
     }
     Start-GameTest -Settings $settings

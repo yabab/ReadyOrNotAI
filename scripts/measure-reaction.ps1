@@ -21,7 +21,8 @@ function Get-Median([double[]]$Values) {
 
 $trials = [System.Collections.Generic.List[object]]::new()
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0 }
+    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0
+        'Features/Search' = 0 }
     foreach ($mission in 1..$Missions) {
         if ($mission -gt 1) {
             [void](Send-Stage 'open map=MainMenu_V2')
