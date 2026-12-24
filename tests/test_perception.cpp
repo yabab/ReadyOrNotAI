@@ -48,6 +48,34 @@ TEST(perception, a_ganger_is_wildly_wrong_either_way) {
     CHECK_OP(close, ==, 0);
 }
 
+// What the offsets actually give at that same 63%, unstressed: the lowest and highest guess
+// among those who guess low, and among those who guess high.
+TEST(perception, guesses_at_63_percent_fall_in_these_ranges) {
+    struct Band {
+        Skill skill;
+        float lowFrom, lowTo, highFrom, highTo;
+    };
+    const Band bands[] = {{Skill::Untrained, 0.203f, 0.483f, 0.756f, 0.919f},
+                          {Skill::Amateur, 0.385f, 0.545f, 0.707f, 0.822f},
+                          {Skill::Trained, 0.521f, 0.594f, 0.664f, 0.727f},
+                          {Skill::Professional, 0.582f, 0.630f, 0.630f, 0.675f},
+                          {Skill::Elite, 0.606f, 0.630f, 0.630f, 0.653f}};
+    for (const Band& band : bands) {
+        float lowFrom = 1, lowTo = 0, highFrom = 1, highTo = 0;
+        for (int i = 0; i < 5000; ++i) {
+            const float p = PerceivedHitChance(0.63f, band.skill, 0, MixSeed(i, 99));
+            float& from = p < 0.63f ? lowFrom : highFrom;
+            float& to = p < 0.63f ? lowTo : highTo;
+            from = std::min(from, p);
+            to = std::max(to, p);
+        }
+        CHECK_NEAR(lowFrom, band.lowFrom, 0.004f);
+        CHECK_NEAR(lowTo, band.lowTo, 0.004f);
+        CHECK_NEAR(highFrom, band.highFrom, 0.004f);
+        CHECK_NEAR(highTo, band.highTo, 0.004f);
+    }
+}
+
 TEST(perception, error_shrinks_with_skill) {
     float previous = 1;
     for (Skill skill : {Skill::Untrained, Skill::Amateur, Skill::Trained, Skill::Professional,

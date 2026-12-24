@@ -209,7 +209,7 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 | Gunfire, shouts, footsteps | as they happen; a footstep through a wall or floor counts as twice as far, and is then lost beyond its range |
 | Grenades | only alarm and stress: where one burst says nothing of where the thrower is |
 | Being hit | from past arm's reach, placed only as well as the shot's noise would place it |
-| Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone |
+| Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone. The game can hand a noise over seconds late and then report where its maker is by then: NeoAI puts that back to where the noise was made, for itself and for the stock AI |
 
 ### 4b. What the stock AI is allowed to know (`[Features] Senses`)
 The stock AI still chooses targets and drives movement; NeoAI narrows what it chooses from
@@ -236,9 +236,16 @@ without the stock AI waiting on NeoAI. Of 145 sightings the game claimed and Neo
 were of someone with nothing visible and 41 with less than a tenth of them; no run re-hid anyone
 within half a second of giving them back.
 
-No searching behaviour of NeoAI's own was added: with these, AI that lose sight take cover, hold or
-go to the believed place about as the stock AI does after its own loss of sight.
+With these alone, AI that lose sight take cover, hold or go to the believed place about as the stock
+AI does after its own loss of sight; NeoAI's own choosing and searching are in §4c.
 `Senses=0` or the master switch gives back every withheld target and quarry.
+
+* **Flanking.** The game's flank activity overwrites its copy of the last-known position with the
+  true position of the tracked (or last tracked) target, and picks its spot and path from that
+  character's true place, facing and head. While NeoAI does not see that character, the two target
+  pointers are empty for the length of each of those two calls (`Senses`), so the activity works
+  from the believed position. It then also gives up one test it can only make against a real
+  character: whether the path crosses their view.
 
 `Surprise` uses only what was known `reaction_seconds` ago, so observing the sighting first is safe:
 
@@ -264,6 +271,40 @@ and short of the surprise hold (4 s).
 
 A flash takes the eyes: a flashed AI makes no sightings (it still hears), and what it saw before
 counts as not being watched afterwards. Gas, stingers and the rest leave sight working.
+
+### 4c. Whom to fight, going to look, waiting (`core/src/tactics.cpp`, `[tactics]`)
+Each AI on its own, from what it has seen and heard. Nothing is shared between them.
+
+**Whom to fight** (`ThreatScore`, `ThreatChoice`; suspects and SWAT). Among the enemies NeoAI sees
+now and the game has seen for long enough to act on:
+
+    near  = near_weight × near_cm / (near_cm + distance)
+    aimed = aim_weight × reading[skill] × (1 − stress / 2) × (1 with their weapon within
+            aim_on_degrees of us, 0 beyond aim_wide_degrees, linear between)
+    score = near + aimed + visible_weight × share in view + armed + firing + hurting us
+            + keep_weight × (1 + stress) for the one already being fought
+
+The game's targeting takes the nearest enemy it may see, so to make it take the chosen one every
+*nearer* enemy (within 1 m of as near) is withheld from it, the same way an unseen one is. Enemies
+further off need nothing. SWAT busy with your order to arrest someone or to use a less-lethal
+weapon on them are left to it.
+
+**Going to look** (`Search`; armed suspects only, SWAT go where you send them). 5 s to 30 s after
+losing sight of an enemy, a suspect who is standing idle decides once whether to go:
+`search_share[skill] × (1 − stress / 2) × morale`, and nobody above 0.75 stress or below 0.3 morale.
+Those who go walk to where they believe the enemy is, stand 2 s, then try up to three more places
+within `search_radius_cm` of it: doorways (preferred, looked through from this side) and cover
+points, weighing how near the belief they are, how far to walk, and the way the enemy was last
+moving. Seeing an enemy or being hit ends it; something newer heard or seen redirects it; a move the
+game orders meanwhile runs first. It gives up after 45 s. The game's own investigations are not
+replaced: they run as before, to the believed place.
+
+**Who stays waits.** Placement (§8) no longer waits for contact (`[Placement] BeforeContact`). An
+armed suspect who has heard an enemy, or is on alert, and has stopped for 1.5 s takes up a position
+and a lean on a way in: where the noise was if it can be seen from here, else the doorway on the
+shortest way from the noise to them (within 15 m). With nothing heard at all, `wait_share[skill]`
+of them do the same at the nearest doorway once they have stood 8 s. They stay peeking until a real
+threat turns up, and then the ordinary rules take over.
 
 ## 5. Stress, morale, suppression, reaction
     reach  = 1 inside full radius, 0 beyond zero radius, linear between
@@ -565,7 +606,8 @@ for anything else.
 * The M249 and RPD have no recoil in the game's data, so neither does the player, nor the AI here:
   their automatic fire is very accurate. Add kick from heft anyway?
 * `LowReadyRangeOffset` is 200 on the G3A3: obeying it, as the player must, stops its owner firing
-  within about 2.7 m of a wall. Obey it for AI?
+  within about 2.7 m of a wall. A setting now decides (`[Features] G3A3LowReady`, 0 by default: an
+  offset of 100 cm or more is left out of the low-ready distance). Which is right is still open.
 * Keep the weight term (`weight_exponent`), given that the game ignores weight?
 * A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
   very close range?
@@ -867,4 +909,25 @@ peek_only = 0.4
 look_see = 0.5
 look_enough = 0.3
 look_exposure = 2
+
+[tactics]
+near_cm = 500
+near_weight = 1.5
+aim_weight = 1
+aim_on_degrees = 10
+aim_wide_degrees = 45
+reading = 0.3, 0.5, 0.8, 1, 1
+armed_weight = 1
+firing_weight = 0.6
+hurt_weight = 0.8
+visible_weight = 0.3
+keep_weight = 0.35
+search_share = 0.3, 0.35, 0.45, 0.55, 0.6
+wait_share = 0.25, 0.35, 0.6, 0.8, 0.9
+search_radius_cm = 900
+tried_radius_cm = 200
+heading_weight = 0.5
+opening_weight = 0.3
+travel_weight = 0.25
+approach_min_cm = 250
 ```

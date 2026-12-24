@@ -106,7 +106,7 @@ null branch calls `4B4A680`, which I take to be the finish).
 | L3 | Gaining a target forces me into **their** `KnownEnemies`, with `CharactersSeen` already at reaction time | [T15], C | 3 |
 | L4 | Head turns to known characters through walls, 5 s after losing them | [T12] | 5 |
 | L5 | Push and Suppression aim at the true position of a target no longer seen | [T14] | 5 |
-| L6 | Flanking's spot search reads the target's true position | C | not fixed (affects spot choice only, **I**) |
+| L6 | Flanking reads the target's true position: its activation `4D1F1F0` overwrites the copied last-known position with it, and the spot search `4D0E400` judges paths against the target's true place, facing and head | C | while unseen, `TrackedTarget` and `LastTrackedTarget` are null for the length of those two calls (`natives.cpp`); the path-crosses-their-view test is skipped then. Not yet run in game |
 | L7 | Squad and buddy sharing gives live exact positions | [T7] [T16] | 3 (targets), 4 (positions) |
 | L8 | A stimulus with a zero location gets the actor's true one (`4B601E0`) | C | 4 |
 | L9 | `NearestThreat` is a radius query, through walls | I | not fixed |

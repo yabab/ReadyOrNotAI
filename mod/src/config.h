@@ -33,6 +33,9 @@ struct Config {
 
     // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
     std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
+    bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
+    bool search = true;           // suspects who lose their enemy may go looking
+    bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm
@@ -64,6 +67,7 @@ struct Config {
     float civilianSearch = 150.0f;  // ...a civilian, never towards the threat
     float swatStep = 100.0f;        // ...SWAT, only while engaging someone in view; 0 = lean only
     int peekTraces = 60;            // line traces per frame for choosing spots and leans
+    bool beforeContact = true;      // suspects who have heard something, or wait, set up on a way in
 
     // [Debug]
     bool trace = false;                // log hook events and every AI shot

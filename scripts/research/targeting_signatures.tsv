@@ -5,3 +5,5 @@
 4BF1160	UTargetingComponent::PickNearestInFront	48 8B C4 48 89 70 20 55 48 8D 6C 24 80 48 81 EC 80 01 00 00
 4C23010	UTargetingComponent::TickComponent	40 55 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 98 05 00 00
 4B20370	ASuspectController::OnHeardNoise_vf299	48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 49 8B D8 48 8B FA
+4D1F1F0	FlankingActivity::Start_vf87	40 55 53 56 57 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 90 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 ?? ?? ?? ?? 80 89 ?? ?? ?? ?? 01
+4D0E400	FlankingActivity::FindSpot_vf124	40 55 53 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 40 06 00 00

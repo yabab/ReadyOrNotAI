@@ -345,3 +345,17 @@ TEST(memory, only_sounds_are_misplaced_and_scatter_can_be_turned_off) {
     const Vec3 at = HeardLocation(Heard(kAhead, 10, Noise::Gunshot), 42);
     CHECK(at.x == kAhead.x && at.y == kAhead.y);
 }
+
+TEST(memory, a_late_noise_does_not_say_where_its_maker_has_got_to) {
+    const Vec3 made{800, 0, 0}, maker{800, 900, 0};
+    CHECK(TellsWhereTheyAreNow(maker, made, maker));              // their present place
+    CHECK(TellsWhereTheyAreNow({800, 850, 60}, made, maker));     // something carried off with them
+    CHECK(!TellsWhereTheyAreNow(made, made, maker));              // where the noise was
+    CHECK(!TellsWhereTheyAreNow({860, 0, 0}, made, maker));       // the door or trap that made it
+}
+
+TEST(memory, a_maker_who_has_not_moved_gives_nothing_away) {
+    const Vec3 at{800, 0, 0};
+    CHECK(!TellsWhereTheyAreNow(at, at, at));
+    CHECK(TellsWhereTheyAreNow(at, {800, 30, 0}, at));            // a single step is not theirs to know
+}

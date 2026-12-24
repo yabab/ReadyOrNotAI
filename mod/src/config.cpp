@@ -280,6 +280,9 @@ void Load() {
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
     ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
     CheckKeys(c);
+    Read(L"Features", L"ThreatChoice", c.threatChoice);
+    Read(L"Features", L"Search", c.search);
+    Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);
@@ -295,6 +298,7 @@ void Load() {
     Read(L"Placement", L"CivilianRadius", c.civilianSearch);
     Read(L"Placement", L"SwatStep", c.swatStep);
     Read(L"Placement", L"Traces", c.peekTraces);
+    Read(L"Placement", L"BeforeContact", c.beforeContact);
     c.leanTest = Narrow(Text(L"Debug", L"LeanTest"));
     c.leanTestRole = Narrow(Text(L"Debug", L"LeanTestRole"));
     Read(L"Mod", L"OverlayRange", c.overlayRange);
@@ -370,6 +374,8 @@ neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
         skill = neoai::Skill::Untrained;
     }
     if (const auto entry = g_skills.find(archetype); entry != g_skills.end()) return entry->second;
+    // The common suspect is a ganger with no training, whatever the default for the others.
+    if (role == neoai::Role::Suspect && archetype == "Suspect_Common") return neoai::Skill::Untrained;
     if (const auto entry = g_skills.find(fallback); entry != g_skills.end()) return entry->second;
     return skill;
 }

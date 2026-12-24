@@ -161,6 +161,7 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                 }
                 sight.visible = visible;
                 sight.last = now;
+                sight.moving = other->velocity;
 
                 neoai::Stimulus stimulus;
                 stimulus.source = other->id;

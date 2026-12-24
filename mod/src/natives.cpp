@@ -45,6 +45,17 @@ constexpr const char* kMeleeBytes = "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 08 5
 constexpr std::uintptr_t kGateRva = 0x4A96DA0;
 constexpr const char* kGateBytes = "48 89 5C 24 08 55 56 57 41 56 41 57 48 83 EC 40 48 8B BA ?? ?? ?? ??";
 
+// The flanking move's start and its spot search read the target's true position, facing and
+// head. Unseen by NeoAI, the target is taken away for the call: both then go by the last known
+// position, which NeoAI keeps to what the AI believes (docs/stock-ai/targeting.md, L6).
+constexpr std::uintptr_t kFlankStartRva = 0x4D1F1F0;
+constexpr const char* kFlankStartBytes =
+    "40 55 53 56 57 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 90 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 "
+    "48 89 85 ?? ?? ?? ?? 80 89 ?? ?? ?? ?? 01";
+constexpr std::uintptr_t kFlankSpotRva = 0x4D0E400;
+constexpr const char* kFlankSpotBytes = "40 55 53 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 40 06 00 00";
+constexpr std::uintptr_t kActivityController = 0x200;
+
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
@@ -63,6 +74,12 @@ constexpr const char* kPickBytes = "48 8B C4 48 89 70 20 55 48 8D 6C 24 80 48 81
 // (docs/stock-ai/attacks-and-noises.md).
 constexpr std::uintptr_t kHeardRva = 0x4B3C440;
 constexpr const char* kHeardBytes = "48 8B C4 55 56 41 57 48 8D 68 D8 48 81 EC 10 01 00 00";
+// The controller's hearing handler (virtual slot 312), run once the reaction delay is over,
+// which can be seconds after the noise. It reports a character's noise with where they stand
+// by then; the stimulus it is given says where the noise was made, which is all that was heard.
+constexpr std::uintptr_t kHearingRva = 0x4B5C4C0;
+constexpr const char* kHearingBytes =
+    "48 85 D2 0F 84 ?? ?? ?? ?? 55 41 54 41 55 41 56 41 57 48 8B EC 48 81 EC 80 00 00 00";
 // bool AReadyOrNotCharacter::PlayRawVO(line, speaker, ...): every spoken line and cry.
 constexpr std::uintptr_t kVoiceRva = 0x4EA9DD0;
 constexpr const char* kVoiceBytes =
@@ -146,12 +163,15 @@ using PositionFn = SDK::FVector*(__fastcall*)(void* controller, SDK::FVector* ou
 using PickFn = SDK::AActor*(__fastcall*)(void* const* component, void* list);
 using HeardFn = void(__fastcall*)(void* controller, const SDK::FName* tag, const SDK::FVector* location,
                                   std::uint8_t friendly, SDK::AActor* instigator, float expiry);
+using HearingFn = void(__fastcall*)(void* controller, SDK::AActor* source, const SDK::FName* tag,
+                                    const SDK::FAIStimulus* stimulus, float expiry);
 using VoiceFn = std::uint64_t(__fastcall*)(SDK::AActor* character, const SDK::FString* key, void* speaker,
                                            std::uint64_t ignoreIfPlaying);
 TargetTickFn g_targetTick = nullptr;
 PositionFn g_position = nullptr;
 PickFn g_pick = nullptr;
 HeardFn g_heard = nullptr;
+HearingFn g_hearing = nullptr;
 VoiceFn g_voice = nullptr;
 bool g_sensesHooked = false;
 
@@ -223,8 +243,51 @@ bool Listened(void* context) {
     return true;
 }
 
+// The noise the hearing handler is handing over, game thread only.
+struct Handed {
+    const void* controller;
+    const SDK::UObject* source;
+    SDK::FVector made;
+};
+const Handed* g_handed = nullptr;
+
+struct Report {
+    const SDK::AActor* maker;
+    SDK::FVector made, place;
+};
+
+bool Reporting(void* context) {
+    auto* report = static_cast<Report*>(context);
+    director::HandedOver(report->maker, report->made, report->place);
+    return true;
+}
+
+bool Heeded(void* context) {
+    const auto* handed = static_cast<const Handed*>(context);
+    director::AfterHearing(static_cast<const SDK::UObject*>(handed->controller), handed->source, handed->made);
+    return true;
+}
+
+void __fastcall HearingDetour(void* controller, SDK::AActor* source, const SDK::FName* tag,
+                              const SDK::FAIStimulus* stimulus, float expiry) {
+    if (!controller || !source || !stimulus) return g_hearing(controller, source, tag, stimulus, expiry);
+    Handed handed{controller, source, stimulus->StimulusLocation};
+    const Handed* const outer = g_handed;
+    g_handed = &handed;
+    g_hearing(controller, source, tag, stimulus, expiry);
+    g_handed = outer;
+    Guard(&Heeded, &handed);
+}
+
 void __fastcall HeardDetour(void* controller, const SDK::FName* tag, const SDK::FVector* location,
                             std::uint8_t friendly, SDK::AActor* instigator, float expiry) {
+    Report report{instigator, {}, {}};
+    if (location && g_handed && g_handed->controller == controller) {
+        report.made = g_handed->made;
+        report.place = *location;
+        // The game and NeoAI are both told the same place.
+        if (Guard(&Reporting, &report)) location = &report.place;
+    }
     g_heard(controller, tag, location, friendly, instigator, expiry);
     if (!tag || !location) return;
     Noise noise{static_cast<const SDK::UObject*>(controller), tag, location, instigator};
@@ -304,6 +367,50 @@ std::uint64_t __fastcall VoiceDetour(SDK::AActor* character, const SDK::FString*
     return result;
 }
 
+// Both take the activity and up to three more registers' worth of arguments, passed on as
+// they came.
+using FlankFn = void(__fastcall*)(void* activity, void* a, void* b, void* c);
+FlankFn g_flankStart = nullptr;
+FlankFn g_flankSpot = nullptr;
+
+struct Blind {
+    const void* activity;
+    SDK::UTargetingComponent* component = nullptr;
+    SDK::AReadyOrNotCharacter* tracked = nullptr;
+    SDK::AReadyOrNotCharacter* last = nullptr;
+};
+
+bool Blinding(void* context) {
+    auto* blind = static_cast<Blind*>(context);
+    const auto* bytes = static_cast<const std::uint8_t*>(blind->activity);
+    const auto* controller = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityController);
+    SDK::UTargetingComponent* component = director::UnseenTarget(controller);
+    if (!component) return true;
+    blind->tracked = component->TrackedTarget;
+    blind->last = component->LastTrackedTarget;
+    component->TrackedTarget = nullptr;
+    component->LastTrackedTarget = nullptr;
+    blind->component = component;
+    return true;
+}
+
+void Flank(FlankFn original, void* activity, void* a, void* b, void* c) {
+    Blind blind{activity};
+    if (activity) Guard(&Blinding, &blind);
+    original(activity, a, b, c);
+    if (blind.component) {
+        blind.component->TrackedTarget = blind.tracked;
+        blind.component->LastTrackedTarget = blind.last;
+    }
+}
+
+void __fastcall FlankStartDetour(void* activity, void* a, void* b, void* c) {
+    Flank(g_flankStart, activity, a, b, c);
+}
+
+void __fastcall FlankSpotDetour(void* activity, void* a, void* b, void* c) {
+    Flank(g_flankSpot, activity, a, b, c);
+}
 }  // namespace
 
 namespace {
@@ -349,11 +456,17 @@ void InstallNativeHooks() {
              reinterpret_cast<void**>(&g_position), "the AI's where-is-it");
         Hook(kPickRva, kPickBytes, reinterpret_cast<void*>(&PickDetour), reinterpret_cast<void**>(&g_pick),
              "the head tracking choice");
+        Hook(kFlankStartRva, kFlankStartBytes, reinterpret_cast<void*>(&FlankStartDetour),
+             reinterpret_cast<void**>(&g_flankStart), "the flanking move's start");
+        Hook(kFlankSpotRva, kFlankSpotBytes, reinterpret_cast<void*>(&FlankSpotDetour),
+             reinterpret_cast<void**>(&g_flankSpot), "the flanking spot search");
     } else {
         Log("AI targeting stays stock");
     }
     Hook(kHeardRva, kHeardBytes, reinterpret_cast<void*>(&HeardDetour), reinterpret_cast<void**>(&g_heard),
          "AddExposedToStimulusTag");
+    Hook(kHearingRva, kHearingBytes, reinterpret_cast<void*>(&HearingDetour), reinterpret_cast<void**>(&g_hearing),
+         "the hearing handler");
     Hook(kVoiceRva, kVoiceBytes, reinterpret_cast<void*>(&VoiceDetour), reinterpret_cast<void**>(&g_voice),
          "PlayRawVO");
     g_meleeHooked = Hook(kMeleeRva, kMeleeBytes, reinterpret_cast<void*>(&MeleeDetour),

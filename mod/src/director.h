@@ -60,6 +60,16 @@ void TargetingTick(const SDK::UObject* component, bool after);
 void PositionOf(const SDK::UObject* controller, const SDK::UObject* actor, SDK::FVector& where);
 // Head tracking is about to settle on `actor`. False to have it look elsewhere.
 bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor);
+// The controller is about to run a search that reads where its target really is. Returns its
+// targeting component when NeoAI has not seen that target, so that the target can be taken
+// away for the call; else null.
+SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller);
+// The stock AI is handing over a noise made at `made`, seconds ago perhaps, and is about to
+// report `place` with it: moved back to `made` when it says where the maker is by now.
+void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector& place);
+// Its hearing handler has run for a noise of `source`'s: their present place is not to stay
+// behind as the last known position of someone `controller` has not seen.
+void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made);
 // The stock AI `controller` heard a noise.
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator);

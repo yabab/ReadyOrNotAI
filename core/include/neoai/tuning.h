@@ -296,6 +296,29 @@ struct Tuning {
         float lookEnough = 0.3f;                // share of the target that satisfies a look
         float lookExposure = 2.0f;              // x exposure cost for someone only looking
     } peek;
+
+    // Which enemy to take on, and where to look or wait for one that is not in view.
+    struct Tactics {
+        float nearCm = 500.0f;                  // at this distance closeness counts half
+        float nearWeight = 1.5f;
+        float aimWeight = 1.0f;                 // their weapon on us...
+        float aimOnDegrees = 10.0f;             // ...fully, within this
+        float aimWideDegrees = 45.0f;           // ...not at all, beyond this
+        PerSkill reading{0.3f, 0.5f, 0.8f, 1.0f, 1.0f};  // how much of that is picked out
+        float armedWeight = 1.0f;
+        float firingWeight = 0.6f;
+        float hurtWeight = 0.8f;
+        float visibleWeight = 0.3f;
+        float keepWeight = 0.35f;               // x (1 + stress), for the one already taken on
+        PerSkill searchShare{0.3f, 0.35f, 0.45f, 0.55f, 0.6f};  // who goes to look for one lost
+        PerSkill waitShare{0.25f, 0.35f, 0.6f, 0.8f, 0.9f};     // who sets up on a way in unprompted
+        float searchRadius = 900.0f;            // cm from where they are thought to be
+        float triedRadius = 200.0f;             // cm: this near a place looked at is looked at
+        float headingWeight = 0.5f;             // the way they were going
+        float openingWeight = 0.3f;             // a doorway they may have gone through
+        float travelWeight = 0.25f;             // per searchRadius of walking
+        float approachMin = 250.0f;             // cm: a doorway nearer than this is no place to watch
+    } tactics;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a

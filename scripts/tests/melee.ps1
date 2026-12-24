@@ -161,6 +161,7 @@ try {
         'Debug/Trace'                = [int][bool]$TraceLog
         'Features/SurpriseSurrender' = 0
         'Features/Placement'         = 0
+        'Features/Search'            = 0
     }
     Start-GameTest -Settings $settings
     Open-Mission

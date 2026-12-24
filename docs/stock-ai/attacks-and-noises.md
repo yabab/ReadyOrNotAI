@@ -151,6 +151,10 @@ without any of the RPCs.
    delay), door use (`DoorUse`, `49D2B90`), traps (`Trap`), suspect/SWAT extras. Already range-filtered. **C**
    Records also sit in `ExposedToStimulusTags` (controller `+0x8C0`, `FExposedToNoise`: instigator, tag,
    distance, location, `bAggressive`), readable by polling.
+   For a character's noise the handler `4B5C4C0` `void(controller, AActor*, FName* Tag, FAIStimulus*, float Expiry)`
+   passes the character's location **at hand-over**, not the stimulus's: seen 5-12 s after the noise. The suspect
+   override of the next slot then reports the stimulus location, but also writes the current location to
+   `LastKnownTargetPosition`. NeoAI detours the handler and puts both back to the stimulus location. **C**
 2. **World level: `FAINoiseEvent::Compile` `4759D10`** `void(FAINoiseEvent*)`, the one function every noise
    passes (native `ReportNoiseEvent`, Blueprint, both MakeNoise paths). Call the original, then read
    location `+0x08` (3 doubles), loudness `+0x20`, max range `+0x24`, instigator `+0x28`, tag `+0x30`. **C**

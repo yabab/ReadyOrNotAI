@@ -47,6 +47,7 @@ try {
     Start-GameTest -Settings @{
         'Features/SurpriseSurrender' = 0
         'Features/Placement'         = 0
+        'Features/Search'            = 0
         'Features/Lean'              = 0
     }
     Open-Mission

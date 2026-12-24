@@ -68,6 +68,10 @@ Vec3 HeardLocation(const Stimulus& stimulus, std::uint64_t seed) {
     return at;
 }
 
+bool TellsWhereTheyAreNow(Vec3 reported, Vec3 made, Vec3 maker) {
+    return Distance(reported, maker) < Distance(reported, made);
+}
+
 std::size_t Memory::Find(ActorId id) const {
     for (std::size_t i = 0; i < contacts_.size(); ++i)
         if (contacts_[i].id == id) return i;

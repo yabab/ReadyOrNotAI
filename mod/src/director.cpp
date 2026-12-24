@@ -15,6 +15,7 @@
 #include "game.h"
 #include "lean.h"
 #include "placement.h"
+#include "search.h"
 #include "log.h"
 #include "melee.h"
 #include "mind.h"
@@ -108,6 +109,7 @@ void EnterWorld(const SDK::UWorld* world) {
     weapons::Clear();
     lean::Reset();
     placement::Reset();
+    search::Reset();
     shotlog::Reset();
     melee::Reset();
     stage::Reset();
@@ -361,6 +363,39 @@ bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor) {
     return !self || self == other || targeting::MayLookAt(*self, *other, brain, game::Time(world));
 }
 
+SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller) {
+    if (!g_change || !Cfg().senses || !controller) return nullptr;
+    SDK::UWorld* world = Live();
+    if (!world) return nullptr;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self || !game::IsAlive(brain->TargetingComponent)) return nullptr;
+    SDK::UTargetingComponent* targeting = brain->TargetingComponent;
+    const SDK::AActor* target = targeting->TrackedTarget;
+    if (!target) target = targeting->LastTrackedTarget;
+    const Agent* other = g_roster.Find(target);
+    if (!other || other == self) return nullptr;
+    return targeting::MayReadTarget(*self, *other, brain, game::Time(world)) ? nullptr : targeting;
+}
+
+void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector& place) {
+    if (!g_change || !Cfg().senses || !maker || !Live()) return;
+    if (neoai::TellsWhereTheyAreNow(game::ToCore(place), game::ToCore(made), game::Location(maker))) place = made;
+}
+
+void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made) {
+    if (!g_change || !Cfg().senses) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    const Agent* other = g_roster.Find(source);
+    if (!other) return;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (self && self != other) targeting::AfterHearing(*self, *other, brain, made, game::Time(world));
+}
+
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator) {
     if ((!Cfg().senses && !Cfg().stress) || !controller) return;
@@ -505,6 +540,7 @@ void Frame() {
     }
 
     const bool testing = LeanTest(now);
+    search::Update(world, g_roster, now, g_change && !testing);
     placement::Update(world, g_roster, now, g_change && !testing);
     for (Agent* agent : g_roster.All()) {
         if (!g_change) lean::Want(*agent, neoai::Lean::None);
@@ -534,6 +570,8 @@ void Frame() {
         if (!strings.empty()) Log("%s", strings.c_str());
         const std::string placing = placement::Report();
         if (!placing.empty()) Log("%s", placing.c_str());
+        const std::string searching = search::Report();
+        if (!searching.empty()) Log("%s", searching.c_str());
         const std::string senses = targeting::Report();
         if (!senses.empty()) Log("%s", senses.c_str());
         if (g_noises || g_breaches || g_screams) {

@@ -40,7 +40,7 @@ $guns = @(
 
 $out = Join-Path $repo ('out\tests\recoil-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Features/Placement' = 0 }
+    Start-GameTest -Settings @{ 'Features/Placement' = 0; 'Features/Search' = 0 }
     Open-Mission
     [void](Send-Stage 'god on=1')
     foreach ($gun in $guns) {
