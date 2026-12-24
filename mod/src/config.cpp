@@ -347,6 +347,8 @@ neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
         skill = neoai::Skill::Untrained;
     }
     if (const auto entry = g_skills.find(archetype); entry != g_skills.end()) return entry->second;
+    // The common suspect is a ganger with no training, whatever the default for the others.
+    if (role == neoai::Role::Suspect && archetype == "Suspect_Common") return neoai::Skill::Untrained;
     if (const auto entry = g_skills.find(fallback); entry != g_skills.end()) return entry->second;
     return skill;
 }
