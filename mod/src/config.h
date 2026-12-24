@@ -3,6 +3,7 @@
 // tuning (core/include/neoai/tuning.h).
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,10 @@ struct Config {
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
     bool melee = true;            // suspects and civilians swing only when they think it will land
+    bool orders = true;           // the SWAT order menus and member keys (docs/design.md, "SWAT orders")
+
+    // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
+    std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm

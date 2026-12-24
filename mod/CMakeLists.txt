@@ -44,6 +44,7 @@ add_library(NeoAI SHARED
     src/melee.cpp
     src/mind.cpp
     src/natives.cpp
+    src/orders.cpp
     src/overlay.cpp
     src/perf.cpp
     src/placement.cpp

@@ -1,0 +1,33 @@
+// The SWAT order menus and the keys that open them (docs/design.md, "SWAT orders"). The
+// menus are the game's own (USwatCommandWidget): NeoAI changes the page it is about to
+// show and what a command reaches, and nothing while the master switch is off.
+// Game thread only.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace SDK {
+class UWorld;
+}
+
+namespace mod::orders {
+
+// Once, after MinHook is initialised.
+void InstallHooks();
+// False when the game's menu functions were not all found: its menus are then untouched.
+bool Hooked();
+// Once a frame. `live`: in a level NeoAI may change.
+void Frame(SDK::UWorld* world, bool live);
+
+// For the test stage (scripts/tests/orders.ps1). The presses go through the game's own
+// handlers, as the keys do; false when they could not be made.
+std::vector<std::string> Squad(SDK::UWorld* world);
+std::vector<std::string> Menu(SDK::UWorld* world);
+bool PressMember(SDK::UWorld* world, int position);  // 0..3
+bool PressTeam(SDK::UWorld* world, int team);        // 1 red, 2 blue, 5 gold
+bool PressBack(SDK::UWorld* world);
+bool PressLine(SDK::UWorld* world, int line);  // 1..9 of the page shown
+bool CloseMenu(SDK::UWorld* world);
+
+}  // namespace mod::orders

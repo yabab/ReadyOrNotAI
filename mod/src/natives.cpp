@@ -304,6 +304,10 @@ std::uint64_t __fastcall VoiceDetour(SDK::AActor* character, const SDK::FString*
     return result;
 }
 
+}  // namespace
+
+namespace {
+
 bool Matches(const std::uint8_t* at, const char* pattern) {
     for (const char* p = pattern; *p;) {
         if (*p == ' ') {
@@ -317,12 +321,18 @@ bool Matches(const std::uint8_t* at, const char* pattern) {
     return true;
 }
 
-bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, const char* what) {
+}  // namespace
+
+void* Code(std::uintptr_t rva, const char* bytes, const char* what) {
     auto* target = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)) + rva;
-    if (!Matches(target, bytes)) {
-        Log("%s does not match its signature, not touched", what);
-        return false;
-    }
+    if (Matches(target, bytes)) return target;
+    Log("%s does not match its signature, not touched", what);
+    return nullptr;
+}
+
+bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, const char* what) {
+    void* target = Code(rva, bytes, what);
+    if (!target) return false;
     if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
         Log("Could not detour %s", what);
         return false;
@@ -330,8 +340,6 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
     Log("Detoured %s", what);
     return true;
 }
-
-}  // namespace
 
 void InstallNativeHooks() {
     g_sensesHooked = Hook(kTargetTickRva, kTargetTickBytes, reinterpret_cast<void*>(&TargetTickDetour),

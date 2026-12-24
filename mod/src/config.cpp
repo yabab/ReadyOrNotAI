@@ -86,6 +86,23 @@ void ReadKey(const wchar_t* section, const wchar_t* key, int& out) {
     else Log("NeoAI.ini: \"%s\" is not a key, keeping %s", Narrow(text).c_str(), neoai::orders::KeyName(out).c_str());
 }
 
+// Two of NeoAI's own keys on one key would both act.
+void CheckKeys(const Config& c) {
+    const std::array<std::pair<const char*, int>, 6> keys{{{"OverlayKey", c.overlayKey},
+                                                           {"MasterKey", c.masterKey},
+                                                           {"AlphaKey", c.memberKeys[0]},
+                                                           {"BravoKey", c.memberKeys[1]},
+                                                           {"CharlieKey", c.memberKeys[2]},
+                                                           {"DeltaKey", c.memberKeys[3]}}};
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        for (std::size_t j = i + 1; j < keys.size(); ++j) {
+            if (keys[i].second != keys[j].second) continue;
+            Log("NeoAI.ini: %s and %s are both %s", keys[i].first, keys[j].first,
+                neoai::orders::KeyName(keys[i].second).c_str());
+        }
+    }
+}
+
 bool ParseSkill(const std::wstring& text, neoai::Skill& out) {
     const wchar_t* const names[] = {L"Untrained", L"Amateur", L"Trained", L"Professional", L"Elite"};
     for (int i = 0; i < 5; ++i) {
@@ -257,6 +274,12 @@ void Load() {
     Read(L"Features", L"Placement", c.placement);
     Read(L"Features", L"Senses", c.senses);
     Read(L"Features", L"Melee", c.melee);
+    Read(L"Features", L"Orders", c.orders);
+    ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
+    ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
+    ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
+    ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
+    CheckKeys(c);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);

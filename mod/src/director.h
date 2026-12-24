@@ -47,8 +47,12 @@ bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target);
 void SwingStarted(const SDK::UObject* attacker);
 // The AI's decision system is weighing a melee action: false to leave it out.
 bool MeleeWanted(const SDK::UObject* controller);
-// The master switch (F7), for the test stage.
+// The master switch (Insert): whether NeoAI may change anything.
+bool Changing();
+// For the test stage.
 void SetMaster(bool on);
+// Whether `key` went down since the last call with this `wasDown`, in a window of the game.
+bool KeyPressed(int key, bool& wasDown);
 
 // The stock targeting component's tick, before (`after` false) and after it has run.
 void TargetingTick(const SDK::UObject* component, bool after);

@@ -19,6 +19,7 @@
 #include "melee.h"
 #include "mind.h"
 #include "natives.h"
+#include "orders.h"
 #include "overlay.h"
 #include "perf.h"
 #include "senses.h"
@@ -59,16 +60,6 @@ ULONGLONG g_nextPoll = 0;
 size_t g_announced = 0;
 int g_shotsAllowed = 0, g_shotsHeld = 0;
 
-bool KeyPressed(int key, bool& wasDown) {
-    const bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
-    const bool pressed = down && !wasDown;
-    wasDown = down;
-    if (!pressed) return false;
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId();
-}
-
 void Keys() {
     static bool overlayDown = false, masterDown = false;
     if (KeyPressed(Cfg().overlayKey, overlayDown)) {
@@ -95,7 +86,7 @@ std::string Status() {
     snprintf(text, sizeof text,
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s",
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
@@ -104,7 +95,8 @@ std::string Status() {
              !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
              cfg.lean && cfg.placement ? "on" : "off",
              !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off",
-             !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off");
+             !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
+             !orders::Hooked() ? "UNAVAILABLE" : cfg.orders ? "on" : "off");
     return text;
 }
 
@@ -460,12 +452,14 @@ void Frame() {
         g_roster.Clear();
         overlay::Hide();
         timed.reset();
+        orders::Frame(world, false);
         stage::Frame(world, nullptr, 0);
         return;
     }
     const double now = game::Time(world);
     g_roster.Refresh(world, now);
     g_live = true;
+    orders::Frame(world, true);
     const bool acting = g_change && Cfg().senses;
     if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again
     g_acting = acting;
@@ -597,6 +591,20 @@ bool MeleeWanted(const SDK::UObject* controller) {
     if (!target) target = brain->TargetingComponent->LastTrackedTarget;
     const Agent* victim = g_roster.Find(target);
     return !victim || melee::Wanted(world, *self, *victim, game::Time(world), g_change);
+}
+
+bool Changing() {
+    return g_change;
+}
+
+bool KeyPressed(int key, bool& wasDown) {
+    const bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
+    const bool pressed = down && !wasDown;
+    wasDown = down;
+    if (!pressed) return false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId();
 }
 
 void SetMaster(bool on) {
