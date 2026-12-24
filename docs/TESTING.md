@@ -235,7 +235,7 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
-| `tactics.ps1` | 8 min | common suspects Untrained; the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run** |
+| `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
