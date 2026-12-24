@@ -21,9 +21,9 @@ Top left:
     NeoAI ON  (F7 on/off, F8 hide)
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
-    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on
+    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on
 
-`UNAVAILABLE` after discipline, aim or bursts means a hook did not install; send the log.
+`UNAVAILABLE` after discipline, aim, bursts or senses means a hook did not install; send the log.
 
 Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so they spoil the map):
 
@@ -61,6 +61,23 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD the AKM's recoil and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
+
+## What they know about you
+
+Targeting, looking and moving now go by what an AI has seen or heard (`[Features] Senses`).
+
+* **Break line of sight and they lose you.** They do not track you through the wall, turn their head
+  after you or aim where you really are. The ones that do something about it go to, or watch, where
+  they last saw or heard you. About a second out of sight is enough to lose their aim; they go on
+  remembering you.
+* **Noise tells them roughly where.** A shot or a kicked door is remembered within a few metres, not
+  to the centimetre, and someone investigating it goes to the noise, not to you.
+* **In plain view nothing changes:** they pick you up as fast as before. With you appearing in front
+  of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
+  `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.
+  Someone looking the other way who had you handed to them by a friend now has to see you first.
+* The game still decides which threat to take on and how to search. If someone who plainly sees you
+  just stands there, that is a fault: note the level, turn on `SensesLog=1` and send the log.
 
 ## Leaning and placement
 
@@ -108,7 +125,10 @@ everyone. Placement pauses while it is set; clear it to resume.
    fault: note the level and send the log. `Placement=0` leaves leaning available but unused.
 10. **Orders.** While officers are carrying out your orders, check that placement does not pull them
     off them (`SwatStep=0` keeps them where they are).
-11. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+11. **Slip away.** Let a suspect see you, step behind a wall and walk on. Then peek from somewhere else:
+    they should still be watching the place you left. In the stock game they follow you through it.
+12. **Kick a door on them.** `stress` should jump on those close to it, once per bang.
+13. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
 
 ## Turning it off, and tuning
 
@@ -117,7 +137,8 @@ everyone. Placement pauses while it is set; clear it to resume.
 | **F7** | every behaviour change off / on |
 | **F8** | readout off / on |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement` = 0 |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses` = 0 |
+| How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
 | Everything | `[General] Enabled=0` (restart the game) |
@@ -134,7 +155,10 @@ existing settings file; delete it and reinstall to get new defaults.
 `<game>\ReadyOrNot\Binaries\Win64\NeoAI\neoai.log`, rewritten each launch. It always has one block
 per weapon type handed out (the values read from it, and what NeoAI filled in) and a `cost over N
 frames` line every 30 s, a `placement:` line when anyone placed themselves, and up to 60 `PEEK`
-lines a level saying who chose what (all of them with `Trace=1`). Set `Trace=1` under `[Debug]` to record every shot decision, or `Survey=1`
+lines a level saying who chose what (all of them with `Trace=1`). With targeting active it also
+writes a `senses:` line (how often the game was held to what NeoAI knows) and `So far this level`
+(noises heard, frights from doors and blasts, screams). `SensesLog=1` under `[Debug]` records each
+one. Set `Trace=1` under `[Debug]` to record every shot decision, or `Survey=1`
 for every AI's state every 10 seconds. If something looks wrong, send the log; for a crash also the
 newest folder in `%LOCALAPPDATA%\ReadyOrNot\Saved\Crashes`.
 
@@ -153,6 +177,8 @@ the number of steps that failed:
 | script (`scripts\tests`) | about | what it checks |
 | --- | --- | --- |
 | `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
+| `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
+| `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
 
@@ -160,6 +186,10 @@ The in-game ones need the game closed (they refuse otherwise) and the computer l
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
 fails. Logs and tables go to `out\tests\`. A saved log can be judged again without the game:
 `accuracy.ps1 -Analyze <neoai.log>`, `silhouette.ps1 -Analyze <neoai.log>`.
+
+Two more scripts measure rather than pass or fail, and compare one `[Features]` switch on and off:
+`scripts\measure-reaction.ps1` (how fast AI act on seeing you, and whether they shoot; 8 min) and
+`scripts\measure-cost.ps1` (frame cost; 5 min).
 
 A new check is another `.ps1` in that folder (`run-all.ps1` picks it up), built on
 `lib\GameTest.psm1`:
@@ -196,13 +226,24 @@ about 5 ms in the worst frames, tracing off. With leaning and placement, in shor
 it took 0.2 to 0.65 ms on average, worst 8 ms; line traces stayed near the 200 a frame budget (20 to
 30 on average, 206 in the worst).
 
+Targeting by senses adds nothing that shows: in a mission left to the game's own AI, NeoAI took
+0.17 ms a frame on average with `Senses` off and on alike
+(`scripts\measure-cost.ps1` compares any one `[Features]` switch this way). The first seconds of a
+level can have one frame of up to about 65 ms, with it off or on. In the fights `senses.ps1` stages, the busiest 30 s
+took 0.3 to 0.7 ms a frame on average and up to 17 line traces a frame (about 210 in the worst one:
+the budget of 200 is checked before each look, which can run a little over).
+
 ## Not in this build
 
 * **Leans are not sent to clients** for suspects and civilians when you host co-op.
 * Leaning was checked by engine screenshots and measurement, placement in staged fights on one
   mission; nobody has played a mission through with it.
 * Changing fire mode plays no selector animation or sound.
-* Reloading and choosing targets are still the stock AI's.
-* AI do not yet pass on what they know to each other.
-* Not tested: co-op, the F7/F8 keys themselves (editing the settings file live was tested), and
-  the stress from screams and door breaches.
+* Reloading, which of several threats to take on and how to search are still the stock AI's.
+  Flanking still looks up where you really are when choosing its spot.
+* AI do not pass NeoAI's knowledge to each other; the game's own squad sharing still hands out
+  targets, which are now held back until seen.
+* An AI far from the player that the game has put to sleep keeps its last state until it wakes.
+* Not tested: co-op, the F7/F8 keys themselves (editing the settings file live was tested),
+  breaching with the ram, charge or shotgun in a player's hands (the doors were told to break by the
+  script), and a suspect dying in a real fight (its death scream was staged by the noise it makes).

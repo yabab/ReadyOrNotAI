@@ -24,10 +24,10 @@
 - AI sharing knowledge: out of scope for now.
 
 ## Where it stands (2026-12-23)
-- **Senses:** half done. It feeds surprise and peeking, but the stock AI still targets and moves on its own perception.
+- **Senses:** built. What AI have seen and heard now decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Which threat to take on and how to search are still the stock AI's, and flanking still picks its spot from your true position. Not yet played through a mission.
 - **Accuracy:** built for guns; not knives or grenades. Predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled.
 - **Experience:** built. Common suspects are set to "amateur", who misjudge less than your ganger example.
 - **Placement:** built. Only reacts after contact; finds side edges, cover points and the nearest door.
-- **Problems 1–7:** addressed (the stock game already counted ammo). Scream and door-breach stress not seen working.
+- **Problems 1–7:** addressed (the stock game already counted ammo). Door breaches and screams now stress those who hear them, once each (`scripts/tests/stress.ps1`).
 - **Undecided:** G3A3 low-ready distance, AKM recoil, posture/stress/injury penalties that only the AI gets.
-- **Next (proposed):** choose targets and movement from the AI's own senses.
+- **Next (proposed):** play missions through with it; then let AI search and pick threats from what they know.

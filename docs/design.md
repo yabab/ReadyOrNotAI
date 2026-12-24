@@ -197,6 +197,47 @@ cannot be squared with it does. Contacts vanish after `forget_seconds`.
 `Receive` takes an ally's `Recall` result: used only if newer than our own knowledge, with
 `report_radius` added. It keeps the original observation time, so news cannot circulate forever.
 
+A sound is not placed exactly: `HeardLocation` moves it, horizontally, to a point drawn evenly from
+a disc of `radius × hearing_scatter` (the radius being the one above). The seed is the listener,
+the source and a 3 s window, so a burst of fire is one place and not a cloud of them.
+
+**What feeds it** (AI only; the players' memory is not used for behaviour):
+
+| | |
+| --- | --- |
+| Sight | NeoAI's own look, five times a second: the game's sight range and angle for that AI, and at least one body sample in view |
+| Gunfire, shouts, grenades, footsteps | as they happen |
+| Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone |
+
+### 4b. What the stock AI is allowed to know (`[Features] Senses`)
+The stock AI still chooses targets and drives movement; NeoAI narrows what it chooses from
+(research: `stock-ai/targeting.md`). Every tick of a controller's targeting:
+
+* **Withheld targets.** A threat in the game's "seen" list that NeoAI has not seen for
+  `LostSightSeconds` is pushed far below the reaction time (the game keeps counting underneath)
+  and given back the moment NeoAI sees them, or if the AI was damaged by them in the last second.
+  Nothing is withheld until NeoAI has looked since the game first claimed them. A target the game
+  never perceived is never created.
+* **Believed places.** With nobody tracked, the game's last-known positions are set to NeoAI's
+  belief; its "where are they" (used by push and suppression aim) and its head turning are answered
+  from the belief or refused for anyone unseen; an investigator has its quarry taken away while it
+  cannot see them, so it cannot walk to where they really are.
+* **Field of view.** NeoAI looks with the game's own numbers for that AI (these change as the AI
+  grows alert: for suspects 80 to 160 degrees either side, 50 to 100 m). One AI was seen with an
+  angle of 0 and somebody in view, so `SightHalfAngle` is a floor. If the game claims someone NeoAI's body
+  samples do not show, the top of the head and the forearms are tried too.
+
+The window (`LostSightSeconds` = 1 s, five of NeoAI's looks) and the field of view were set from
+what was logged in game. A player appearing in front of 14 suspects was seen by NeoAI in 0.04 to
+0.24 s and tracked by the game 0.01 to 0.43 s after appearing, so a second rides out missed looks
+without the stock AI waiting on NeoAI. Of 145 sightings the game claimed and NeoAI did not have, 104
+were of someone with nothing visible and 41 with less than a tenth of them; no run re-hid anyone
+within half a second of giving them back.
+
+No searching behaviour of NeoAI's own was added: with these, AI that lose sight take cover, hold or
+go to the believed place about as the stock AI does after its own loss of sight.
+`Senses=0` or F7 gives back every withheld target and quarry.
+
 `Surprise` uses only what was known `reaction_seconds` ago, so observing the sighting first is safe:
 
     recency  = e^(−age of that knowledge / recency_seconds)
@@ -216,6 +257,11 @@ So: stranger in front 0.6, stranger behind 1.0, watched target 0, expected targe
 
 Each event is `gain, full radius, zero radius`. Weapons do not enter into it: an amateur taking a door
 breach, two flashbangs, five shouts and four screams ends near 0.9 without a shot fired.
+
+One bang is one fright: the game reports a kick, ram or blast both as a noise to each listener and
+as a door event, and within 2 s only the first counts. One cry is one scream: death,
+pain, flash, gas, taser and stun barks, hostage pleas and calls while fleeing count (heard when the
+game plays them), again after 4 s; refusals and hesitation do not.
 
 * **Morale** (1 → 0): adds the event's value; losses are scaled by `susceptibility`; recovers toward 1.
 * **Suppression**: a round passing within `radius` adds `(1 − s) × gain × (1 − miss / radius)`;
