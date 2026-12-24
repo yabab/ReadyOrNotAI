@@ -245,6 +245,10 @@ most of it; to look for yourself:
 4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
 
+If the added lines vanish and the readout says `orders:OFF (fault)`, the menu code hit an error
+and handed the menus back to the game: send the log (`Trace=1` lists the steps before it).
+`orders.ps1` ends by causing one on purpose.
+
 ## Turning it off, and tuning
 
 | | |

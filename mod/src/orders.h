@@ -17,6 +17,9 @@ namespace mod::orders {
 void InstallHooks();
 // False when the game's menu functions were not all found: its menus are then untouched.
 bool Hooked();
+// True once a fault in the menu code has left the game its own menus. The rest of NeoAI
+// runs on.
+bool Failed();
 // Once a frame. `live`: in a level NeoAI may change.
 void Frame(SDK::UWorld* world, bool live);
 
@@ -29,5 +32,7 @@ bool PressTeam(SDK::UWorld* world, int team);        // 1 red, 2 blue, 5 gold
 bool PressBack(SDK::UWorld* world);
 bool PressLine(SDK::UWorld* world, int line);  // 1..9 of the page shown
 bool CloseMenu(SDK::UWorld* world);
+// The next member page faults half-way, to check what that leaves behind.
+void FaultNext();
 
 }  // namespace mod::orders

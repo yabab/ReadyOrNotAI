@@ -101,7 +101,7 @@ std::string Status() {
              cfg.lean && cfg.placement ? "on" : "off",
              !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off",
              !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
-             !orders::Hooked() ? "UNAVAILABLE" : cfg.orders ? "on" : "off");
+             !orders::Hooked() ? "UNAVAILABLE" : orders::Failed() ? "OFF (fault)" : cfg.orders ? "on" : "off");
     return text;
 }
 

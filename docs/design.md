@@ -666,10 +666,22 @@ only that officer. The order also overwrites the team's slot in the manager (thr
 blue and gold, which the officers' activities read), so the slot gets its old data back and the
 officer's activity is pointed at a copy: the rest of the team keeps following what it was told.
 
+**Faults.** A crash-type error in this code, or in a game function it calls, switches off the
+order menus only, until the game is restarted: the hooks then pass straight through, the squad
+list is put back whole (in a `__finally`, since a fault skips destructors), the open menu is
+closed and the rest of NeoAI runs on. The log says `FAULT in the order menus at step '...'`, and
+with `[Debug] Trace=1` it also lists the steps leading there. An order whose recipient could not
+be worked out is dropped rather than given to a whole team.
+
+`4CC1680` closes the menu, `E77DF0` reads a weak pointer (`FWeakObjectPtr::Get`, 8 bytes).
+`2EEE940` looks alike but is `FActorInstanceHandle::FetchActor`, which reads a 24-byte handle:
+used on `CommandTarget2` it crashed on the first member menu.
+
 **Limits**
 
-* The breach variants (commands `0x89`..`0x8F`) use `CommandTarget2` themselves. From a member's
-  menu they reach that member when given at once, but not when queued.
+* The 9-bang entry orders (commands `0x89`..`0x8F`) are not marked, in case they use
+  `CommandTarget2` themselves. From a member's menu they reach that member when given at once,
+  but not when queued.
 * A place in a queue is named only once the officer it is about is stacked up: until then the line
   keeps the game's words.
 * Only the keyboard was designed for; a gamepad's BACK is recognised the way the game does it, but

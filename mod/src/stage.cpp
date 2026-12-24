@@ -1494,6 +1494,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         else if (act == "back") done = orders::PressBack(world);
         else if (act == "line") done = orders::PressLine(world, static_cast<int>(c.Number("line", 1)));
         else if (act == "close") done = orders::CloseMenu(world);
+        else if (act == "fault") orders::FaultNext();  // the next member page faults half-way
         else if (act != "show") done = false;
         for (const std::string& line : orders::Menu(world)) Reply(c, "item", "%s", line.c_str());
         Reply(c, done ? "ok" : "fail", "%s", act.c_str());

@@ -125,7 +125,8 @@ function Send-GameKey([string]$Name) {
 $types = @{ MoveTo = 1; FallIn = 2..6; StackUp = 19; SwapWith = 79..90 }
 $out = Join-Path $repo ('out\tests\orders-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0 }
+    # Trace: the log then says what the menu code was doing, step by step.
+    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
     Open-Mission
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
@@ -366,6 +367,26 @@ try {
     Assert-That (Test-GameAlive) 'the game is still running'
     $faults = @((Get-SessionLog) | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults in the log $($faults | Select-Object -First 3)"
+
+    # ---- A fault in the menu code stays there (last: the menus are off afterwards) -------
+    Set-LookingAtNothing
+    Close-Menu
+    $whole = @(Get-Squad)
+    $mark = (Get-SessionLog).Count
+    [void](Send-Stage 'menu do=fault')   # half-way through the next member page
+    $menu = Invoke-Menu 'member' "pos=$($positions[$whole[0].Codename])"
+    Start-Sleep -Seconds 2
+    $said = @((Get-SessionLog) | Select-Object -Skip $mark)
+    Assert-That (@($said | Where-Object { $_ -cmatch 'FAULT in the order menus at step .member page' }).Count -eq 1) `
+        'the injected fault is reported with its step'
+    Assert-That (@($said | Where-Object { $_ -cmatch 'NeoAI disabled' }).Count -eq 0) 'and leaves NeoAI running'
+    Assert-That (@(Get-Squad).Count -eq $whole.Count) "the squad list is whole ($(@(Get-Squad).Count) of $($whole.Count))"
+    Assert-That (-not (Get-Menu).Open) 'the menu it broke is closed'
+    $menu = Invoke-Menu 'team' 'team=5'
+    Assert-That (-not $menu.Open) "a team key is the game's own again"
+    $menu = Invoke-Menu 'member' 'pos=0'
+    Assert-That (-not $menu.Open) 'and there are no member menus'
+    Assert-That (Test-GameAlive) 'the game is still running'
 }
 finally {
     try { if (Test-GameAlive) { [void](Save-SessionLog $out) } } catch { Write-Host "log not saved: $_" }
