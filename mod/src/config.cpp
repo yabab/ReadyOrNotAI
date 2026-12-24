@@ -143,33 +143,43 @@ void LoadWeights() {
     }
 }
 
-// The machine guns have no recoil in the game's data: the M249 is given the M4A1's block and
-// the RPD the AKM's, which fires the same cartridge. The AKM's own is too weak to be real
-// (0.45 degrees a round against the M4A1's 1.5), so it is replaced with the pattern the game
-// gives the AK103 for that cartridge, unscaled. The player's two AKs are corrected the same
-// way: the AK103 loses the x0.4 the game puts on every round (0.8 degrees), and the AK102,
-// which fires the M4A1's cartridge at 2.5 degrees, comes down to the M4A1's 1.5.
+// The machine guns have no recoil in the game's data: the M249 is given the M4A1's block.
+// The AK family is made realistic, each gun its own. The SLR47, the player's, is the game's
+// (2.5 degrees a round) and the yardstick; guns for the same cartridge sit around it by
+// weight and muzzle, the 5.45 ones around the M4A1's 1.5 by barrel length. In the game's
+// data the suspects' AKs kick 0.45 degrees, the AK103 0.8 and the AK102 as much as the SLR47.
 std::map<std::string, Recoil> BuiltInRecoil() {
     Recoil m249;
     m249.pattern = {{-0.4f, 1.5f}, {0.4f, 1.5f}};
     m249.ads = 1.2f;
-    Recoil akm;
-    akm.pattern = {{-0.4f, 2.3f}, {0.6f, 1.7f}, {1.0f, 2.0f}};
-    akm.ads = 1.2f;  // as the M4A1, so it out-kicks it aimed as well as from the hip
-    akm.returnShare = 0.9f;
-    akm.returnSpeed = 2.5f;
-    Recoil rpd = akm;
-    akm.replace = true;
-    Recoil ak103 = akm;
-    ak103.pattern = {{0.2f, 2.3f}, {-0.5f, 1.7f}, {0.3f, 2.0f}};
-    Recoil ak102;
-    ak102.pattern = {{-0.35f, 1.34f}, {0.35f, 1.4f}, {-0.35f, 1.63f}, {0.35f, 1.63f}};
-    ak102.ads = 1.2f;
+
+    Recoil rifle;  // what the AK family shares
+    rifle.ads = 1.2f;  // as the M4A1
+    rifle.returnShare = 0.9f;
+    rifle.returnSpeed = 2.5f;
+    rifle.replace = true;
+    const auto with = [&rifle](std::vector<neoai::AimOffset> pattern) {  // {yaw, pitch}
+        Recoil recoil = rifle;
+        recoil.pattern = std::move(pattern);
+        return recoil;
+    };
+    // 7.62x39
+    const Recoil akm = with({{-0.4f, 2.9f}, {0.6f, 2.3f}, {1.0f, 2.7f}});    // 2.63: old stock and brake
+    const Recoil ak103 = with({{0.2f, 2.3f}, {-0.5f, 1.7f}, {0.3f, 2.0f}});  // 2.00: AK-100 muzzle brake
+    Recoil rpd = with({{-0.4f, 2.2f}, {0.6f, 2.1f}, {1.0f, 2.3f}});          // 2.20: 7.4 kg
+    rpd.replace = false;  // the game has none to write over
+    // 5.45x39
+    const Recoil aks74u = with({{-0.6f, 2.0f}, {0.8f, 1.5f}, {0.9f, 1.75f}});  // 1.75: short and light
+    const Recoil ak104 = with({{-0.4f, 1.7f}, {0.6f, 1.4f}, {0.8f, 1.55f}});   // 1.55: carbine
+    const Recoil sak103 = with({{-0.3f, 1.5f}, {0.5f, 1.25f}, {0.7f, 1.3f}});  // 1.35: full length
+    // 5.56
+    Recoil ak102 = with({{-0.35f, 1.34f}, {0.35f, 1.4f}, {-0.35f, 1.63f}, {0.35f, 1.63f}});  // 1.50
     ak102.growthPitch = -0.03f;
     ak102.returnShare = 0.7f;
     ak102.returnSpeed = 1.5f;
-    ak102.replace = true;
-    return {{"AK102", ak102}, {"AK103", ak103}, {"AKM", akm}, {"M249", m249}, {"RPD", rpd}};
+
+    return {{"AK102", ak102}, {"AK103", ak103}, {"AK104", ak104}, {"AKM", akm},       {"AKS74U", aks74u},
+            {"M249", m249},   {"RPD", rpd},     {"S_AK103", sak103}};
 }
 
 // "pitch/yaw, pitch/yaw, ..."; "none" empties it.

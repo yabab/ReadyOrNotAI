@@ -1,6 +1,6 @@
 # Does the player's own gun kick as [WeaponRecoil.*] says?
 #
-# The player is given each AK and fires single rounds with nobody touching the mouse, once
+# The player is given each AK whose recoil NeoAI replaces and fires single rounds with nobody touching the mouse, once
 # with the mod's changes off (F7) and once with them on. The climb of the view is measured
 # in the game; what matters is the ratio between the two.
 $ErrorActionPreference = 'Stop'
@@ -14,21 +14,28 @@ function Assert-That([bool]$Condition, [string]$What) {
     else { Write-Host "FAIL  $What"; $script:failed++ }
 }
 
+# The mean of the pulls without the highest and the lowest: a jolt from outside (something
+# hitting the player) moves the view far more than any one round.
 function Measure-Climb {
-    $sum = 0.0
+    $climbs = @()
     for ($i = 0; $i -lt $pulls; $i++) {
         $r = ConvertFrom-StageText (Send-Stage 'trigger secs=0.05').Message
         if ([int]$r.rounds -lt 1) { throw "The player's gun did not fire ($($r.weapon))." }
-        $sum += [double]$r.climb / [int]$r.rounds
+        $climbs += [double]$r.climb / [int]$r.rounds
         Start-Sleep -Milliseconds 700   # the view settles and the game forgets the string
     }
-    return $sum / $pulls
+    return ($climbs | Sort-Object | Select-Object -Skip 1 -First ($pulls - 2) | Measure-Object -Average).Average
 }
 
 # expected: the mean pattern pitch with its "every round" factor, ours over the game's
+$suspects = 1.0 * 0.3   # the suspects' AKs in the game's data
 $guns = @(
-    @{ name = 'Primary_AK103'; expected = 2.0 / (2.0 * 0.4) },
-    @{ name = 'Primary_AK102'; expected = 1.5 / 2.525 }
+    @{ name = 'Primary_AKM'; folder = 'suspect'; expected = 2.633 / $suspects },
+    @{ name = 'Primary_AKS74U'; folder = 'suspect'; expected = 1.75 / $suspects },
+    @{ name = 'Primary_AK104'; folder = 'suspect'; expected = 1.55 / $suspects },
+    @{ name = 'Primary_S_AK103'; folder = 'suspect'; expected = 1.35 / $suspects },
+    @{ name = 'Primary_AK103'; folder = 'revised'; expected = 2.0 / (2.0 * 0.4) },
+    @{ name = 'Primary_AK102'; folder = 'revised'; expected = 1.5 / 2.525 }
 )
 
 $out = Join-Path $repo ('out\tests\recoil-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -38,7 +45,7 @@ try {
     [void](Send-Stage 'god on=1')
     foreach ($gun in $guns) {
         [void](Send-Stage 'master on=0')
-        [void](Send-Stage "arm who=player weapon=$($gun.name)")
+        [void](Send-Stage "arm who=player weapon=$($gun.name) folder=$($gun.folder)")
         Start-Sleep -Seconds 3          # drawn, and the game's values back
         $before = Measure-Climb
         [void](Send-Stage 'master on=1')

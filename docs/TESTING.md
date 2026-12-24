@@ -62,14 +62,13 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   (what a squad member would carry) has a 200 cm extra in the game's data, so its owner will not
   fire within about 2.7 m of a wall. Suspects' G3A3 has no extra (about 0.7 m).
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
-  M249 the M4A1's recoil and 7.5 kg, the RPD the AKM's recoil and 7.4 kg. Change them in
+  M249 the M4A1's recoil and 7.5 kg, the RPD its own recoil (see below) and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
-* **The AKM kicks realistically** (suspects only): about 2 degrees a round, 2.4 aimed, in place of
-  the game's 0.45. Expect their bursts to climb and hit less. `[WeaponRecoil.AKM]`, `Replace=0`
-  restores the game's figure.
-* **Your two AKs kick differently**: the AK103 2.0 degrees a round (2.4 aimed) for the game's
-  0.8, the AK102 1.5 (1.8) for the game's 2.5. F7 gives the game's values back within half a
-  second. `[WeaponRecoil.AK103]` / `.AK102`, `Replace=0`. In co-op only the host's guns change.
+* **The AKs kick realistically, each its own** (degrees a round from the hip): AKM 2.6, AK103
+  2.0, AKS74U 1.75, AK104 1.55, AK102 1.5, the suspects' AK103 1.35; the RPD 2.2. Your SLR47
+  is left at the game's 2.5. The suspects' AKs were 0.45, so expect their bursts to climb and
+  hit less. F7 gives the game's values back within half a second; per gun,
+  `[WeaponRecoil.<name>]`, `Replace=0`. In co-op only the host's guns change.
 
 ## How they swing now
 

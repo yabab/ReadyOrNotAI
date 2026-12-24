@@ -177,7 +177,7 @@ python $analyzer $saved --assert --min-rounds $MinRounds --json (Join-Path $Out 
 $code = $LASTEXITCODE
 # The AKM shoots with NeoAI's recoil, not the game's weak one.
 if ($Plan -eq 'full' -and (-not $Only -or 'akm-10' -match $Only)) {
-    $akm = 'taken from NeoAI\.ini: .*first pitch 2\.30.*first shot x1\.00, ads x1\.20'
+    $akm = 'taken from NeoAI\.ini: .*first pitch 2\.90.*first shot x1\.00, ads x1\.20'
     if (Select-String -LiteralPath $saved -Pattern $akm -Quiet) { Write-Host 'ok    the AKM has its replaced recoil' }
     else { Write-Host 'FAIL  the AKM did not get its replaced recoil'; $code = 1 }
 }
