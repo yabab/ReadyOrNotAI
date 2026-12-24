@@ -36,7 +36,12 @@ elseif ($Stop) {
     $game = Get-Process -Id $state.pid -ErrorAction SilentlyContinue
     if ($game -and $game.StartTime.ToString('o') -eq $state.started) {
         Stop-Process -Id $game.Id -Force -Confirm:$false
-        $game.WaitForExit(30000) | Out-Null
+        # A large game can stay in the process list for some seconds after it is killed, and
+        # would then pass for another copy below.
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Process -Id $state.pid -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+        }
         "stopped pid $($state.pid)"
     }
 
