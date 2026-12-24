@@ -257,6 +257,7 @@ void Load() {
     Read(L"Features", L"Placement", c.placement);
     Read(L"Features", L"Senses", c.senses);
     Read(L"Features", L"Melee", c.melee);
+    Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);

@@ -28,6 +28,7 @@ struct Config {
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
     bool melee = true;            // suspects and civilians swing only when they think it will land
+    bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm
