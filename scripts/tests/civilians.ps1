@@ -36,7 +36,7 @@ function Watch-Civilian($Who, [double]$Seconds) {
         $status = Fields "status who=$Who"
         $civ = Civ $Who
         $samples.Add([pscustomobject]@{ at = Point $status.pos; speed = [double]$status.speed
-                crouch = $status.crouch; state = $civ.state; refuge = $civ.refuge })
+                cower = $status.cower; tall = [double]$status.tall; state = $civ.state; refuge = $civ.refuge })
         Start-Sleep -Milliseconds 200
     }
     return $samples
@@ -84,14 +84,28 @@ function Hide-Gunman($From) {
     }
     return $false
 }
-# A shot heard `$Away` cm to one side of them, made by a suspect who is nowhere near.
-# Nothing when it could not be made.
+# A shot heard `$Away` cm to one side of them, made by a suspect who is nowhere near: by the
+# gun in their hand (gun=1), as the game reports gunfire. Nothing when it could not be made.
 function Send-Shot($Civ, [double]$Away) {
     $at = Get-Where $Civ
     $bang = @(($at[0] + $Away), $at[1], $at[2])
-    $made = Stage "noise who=$(Get-Gunman) pos=$(Join-Point $bang) tag=Gunshot"
+    $made = Stage "noise who=$(Get-Gunman) pos=$(Join-Point $bang) tag=Gunshot gun=1"
     if (-not $made.Ok) { return $null }
     return , $bang
+}
+# What they know once they have heard it: the game lets a shot through only after the
+# listener's reaction time, so it is waited for rather than looked for once.
+function Wait-Heard($Who) {
+    $until = (Get-Date).AddSeconds(4)
+    do {
+        Start-Sleep -Milliseconds 200
+        $civ = Civ $Who
+    } while ((Get-Age $civ.gunfire) -lt 0 -and (Get-Date) -lt $until)
+    if ((Get-Age $civ.gunfire) -ge 0) {
+        Start-Sleep -Milliseconds 400  # and have made up their mind
+        $civ = Civ $Who
+    }
+    return $civ
 }
 
 $out = Join-Path $repo ('out\tests\civilians-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -202,10 +216,10 @@ try {
             $start = Get-Where $who
             $bang = Send-Shot $who 1500
             if (-not $bang) { $why = 'the shot could not be made'; break }
-            Start-Sleep -Milliseconds 600
-            $civ = Civ $who
+            $civ = Wait-Heard $who
             if ((Get-Age $civ.gunfire) -lt 0) {
-                Assert-That $false "1: the $temper hears a shot 15 m off"
+                $slow = Get-Slow   # a crawling game has not got there yet
+                Assert-That $false "1: the $temper hears a shot 15 m off$(if ($slow) { " (could not be measured: $slow)" })"
                 $done = $true
                 break
             }
@@ -247,14 +261,17 @@ try {
             $samples = Watch-Civilian $who 4
             $civ = Civ $who
             if ((Get-Age $civ.gunfire) -lt 0) {
-                Assert-That $false "2: the $temper hears a shot 5 m off"
+                $slow = Get-Slow
+                Assert-That $false "2: the $temper hears a shot 5 m off$(if ($slow) { " (could not be measured: $slow)" })"
                 $done = $true
                 break
             }
             $moved = Gap $start $samples[$samples.Count - 1].at
             if ($temper -eq 'freezer') {
-                $down = @($samples | Where-Object { $_.crouch -eq '1' }).Count
-                Assert-That ($moved -lt 60 -and $down -gt 0) ("2: the freezer stays and gets down (moved {0:0} cm, down in {1} samples)" -f $moved, $down)
+                # Seen to be down: the game's cowering montage on them, not only a flag.
+                $down = @($samples | Where-Object { $_.cower -eq '1' }).Count
+                $lowest = ($samples | Measure-Object -Property tall -Minimum).Minimum
+                Assert-That ($moved -lt 60 -and $down -gt 0) ("2: the freezer stays and cowers (moved {0:0} cm, cowering in {1} samples, height down to {2:0} from {3:0} cm)" -f $moved, $down, $lowest, $samples[0].tall)
             }
             else {
                 if ($samples[$samples.Count - 1].refuge -eq 'nowhere') { $why = 'the runner found nowhere to run to'; continue }

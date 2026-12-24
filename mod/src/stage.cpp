@@ -1297,10 +1297,15 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         } else if (c.verb == "noise") {
             neoai::Vec3 at = who ? who->location : neoai::Vec3{};
             ReadPoint(c, "pos", at);
+            // gun=1: made by the weapon they hold, as the game reports gunfire. The game hands a
+            // suspect's noise to no listener when the suspect themself is named as its maker.
+            SDK::AActor* maker = who ? who->actor : nullptr;
+            if (who && c.Number("gun", 0) > 0) maker = who->actor->GetEquippedWeapon();
             if (!who) Reply(c, "fail", "no such character");
+            else if (!maker) Reply(c, "fail", "they hold no weapon");
             else {
                 const std::string tag = c.Text("tag", "Gunshot");
-                SDK::UAISense_Hearing::ReportNoiseEvent(world, game::ToGame(at), c.Number("loud", 2.5f), who->actor,
+                SDK::UAISense_Hearing::ReportNoiseEvent(world, game::ToGame(at), c.Number("loud", 2.5f), maker,
                                                         c.Number("range", 0), game::MakeName(Wide(tag).c_str()));
                 Reply(c, "ok", "%s at %.0f,%.0f,%.0f", tag.c_str(), at.x, at.y, at.z);
             }
@@ -1634,9 +1639,18 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                                ? game::ToCore(mesh->GetSocketLocation(head)).z - game::ToCore(mesh->GetSocketLocation(foot)).z
                                : 0.0f;
         const neoai::Vec3 v = game::Velocity(who->actor);
-        Reply(c, "ok", "crouch=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f",
-              static_cast<int>(game::Crouched(who->actor)), std::hypot(v.x, v.y), tall, who->location.x,
-              who->location.y, who->location.z);
+        const bool cowering = who->role == neoai::Role::Civilian &&
+                              who->actor->IsTableMontagePlayingByName(game::MakeName(L"tp_civ_cower"));
+        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f",
+              static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
+              who->location.x, who->location.y, who->location.z);
+        return true;
+    }
+    // The game's own clock and frame count: a game in the background runs slowly, and what is
+    // timed against it then says nothing.
+    if (c.verb == "clock") {
+        Reply(c, "ok", "time=%.3f frames=%lld", game::Time(world),
+              static_cast<long long>(SDK::UKismetSystemLibrary::GetFrameCount()));
         return true;
     }
     if (c.verb == "park") {
@@ -1735,6 +1749,12 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
             held.crouchSet = crouch != "free";
             held.crouch = crouch == "1";
             if (!held.crouchSet && game::IsAlive(who->actor)) who->actor->bIsCrouching = false;
+        }
+        // cower=1 or 0: the montage the game has for a cowering civilian.
+        if (const std::string cower = c.Text("cower"); !cower.empty() && game::IsAlive(who->actor)) {
+            static const SDK::FName name = game::MakeName(L"tp_civ_cower");
+            if (cower == "1") who->actor->PlayMontageFromTableByName(name);
+            else who->actor->StopTPMontageFromTable(name, 0.3f);
         }
         // uecrouch=1 or 0: the engine's own crouch, to compare with the flag above.
         if (const std::string crouch = c.Text("uecrouch"); !crouch.empty() && game::IsAlive(who->actor)) {

@@ -267,13 +267,15 @@ bool Listened(void* context) {
     return true;
 }
 
-// The noise the hearing handler is handing over, game thread only.
+// The noise the hearing handler is handing over, game thread only. `source` is what made it,
+// for gunfire the weapon; `maker` the character the game then names, once it has.
 struct Handed {
     const void* controller;
     const SDK::UObject* source;
     SDK::FVector made;
+    const SDK::UObject* maker;
 };
-const Handed* g_handed = nullptr;
+Handed* g_handed = nullptr;
 
 struct Report {
     const SDK::AActor* maker;
@@ -288,15 +290,16 @@ bool Reporting(void* context) {
 
 bool Heeded(void* context) {
     const auto* handed = static_cast<const Handed*>(context);
-    director::AfterHearing(static_cast<const SDK::UObject*>(handed->controller), handed->source, handed->made);
+    director::AfterHearing(static_cast<const SDK::UObject*>(handed->controller),
+                           handed->maker ? handed->maker : handed->source, handed->made);
     return true;
 }
 
 void __fastcall HearingDetour(void* controller, SDK::AActor* source, const SDK::FName* tag,
                               const SDK::FAIStimulus* stimulus, float expiry) {
     if (!controller || !source || !stimulus) return g_hearing(controller, source, tag, stimulus, expiry);
-    Handed handed{controller, source, stimulus->StimulusLocation};
-    const Handed* const outer = g_handed;
+    Handed handed{controller, source, stimulus->StimulusLocation, nullptr};
+    Handed* const outer = g_handed;
     g_handed = &handed;
     g_hearing(controller, source, tag, stimulus, expiry);
     g_handed = outer;
@@ -307,6 +310,7 @@ void __fastcall HeardDetour(void* controller, const SDK::FName* tag, const SDK::
                             std::uint8_t friendly, SDK::AActor* instigator, float expiry) {
     Report report{instigator, {}, {}};
     if (location && g_handed && g_handed->controller == controller) {
+        if (instigator) g_handed->maker = instigator;
         report.made = g_handed->made;
         report.place = *location;
         // The game and NeoAI are both told the same place.

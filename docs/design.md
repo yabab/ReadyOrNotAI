@@ -706,10 +706,16 @@ the move style component is `base x min(1, cap / gait speed)`, `base` being what
 never a raise. No shot is taken above 260 cm/s nor for 0.25 s after (the player cannot fire while
 sprinting). `movement::Force` and the stage's `pace` verb set a multiplier by hand.
 
-**Down** (`CrouchUnderFire`). At suppression 0.45 an AI crouches (the flag is rewritten each tick,
-as the game takes it back); it stands when suppression has stayed under 0.2 for 1.5 s, after at
-least 1.5 s down. Flashed, stunned, given up or down: untouched. A crouch the game set itself is
-not taken over.
+**Down** (`CrouchUnderFire`). At suppression 0.45 your officers crouch and a civilian who is
+standing still cowers; they are up again when suppression has stayed under 0.2 for 1.5 s, after at
+least 1.5 s down. **Suspects do not get down**: their animation blueprint
+(`ANIMBP_AI_MoveStyle_Base_V2`) has no crouch at all, for the game's `bIsCrouching` or for the
+engine's `Crouch()`; the flag only swaps in their crouched hit reactions, so NeoAI does not set it.
+Officers (`ANIMBP_Player_TP_V4`) show the engine's `Crouch()`, not the flag alone, so NeoAI does
+both and rewrites the flag each tick. Civilians share the suspects' blueprint: they play the game's
+own cower montage (`tp_civ_cower` in `AnimationDataTable`), which is stopped when they are to move
+or stand. Flashed, stunned or given up: what NeoAI started is taken back and they are left alone. A
+crouch or cower the game started itself is not taken over.
 
 **Room for others** (`Yield`).
 * Doorway: standing in one for 1.5 s with no gun up on anyone and no job there (breach, stack,
@@ -738,6 +744,8 @@ that applies (a state is held 3 s against a less pressing one):
 | 6 | shots or a gunman farther off | flee (runner), hide (hider), alert: stop and look (freezer), cower behind something (complier) |
 | 7 | police seen, no danger | **watch** them |
 | 8 | 30 s of nothing | shaken (no strolling) for 60 s, then themselves |
+
+Where a civilian is to get down, this is the cower montage above, and only while they stand still.
 
 A refuge is a point on the navmesh, weighed one path a frame over 16 tries: hidden from where the
 danger was sensed (required to hide), farther from it than here, on a way that never comes within

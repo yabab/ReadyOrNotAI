@@ -80,8 +80,24 @@ no general "duck when shot at" was found (I).
 Crouched movement animation: suspect move data names `male01_suspect_rifle_strafe_crouch`,
 `..._pistol_strafe_crouch` and `..._rifle_strafe_heavy`, and the SWAT blueprint names
 `male02_swt_crouch_strf`; **none of these is in `MoveStyleTable`** (C). The only crouched gait in the
-table is `male01_mlo_rifle_crouch_strafe` (120 cm/s). What a crouched suspect looks like while moving
-is unknown (probe 2).
+table is `male01_mlo_rifle_crouch_strafe` (120 cm/s).
+
+**Settled in game and in the assets** (probe 2, 2026-12-24): suspects and civilians do not get any
+lower, standing or walking, with the flag or with `ACharacter::Crouch()`. Their anim blueprint,
+`ANIMBP_AI_MoveStyle_Base_V2`, does not mention crouching at all; the officers'
+(`ANIMBP_Player_TP_V4`) has crouch movement sets, and they go down to 90-96 cm with `Crouch()` (not
+with the flag alone). What the game has for the others: montages in `AnimationDataTable` - the
+civilians' cower (`tp_civ_cower`, played by name with `PlayMontageFromTableByName`) and, for
+suspects, only crouched hit and flinch reactions, chosen by the flag.
+
+### Hearing
+
+A noise reaches an AI through the interface on the actor the noise names as its maker
+(`IReceiveAISenseUpdates::OnAIHearingSense`): for gunfire the **weapon**
+(`ABaseMagazineWeapon`, `499D430`: range from `GunShotHearingRange`, a delay of the listener's
+reaction time plus `GunShotReactionTime`), and there are others on grenades, doors and traps.
+Characters' own adds nothing, so a noise naming a suspect as its maker is heard by no AI. NeoAI's
+hearing hook therefore sees the weapon as the source of a shot until the game names the character.
 
 ### Turning and weapon
 
