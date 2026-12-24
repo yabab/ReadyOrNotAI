@@ -248,3 +248,40 @@ TEST(maneuver, followers_stand_behind_and_apart) {
     CHECK_NEAR(first.y, -second.y, 0.01);
     CHECK_OP(std::fabs(first.y), >, 50.0f);
 }
+
+namespace {
+
+// Rooms 0-1-2 in a row, a second way from 0 to 2 through 3, and a dead end 4 off 0.
+std::vector<Portal> House() {
+    return {{0, 1, {500, 0, 0}},     {1, 2, {1000, 0, 0}},    {0, 3, {0, 500, 0}},
+            {3, 2, {1000, 500, 0}},  {4, 0, {-500, 0, 0}}};
+}
+
+}  // namespace
+
+TEST(maneuver, routes_take_the_shortest_way_and_a_second_one_round) {
+    const std::vector<Portal> house = House();
+    const Vec3 from{100, 0, 0}, to{1200, 0, 0};
+    const Route direct = FindRoute(house, 0, from, 2, to);
+    CHECK(direct.found);
+    CHECK_OP(direct.portals.size(), ==, 2u);
+    CHECK_OP(direct.portals.back(), ==, 1);
+    const Route round = FindRoute(house, 0, from, 2, to, direct.portals.back());
+    CHECK(round.found);
+    CHECK_OP(round.portals.back(), ==, 3);
+    CHECK_OP(round.length, >, direct.length);
+    const Route same = FindRoute(house, 1, from, 1, to);
+    CHECK(same.found && same.portals.empty());
+    CHECK(!FindRoute(house, 0, from, 9, to).found);
+}
+
+TEST(maneuver, gives_ground_away_from_the_enemy_and_not_through_them) {
+    const std::vector<Portal> house = House();
+    // Enemy in room 2: from room 1 the farthest reachable without entering 2 is the dead end.
+    CHECK_OP(FartherRoom(house, 1, {800, 0, 0}, 2), ==, 4);
+    // Enemy in room 1: room 4 (two ways off) beats room 3 (one more way in).
+    CHECK_OP(FartherRoom(house, 0, {100, 0, 0}, 1), ==, 4);
+    // Already in the farthest room there is.
+    CHECK_OP(FartherRoom(house, 4, {-600, 0, 0}, 2), ==, -1);
+    CHECK_OP(FartherRoom(house, 2, {0, 0, 0}, 2), ==, -1);
+}

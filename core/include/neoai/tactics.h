@@ -207,4 +207,28 @@ Vec3 FollowPoint(const Vec3& leader, const Vec3& heading, int number);
 // Trained and better: flank, move with others, read the cover's material, mind friends.
 bool Practised(Skill skill);
 
+// ---- Rooms --------------------------------------------------------------------
+// A way between two rooms: a door, or an opening.
+
+struct Portal {
+    int a = -1, b = -1;             // room numbers
+    Vec3 middle;
+};
+
+// The ways to walk through, in order, to get from `from` in room `fromRoom` to `to` in
+// room `toRoom`, by the shortest walk; `avoid` (an index) is not used. Empty when they are
+// one room, or there is no way: `found` says which.
+struct Route {
+    bool found = false;
+    float length = 0;               // cm
+    std::vector<int> portals;       // indices into the list given
+};
+Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& from, int toRoom,
+                const Vec3& to, int avoid = -1);
+
+// A room to give ground to: more ways between it and `enemy` than from where we are,
+// reached without going through theirs; the most such, then the fewest ways in, then the
+// shortest walk. -1: there is none.
+int FartherRoom(const std::vector<Portal>& portals, int self, const Vec3& from, int enemy);
+
 }  // namespace neoai
