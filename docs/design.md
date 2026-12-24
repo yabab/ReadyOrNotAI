@@ -205,7 +205,7 @@ so they do not jitter. Stress only ever raises a hopeful guess. 0 and 1 are neve
 
 A poor shot can look like a sure thing to the green. Of untrained shooters facing a true 10%,
 about two in three call it even odds or better and one in three 80% or better; of amateurs, one in
-five call it even odds or better; nobody trained puts it above 20%.
+five call it even odds or better; nobody trained and calm puts it above 20%.
 
 For a burst or string the single-shot misjudgement carries over as the same log-odds bias, and the
 inexperienced also lean toward counting each round as a fresh chance (`naive_belief`).
