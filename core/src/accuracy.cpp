@@ -306,7 +306,9 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     }
 
     AimError error;
-    error.human = std::sqrt(sigma * sigma + tracking * tracking + turning * turning + short_ * short_);
+    const float unsure = Clamp(shooter.extraErrorDegrees, 0, 90);
+    error.human = std::sqrt(sigma * sigma + tracking * tracking + turning * turning + short_ * short_ +
+                            unsure * unsure);
     error.weapon = ProjectileScatter(shooter, RecentShots(shooter), shooter.secondsSinceShot, Rested(shooter));
     // Without spread data the cone moves a whole shell, pellets and all.
     if (PlainPellets(weapon)) {

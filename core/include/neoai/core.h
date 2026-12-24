@@ -188,6 +188,10 @@ struct ShooterState {
     float acquireDegrees = 0;           // how far off the weapon was when this target was taken
     float clearanceCm = 0;              // free space ahead along the aim, 0 = not measured (open)
     float secondsSinceShot = -1;        // since the last round left, negative = unknown
+    // Aim error that comes from not knowing exactly where the target is (firing through
+    // cover at a remembered place). For the odds only: leave it out when sampling shots
+    // aimed at a point that is already scattered.
+    float extraErrorDegrees = 0;
     // The game gives an AI's bullets FirstShotSpread x spread on every round and never
     // ADSSpreadMultiplier; the model then only adds what a player would suffer on top.
     // Set this only if the mod has removed the game's own spread from this shooter's

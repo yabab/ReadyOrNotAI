@@ -1,0 +1,205 @@
+#include "harness.h"
+#include "neoai/tactics.h"
+#include "neoai/tuning.h"
+
+using namespace neoai;
+
+namespace {
+
+// Material densities and ammunition numbers as the game has them (docs/stock-ai/tactics.md).
+Solid Of(float cm, float density, int armour = 0, bool penetrable = true) {
+    Solid solid;
+    solid.thicknessCm = cm;
+    solid.densityIn = solid.densityOut = density;
+    solid.armourLevel = armour;
+    solid.penetrable = penetrable;
+    return solid;
+}
+const Solid kDrywall = Of(2.5f, 0.6f);
+const Solid kConcrete = Of(15, 4.25f, 2);
+const Solid kStrongConcrete = Of(15, 5.5f, 3);
+constexpr float k556 = 700, k9mm = 250, k762x51 = 1250;
+
+float Factor(const Solid& solid, float ammo, int level) {
+    return CoverFactor(ammo, MeasureCover(&solid, 1, level));
+}
+
+// A trained rifleman five metres from where someone was, a second ago, behind drywall.
+CoverFireInput BehindDrywall(Skill skill = Skill::Trained) {
+    CoverFireInput in;
+    in.shooter.skill = skill;
+    in.shooter.aimingDownSights = true;
+    in.shooter.secondsOnTarget = 1;
+    in.shooter.roundsInMagazine = 30;
+    in.shooter.spareMagazines = 2;
+    in.shooter.weapon.magazineCapacity = 30;
+    in.seed = 5;
+    in.now = 10;
+    in.lastSeen = 9;
+    in.uncertaintyRadius = 50;
+    in.muzzle = {0, 0, 150};
+    in.aim = {500, 0, 150};
+    in.path = MeasureCover(&kDrywall, 1, 4);
+    in.ammoPenetrationDistance = k556;
+    in.ammoLevel = 4;
+    in.damage = 30;
+    return in;
+}
+
+CoverFireInput Behind(const Solid& solid, Skill skill) {
+    CoverFireInput in = BehindDrywall(skill);
+    in.path = MeasureCover(&solid, 1, in.ammoLevel);
+    return in;
+}
+
+}  // namespace
+
+TEST(penetration, drywall_barely_slows_a_rifle_round) {
+    CHECK_NEAR(Factor(kDrywall, k556, 4), 0.979, 0.002);
+    CHECK_NEAR(Factor(kDrywall, k9mm, 2), 0.94, 0.002);
+}
+
+TEST(penetration, soft_concrete_stops_all_but_the_heaviest) {
+    CHECK_NEAR(Factor(kConcrete, k556, 4), 0, 1e-6);  // under a tenth left: dropped
+    CHECK_NEAR(Factor(kConcrete, k762x51, 4), 0.49, 0.002);
+    CHECK_NEAR(Factor(kConcrete, k9mm, 2), 0, 1e-6);
+}
+
+TEST(penetration, armour_level_blocks_outright) {
+    const CoverPath nine = MeasureCover(&kStrongConcrete, 1, 2);
+    CHECK(nine.stopped);
+    CHECK_NEAR(CoverFactor(k762x51, nine), 0, 1e-6);
+    CHECK(!MeasureCover(&kDrywall, 1, 0).stopped);
+    const Solid dirt = Of(1, 1, 0, false);
+    CHECK(MeasureCover(&dirt, 1, 5).stopped);
+}
+
+TEST(penetration, solids_add_up) {
+    const Solid walls[] = {kDrywall, kDrywall, Of(4, 1)};
+    const CoverPath path = MeasureCover(walls, 3, 2);
+    CHECK_NEAR(path.depth, 1.5 + 1.5 + 4, 1e-4);
+    CHECK_OP(path.solids, ==, 3);
+    CHECK_NEAR(CoverFactor(k9mm, path), (25.0 - 7) / 25, 1e-4);
+    CHECK_NEAR(CoverFactor(k9mm, CoverPath{}), 1, 1e-6);
+}
+
+TEST(penetration, the_cap_holds_only_a_suspects_round_that_lost_enough) {
+    CHECK_NEAR(CoverDamage(30, 0.9f, true), 4.5, 1e-4);
+    CHECK_NEAR(CoverDamage(30, 0.94f, true), 28.2, 1e-3);  // lost too little to be capped
+    CHECK_NEAR(CoverDamage(30, 0.9f, false), 27, 1e-3);
+    CHECK_NEAR(CoverDamage(3, 0.5f, true), 1.5, 1e-4);
+    CHECK_NEAR(CoverDamage(30, 0, false), 0, 1e-6);
+}
+
+TEST(penetration, fires_at_a_fresh_memory_behind_thin_cover) {
+    const CoverFireDecision d = DecideCoverFire(BehindDrywall());
+    CHECK(d.kind == CoverFire::Aimed);
+    CHECK_OP(d.rounds, ==, 3);
+    CHECK_OP(d.chance, >, 0.02f);
+    CHECK_NEAR(d.factor, 0.979, 0.002);
+}
+
+TEST(penetration, never_without_a_fresh_contact) {
+    for (int s = 0; s < 5; ++s) {
+        CoverFireInput in = BehindDrywall(static_cast<Skill>(s));
+        in.shooter.stress = 1;
+        in.lastSeen = -1;
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+        in.lastSeen = in.now - 30;
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+        in.lastSeen = in.now - 0.5;
+        in.visibleNow = true;  // ordinary fire's business
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    }
+}
+
+TEST(penetration, nothing_in_the_way_means_they_have_gone) {
+    CoverFireInput in = BehindDrywall();
+    in.path = {};
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+}
+
+TEST(penetration, the_practised_hold_when_a_friend_is_by_the_line) {
+    CoverFireInput in = BehindDrywall();
+    in.friends = {{650, 60, 150}};  // just beyond the target
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.friends = {{650, 600, 150}};
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    CoverFireInput green = BehindDrywall(Skill::Untrained);
+    green.shooter.stress = 0.8f;
+    green.friends = {{650, 60, 150}};
+    CHECK(DecideCoverFire(green).kind == CoverFire::Spray);
+}
+
+TEST(penetration, only_the_frightened_untrained_spray_at_concrete) {
+    CHECK(DecideCoverFire(Behind(kConcrete, Skill::Trained)).kind == CoverFire::None);
+    CoverFireInput green = Behind(kConcrete, Skill::Untrained);
+    CHECK(DecideCoverFire(green).kind == CoverFire::None);  // calm
+    green.shooter.stress = 0.8f;
+    const CoverFireDecision d = DecideCoverFire(green);
+    CHECK(d.kind == CoverFire::Spray);
+    CHECK_OP(d.rounds, ==, 8);
+}
+
+TEST(penetration, keeps_two_fifths_of_a_magazine_back) {
+    CoverFireInput in = BehindDrywall();
+    in.shooter.roundsInMagazine = 12;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.shooter.roundsInMagazine = 13;
+    CHECK_OP(DecideCoverFire(in).rounds, ==, 1);
+}
+
+TEST(penetration, the_practised_trust_their_ears_when_sure_of_the_place) {
+    CoverFireInput in = BehindDrywall();
+    in.lastSeen = -1;
+    in.lastHeard = 9;
+    in.uncertaintyRadius = 100;
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    in.uncertaintyRadius = 200;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.uncertaintyRadius = 100;
+    in.shooter.skill = Skill::Amateur;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+}
+
+TEST(penetration, suppresses_when_a_hit_is_unlikely) {
+    harness::DefaultTuningAfter restore;
+    Tuning tuning;
+    tuning.cover.killValue = 0.99f;
+    SetTuning(tuning);
+    CoverFireInput in = BehindDrywall();
+    CoverFireDecision d = DecideCoverFire(in);
+    CHECK(d.kind == CoverFire::Suppress);
+    CHECK_OP(d.rounds, ==, 4);
+    in.lastString = in.now - 2;  // one string per four seconds
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.lastString = -100;
+    in.shooter.spareMagazines = 0;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+}
+
+TEST(penetration, doubt_about_the_place_lowers_the_odds) {
+    CoverFireInput sure = BehindDrywall(), unsure = BehindDrywall();
+    sure.uncertaintyRadius = 0;
+    unsure.uncertaintyRadius = 150;
+    CHECK_OP(DecideCoverFire(sure).chance, >, DecideCoverFire(unsure).chance);
+    CHECK_NEAR(UncertaintyDegrees(100, 500), 5.71, 0.02);
+}
+
+TEST(penetration, the_aim_point_stays_inside_the_doubt_and_repeats) {
+    const Vec3 believed{100, 200, 130};
+    for (std::uint64_t seed = 0; seed < 200; ++seed) {
+        const Vec3 p = CoverAimPoint(believed, 80, seed);
+        CHECK_OP(std::hypot(p.x - believed.x, p.y - believed.y), <=, 80.01f);
+        CHECK_NEAR(p.z, believed.z, 1e-4);
+        const Vec3 again = CoverAimPoint(believed, 80, seed);
+        CHECK_NEAR(p.x, again.x, 1e-6);
+    }
+}
+
+TEST(penetration, distance_to_a_line_runs_past_the_target) {
+    const Vec3 from{0, 0, 0}, to{100, 0, 0};
+    CHECK_NEAR(DistanceToLine(from, to, 0, {200, 0, 0}), 100, 1e-3);
+    CHECK_NEAR(DistanceToLine(from, to, 300, {200, 30, 0}), 30, 1e-3);
+    CHECK_NEAR(DistanceToLine(from, to, 300, {-40, 30, 0}), 50, 1e-3);
+}

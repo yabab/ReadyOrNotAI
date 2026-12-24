@@ -319,6 +319,68 @@ struct Tuning {
         float travelWeight = 0.25f;             // per searchRadius of walking
         float approachMin = 250.0f;             // cm: a doorway nearer than this is no place to watch
     } tactics;
+
+    // Suspects moving, doors, throwing and staying together (neoai/tactics.h). Written
+    // under [tactics] as well. Per skill: untrained to elite.
+    struct Maneuver {
+        // How much they want to close with the enemy: base, spread of temperaments,
+        // and what moves it.
+        PerSkill driveBase{0.35f, 0.4f, 0.5f, 0.55f, 0.6f};
+        PerSkill driveJitter{0.25f, 0.2f, 0.12f, 0.08f, 0.05f};
+        float moraleWeight = 0.3f;
+        float stressWeight = 0.3f;
+        float suppressionWeight = 0.4f;
+        float injuryWeight = 0.5f;
+        float friendWeight = 0.08f;             // per armed friend seen, up to three
+        float outnumberedWeight = 0.15f;        // per enemy more than us
+        float lowAmmoShare = 0.25f;
+        float lowAmmoWeight = 0.25f;
+        float unarmedFarCm = 400.0f;
+        float unarmedWeight = 0.4f;             // no gun and the enemy beyond that
+        float advanceDrive = 0.55f;             // go at them from here up
+        float holdDrive = 0.3f;                 // below this, give ground
+        PerSkill contactAge{3, 6, 12, 20, 20};  // s: an older contact is not acted on
+        PerSkill commitSeconds{3, 4, 6, 8, 8};  // a chosen posture is held at least this
+        float flankChance = 0.3f;               // of going round with no particular reason
+        float flankSuppression = 0.3f;          // ...above this suppression, always
+        float flankPathRatio = 2.0f;            // the way round may be this much longer
+        float buddySeconds = 10.0f;             // seen within this to be stayed with
+        float buddyCm = 1500.0f;
+        float followBehindCm = 150.0f;
+        float followSideCm = 80.0f;
+        float followers = 2.0f;
+        float kickDrive = 0.5f;                 // kicks a locked door from here up
+        float recklessDrive = 0.6f;             // the unpractised kick an unlocked one
+        float peekAge = 5.0f;                   // s: a contact this old, the best peek first
+        float throwCooldown = 8.0f;
+        PerSkill throwAge{2, 4, 8, 8, 8};
+        PerSkill throwChance{0.25f, 0.35f, 0.6f, 0.8f, 0.8f};  // per time it is weighed
+        float throwUncertaintyCm = 250.0f;
+        float throwMinCm = 600.0f;
+        float throwMinUntrainedCm = 300.0f;
+        float throwMaxCm = 2000.0f;
+        float launcherMinCm = 800.0f;
+        float launcherMaxCm = 4000.0f;
+        float friendBlastCm = 500.0f;           // a friend or civilian this near the point
+        float clusterCm = 500.0f;               // contacts this close are worth one grenade
+    } maneuver;
+
+    // Firing at where someone is believed to be, through what is in between.
+    struct Cover {
+        PerSkill window{1, 1.5f, 3, 4, 4};      // s after losing them (untrained: only panicking)
+        float heardUncertaintyCm = 150.0f;      // practised: heard, and this sure of where
+        float sprayStress = 0.6f;               // the untrained fire through walls above this
+        float sprayRounds = 8.0f;
+        float killRounds = 3.0f;
+        float killValue = 0.02f;                // chance x damage share worth a string
+        float suppressRounds = 4.0f;
+        float suppressAge = 2.0f;
+        float suppressInterval = 4.0f;
+        float gapSeconds = 1.0f;                // between any two strings through cover
+        float reserveShare = 0.4f;              // of a magazine, kept back
+        float friendMarginCm = 100.0f;          // plus the spread, from the line of fire
+        float pastTargetCm = 300.0f;            // and this far beyond the point aimed at
+    } cover;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a

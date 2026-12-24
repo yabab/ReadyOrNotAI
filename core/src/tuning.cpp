@@ -275,6 +275,61 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("tactics", "opening_weight", c.openingWeight, 0, 100);
     one("tactics", "travel_weight", c.travelWeight, 0, 100);
     one("tactics", "approach_min_cm", c.approachMin, 0, 10000);
+
+    auto& mv = t.maneuver;
+    many("tactics", "drive_base", mv.driveBase, 0, 1);
+    many("tactics", "drive_jitter", mv.driveJitter, 0, 1);
+    one("tactics", "morale_weight", mv.moraleWeight, 0, 10);
+    one("tactics", "stress_weight", mv.stressWeight, 0, 10);
+    one("tactics", "suppression_weight", mv.suppressionWeight, 0, 10);
+    one("tactics", "injury_weight", mv.injuryWeight, 0, 10);
+    one("tactics", "friend_weight", mv.friendWeight, 0, 10);
+    one("tactics", "outnumbered_weight", mv.outnumberedWeight, 0, 10);
+    one("tactics", "low_ammo_share", mv.lowAmmoShare, 0, 1);
+    one("tactics", "low_ammo_weight", mv.lowAmmoWeight, 0, 10);
+    one("tactics", "unarmed_far_cm", mv.unarmedFarCm, 0, 100000);
+    one("tactics", "unarmed_weight", mv.unarmedWeight, 0, 10);
+    one("tactics", "advance_drive", mv.advanceDrive, -10, 10);
+    one("tactics", "hold_drive", mv.holdDrive, -10, 10);
+    many("tactics", "contact_age", mv.contactAge, 0, 600);
+    many("tactics", "commit_seconds", mv.commitSeconds, 0, 600);
+    one("tactics", "flank_chance", mv.flankChance, 0, 1);
+    one("tactics", "flank_suppression", mv.flankSuppression, 0, 1);
+    one("tactics", "flank_path_ratio", mv.flankPathRatio, 1, 10);
+    one("tactics", "buddy_seconds", mv.buddySeconds, 0, 600);
+    one("tactics", "buddy_cm", mv.buddyCm, 0, 100000);
+    one("tactics", "follow_behind_cm", mv.followBehindCm, 0, 10000);
+    one("tactics", "follow_side_cm", mv.followSideCm, 0, 10000);
+    one("tactics", "followers", mv.followers, 0, 16);
+    one("tactics", "kick_drive", mv.kickDrive, -10, 10);
+    one("tactics", "reckless_drive", mv.recklessDrive, -10, 10);
+    one("tactics", "peek_age", mv.peekAge, 0, 600);
+    one("tactics", "throw_cooldown", mv.throwCooldown, 0, 600);
+    many("tactics", "throw_age", mv.throwAge, 0, 600);
+    many("tactics", "throw_chance", mv.throwChance, 0, 1);
+    one("tactics", "throw_uncertainty_cm", mv.throwUncertaintyCm, 0, 10000);
+    one("tactics", "throw_min_cm", mv.throwMinCm, 0, 100000);
+    one("tactics", "throw_min_untrained_cm", mv.throwMinUntrainedCm, 0, 100000);
+    one("tactics", "throw_max_cm", mv.throwMaxCm, 0, 100000);
+    one("tactics", "launcher_min_cm", mv.launcherMinCm, 0, 100000);
+    one("tactics", "launcher_max_cm", mv.launcherMaxCm, 0, 100000);
+    one("tactics", "friend_blast_cm", mv.friendBlastCm, 0, 10000);
+    one("tactics", "cluster_cm", mv.clusterCm, 0, 10000);
+
+    auto& cv = t.cover;
+    many("penetration", "window", cv.window, 0, 60);
+    one("penetration", "heard_uncertainty_cm", cv.heardUncertaintyCm, 0, 10000);
+    one("penetration", "spray_stress", cv.sprayStress, 0, 1);
+    one("penetration", "spray_rounds", cv.sprayRounds, 0, 60);
+    one("penetration", "kill_rounds", cv.killRounds, 0, 60);
+    one("penetration", "kill_value", cv.killValue, 0, 1);
+    one("penetration", "suppress_rounds", cv.suppressRounds, 0, 60);
+    one("penetration", "suppress_age", cv.suppressAge, 0, 60);
+    one("penetration", "suppress_interval", cv.suppressInterval, 0, 600);
+    one("penetration", "gap_seconds", cv.gapSeconds, 0, 60);
+    one("penetration", "reserve_share", cv.reserveShare, 0, 1);
+    one("penetration", "friend_margin_cm", cv.friendMarginCm, 0, 10000);
+    one("penetration", "past_target_cm", cv.pastTargetCm, 0, 10000);
 }
 
 std::string_view Trim(std::string_view text) {

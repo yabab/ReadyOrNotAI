@@ -1,0 +1,179 @@
+// What a bullet gets through, and whether to send one there on the strength of a memory.
+// docs/design-tactics.md says what each rule is for.
+#include <algorithm>
+#include <cmath>
+
+#include "math.h"
+#include "neoai/tactics.h"
+
+namespace neoai {
+namespace {
+
+// The game's own numbers (docs/stock-ai/tactics.md).
+constexpr float kCapacityPerDistance = 0.1f;    // of the ammunition's PenetrationDistance
+constexpr float kLeastFactor = 0.1f;            // a round left with less than this is dropped
+constexpr float kCapDamage = 5.0f;              // a suspect's round through cover...
+constexpr float kCapUpToFactor = 0.9f;          // ...once it has lost this much
+
+float Length(const Vec3& a) { return std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
+
+Vec3 Minus(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+// The age of the newest sighting or, for those who trust their ears, sound.
+double SinceContact(const CoverFireInput& input) {
+    double newest = input.lastSeen;
+    if (Practised(input.shooter.skill)) newest = std::max(newest, input.lastHeard);
+    return newest < 0 ? -1.0 : input.now - newest;
+}
+
+// The odds of one round at the believed place: the ordinary model against a standing
+// silhouette, with the doubt about where they are added to the aim.
+float ChanceThrough(const CoverFireInput& input, float distance) {
+    ShooterState shooter = input.shooter;
+    shooter.extraErrorDegrees = UncertaintyDegrees(input.uncertaintyRadius, distance);
+    TargetView target;
+    target.distance = distance;
+    return TrueHitChance(shooter, target);
+}
+
+bool FriendNearLine(const CoverFireInput& input, float distance) {
+    const auto& c = GetTuning().cover;
+    TargetView target;
+    target.distance = distance;
+    const float spread = AimErrorDegrees(input.shooter, target) / detail::kDegreesPerRadian;
+    const float margin = c.friendMarginCm + distance * std::tan(std::min(spread, 1.0f));
+    for (const Vec3& friendAt : input.friends) {
+        if (DistanceToLine(input.muzzle, input.aim, c.pastTargetCm, friendAt) <= margin) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool Practised(Skill skill) { return static_cast<int>(skill) >= static_cast<int>(Skill::Trained); }
+
+CoverPath MeasureCover(const Solid* solids, int count, int ammoLevel) {
+    CoverPath path;
+    for (int i = 0; i < count; ++i) {
+        const Solid& solid = solids[i];
+        ++path.solids;
+        if (!solid.penetrable || ammoLevel < solid.armourLevel) {
+            path.stopped = true;
+            continue;
+        }
+        const float density = 0.5f * (std::max(solid.densityIn, 0.0f) + std::max(solid.densityOut, 0.0f));
+        path.depth += density * std::max(solid.thicknessCm, 0.0f);
+    }
+    return path;
+}
+
+float CoverFactor(float ammoPenetrationDistance, const CoverPath& path) {
+    if (path.stopped) return 0.0f;
+    if (path.solids == 0) return 1.0f;
+    const float capacity = std::max(kCapacityPerDistance * ammoPenetrationDistance, 1.0f);
+    const float factor = detail::Clamp(capacity - path.depth, 0.0f, capacity) / capacity;
+    return factor < kLeastFactor ? 0.0f : factor;
+}
+
+float CoverDamage(float damage, float factor, bool suspectCap) {
+    if (factor <= 0) return 0.0f;
+    if (suspectCap && factor <= kCapUpToFactor) damage = std::min(damage, kCapDamage);
+    return std::max(damage, 0.0f) * std::min(factor, 1.0f);
+}
+
+const char* CoverFireName(CoverFire kind) {
+    switch (kind) {
+        case CoverFire::Aimed: return "aimed";
+        case CoverFire::Suppress: return "suppress";
+        case CoverFire::Spray: return "spray";
+        default: return "none";
+    }
+}
+
+bool CoverFireDue(const CoverFireInput& input) {
+    const auto& c = GetTuning().cover;
+    const Skill skill = input.shooter.skill;
+    if (input.visibleNow || input.shooter.roundsInMagazine <= 0) return false;
+    if (input.now - input.lastString < c.gapSeconds) return false;
+    const float window = c.window[detail::Index(skill)];
+    const bool seen = input.lastSeen >= 0 && input.now - input.lastSeen <= window;
+    const bool heard = Practised(skill) && input.lastHeard >= 0 && input.now - input.lastHeard <= window &&
+                       input.uncertaintyRadius <= c.heardUncertaintyCm;
+    if (!seen && !heard) return false;
+    // The untrained only do this when they have lost their head.
+    return skill != Skill::Untrained || input.shooter.stress > c.sprayStress;
+}
+
+CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
+    const auto& c = GetTuning().cover;
+    const Skill skill = input.shooter.skill;
+    const bool practised = Practised(skill);
+    CoverFireDecision out;
+    auto no = [&](const char* why) {
+        out.reason = why;
+        return out;
+    };
+    if (!CoverFireDue(input)) return no("no fresh contact");
+    // Nothing between and nobody to be seen there: they have gone.
+    if (input.path.solids == 0 && !input.path.stopped) return no("nothing in the way");
+
+    const float distance = std::max(Length(Minus(input.aim, input.muzzle)), 50.0f);
+    out.factor = practised ? CoverFactor(input.ammoPenetrationDistance, input.path) : 1.0f;
+    if (out.factor <= 0) return no("cannot get through");
+    if (practised && FriendNearLine(input, distance)) return no("a friend near the line");
+
+    const int loaded = input.shooter.roundsInMagazine;
+    if (skill == Skill::Untrained) {
+        out.kind = CoverFire::Spray;
+        out.rounds = std::min(static_cast<int>(c.sprayRounds), loaded);
+        out.reason = "panicking";
+        if (out.rounds <= 0) out.kind = CoverFire::None;
+        return out;
+    }
+    const int reserve = static_cast<int>(std::ceil(c.reserveShare * input.shooter.weapon.magazineCapacity));
+    const int spare = loaded - reserve;
+    if (spare <= 0) return no("keeping rounds back");
+
+    out.chance = ChanceThrough(input, distance);
+    const float through = CoverDamage(input.damage, out.factor, input.suspectCap);
+    out.value = input.damage > 0 ? out.chance * through / input.damage : 0.0f;
+    if (out.value >= c.killValue) {
+        out.rounds = std::min(static_cast<int>(c.killRounds), spare);
+        out.kind = out.rounds > 0 ? CoverFire::Aimed : CoverFire::None;
+        out.reason = "worth a hit";
+        return out;
+    }
+    const double age = SinceContact(input);
+    if (practised && age >= 0 && age <= c.suppressAge && input.shooter.spareMagazines >= 1 &&
+        input.now - input.lastString >= c.suppressInterval) {
+        out.rounds = std::min(static_cast<int>(c.suppressRounds), spare);
+        out.kind = out.rounds > 0 ? CoverFire::Suppress : CoverFire::None;
+        out.reason = "keeping their head down";
+        return out;
+    }
+    return no("not worth the rounds");
+}
+
+Vec3 CoverAimPoint(const Vec3& believed, float uncertaintyRadius, std::uint64_t seed) {
+    const float radius = std::max(uncertaintyRadius, 0.0f) * std::sqrt(detail::Uniform(seed, 1));
+    const float angle = 6.28318531f * detail::Uniform(seed, 2);
+    return {believed.x + radius * std::cos(angle), believed.y + radius * std::sin(angle), believed.z};
+}
+
+float UncertaintyDegrees(float uncertaintyRadius, float distance) {
+    return std::atan(std::max(uncertaintyRadius, 0.0f) / (2.0f * std::max(distance, 1.0f))) *
+           detail::kDegreesPerRadian;
+}
+
+float DistanceToLine(const Vec3& from, const Vec3& to, float past, const Vec3& point) {
+    const Vec3 along = Minus(to, from);
+    const float length = Length(along);
+    if (length < 1.0f) return Length(Minus(point, from));
+    const Vec3 unit{along.x / length, along.y / length, along.z / length};
+    const Vec3 offset = Minus(point, from);
+    const float t = detail::Clamp(offset.x * unit.x + offset.y * unit.y + offset.z * unit.z, 0.0f,
+                                  length + std::max(past, 0.0f));
+    return Length({offset.x - unit.x * t, offset.y - unit.y * t, offset.z - unit.z * t});
+}
+
+}  // namespace neoai
