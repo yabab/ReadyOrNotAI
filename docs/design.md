@@ -238,7 +238,7 @@ within half a second of giving them back.
 
 No searching behaviour of NeoAI's own was added: with these, AI that lose sight take cover, hold or
 go to the believed place about as the stock AI does after its own loss of sight.
-`Senses=0` or F7 gives back every withheld target and quarry.
+`Senses=0` or the master switch gives back every withheld target and quarry.
 
 `Surprise` uses only what was known `reaction_seconds` ago, so observing the sighting first is safe:
 
@@ -279,7 +279,7 @@ pain, flash, gas, taser and stun barks, hostage pleas and calls while fleeing co
 game plays them), again after 4 s; refusals and hesitation do not.
 
 The mod writes its stress into the game (`ShareStress`) and keeps what the game's own value would
-have been (the game's later changes applied to it), to give back on F7, `Stress=0` or
+have been (the game's later changes applied to it), to give back on the master switch, `Stress=0` or
 `ShareStress=0`.
 
 * **Morale** (1 → 0): adds the event's value; losses are scaled by `susceptibility`; recovers toward 1.
@@ -572,6 +572,67 @@ for anything else.
 * Should experience also tighten true aim (`skill_aim_multiplier`)?
 * Thrown grenades have no hit formula (§7c); cover penetration and armour are not considered.
 * The in-game checks listed at the end of `weapon-handling.md` are still to be done.
+
+## SWAT orders
+
+`[Features] Orders`; `mod/src/orders.cpp`, the engine-free parts in `core/src/orders.cpp`. All of
+it is inert, and the game's menus are the game's, with `Orders=0`, the master switch off or
+`[General] Enabled=0`.
+
+**What changes**
+
+* **TO GENERIC / TO CONTEXTUAL.** While the game has a contextual page (a door, a suspect, an
+  officer), the bottom line of the first page reads TO GENERIC, and the game's BACK key shows the
+  team page in its place; TO CONTEXTUAL switches back. In a submenu BACK still goes up a level.
+  Each opening starts on the contextual page.
+* **One menu for a member** (their key, or looking at them): the team menu's commands first, each
+  told to them alone, then their own, then `Equip...`. A command the team menu already has is
+  listed once; their "Move..." page takes the place of the plain "Move To". Lines past the ninth go
+  behind `More...`.
+* **Equip** puts the chosen carried weapon in their hands. It is remembered for the level: whenever
+  the game's AI would draw its own choice of weapon or their primary, they draw this one, unless it
+  has no ammunition left.
+* **Keys.** `[Orders] AlphaKey`..`DeltaKey` (F8..F11) open a member's menu. The game's team keys
+  open the menu as well as picking the team. NeoAI's master switch and readout moved to Insert and
+  Home, since the game binds F5..F7 to the teams. With F11 as a member key the engine's F11
+  fullscreen toggle is held off while NeoAI is on.
+* **Codenames.** Where the game writes "Alpha" for the first in a queue at a door and "Bravo" for
+  the second ("Swap With Alpha"), the line reads "1. Charlie": the number is the place, the name is
+  who holds it now ("(open)" if nobody). An officer's codename is their `SquadPosition`.
+
+**How.** The command menu is native code (`USwatCommandWidget`; the widget blueprint is only its
+layout). Addresses are of this build, each checked against its bytes before use:
+
+| RVA | what | why |
+| --- | --- | --- |
+| `4CDF510` | show this page (widget, commands, context) | rewrite the list: switch, merge, names |
+| `4CD8FE0` | the widget's tick | label the BACK line and a member's title |
+| `4CD1000` | the menu's key handler | BACK on a first page |
+| `4CDAF50` | the menu opens | whose key opened it |
+| `4CC81B0` | an entry was chosen | Equip; orders from a member's menu |
+| `4CC3820` | DoCommand, also off the queue | keep a member's order to the member |
+| `4B746B0` `4B74650` `4B74680` | red, blue, gold team key | open the menu too |
+| `4CFFC70` `4CFFA80` | an activity draws a weapon | draw the one chosen with Equip |
+
+A first page is rebuilt by the game every 0.15 s from `4CE95E0`, which hands it to `4CDF510` with
+a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.
+
+**An order to one officer.** The game's orders go to a team: whoever of `USWATManager::SwatAI` is
+on it. A command for one officer carries them in its `CommandTarget2`, which the team's commands
+leave empty and which travels with it into the queue. For the length of the call the list holds
+only that officer. The order also overwrites the team's slot in the manager (three of them, red,
+blue and gold, which the officers' activities read), so the slot gets its old data back and the
+officer's activity is pointed at a copy: the rest of the team keeps following what it was told.
+
+**Limits**
+
+* The breach variants (commands `0x89`..`0x8F`) use `CommandTarget2` themselves. From a member's
+  menu they reach that member when given at once, but not when queued.
+* A place in a queue is named only once the officer it is about is stacked up: until then the line
+  keeps the game's words.
+* Only the keyboard was designed for; a gamepad's BACK is recognised the way the game does it, but
+  nothing was checked with one.
+* BACK is Tab, which is also the game's tablet and scoreboard key.
 
 ## Default ini
 ```ini

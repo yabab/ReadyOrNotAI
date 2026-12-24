@@ -18,12 +18,12 @@ Start the game as usual and load a mission. It was tested on `RoN_Valley_Barrica
 
 Top left:
 
-    NeoAI ON  (F7 on/off, F8 hide)
+    NeoAI ON  (Insert on/off, Home hide)
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
-    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on
+    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on orders:on
 
-`UNAVAILABLE` after discipline, aim, bursts, senses or melee means a hook did not install; send the
+`UNAVAILABLE` after discipline, aim, bursts, senses, melee or orders means a hook did not install; send the
 log.
 
 Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so they spoil the map):
@@ -67,7 +67,7 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 * **The AKs kick realistically, each its own** (degrees a round from the hip): AKM 2.6, AK103
   2.0, AKS74U 1.75, AK104 1.55, AK102 1.5, the suspects' AK103 1.35; the RPD 2.2. Your SLR47
   is left at the game's 2.5. The suspects' AKs were 0.45, so expect their bursts to climb and
-  hit less. F7 gives the game's values back within half a second; per gun,
+  hit less. The master switch (Insert) gives the game's values back within half a second; per gun,
   `[WeaponRecoil.<name>]`, `Replace=0`. In co-op only the host's guns change.
 
 ## How they swing now
@@ -151,16 +151,33 @@ everyone. Placement pauses while it is set; clear it to resume.
 13. **Keep a knife at arm's length.** Stay two or three metres off a suspect with a knife and watch
     `swing`: they should close in before swinging. A suspect who just stands there while you are
     within reach is a fault: send the log (`Trace=1` says why a swing was not chosen).
-14. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+14. **Compare with stock.** Press **Insert**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+
+## SWAT orders
+
+What should happen is in [design.md](design.md), "SWAT orders". `scripts\tests\orders.ps1` checks
+most of it; to look for yourself:
+
+1. Look at a door and open the command menu (middle mouse button, or F5 to F7). The bottom line
+   reads `TO GENERIC`; press **Tab**: the team page, `TO CONTEXTUAL`. Watch whether Tab also brings
+   up the tablet or scoreboard.
+2. Press **F8** to **F11**: the menu of Alpha to Delta, titled with their codename, ending in
+   `Equip...`. F11 must not change the window.
+3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
+   see that it takes all of them, and that the single officer's order did not change the others.
+4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
+5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
 
 ## Turning it off, and tuning
 
 | | |
 | --- | --- |
-| **F7** | every behaviour change off / on |
-| **F8** | readout off / on |
+| **Insert** | every behaviour change off / on (`[General] MasterKey`) |
+| **Home** | readout off / on (`[General] OverlayKey`) |
+| **F8**..**F11** | the command menu for Alpha..Delta (`[Orders]`) |
+| **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee` = 0 |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders` = 0 |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
@@ -171,7 +188,9 @@ Saved changes to the settings apply within a second. `[Skills]` sets experience 
 `[WeaponClass]` the few things a gun's own data does not say, and the lower-case sections tune the
 decision model ([design.md](design.md)). `SurrenderSurprise` under `[Mod]` sets how caught out a
 suspect must be. The old `[Weapons]` section is no longer read. Install never overwrites an
-existing settings file; delete it and reinstall to get new defaults.
+existing settings file; delete it and reinstall to get new defaults. A file from before the SWAT
+order menus has `MasterKey=F7` (the game's red team key) and `OverlayKey=F8` (Alpha's): change
+them to `Insert` and `Home`.
 
 ## Log
 
@@ -202,7 +221,8 @@ the number of steps that failed:
 | `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
 | `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
 | `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
-| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; F7 and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. **Not yet run** |
+| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; the master switch and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. **Not yet run** |
+| `orders.ps1` | 6 min | the SWAT order menus: member and team keys (also pressed for real while the game window is in front), TO GENERIC / TO CONTEXTUAL at a door, an order to one officer reaches only them, codenames for queue places, Equip, off gives the game's menus back. **Not yet run** |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
@@ -271,6 +291,8 @@ the budget of 200 is checked before each look, which can run a little over).
 * An AI far from the player that the game has put to sleep keeps its last state until it wakes.
 * If NeoAI switches itself off after a fault mid-mission, targets it was withholding are not handed
   back; the AI get them when they next lose and regain sight.
-* Not tested: co-op, the F7/F8 keys themselves (editing the settings file live was tested), and
+* The SWAT order menus have not been run in the game: `orders.ps1` has not been run. Gamepads and
+  co-op were not considered for them.
+* Not tested: co-op, NeoAI's own keys themselves (editing the settings file live was tested), and
   breaching with the ram, charge or shotgun in a player's hands (the doors were told to break by the
   script).
