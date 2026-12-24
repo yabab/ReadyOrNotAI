@@ -158,9 +158,10 @@ try {
     Assert-That (Test-Spoken $lines '[BARK]Hesitating') 'a hesitation is spoken'
     Assert-That (-not ($lines | Where-Object { $_ -match "scream: $screamerName \(\[BARK\]Hesitating" })) '  and is not a scream'
     Start-Sleep -Seconds 4
-    # A cry of the screamer's own a moment before makes this one part of it: once more then.
+    # A cry of the screamer's own a moment before makes this one part of it, and the game does
+    # not hand every staged noise to anyone: more than once, then.
     $died = $false
-    foreach ($try in 1..2) {
+    foreach ($try in 1..5) {
         $lines = Get-LogDuring { [void](Send-Stage "noise who=$($screamer.id) tag=DeathScream loud=2") } 1.5
         $died = [bool]($lines | Where-Object { $_ -match "scream: $screamerName \(death\)" })
         if ($died) { break }

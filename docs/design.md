@@ -439,16 +439,16 @@ Left alone: a suspect wearing a bomb vest (their "melee" sets it off), SWAT (the
 is a sure hit), and everything while the master switch is off or when you are a client.
 
 ### Thrown grenades: not gated
-Suspects and civilians have no grenade action in the game's data, and SWAT throw only on your
-orders, so there is no AI decision to gate. One exception was not ruled out: the Tactical and
-Terrorist squad-breach presets can ask to use a grenade on a door (`SetUseGrenade`,
-`ShouldThrowGrenade`) and two rows of the Tower table carry a flashbang. Not seen in play.
+The game gives suspects and civilians no grenade decision of its own, so there is none to gate, and
+SWAT throw only on your orders. NeoAI's own throws are decided with the suspect tactics
+(`core/src/tactics.cpp`).
 
 ### Measured in game
 `melee.ps1`, full run (2026-12-24): 340 staged swings, predicted 53.8%, the sweep struck 57.4%,
-all 24 checks passed. **That run predates the final simplification of the model** (one turning rate
-where there were two, for standing and walking) and is to be re-run on the merged build. The
-numbers below are its numbers.
+all 24 checks passed. That run predates the final simplification of the model (one turning rate
+where there were two, for standing and walking); a second full run on the merged build passed too
+(written off under 10%: 0.4% predicted, 1.0% struck of 105; between: 51.9% and 58.1% of 117; over
+90%: 98.1% and 100% of 116). The table is the first run's.
 
 | | swings | predicted | struck |
 |---|---|---|---|
@@ -696,7 +696,7 @@ The reasons and the evidence are in [design-movement-civilians.md](design-moveme
 and `core/src/civilian.cpp`; the game side in `mod/src/movement.cpp` and `mod/src/civilian.cpp`.
 Four switches under `[Features]`, each on by default and each giving back exactly what it took:
 `Movement`, `CrouchUnderFire`, `Yield`, `Civilians` (needs `Senses`). The master switch gives all of
-it back. **Not yet run in the game.**
+it back. `movement.ps1` and `civilians.ps1` pass in the game.
 
 **Speed** (`Movement`). The player's run speed, crouch and sprint factors are read from the player's
 character (320, 0.5, 1.3 if absent). An AI's cap: gun up on someone, 0.75 of the run speed (240,

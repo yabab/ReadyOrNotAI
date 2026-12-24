@@ -1,8 +1,10 @@
 # Design: movement and civilian routines
 
 Research and evidence: [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Built as
-below and summarised in [design.md](design.md), "Movement and civilians"; **not yet run in the
-game**. The differences: a step aside is a move activity of NeoAI's own (nothing of the game's push
+below and summarised in [design.md](design.md), "Movement and civilians"; `movement.ps1` and
+`civilians.ps1` pass in the game. A civilian's walk needs the move asked for beside the move
+activity, which alone does not set them walking, and the cower pose has to be left first. The
+differences: a step aside is a move activity of NeoAI's own (nothing of the game's push
 activity is finished or reused); a civilian refuge is weighed over `refuge_tries` paths, one a frame;
 **only officers crouch and only civilians cower**: suspects' animations have no crouch (section 2).
 

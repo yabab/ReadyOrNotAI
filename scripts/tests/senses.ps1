@@ -109,10 +109,11 @@ try {
     # ---- an investigator who knows whom they are after ---------------------------------
     # The game walks such a one to where that character really is. Not every suspect takes
     # up a noise, so several get the chance, each in turn going to the back of the queue.
-    foreach ($on in 1, 0) {
+    # The control (0) first, on suspects who have not yet been through the other case.
+    foreach ($on in 0, 1) {
         Set-Feature 'Features' 'Senses' $on
         $tested = $false
-        foreach ($attempt in 1..6) {
+        foreach ($attempt in 1..14) {
             if (-not $queue.Count -or $tested) { break }
             $id = $queue.Peek()
             # Shot since they were queued (the officers fight on): no such one to ask about.
@@ -130,13 +131,20 @@ try {
                     $named = Send-Stage "quarry who=$id target=player" -AllowFail
                     Start-Sleep -Seconds 1
                     $b = Get-Belief $id
-                    if ($named.Ok -and [double]$b.sightAge -ne 0 -and ([double]$b.sightAge -lt 0 -or [double]$b.sightAge -gt 1.5)) {
+                    # One who has since given the investigation up has nothing left to judge.
+                    if ($named.Ok -and $b.investigating -eq '1' -and [double]$b.sightAge -ne 0 -and
+                        ([double]$b.sightAge -lt 0 -or [double]$b.sightAge -gt 1.5)) {
                         $tested = $true
                         if ($on) { Assert-That ($b.instigator -eq '-1') "the investigator's quarry is taken away while unseen (instigator $($b.instigator))" }
                         else { Assert-That ($b.instigator -ne '-1') "with Senses off it stays (instigator $($b.instigator))" }
                     }
                 }
+                if (-not $tested) {
+                    $now = Get-Belief $id
+                    Write-Host "     not staged with ${id}: investigating $investigating, activity $($now.activity), last sight $($now.sightAge) s ago"
+                }
             }
+            else { Write-Host "     not staged with ${id}: $($hidden.Message)" }
             $queue.Enqueue($queue.Dequeue())
         }
         Assert-That $tested "an investigator to try it on (Senses $on)"

@@ -176,8 +176,9 @@ leaves rooms and doors alone.
 
 ## Movement and civilians
 
-New, and **not yet run in the game**: the rules are unit-tested, the mod builds, nothing else. How
-they work is in [design.md](design.md), "Movement and civilians". Try:
+`movement.ps1` and `civilians.ps1` pass in staged cases; nobody has played a mission through with
+them, and whether feet slide at the new speeds has only your eyes to judge it. How they work is in
+[design.md](design.md), "Movement and civilians". Try:
 
 * **Watch them move.** With a gun up on someone, AI should walk (your pace), never jog; nobody
   should be faster than your sprint; a calm civilian strolls. None should fire while running.
@@ -353,16 +354,16 @@ the number of steps that failed:
 | `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
 | `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
 | `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
-| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; the master switch and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. **Not yet run** |
-| `orders.ps1` | not timed | the SWAT order menus: member and team keys (also pressed for real while the game window is in front), TO GENERIC / TO CONTEXTUAL at a door, an order to one officer reaches only them, codenames for queue places, Equip, off gives the game's menus back. **Not yet run** |
+| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; the master switch and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. All passed |
+| `orders.ps1` | not timed | the SWAT order menus: member and team keys (also pressed for real while the game window is in front), TO GENERIC / TO CONTEXTUAL at a door, an order to one officer reaches only them, codenames for queue places, Equip, off gives the game's menus back. All passed |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. All passed |
-| `movement.ps1` | about 7 min (an estimate) | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. Run twice on 2026-12-24; after the second the multiplier, surrendered and open-ground cases and everything about getting down were rewritten, **not yet run** in this form. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
-| `civilians.ps1` | about 8 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. In its second run no staged shot was heard: the shots named a suspect as their maker, which the game hands to nobody. They are now made by the suspect's gun; **not yet run** since |
+| `movement.ps1` | about 7 min | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, waits rather than cross your sights; the surrendered are left alone; nobody shoots running. All passed. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
+| `civilians.ps1` | about 4 min | each temperament to a shot far off and close; runners and hiders set off and keep clear of the shot; a gun on them; nothing from what they have not sensed; your shout; a round you really fire is heard; `Civilians=0` leaves them alone. All passed. It goes near them first: the game puts those far from you to sleep |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
@@ -444,9 +445,9 @@ the budget of 200 is checked before each look, which can run a little over).
   suspect carries one). Their walks take the gait the game picks, within the speed cap.
 * A suspect the game starts complying while taking out or throwing a grenade drops the throw.
 * Suspects do not get down under fire: the game has no animation for it.
-* Movement and civilian routines have not been run in the game. Civilians do not react to
-  suspects ordering them about, and no weapon or armour weight is made up: the game's weight
-  changes nobody's speed, yours included.
+* Civilians do not react to suspects ordering them about, and no weapon or armour weight is made
+  up: the game's weight changes nobody's speed, yours included.
+* A civilian who finds nowhere to run or hide crouches or waits where they are and looks again.
 * NeoAI removes only the two stock moves that send a suspect to a place a squadmate knows of
   (`AdvanceToEnemyPosition`, `KickDoorToTarget`) when they have nothing of their own; the stock
   rally and regroup still share.
@@ -455,7 +456,7 @@ the budget of 200 is checked before each look, which can run a little over).
 * An AI far from the player that the game has put to sleep keeps its last state until it wakes.
 * If NeoAI switches itself off after a fault mid-mission, targets it was withholding are not handed
   back; the AI get them when they next lose and regain sight.
-* The SWAT order menus have not been run in the game: `orders.ps1` has not been run. Gamepads and
+* The SWAT order menus have been run by `orders.ps1` with a keyboard and mouse. Gamepads and
   co-op were not considered for them.
 * Not tested: co-op, NeoAI's own keys themselves (editing the settings file live was tested), and
   breaching with the ram, charge or shotgun in a player's hands (the doors were told to break by the

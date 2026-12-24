@@ -40,14 +40,30 @@
 **Movement and civilians.** "Make a pass on Movement and Civilian routines and rewrite as you see fit."
 
 ## Where it stands (2026-12-24)
-What is marked **not run** was built and, where it is a rule, unit-tested, but has never run in the game.
+Everything below is built and passes its staged checks in the game (`scripts/tests`). **None of it
+has been played through a mission**: the checks place characters and ask one thing at a time.
 
-- **Senses:** built. What AI have seen and heard decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Not yet played through a mission.
-- **Fighting and searching from their own knowledge** (**not run**): which visible enemy to take on (`ThreatChoice`), going to look for one lost from sight, then the doors and cover round there (`Search`, suspects only), and flanking from the believed position. Each AI on its own. `scripts/tests/tactics.ps1` is written for it.
-- **Accuracy:** built for guns; predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled. Melee with hands or a knife too (`Melee`): 340 staged swings, 54% predicted, 57% struck (design.md §7c). That last full `melee.ps1` pass predates the final simplification of the model and is to be re-run on the merged build; not yet played through a mission. Thrown grenades are not covered: suspects and civilians have no throw, and SWAT throw on your orders.
-- **Experience:** built. Common suspects are Untrained. At a true 63% an untrained one sees 20–48% or 76–92% (never near the truth), a trained one 52–73%, a professional 58–68%: your ganger figures fall inside the first, your soldier's match the last.
-- **Placement:** built. Reacts after contact, and (**not run**) before it: a suspect who has heard something, or some who have stood a while, set up with a lean on the way they expect you (`BeforeContact`).
-- **Problems 1–7:** addressed (the stock game already counted ammo). Door breaches and screams now stress those who hear them, once each (`scripts/tests/stress.ps1`).
-- **G3A3 low ready:** the player version's 200 cm extra is left out; `G3A3LowReady=1` obeys it (**not run**). Which is right is yours to say.
-- **Undecided:** posture/stress/injury penalties that only the AI gets.
-- **Next (proposed):** run `scripts/tests/run-all.ps1`, then play missions through with it.
+- **Senses:** what AI have seen and heard decides whom they may target and where they aim, look and
+  go, as well as surprise and peeking. No tracking through walls; sounds are placed roughly.
+- **Fighting and searching from their own knowledge:** choice among visible enemies, going to look
+  for one lost from sight, and suspects setting up on the way in before anyone turns up.
+- **Accuracy:** guns, and melee with hands or a knife. Predicted odds match hit rates in staged
+  fights (design.md, "Measured in game"). Hits the game lets through cover are not modelled.
+- **Experience:** common suspects are Untrained. At a true 63% an untrained one sees 20-48% or
+  76-92% (never near the truth), a trained one 52-73%, a professional 58-68%.
+- **Placement and leaning:** all six directions, after contact and before it.
+- **Problems 1-7:** addressed (the stock game already counted ammo). Door breaches and screams
+  stress those who hear them, once each.
+- **Suspects' full package:** push, hold or give ground; open and kick doors and throw a flash
+  before going in; move from room to room; the practised pair up, the rest fight alone.
+- **Shooting through cover:** only at where they last saw or heard you.
+- **Throwables and launchers:** used when the suspect carries one. Most carry none.
+- **SWAT orders 1-5:** all five. Member keys are F8 to F11.
+- **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
+  your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.
+
+**Cannot be done with what the game has:** suspects do not crouch (no animation for it).
+
+**Yours to decide:** whether more suspects should carry grenades or launchers; whether the G3A3
+obeys its long low ready (`G3A3LowReady=1`); whether posture, stress and injury should weigh on the
+AI alone.

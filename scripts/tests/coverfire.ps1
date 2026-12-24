@@ -100,7 +100,9 @@ try {
     if ($shooter) {
         Set-Setting 'Features' 'CoverFire' 0
         $from = Get-LogMark
-        if (Show-ThenShut $shooter) {
+        $shown = $false
+        foreach ($try in 1..4) { if (Show-ThenShut $shooter) { $shown = $true; break } }
+        if ($shown) {
             Start-Sleep -Seconds 4
             $lines = @(Get-Lines $from "through cover ${shooterName}:").Count
             Assert-That ($lines -eq 0) 'with CoverFire=0 they do not'
