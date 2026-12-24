@@ -2,6 +2,7 @@
 # game, stages each question, and puts everything back. Do not use the computer while it
 # runs, and close the game first. Answers: out\probes\<time>\answers.txt, with the log.
 # Anything that could not be staged is listed as NOT STAGED, and the exit code is then 1.
+# Should the player die, which ends the mission, the next question opens it again.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 #   ... -Only P3,P4                  some of them
@@ -48,7 +49,26 @@ function Need-AtDoor {
     if (-not $at) { throw 'no suspect or shut door left' }
     return $at
 }
-function Move-To($Who, $P) { [void](Stage "teleport who=$Who pos=$(Join-Point $P)") }
+# Onto floor an AI can walk, or not at all: whoever is put past the edge of the map falls, and
+# when the player does the mission ends and every answer after it is worthless.
+function Move-To($Who, $P) { (Stage "teleport who=$Who pos=$(Join-Point $P) nav=1").Ok }
+function Test-Player {
+    $r = Stage 'state who=player'
+    return $r.Ok -and (ConvertFrom-StageText $r.Message).down -eq '0'
+}
+function Get-Fit($Who) {
+    $s = Fields "state who=$Who"
+    "down=$($s.down) surrendered=$($s.surrendered)"
+}
+function Open-Stage {
+    Open-Mission -Map $Mission
+    [void](Stage 'god on=1')
+    [void](Stage 'navsample count=600 radius=7000' 120)
+    $count = Initialize-Cast
+    $shut = Find-Doors
+    Say "`nCast: $count armed suspects, $shut shut doors on $Mission"
+    $script:launcherman = Get-Suspect   # P8's: never handed a grenade
+}
 function Get-DoorOpen($Door) { if (Test-Shut $Door) { 0 } else { 1 } }
 function Get-Fired($Ids) {
     $sum = 0
@@ -78,8 +98,10 @@ function Invoke-Probe([string]$Name, [scriptblock]$Body) {
     Say "`n== $Name"
     try {
         if (-not (Test-GameAlive)) { throw 'the game is gone' }
+        if (-not (Test-Player)) { Say '  (the player is gone: opening the mission again)'; Open-Stage }
         [void](Stage 'release')
         & $Body
+        if (-not (Test-Player)) { throw 'the player died or fell: do not trust the answers above from that point on' }
     }
     catch { Skip-Case $_.Exception.Message }
 }
@@ -111,13 +133,7 @@ try {
 
     if (@($Only | Where-Object { $_ -ne 'P1' }).Count) {
         $script:probe = 'setup'
-        Open-Mission -Map $Mission
-        [void](Stage 'god on=1')
-        [void](Stage 'navsample count=600 radius=7000' 120)
-        $cast = Initialize-Cast
-        $doorsFound = Find-Doors
-        Say "`nCast: $cast armed suspects, $doorsFound shut doors on $Mission"
-        $launcherman = Get-Suspect   # P8's: never handed a grenade
+        Open-Stage
     }
 
     # ---- P2: does our cover model match what a real round does? -----------------------
@@ -134,7 +150,9 @@ try {
             foreach ($shot in @(@('through the door', 0), @('through the wall beside it', 160))) {
                 $mine = @(($at.mine[0] - $uy * $shot[1]), ($at.mine[1] + $ux * $shot[1]), $at.mine[2])
                 $beyond = @(($at.beyond[0] - $uy * $shot[1]), ($at.beyond[1] + $ux * $shot[1]), $at.beyond[2])
-                Move-To $who $mine; Move-To 'player' $beyond
+                if (-not ((Move-To $who $mine) -and (Move-To 'player' $beyond))) {
+                    Skip-Case "$($shot[0]): no floor to stand on there"; continue
+                }
                 [void](Stage "face who=$who at=player"); [void](Stage "hold who=$who"); [void](Stage "refill who=$who")
                 Start-Sleep -Seconds 1
                 $cover = Stage "cover who=$who at=player"
@@ -149,10 +167,13 @@ try {
                 [void](Stage 'god on=1')
                 Say ("      rounds fired {0}, player health {1:0.00} -> {2:0.00}" -f `
                     ([int](Fields "state who=$who").fired - $fired), $before, $after)
+                # Healed for the next; `set` holds the figure it wrote until released.
+                [void](Stage 'set who=player health=1'); [void](Stage 'release')
             }
             if ((Get-Fired $others) -ne $noise) { Say '      (others fired too: the health figures above may not be these rounds)' }
         }
         Say '  Compare health lost (of 1.00) with capped/uncapped damage above; armour takes some.'
+        Say '  The staged rounds are aimed dead on: none lost where factor > 0 means the game stopped it.'
     }
 
     # ---- P3: do alerted AI open closed doors on a move order? -------------------------
@@ -160,16 +181,19 @@ try {
         foreach ($case in 1..3) {
             $at = Need-AtDoor
             [void](Stage 'release')
-            Move-To $at.who $at.mine; Move-To 'player' $at.beyond
+            if (-not ((Move-To $at.who $at.mine) -and (Move-To 'player' $at.beyond))) {
+                Skip-Case "door $($at.door): no floor either side"; continue
+            }
             [void](Stage "noise who=player pos=$(Join-Point $at.mine) tag=Gunshot")
             Start-Sleep -Seconds 2
-            $away = @(($at.beyond[0] + 3 * ($at.beyond[0] - $at.mine[0])), `
-                ($at.beyond[1] + 3 * ($at.beyond[1] - $at.mine[1])), $at.beyond[2])
-            Move-To 'player' $away
+            # Out of the way, on floor out of the suspect's sight.
+            $hidden = Stage "hide who=player from=$($at.who) min=600 max=2500"
+            if (-not $hidden.Ok) { Say "  (the player stays beyond the door: $($hidden.Message))" }
+            $fit = Get-Fit $at.who
             $r = Stage "activity who=$($at.who) kind=move pos=$(Join-Point $at.beyond)"
             $seen = Watch $at.who 8 $at.door
             $where = Point (Doing $at.who).pos
-            Say ("  suspect $($at.who), door $($at.door): $($r.Message); ended {0:0} cm from the far side, door open={1}" -f `
+            Say ("  suspect $($at.who) ($fit), door $($at.door): $($r.Message); ended {0:0} cm from the far side, door open={1}" -f `
                 (Gap $where $at.beyond), (Get-DoorOpen $at.door))
             foreach ($line in $seen) { Say "      $line" }
         }
@@ -180,21 +204,25 @@ try {
         foreach ($case in 1..3) {
             $at = Need-AtDoor
             [void](Stage 'release')
-            Move-To $at.who $at.mine; Move-To 'player' $at.beyond
+            if (-not ((Move-To $at.who $at.mine) -and (Move-To 'player' $at.beyond))) {
+                Skip-Case "kick, door $($at.door): no floor either side"; continue
+            }
             [void](Stage "face who=$($at.who) at=player")
+            $fit = Get-Fit $at.who
             $r = Stage "activity who=$($at.who) kind=kick id=$($at.door)"
             $seen = Watch $at.who 9 $at.door
-            Say "  suspect $($at.who), door $($at.door): $($r.Message); door open=$(Get-DoorOpen $at.door)"
+            Say "  suspect $($at.who) ($fit), door $($at.door): $($r.Message); door open=$(Get-DoorOpen $at.door)"
             foreach ($line in $seen) { Say "      $line" }
         }
         foreach ($case in 1..2) {
             $at = Need-AtDoor
             [void](Stage 'release')
-            Move-To $at.who $at.mine
+            if (-not (Move-To $at.who $at.mine)) { Skip-Case "flash, door $($at.door): no floor"; continue }
             [void](Stage "give who=$($at.who) item=Grenade_Flashbang_V2")
+            $fit = Get-Fit $at.who
             $r = Stage "activity who=$($at.who) kind=flash id=$($at.door)"
             $seen = Watch $at.who 10 $at.door
-            Say "  suspect $($at.who), throw-through-door activity: $($r.Message)"
+            Say "  suspect $($at.who) ($fit), throw-through-door activity: $($r.Message)"
             foreach ($line in $seen) { Say "      $line" }
         }
     }
@@ -236,7 +264,9 @@ try {
         $p = ConvertFrom-StageText $placed.Message
         $a = Point $p.from; $b = Point $p.to
         $middle = @((($a[0] + $b[0]) / 2), (($a[1] + $b[1]) / 2), $a[2])
-        Move-To $friend @(($middle[0] - ($b[1] - $a[1])), ($middle[1] + ($b[0] - $a[0])), ($a[2] + 92))
+        if (-not (Move-To $friend @(($middle[0] - ($b[1] - $a[1])), ($middle[1] + ($b[0] - $a[0])), ($a[2] + 92)))) {
+            Skip-Case 'no floor beside them for the friend'; return
+        }
         [void](Stage "give who=$who item=Grenade_Flashbang_V2")
         [void](Stage "face who=$who at=player"); [void](Stage "face who=$friend at=$who")
         Start-Sleep -Seconds 1
@@ -257,7 +287,9 @@ try {
             $ux = $at.beyond[0] - $at.mine[0]; $uy = $at.beyond[1] - $at.mine[1]
             $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1); $ux /= $n; $uy /= $n
             $back = @(($at.mid[0] - $ux * $distance), ($at.mid[1] - $uy * $distance), $at.mine[2])
-            Move-To $at.who $back; Move-To 'player' $at.beyond
+            if (-not ((Move-To $at.who $back) -and (Move-To 'player' $at.beyond))) {
+                Skip-Case "$distance cm behind the door: no floor there"; continue
+            }
             [void](Stage "face who=$($at.who) at=player"); [void](Stage "hold who=$($at.who)")
             [void](Stage "refill who=$($at.who)")
             Start-Sleep -Seconds 1
@@ -274,7 +306,7 @@ try {
 
     # ---- P8: can AI fire a launcher? --------------------------------------------------
     Invoke-Probe 'P8' {
-        $who = $launcherman
+        $who = $script:launcherman
         if ($null -eq $who) { throw 'no suspect set aside for the launcher' }
         $armed = Stage "arm who=$who folder=revised weapon=Launcher_M320_Bang"
         if (-not $armed.Ok) { Skip-Case "could not give a launcher: $($armed.Message)"; return }
