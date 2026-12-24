@@ -32,14 +32,32 @@ function Stage([string]$Command, [double]$Seconds = 60) { Send-Stage $Command -S
 function Fields([string]$Command) { ConvertFrom-StageText (Stage $Command).Message }
 function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]$_ }) }
 
+# The game's window only, and only while it is in front: nothing else on the desktop ends up
+# in a picture.
 function Save-Screen([string]$Name) {
     try {
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-        $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+        Add-Type -AssemblyName System.Drawing
+        if (-not ('NeoAIProbe.Window' -as [type])) {
+            Add-Type -Namespace NeoAIProbe -Name Window -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+'@
+        }
+        [void][NeoAIProbe.Window]::SetProcessDPIAware()
+        $session = Get-Content -LiteralPath (Get-TestPaths).State -Raw | ConvertFrom-Json
+        $window = (Get-Process -Id ([int]$session.pid)).MainWindowHandle
+        if ($window -eq [IntPtr]::Zero -or [NeoAIProbe.Window]::GetForegroundWindow() -ne $window) {
+            Say "  (no screenshot $Name : the game is not in front)"
+            return
+        }
+        $rect = New-Object NeoAIProbe.Window+Rect
+        [void][NeoAIProbe.Window]::GetWindowRect($window, [ref]$rect)
+        $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
-            $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+            $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
             $bitmap.Save((Join-Path $out "$Name.png"))
         }
         finally { $graphics.Dispose(); $bitmap.Dispose() }
