@@ -612,7 +612,7 @@ void ReportTactics(SDK::UWorld* world, Roster& roster, const Command& c) {
     Reply(c, "ok",
           "tracked=%d chosen=%d search=%s stops=%d quarry=%d searchGoal=%.0f,%.0f,%.0f opening=%d place=%s "
           "approach=%d watch=%.0f,%.0f,%.0f peek=%s hide=%s sees=%.2f shows=%.2f threatAge=%.1f still=%.1f "
-          "skill2=%d %s",
+          "skill=%d %s",
           IndexOf(roster, brain->TargetingComponent->TrackedTarget), index(who->chosenThreat),
           kSearch[static_cast<int>(s.phase)], s.stops, index(s.quarry), s.goal.x, s.goal.y, s.goal.z,
           static_cast<int>(s.opening), kPlace[static_cast<int>(p.phase)], static_cast<int>(p.approach), p.threatAt.x,
@@ -1020,12 +1020,25 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         if (!who) return Reply(c, "fail", "no such character"), true;
         const rooms::Building& building = rooms::Get(world);
         const int mine = rooms::RoomOf(world, who->location);
+        // Where a character put at `at` would stand.
+        const auto standing = [&](neoai::Vec3 at) {
+            SDK::FVector projected{};
+            SDK::FVector extent{};
+            extent.X = 100, extent.Y = 100, extent.Z = 200;
+            if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(at), &projected, nullptr, {},
+                                                                      extent)) {
+                return at;
+            }
+            neoai::Vec3 floor = game::ToCore(projected);
+            floor.z += kHalfHeight + 2;
+            return floor;
+        };
         for (std::size_t i = 0; i < building.ways.size(); ++i) {
             const neoai::Portal& portal = building.portals[i];
             if (portal.a != mine && portal.b != mine) continue;
             const rooms::Way& way = building.ways[i];
-            const neoai::Vec3 a = rooms::SideOf(building, static_cast<int>(i), portal.a, 150);
-            const neoai::Vec3 b = rooms::SideOf(building, static_cast<int>(i), portal.b, 150);
+            const neoai::Vec3 a = standing(rooms::SideOf(building, static_cast<int>(i), portal.a, 150));
+            const neoai::Vec3 b = standing(rooms::SideOf(building, static_cast<int>(i), portal.b, 150));
             const bool door = way.door && game::IsAlive(way.door, way.doorIndex);
             Reply(c, "item", "way=%zu door=%d open=%d rooms=%d,%d mid=%.0f,%.0f,%.0f mine=%.0f,%.0f,%.0f "
                   "beyond=%.0f,%.0f,%.0f",

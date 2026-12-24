@@ -4,7 +4,8 @@
 // scan, motion, hold, set, arm, refill, god, release; for the senses: beliefs, react,
 // hide, face, teleport, noise, voice, doors, door, surrender, order, state, config, quarry,
 // senses; for melee: mark, master, arena, swing, probe, holster, disarm; and for behaviour:
-// mind, aim, stun, bang, walk.
+// mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
+// doing, throwat, firethrough, activity.
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 

@@ -1051,7 +1051,11 @@ void ThinkPosture(SDK::UWorld* world, Roster& roster, Agent& agent, const Known&
     }
     if (!plan || (posture != Posture::Follow && !known.any)) return;
     Calm(agent);
-    if (Plan(world, agent, posture, known, now)) Begin(world, agent, now);
+    if (Plan(world, agent, posture, known, now)) {
+        Begin(world, agent, now);
+    } else if (posture == Posture::Advance || posture == Posture::Flank) {
+        Focus(agent, s, known.contact.believedLocation);  // there already, or no way: watch it
+    }
 }
 
 // A squad about to breach does not flash on knowledge its leader does not have.
@@ -1223,13 +1227,13 @@ std::string Status(Roster& roster, const Agent& agent, double now) {
     std::snprintf(line, sizeof line,
                   "posture=%s reason=\"%s\" drive=%.2f task=%s entry=%s walking=%d goal=%.0f,%.0f,%.0f buddy=%llu "
                   "contact=%.1f believed=%.0f,%.0f,%.0f visible=%d blind=%d grenade=%d launcher=%d throwWhy=\"%s\" "
-                  "skill=%d eligible=%d",
+                  "eligible=%d",
                   neoai::PostureName(s.posture.posture), s.decision.reason, s.decision.drive,
                   kTasks[static_cast<int>(s.task)], neoai::EntryName(s.entry), s.walking ? 1 : 0, s.walkTo.x,
                   s.walkTo.y, s.walkTo.z, static_cast<unsigned long long>(s.buddy), known.any ? known.age : -1.0,
                   known.contact.believedLocation.x, known.contact.believedLocation.y, known.contact.believedLocation.z,
                   known.visible ? 1 : 0, agent.blind.active ? 1 : 0, carried.grenade ? 1 : 0, carried.launcher ? 1 : 0,
-                  s.throwWhy, static_cast<int>(agent.skill), Eligible(agent) ? 1 : 0);
+                  s.throwWhy, Eligible(agent) ? 1 : 0);
     // Replies are split at spaces.
     std::string text = line;
     bool quoted = false;

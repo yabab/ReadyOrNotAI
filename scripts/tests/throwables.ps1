@@ -45,7 +45,7 @@ function Show-AndGo($Who, [switch]$NoGrenade, $Friend) {
     $to = Point (ConvertFrom-StageText $placed.Message).to
     if (-not $NoGrenade) { [void](Stage "give who=$Who item=Grenade_Flashbang_V2") }
     if ($Friend) {
-        [void](Stage "teleport who=$Friend pos=$(Join-Point @(($to[0] + 150), $to[1], ($to[2] + 2)))")
+        [void](Stage "teleport who=$Friend pos=$(Join-Point @(($to[0] + 150), $to[1], ($to[2] + 92)))")
         [void](Stage "hold who=$Friend")
         [void](Stage "face who=$Friend at=player")
     }
