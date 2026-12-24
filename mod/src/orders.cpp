@@ -1547,7 +1547,8 @@ bool Failed() {
 
 void BeforeControlsScreen(SDK::UObject* screen) {
     if (!g_ready || g_off || !Cfg().orders || !g_game.realloc) return;
-    Guarded([&] {
+    // Called from the event hook, which already holds the guard: Guarded would refuse to run.
+    Shielded([&] {
         Step("controls screen");
         ListKeys(static_cast<SDK::UW_Options_Controls_UE5_C*>(screen));
     });
