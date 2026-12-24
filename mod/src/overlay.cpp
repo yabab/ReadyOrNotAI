@@ -6,9 +6,11 @@
 #include <vector>
 
 #include "body.h"
+#include "civilian.h"
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "movement.h"
 
 namespace mod::overlay {
 namespace {
@@ -193,6 +195,10 @@ std::string Describe(const Agent& agent, double now) {
     if (!searching.empty()) text += "\n" + searching;
     const std::string pushing = tactics::Describe(agent);
     if (!pushing.empty()) text += "\n" + pushing;
+    const std::string minding = civilian::Describe(agent);
+    if (!minding.empty()) text += "\n" + minding;
+    const std::string moving = movement::Describe(agent, now);
+    if (!moving.empty()) text += "\n" + moving;
     if (agent.surrenderLatched) {
         text += agent.compliant ? "\nGAVE UP" : "\ngave up earlier, resisting again (stock AI)";
     } else if (now - agent.decisionAt < 3.0) {

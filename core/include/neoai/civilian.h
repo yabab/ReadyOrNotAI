@@ -1,0 +1,77 @@
+// What a civilian does, from what that civilian has seen and heard and nothing else: they
+// differ by temperament, do as the police tell them, freeze or cower before a gunman, and
+// run or hide from where they sensed the danger. Engine-free and deterministic; the numbers
+// are under [civilians] in the tuning, docs/design-movement-civilians.md is the design.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "neoai/core.h"
+
+namespace neoai {
+
+enum class Temperament { Complier, Freezer, Hider, Runner, Defiant };
+constexpr int kTemperaments = 5;
+const char* TemperamentName(Temperament temperament);
+
+// One fixed for life, drawn from the weights of an ordinary or a hostile civilian.
+Temperament PickTemperament(bool hostile, std::uint64_t seed);
+
+enum class CivilianState {
+    Stock,      // the game's own, untouched
+    Addressed,  // the police have their eye on them: the game's surrender and argument
+    Freeze,
+    Cower,
+    Hide,
+    Flee,
+    Alert,      // stopped, looking
+    Watch,      // police in sight and no danger
+    Shaken,     // it is over, but no strolling yet
+};
+const char* CivilianStateName(CivilianState state);
+
+// Ages in seconds since this civilian last sensed it, negative for never; distances to
+// where they sensed it, never to where it is now.
+struct CivilianInputs {
+    Temperament temperament = Temperament::Freezer;
+    bool untouchable = false;  // surrendered, arrested, escorted, held, down, a role in a mission
+    float stress = 0;
+    float shoutAge = -1;       // the police shouted at them
+    float policeAge = -1, policeDistance = 0;
+    bool policeAiming = false;
+    float gunmanAge = -1, gunmanDistance = 0;  // an armed suspect seen
+    bool gunmanAiming = false;
+    float gunfireAge = -1, gunfireDistance = 0;  // shots and bangs heard
+};
+
+struct CivilianDecision {
+    CivilianState state = CivilianState::Stock;
+    int rule = 0;              // of the design's list, 0: none applies
+    const char* reason = "";
+    bool nearRefuge = false;   // Hide: only somewhere a few steps off
+    bool behind = false;       // Cower: behind something, if it is near
+    bool surrender = false;    // give up now, by NeoAI's odds
+    bool mayRun = false;       // Addressed: the game may still move them off
+};
+
+// Whether what is wanted takes over from `current`, held `secondsInState` so far: a more
+// pressing state at once, a less pressing one only after civilians.hold_seconds.
+CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDecision& current,
+                                float secondsInState);
+
+// How far a place of refuge may be on foot, and whether it has to be out of sight.
+struct RefugeLimits {
+    float minWalk = 600.0f, maxWalk = 2500.0f;
+    bool mustHide = false;
+};
+RefugeLimits RefugeFor(const CivilianDecision& decision);
+
+// A spot on the floor to make for, with the walk to it from where they are (path.front()).
+// `hidden`: out of sight from where the danger was. `taken`: somebody there, or a doorway.
+// Negative: not allowed; otherwise the higher the better.
+float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const Vec3& danger,
+                  const RefugeLimits& limits);
+
+}  // namespace neoai

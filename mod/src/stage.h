@@ -5,7 +5,9 @@
 // hide, face, teleport, noise, voice, doors, door, surrender, order, state, config, quarry,
 // senses; for melee: mark, master, arena, swing, probe, holster, disarm; and for behaviour:
 // mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
-// doing, throwat, firethrough, activity.
+// doing, throwat, firethrough, activity; and for
+// movement and civilians: pace, civ, yell (walk takes to=, set takes crouch= and aim=, motion
+// takes mode=walk).
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 

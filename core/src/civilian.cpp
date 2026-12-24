@@ -1,0 +1,197 @@
+// What a civilian does about what they have sensed, and where they go.
+#include "neoai/civilian.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "math.h"
+
+namespace neoai {
+namespace {
+
+using State = CivilianState;
+
+// How pressing each rule is; a higher one takes over at once.
+int Rank(const CivilianDecision& decision) {
+    switch (decision.rule) {
+        case 1: return 9;
+        case 2: return 7;
+        case 3:
+        case 4: return 6;
+        case 5: return 5;
+        case 6: return 4;
+        case 7: return 3;
+        case 8: return 2;
+        default: return 1;
+    }
+}
+
+CivilianDecision Make(State state, int rule, const char* reason) {
+    CivilianDecision out;
+    out.state = state;
+    out.rule = rule;
+    out.reason = reason;
+    return out;
+}
+
+bool Within(float age, float seconds) { return age >= 0 && age < seconds; }
+
+// Seconds since anything that would upset anyone, or -1 if there never was.
+float Quiet(const CivilianInputs& in) {
+    float quiet = -1;
+    for (const float age : {in.shoutAge, in.policeAge, in.gunmanAge, in.gunfireAge}) {
+        if (age >= 0 && (quiet < 0 || age < quiet)) quiet = age;
+    }
+    return quiet;
+}
+
+CivilianDecision Wanted(const CivilianInputs& in, const CivilianDecision& current) {
+    const auto& c = GetTuning().civilians;
+    if (in.untouchable) return Make(State::Stock, 1, "not theirs to choose");
+
+    const bool shouted = Within(in.shoutAge, c.shoutSeconds);
+    const bool covered = in.policeAiming && Within(in.policeAge, 1.0f) && in.policeDistance < c.policeAimCm;
+    if (shouted || covered) {
+        CivilianDecision out = Make(State::Addressed, 2, shouted ? "shouted at by police" : "police aim at them");
+        out.surrender = in.temperament == Temperament::Complier || in.stress >= c.surrenderStress;
+        out.mayRun = in.temperament == Temperament::Runner && !in.policeAiming && in.policeDistance > c.runFromPoliceCm;
+        return out;
+    }
+
+    if (Within(in.gunmanAge, c.watchSeconds) && (in.gunmanAiming || in.gunmanDistance < c.gunmanCloseCm)) {
+        return Make(State::Freeze, 3, in.gunmanAiming ? "a gun on them" : "a gunman within reach");
+    }
+
+    const bool shots = Within(in.gunfireAge, c.freshSeconds);
+    const bool armed = Within(in.gunmanAge, c.freshSeconds);
+    const bool near = (shots && in.gunfireDistance < c.nearCm) || (armed && in.gunmanDistance < c.nearCm);
+    if (near && in.stress > c.freezeStress) return Make(State::Freeze, 4, "too frightened to move");
+
+    if (near) {
+        switch (in.temperament) {
+            case Temperament::Hider: {
+                CivilianDecision out = Make(State::Hide, 5, "danger close: somewhere near to hide");
+                out.nearRefuge = true;
+                return out;
+            }
+            case Temperament::Runner: return Make(State::Flee, 5, "danger close: running");
+            case Temperament::Defiant: return Make(State::Stock, 5, "danger close: defiant");
+            default: return Make(State::Cower, 5, "danger close");
+        }
+    }
+    if (shots || armed) {
+        switch (in.temperament) {
+            case Temperament::Runner: return Make(State::Flee, 6, "danger: leaving");
+            case Temperament::Hider: return Make(State::Hide, 6, "danger: hiding");
+            case Temperament::Freezer: return Make(State::Alert, 6, "danger: listening");
+            case Temperament::Complier: {
+                CivilianDecision out = Make(State::Cower, 6, "danger: down behind something");
+                out.behind = true;
+                return out;
+            }
+            default: return Make(State::Stock, 6, "danger: defiant");
+        }
+    }
+
+    if (Within(in.policeAge, c.watchSeconds)) return Make(State::Watch, 7, "police in sight");
+
+    if (current.state == State::Stock) return Make(State::Stock, 0, "calm");
+    const float quiet = Quiet(in);
+    if (quiet >= 0 && quiet < c.quietSeconds) {
+        CivilianDecision out = current;
+        out.surrender = false;
+        return out;
+    }
+    if (quiet >= 0 && quiet < c.quietSeconds + c.shakenSeconds) return Make(State::Shaken, 8, "still shaken");
+    return Make(State::Stock, 0, "over it");
+}
+
+float Distance(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+
+float ToSegment(const Vec3& point, const Vec3& from, const Vec3& to) {
+    const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
+    const float squared = x * x + y * y + z * z;
+    const float share = squared > 1e-3f ? detail::Clamp01(((point.x - from.x) * x + (point.y - from.y) * y +
+                                                           (point.z - from.z) * z) / squared)
+                                        : 0.0f;
+    return Distance(point, {from.x + x * share, from.y + y * share, from.z + z * share});
+}
+
+}  // namespace
+
+const char* TemperamentName(Temperament temperament) {
+    static constexpr const char* kNames[] = {"complier", "freezer", "hider", "runner", "defiant"};
+    const int index = static_cast<int>(temperament);
+    return index >= 0 && index < kTemperaments ? kNames[index] : "?";
+}
+
+const char* CivilianStateName(CivilianState state) {
+    static constexpr const char* kNames[] = {"stock", "addressed", "freeze", "cower", "hide",
+                                             "flee",  "alert",     "watch",  "shaken"};
+    const int index = static_cast<int>(state);
+    return index >= 0 && index <= static_cast<int>(CivilianState::Shaken) ? kNames[index] : "?";
+}
+
+Temperament PickTemperament(bool hostile, std::uint64_t seed) {
+    const auto& c = GetTuning().civilians;
+    const auto& weights = hostile ? c.hostileWeights : c.commonWeights;
+    float total = 0;
+    for (const float weight : weights) total += std::max(weight, 0.0f);
+    if (!(total > 0)) return Temperament::Freezer;
+    float at = detail::Uniform(seed, 21) * total;
+    for (int i = 0; i < kTemperaments; ++i) {
+        at -= std::max(weights[i], 0.0f);
+        if (at < 0) return static_cast<Temperament>(i);
+    }
+    return Temperament::Defiant;
+}
+
+CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDecision& current,
+                                float secondsInState) {
+    const CivilianDecision wanted = Wanted(inputs, current);
+    if (current.state != State::Stock && wanted.state != current.state && Rank(wanted) < Rank(current) &&
+        secondsInState < GetTuning().civilians.holdSeconds) {
+        CivilianDecision held = current;
+        held.surrender = false;
+        return held;
+    }
+    return wanted;
+}
+
+RefugeLimits RefugeFor(const CivilianDecision& decision) {
+    RefugeLimits limits;
+    if (decision.state == CivilianState::Hide) {
+        limits.mustHide = true;
+        limits.minWalk = decision.nearRefuge ? 150.0f : 300.0f;
+        if (decision.nearRefuge) limits.maxWalk = 600.0f;
+    } else if (decision.state == CivilianState::Cower) {
+        limits.mustHide = true;
+        limits.minWalk = 80.0f;
+        limits.maxWalk = 600.0f;
+    }
+    return limits;
+}
+
+float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const Vec3& danger,
+                  const RefugeLimits& limits) {
+    if (path.size() < 2 || taken || (limits.mustHide && !hidden)) return -1;
+    float walk = 0;
+    for (std::size_t i = 1; i < path.size(); ++i) walk += Distance(path[i - 1], path[i]);
+    if (walk < limits.minWalk || walk > limits.maxWalk) return -1;
+
+    const float before = Distance(path.front(), danger);
+    const float after = Distance(path.back(), danger);
+    // Out of sight a step or two away will do; running has to end farther off.
+    const float gain = after - before;
+    if (gain <= (limits.mustHide ? -50.0f : 0.0f)) return -1;
+    // Never past the danger: not within 3 m of it, nor more than 1 m nearer than the start.
+    float least = before - 100.0f;
+    if (before >= 300.0f) least = std::max(least, 300.0f);
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        if (ToSegment(danger, path[i - 1], path[i]) < least - 0.5f) return -1;
+    }
+    return std::max(0.0f, 2.0f + std::clamp(gain, -100.0f, 2500.0f) / 1000.0f + (hidden ? 1.5f : 0.0f) -
+                              walk / 4000.0f);
+}
+
+}  // namespace neoai

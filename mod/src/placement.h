@@ -54,6 +54,7 @@ struct State {
 // A doorway of the level: the middle of it on the floor, and which way it faces.
 struct Doorway {
     neoai::Vec3 middle, across;
+    float width = 100;  // of the opening
 };
 const std::vector<Doorway>& Doorways(SDK::UWorld* world);
 const std::vector<neoai::Vec3>& CoverPoints(SDK::UWorld* world);  // on the floor

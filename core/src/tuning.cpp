@@ -330,6 +330,49 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("penetration", "reserve_share", cv.reserveShare, 0, 1);
     one("penetration", "friend_margin_cm", cv.friendMarginCm, 0, 10000);
     one("penetration", "past_target_cm", cv.pastTargetCm, 0, 10000);
+
+    auto& go = t.movement;
+    one("movement", "walk_share", go.walkShare, 0.1f, 2);
+    one("movement", "walk_pace", go.walkPace, 10, 1000);
+    one("movement", "hurry_pace", go.hurryPace, 10, 1000);
+    one("movement", "civilian_calm", go.civilianCalm, 10, 1000);
+    one("movement", "escort_factor", go.escortFactor, 0.1f, 1);
+    one("movement", "fire_max_speed", go.fireMaxSpeed, 0, 2000);
+    one("movement", "fire_settle_seconds", go.fireSettleSeconds, 0, 10);
+    one("movement", "duck_at", go.duckAt, 0, 1);
+    one("movement", "rise_below", go.riseBelow, 0, 1);
+    one("movement", "rise_seconds", go.riseSeconds, 0, 60);
+    one("movement", "down_seconds", go.downSeconds, 0, 60);
+    one("movement", "up_seconds", go.upSeconds, 0, 60);
+    one("movement", "crouch_on_move", go.crouchOnMove, 0, 1);
+    one("movement", "still_speed", go.stillSpeed, 0, 1000);
+    one("movement", "door_seconds", go.doorSeconds, 0, 60);
+    one("movement", "door_depth_cm", go.doorDepth, 0, 500);
+    one("movement", "corridor_ahead_cm", go.corridorAhead, 0, 10000);
+    one("movement", "corridor_half_cm", go.corridorHalf, 0, 1000);
+    one("movement", "line_margin_cm", go.lineMargin, 0, 1000);
+    one("movement", "line_ahead_cm", go.lineAhead, 0, 2000);
+    one("movement", "line_length_cm", go.lineLength, 0, 20000);
+    one("movement", "wait_seconds", go.waitSeconds, 0, 60);
+    one("movement", "spacing_cm", go.spacing, 0, 1000);
+
+    auto& people = t.civilians;
+    many("civilians", "common_weights", people.commonWeights, 0, 1000);
+    many("civilians", "hostile_weights", people.hostileWeights, 0, 1000);
+    one("civilians", "hold_seconds", people.holdSeconds, 0, 60);
+    one("civilians", "shout_seconds", people.shoutSeconds, 0, 60);
+    one("civilians", "police_aim_cm", people.policeAimCm, 0, 10000);
+    one("civilians", "surrender_stress", people.surrenderStress, 0, 1);
+    one("civilians", "run_from_police_cm", people.runFromPoliceCm, 0, 10000);
+    one("civilians", "gunman_close_cm", people.gunmanCloseCm, 0, 10000);
+    one("civilians", "freeze_stress", people.freezeStress, 0, 1);
+    one("civilians", "near_cm", people.nearCm, 0, 100000);
+    one("civilians", "fresh_seconds", people.freshSeconds, 0, 600);
+    one("civilians", "watch_seconds", people.watchSeconds, 0, 600);
+    one("civilians", "quiet_seconds", people.quietSeconds, 0, 3600);
+    one("civilians", "shaken_seconds", people.shakenSeconds, 0, 3600);
+    one("civilians", "think_seconds", people.thinkSeconds, 0.05f, 2);
+    one("civilians", "refuge_tries", people.refugeTries, 1, 64);
 }
 
 std::string_view Trim(std::string_view text) {

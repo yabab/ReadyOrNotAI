@@ -33,6 +33,7 @@ add_library(NeoAI SHARED
     src/activities.cpp
     src/agents.cpp
     src/body.cpp
+    src/civilian.cpp
     src/config.cpp
     src/cover.cpp
     src/director.cpp
@@ -45,6 +46,7 @@ add_library(NeoAI SHARED
     src/main.cpp
     src/melee.cpp
     src/mind.cpp
+    src/movement.cpp
     src/natives.cpp
     src/orders.cpp
     src/overlay.cpp

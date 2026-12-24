@@ -7,8 +7,11 @@
 #include <optional>
 #include <vector>
 
+#include <neoai/tuning.h>
+
 #include "agents.h"
 #include "body.h"
+#include "civilian.h"
 #include "config.h"
 #include "game.h"
 #include "lean.h"
@@ -162,7 +165,7 @@ void Gather(SDK::UWorld* world) {
         g_doors.push_back(out);
     }
     for (const Door& door : g_doors) {
-        g_doorways.push_back({door.hinge + door.along * (door.width / 2), door.normal});
+        g_doorways.push_back({door.hinge + door.along * (door.width / 2), door.normal, door.width});
     }
     for (const Cover& cover : g_cover) g_coverFloor.push_back(cover.at);
     Log("Placement: %zu cover points, %zu doors", g_cover.size(), g_doors.size());
@@ -279,6 +282,7 @@ bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now,
 // Whether the character is in a state to place itself at all.
 bool Able(const Agent& agent, const Gun& gun, double now) {
     if (!agent.ai || !agent.Active() || agent.Impairment() > 0.5f) return false;
+    if (!civilian::MayPlace(agent)) return false;  // their state says where they go
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage()) return false;
     switch (agent.role) {
@@ -300,11 +304,19 @@ float Search(const Agent& agent) {
     }
 }
 
+// Somebody is there, or (with Yield) it is a doorway, where nobody is to stand.
 bool Claimed(const Roster& roster, const Agent& self, const Vec3& at) {
+    const bool yield = Cfg().yield;
+    const float room = yield ? neoai::GetTuning().movement.spacing : 70.0f;
     for (const Agent* other : roster.All()) {
         if (other == &self || other->down) continue;
-        if (Flat(other->location, at) < 70) return true;
-        if (other->place.phase != Phase::Idle && Flat(other->place.spot, at) < 70) return true;
+        if (Flat(other->location, at) < room) return true;
+        if (other->place.phase != Phase::Idle && Flat(other->place.spot, at) < room) return true;
+    }
+    if (yield) {
+        for (const Doorway& door : g_doorways) {
+            if (neoai::InDoorway(at, door.middle, door.across, door.width)) return true;
+        }
     }
     return false;
 }
@@ -956,7 +968,7 @@ bool Step(SDK::UWorld* world, Roster& roster, double now) {
     const bool gone = belief.approach ? !agent || now - agent->threatAt <= kThreatSeconds
                                       : !belief.actor || belief.actor->down;
     if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle || tactics::Busy(*agent) ||
-        (agent->place.phase == Phase::Moving)) {
+        !civilian::MayPlace(*agent) || (agent->place.phase == Phase::Moving)) {
         g_job.active = false;
         return true;
     }
@@ -1027,7 +1039,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (speed > 15) agent->place.stillSince = -1;
         else if (agent->place.stillSince < 0 || agent->place.stillSince > now) agent->place.stillSince = now;
         if (agent->place.phase == Phase::Idle) continue;
-        if (!on || tactics::Busy(*agent)) Stop(*agent, now, 0);
+        if (!on || tactics::Busy(*agent) || !civilian::MayPlace(*agent)) Stop(*agent, now, 0);
         else Drive(roster, *agent, now);
     }
     if (!on) {

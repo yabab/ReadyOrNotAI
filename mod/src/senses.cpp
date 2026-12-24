@@ -76,6 +76,10 @@ void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec
     stimulus.distance = distance;
     stimulus.hostile = hostile;
     self.memory.Observe(stimulus);
+    if (noise == neoai::Noise::Gunshot || noise == neoai::Noise::Explosion) {
+        self.bangAt = now;
+        self.bangPlace = stimulus.location;
+    }
 
     // The other side making itself heard. Footsteps only as far as they are heard at all; a
     // bang or a shout leaves no doubt who it is, a step or a door does.

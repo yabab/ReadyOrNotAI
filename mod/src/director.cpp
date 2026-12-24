@@ -10,6 +10,7 @@
 #include <neoai/orders.h>
 
 #include "agents.h"
+#include "civilian.h"
 #include "config.h"
 #include "cover.h"
 #include "fire.h"
@@ -20,6 +21,7 @@
 #include "log.h"
 #include "melee.h"
 #include "mind.h"
+#include "movement.h"
 #include "natives.h"
 #include "orders.h"
 #include "overlay.h"
@@ -87,11 +89,12 @@ std::string Status() {
         else ++swat;
     }
     const Config& cfg = Cfg();
-    char text[360];
+    char text[480];
     snprintf(text, sizeof text,
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s",
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
+             "movement:%s yield:%s crouch:%s civilians:%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
@@ -101,7 +104,9 @@ std::string Status() {
              cfg.lean && cfg.placement ? "on" : "off",
              !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off",
              !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
-             !orders::Hooked() ? "UNAVAILABLE" : orders::Failed() ? "OFF (fault)" : cfg.orders ? "on" : "off");
+             !orders::Hooked() ? "UNAVAILABLE" : orders::Failed() ? "OFF (fault)" : cfg.orders ? "on" : "off",
+             !movement::SpeedsAvailable() ? "UNAVAILABLE" : cfg.movement ? "on" : "off", cfg.yield ? "on" : "off",
+             cfg.crouchUnderFire ? "on" : "off", !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off");
     return text;
 }
 
@@ -115,6 +120,8 @@ void EnterWorld(const SDK::UWorld* world) {
     placement::Reset();
     search::Reset();
     tactics::Reset();
+    movement::Reset();
+    civilian::Reset();
     rooms::Reset();
     cover::Reset();
     shotlog::Reset();
@@ -203,6 +210,8 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         const float felt = Muffled(world, at, *agent, grenade);
         const float before = agent->stress;
         mind::Stress(*agent, event, felt);
+        agent->bangAt = now;  // where a blast goes off is where it is heard
+        agent->bangPlace = at;
         if (Cfg().trace && felt < 2000.0f) {
             Log("  %s at %.0f cm (felt %.0f): stress %.2f -> %.2f", game::Name(agent->actor).c_str(),
                 game::Distance(at, agent->location), felt, before, agent->stress);
@@ -531,10 +540,13 @@ void Frame() {
         }
         agent->nextSense = now + kSenseEverySeconds;
         senses::Look(world, g_roster, *agent, now);
-        // Who of their own, and which civilians, a suspect can see: less often.
+        // Who of their own, and which civilians, a suspect can see, and which armed
+        // suspects a civilian can: less often.
         const Config& cfg = Cfg();
-        if (agent->role == neoai::Role::Suspect && now >= agent->nextAround &&
-            (cfg.tactics || cfg.coverFire || cfg.throwables)) {
+        const bool looks = agent->role == neoai::Role::Suspect    ? cfg.tactics || cfg.coverFire || cfg.throwables
+                           : agent->role == neoai::Role::Civilian ? cfg.civilians
+                                                                  : false;
+        if (looks && now >= agent->nextAround) {
             agent->nextAround = now + kLookAroundSeconds;
             senses::LookAround(world, g_roster, *agent, now);
         }
@@ -558,8 +570,10 @@ void Frame() {
 
     const bool testing = LeanTest(now);
     tactics::Update(world, g_roster, now, g_change && !testing);
+    civilian::Update(world, g_roster, now, g_change && !testing);
     search::Update(world, g_roster, now, g_change && !testing);
     placement::Update(world, g_roster, now, g_change && !testing);
+    movement::Update(world, g_roster, now, g_change);  // after whatever else moves them
     for (Agent* agent : g_roster.All()) {
         if (!g_change) lean::Want(*agent, neoai::Lean::None);
         if (agent->lean.held || agent->lean.want != neoai::Lean::None || now < agent->lean.wakeUntil) {
@@ -592,6 +606,10 @@ void Frame() {
         if (!searching.empty()) Log("%s", searching.c_str());
         const std::string doing = tactics::Report();
         if (!doing.empty()) Log("%s", doing.c_str());
+        const std::string walking = movement::Report();
+        if (!walking.empty()) Log("%s", walking.c_str());
+        const std::string people = civilian::Report();
+        if (!people.empty()) Log("%s", people.c_str());
         const std::string senses = targeting::Report();
         if (!senses.empty()) Log("%s", senses.c_str());
         if (g_noises || g_breaches || g_screams) {
@@ -671,15 +689,18 @@ bool KeyPressed(int key, bool& wasDown) {
 
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
-    if (!g_change || !controller || !Cfg().senses || !Cfg().tactics || !SensesHooked()) return true;
+    if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
-    if (move == tactics::Move::Other) return true;
+    const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;
+    if (!suspects && !Cfg().civilians) return true;
     SDK::UWorld* world = Live();
     if (!world) return true;
     const perf::Scope timed;
     SDK::ACyberneticController* brain = nullptr;
     const Agent* self = ByBrain(controller, nullptr, &brain);
-    return !self || tactics::ActionWanted(*self, move, game::Time(world));
+    if (!self) return true;
+    if (self->role == neoai::Role::Civilian) return civilian::ActionWanted(*self, action);
+    return !suspects || tactics::ActionWanted(*self, move, game::Time(world));
 }
 
 bool BlindPull(fire::Pull& pull) {
@@ -713,6 +734,7 @@ int GameTick(fire::Due* out, int capacity) {
     if (!g_live) return 0;
     SDK::UWorld* world = game::World();
     if (!world || world != g_world) return 0;
+    movement::Tick(g_roster);  // before the stage, whose holds win
     stage::Tick(world, g_roster, game::Time(world));
     return fire::DueRounds(g_roster, game::Time(world), g_change, out, capacity);
 }
