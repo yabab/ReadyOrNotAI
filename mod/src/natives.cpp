@@ -35,6 +35,26 @@ constexpr const char* kTickBytes = "40 55 57 41 57 48 8D 6C 24 D0 48 81 EC 30 01
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
+// What the stock AI knows of the other side (docs/stock-ai/targeting.md).
+// UTargetingComponent's tick: picks the target and remembers where it was.
+constexpr std::uintptr_t kTargetTickRva = 0x4C23010;
+constexpr const char* kTargetTickBytes = "40 55 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 98 05 00 00";
+// FVector* AAIController::..(FVector* out, AActor*): "where is that one", asked all over the AI.
+constexpr std::uintptr_t kPositionRva = 0x4B4F650;
+constexpr const char* kPositionBytes =
+    "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 48 8B EC 48 81 EC 80 00 00 00 49 8B D8";
+// The nearest character of a list in front of one: what head tracking looks at.
+constexpr std::uintptr_t kPickRva = 0x4BF1160;
+constexpr const char* kPickBytes = "48 8B C4 48 89 70 20 55 48 8D 6C 24 80 48 81 EC 80 01 00 00";
+// AddExposedToStimulusTag: what each AI controller hears, range and walls already applied
+// (docs/stock-ai/attacks-and-noises.md).
+constexpr std::uintptr_t kHeardRva = 0x4B3C440;
+constexpr const char* kHeardBytes = "48 8B C4 55 56 41 57 48 8D 68 D8 48 81 EC 10 01 00 00";
+// bool AReadyOrNotCharacter::PlayRawVO(line, speaker, ...): every spoken line and cry.
+constexpr std::uintptr_t kVoiceRva = 0x4EA9DD0;
+constexpr const char* kVoiceBytes =
+    "48 89 5C 24 08 44 88 4C 24 20 4C 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC B0 00 00 00";
+
 using TryFireFn = std::uint64_t(__fastcall*)(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo);
 using AimFn = bool(__fastcall*)(void* activity, SDK::AActor* target);
 using TickFn = void(__fastcall*)(void* gameMode, float seconds);
@@ -108,6 +128,117 @@ void __fastcall TickDetour(void* gameMode, float seconds) {
     }
 }
 
+using TargetTickFn = void(__fastcall*)(void* component, float seconds, std::uint64_t tickType, void* function);
+using PositionFn = SDK::FVector*(__fastcall*)(void* controller, SDK::FVector* out, SDK::AActor* actor);
+using PickFn = SDK::AActor*(__fastcall*)(void* const* component, void* list);
+using HeardFn = void(__fastcall*)(void* controller, const SDK::FName* tag, const SDK::FVector* location,
+                                  std::uint8_t friendly, SDK::AActor* instigator, float expiry);
+using VoiceFn = std::uint64_t(__fastcall*)(SDK::AActor* character, const SDK::FString* key, void* speaker,
+                                           std::uint64_t ignoreIfPlaying);
+TargetTickFn g_targetTick = nullptr;
+PositionFn g_position = nullptr;
+PickFn g_pick = nullptr;
+HeardFn g_heard = nullptr;
+VoiceFn g_voice = nullptr;
+bool g_sensesHooked = false;
+
+struct Moment {
+    const SDK::UObject* component;
+    bool after;
+};
+
+bool Targeting(void* context) {
+    const auto* moment = static_cast<const Moment*>(context);
+    director::TargetingTick(moment->component, moment->after);
+    return true;
+}
+
+void __fastcall TargetTickDetour(void* component, float seconds, std::uint64_t tickType, void* function) {
+    Moment moment{static_cast<const SDK::UObject*>(component), false};
+    Guard(&Targeting, &moment);
+    g_targetTick(component, seconds, tickType, function);
+    moment.after = true;
+    Guard(&Targeting, &moment);
+}
+
+struct Asked {
+    const SDK::UObject* who;
+    const SDK::UObject* about;
+    SDK::FVector* where;
+    bool yes;
+};
+
+bool Positioned(void* context) {
+    auto* asked = static_cast<Asked*>(context);
+    director::PositionOf(asked->who, asked->about, *asked->where);
+    return true;
+}
+
+SDK::FVector* __fastcall PositionDetour(void* controller, SDK::FVector* out, SDK::AActor* actor) {
+    SDK::FVector* const result = g_position(controller, out, actor);
+    if (result && actor) {
+        Asked asked{static_cast<const SDK::UObject*>(controller), actor, result, true};
+        Guard(&Positioned, &asked);
+    }
+    return result;
+}
+
+bool Picked(void* context) {
+    auto* asked = static_cast<Asked*>(context);
+    asked->yes = director::MayLookAt(asked->who, asked->about);
+    return true;
+}
+
+SDK::AActor* __fastcall PickDetour(void* const* component, void* list) {
+    SDK::AActor* const picked = g_pick(component, list);
+    if (!picked || !component) return picked;
+    Asked asked{static_cast<const SDK::UObject*>(*component), picked, nullptr, true};
+    Guard(&Picked, &asked);
+    return asked.yes ? picked : nullptr;
+}
+
+struct Noise {
+    const SDK::UObject* controller;
+    const SDK::FName* tag;
+    const SDK::FVector* location;
+    const SDK::UObject* instigator;
+};
+
+bool Listened(void* context) {
+    const auto* noise = static_cast<const Noise*>(context);
+    director::Heard(noise->controller, *noise->tag, *noise->location, noise->instigator);
+    return true;
+}
+
+void __fastcall HeardDetour(void* controller, const SDK::FName* tag, const SDK::FVector* location,
+                            std::uint8_t friendly, SDK::AActor* instigator, float expiry) {
+    g_heard(controller, tag, location, friendly, instigator, expiry);
+    if (!tag || !location) return;
+    Noise noise{static_cast<const SDK::UObject*>(controller), tag, location, instigator};
+    Guard(&Listened, &noise);
+}
+
+struct Line {
+    const SDK::UObject* character;
+    const SDK::FString* key;
+};
+
+bool Spoken(void* context) {
+    const auto* line = static_cast<const Line*>(context);
+    director::Voice(line->character, *line->key);
+    return true;
+}
+
+std::uint64_t __fastcall VoiceDetour(SDK::AActor* character, const SDK::FString* key, void* speaker,
+                                     std::uint64_t ignoreIfPlaying) {
+    const std::uint64_t result = g_voice(character, key, speaker, ignoreIfPlaying);
+    if (character && key && (result & 0xFF)) {  // it was said
+        Line line{character, key};
+        Guard(&Spoken, &line);
+    }
+    return result;
+}
+
 bool Matches(const std::uint8_t* at, const char* pattern) {
     for (const char* p = pattern; *p;) {
         if (*p == ' ') {
@@ -138,6 +269,21 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
 }  // namespace
 
 void InstallNativeHooks() {
+    g_sensesHooked = Hook(kTargetTickRva, kTargetTickBytes, reinterpret_cast<void*>(&TargetTickDetour),
+                          reinterpret_cast<void**>(&g_targetTick), "the targeting component's tick");
+    if (g_sensesHooked) {
+        Hook(kPositionRva, kPositionBytes, reinterpret_cast<void*>(&PositionDetour),
+             reinterpret_cast<void**>(&g_position), "the AI's where-is-it");
+        Hook(kPickRva, kPickBytes, reinterpret_cast<void*>(&PickDetour), reinterpret_cast<void**>(&g_pick),
+             "the head tracking choice");
+    } else {
+        Log("AI targeting stays stock");
+    }
+    Hook(kHeardRva, kHeardBytes, reinterpret_cast<void*>(&HeardDetour), reinterpret_cast<void**>(&g_heard),
+         "AddExposedToStimulusTag");
+    Hook(kVoiceRva, kVoiceBytes, reinterpret_cast<void*>(&VoiceDetour), reinterpret_cast<void**>(&g_voice),
+         "PlayRawVO");
+
     g_triggerHooked = Hook(kAimRva, kAimBytes, reinterpret_cast<void*>(&AimDetour), reinterpret_cast<void**>(&g_aim),
                            "ComputeAimAndTrace");
     if (!g_triggerHooked) {
@@ -157,6 +303,10 @@ bool TriggerHooked() {
 
 bool CanString() {
     return g_tryFire && g_tickedAt && GetTickCount64() - g_tickedAt < 500;
+}
+
+bool SensesHooked() {
+    return g_sensesHooked;
 }
 
 }  // namespace mod

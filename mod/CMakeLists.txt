@@ -49,6 +49,7 @@ add_library(NeoAI SHARED
     src/senses.cpp
     src/shotlog.cpp
     src/stage.cpp
+    src/targeting.cpp
     src/weapons.cpp)
 target_include_directories(NeoAI PRIVATE src)
 target_compile_options(NeoAI PRIVATE /W3 /MP /bigobj)

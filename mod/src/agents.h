@@ -73,6 +73,8 @@ struct Agent {
     double noticedAt = -100;   // when the current threat was first noticed
     double threatAt = -100;    // last time a threat was seen, heard close by or shot near us
     double nextSense = 0;
+    double lookedAt = -100;    // last time they looked around (senses::Look)
+    double targetedAt = -100;  // last time their targeting component ticked (targeting.cpp)
     bool surrenderLatched = false;
     float surrenderOdds = 0;
 
@@ -100,7 +102,18 @@ struct Agent {
 
     // Rate limits, so one burst is not thirty separate frights.
     double gunshotAt = -100, gunfireHeardAt = -100, shotAtAt = -100, woundedAt = -100, screamAt = -100,
-           surprisedAt = -100;
+           surprisedAt = -100, breachAt = -100, screamedAt = -100;
+
+    // What the stock AI has been denied (targeting.cpp), so that it can be given back.
+    struct Denied {
+        double firstWanted = -100;   // when stock first had them down as seen and NeoAI had not
+        double since = -100;         // the veto in force since
+        double liftedAt = -100;
+    };
+    std::map<neoai::ActorId, Denied> denied;
+    const SDK::UObject* heldActivity = nullptr;    // the investigate activity whose quarry we hid
+    int heldActivityIndex = -1;
+    neoai::ActorId heldQuarry = 0;
 
     lean::State lean;
     placement::State place;

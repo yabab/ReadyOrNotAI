@@ -213,4 +213,16 @@ float VisibleFraction(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* 
     return seen;
 }
 
+bool Glimpsed(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer, SDK::AReadyOrNotCharacter* target) {
+    static const SDK::FName kBones[] = {MakeName(L"head_end"), MakeName(L"lowerarm_LE"), MakeName(L"lowerarm_RI")};
+    auto* mesh = target->Mesh;
+    if (!IsAlive(mesh)) return false;
+    for (const SDK::FName& bone : kBones) {
+        if (mesh->DoesSocketExist(bone) && ClearLine(world, from, ToCore(mesh->GetSocketLocation(bone)), viewer, target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace mod::game

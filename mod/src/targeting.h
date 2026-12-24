@@ -1,0 +1,37 @@
+// What the stock AI is allowed to know of the other side, from what NeoAI's senses and
+// Memory say (docs/stock-ai/targeting.md). Nothing is ever added to the game's data and no
+// target is made up: someone the stock AI has down as in view, and NeoAI has not seen, has
+// that entry hidden (its value less 1000, so the game's own timer keeps running), and
+// positions it takes from the truth are replaced by the believed ones. Game thread only.
+#pragma once
+
+#include <string>
+
+#include "agents.h"
+#include "sdk.h"
+
+namespace mod::targeting {
+
+// Round the stock targeting component's own tick. Before hides what NeoAI has not seen and
+// an investigator's quarry; After puts believed positions where the game keeps true ones.
+// `act` false is shadow mode: nothing is written, only counted.
+void Before(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::UTargetingComponent* targeting,
+            double now, bool act);
+void After(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::UTargetingComponent* targeting,
+           double now, bool act);
+// The stock AI asks where `other` is: moved to the believed position when `self` has not
+// seen them.
+void Position(Agent& self, const Agent& other, const SDK::ACyberneticController* brain, SDK::FVector& where,
+              double now);
+// Whether head tracking may settle on `other`.
+bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
+// Whether `self` has had `other` in view lately (their own eyes, or being hurt by them).
+bool Sees(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
+// Gives back everything hidden: Senses switched off, or F7.
+void Restore(Roster& roster);
+
+// What has been done since the last call; empty if nothing was looked at.
+std::string Report();
+void Reset();  // a new level
+
+}  // namespace mod::targeting

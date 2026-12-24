@@ -15,7 +15,9 @@
 #include "body.h"
 #include "config.h"
 #include "game.h"
+#include "hook.h"
 #include "log.h"
+#include "targeting.h"
 
 namespace mod::stage {
 namespace {
@@ -223,6 +225,34 @@ float TemplateCover(SDK::UWorld* world, const neoai::Vec3& eye, const neoai::Vec
     return seen / whole;
 }
 
+// Puts `who` on a nav point that `from` cannot see, `nearest`..`furthest` cm from them, and
+// holds them there.
+bool MoveOutOfSight(SDK::UWorld* world, Roster& roster, Agent& who, Agent& from, float nearest, float furthest,
+                    neoai::Vec3* where = nullptr, const neoai::Vec3* keepClearOf = nullptr, float clearance = 0) {
+    if (g_points.size() < 100) SampleNavigation(world, roster, 600, 6000.0f);
+    if (g_points.empty()) return false;
+    const neoai::Vec3 eyes = game::Eyes(from.actor);
+    const neoai::Vec3 base = game::Location(from.actor);
+    const std::size_t first = static_cast<std::size_t>(Random(static_cast<int>(g_points.size())));
+    for (std::size_t i = 0; i < g_points.size(); ++i) {
+        const neoai::Vec3 p = g_points[(first + i) % g_points.size()];
+        const float distance = game::Distance(p, base);
+        if (distance < nearest || distance > furthest || std::fabs(p.z + kHalfHeight - base.z) > 150.0f) continue;
+        if (keepClearOf && game::Distance(p, *keepClearOf) < clearance) continue;
+        if (!game::ClearLine(world, {p.x, p.y, p.z + 15}, {p.x, p.y, p.z + 175}, who.actor, from.actor)) continue;
+        if (TemplateCover(world, eyes, p, false, from.actor, who.actor) > 0) continue;
+        const neoai::Vec3 to{p.x, p.y, p.z + kHalfHeight + 2};
+        StopMoving(who.actor);
+        who.actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+        Held& held = g_held[KeyOf(who)];
+        held.hold = true;
+        held.since = 0;
+        if (where) *where = to;
+        return true;
+    }
+    return false;
+}
+
 void StartSearch(Roster& roster, const Command& c) {
     g_search = {};
     if (g_points.empty()) SampleNavigation(SDK::UWorld::GetWorld(), roster, 400, 6000.0f);
@@ -278,8 +308,14 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
         held.since = other.since = 0;  // a new spot: strafe about it
         other.crouch = targetCrouched;
         other.crouchSet = true;
-        Reply(c, "ok", "dist=%.0f cover=%.2f tried=%zu from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
-              std::hypot(a.x - b.x, a.y - b.y), cover, g_search.next, a.x, a.y, a.z, b.x, b.y, b.z);
+        // apart=1: the shooter takes up the spot and watches it, the target waits out of
+        // sight, so that the shooter has not seen them; `react at=` then brings them on.
+        if (c.Number("apart", 0) > 0 && !MoveOutOfSight(world, roster, *target, *shooter, 300.0f, 2500.0f)) {
+            Reply(c, "fail", "no hidden spot to wait in");
+            return true;
+        }
+        Reply(c, "ok", "dist=%.0f cover=%.2f tried=%zu from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f at=%.0f,%.0f,%.0f",
+              std::hypot(a.x - b.x, a.y - b.y), cover, g_search.next, a.x, a.y, a.z, b.x, b.y, b.z, to.x, to.y, to.z);
         return true;
     }
     if (g_search.next >= g_search.pairs.size()) {
@@ -460,6 +496,297 @@ void Scan(SDK::UWorld* world, Roster& roster, const Command& c) {
     Reply(c, "ok", "rows=%d", rows);
 }
 
+SDK::ACyberneticController* BrainOf(const Agent& agent) {
+    SDK::AController* controller = agent.actor->Controller;
+    return game::IsA(controller, SDK::ACyberneticController::StaticClass())
+               ? static_cast<SDK::ACyberneticController*>(controller)
+               : nullptr;
+}
+
+int IndexOf(Roster& roster, const SDK::UObject* actor) {
+    const Agent* agent = roster.Find(actor);
+    return agent ? agent->index : -1;
+}
+
+// The stock AI's idea of `about`, beside NeoAI's and the truth.
+void Beliefs(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who"));
+    Agent* about = Named(roster, c.Text("about", "player"));
+    SDK::ACyberneticController* brain = who ? BrainOf(*who) : nullptr;
+    if (!who || !about || !brain || !game::IsAlive(brain->TargetingComponent)) {
+        Reply(c, "fail", "no such pair");
+        return;
+    }
+    const double now = game::Time(world);
+    auto* targeting = brain->TargetingComponent;
+    float view = -9999.0f;  // no entry
+    auto& seen = targeting->CharactersSeen;
+    for (int i = 0; i < seen.NumAllocated(); ++i) {
+        if (seen.IsValidIndex(i) && seen[i].First == about->actor) view = seen[i].Second;
+    }
+    const auto sight = who->sights.find(about->id);
+    const double sightAge = sight == who->sights.end() ? -1.0 : now - sight->second.last;
+    const auto contact = who->memory.Recall(about->id, now);
+    const neoai::Vec3 believed = contact ? contact->believedLocation : neoai::Vec3{};
+    const SDK::FVector& kept = targeting->LastKnownTargetPosition;
+    const neoai::Vec3 lktp = game::ToCore(kept);
+    auto* activity = brain->InvestigateStimulusActivity;
+    const bool investigating = game::IsAlive(activity) && brain->CurrentActivity == activity;
+    const SDK::UObject* doing = brain->CurrentActivity;
+    Reply(c, "ok",
+          "view=%.2f canSee=%d sightAge=%.2f lookAge=%.2f tracked=%d last=%d lktp=%.0f,%.0f,%.0f "
+          "truth=%.0f,%.0f,%.0f believed=%.0f,%.0f,%.0f known=%d radius=%.0f toTruth=%.0f toBelief=%.0f "
+          "instigator=%d investigating=%d activity=%s fired=%d pos=%.0f,%.0f,%.0f tickAge=%.2f tickOn=%d "
+          "interval=%.2f",
+          view, static_cast<int>(targeting->CanCharacterBeSeen(about->actor)), sightAge, now - who->lookedAt,
+          IndexOf(roster, targeting->TrackedTarget), IndexOf(roster, targeting->LastTrackedTarget), lktp.x, lktp.y,
+          lktp.z, about->location.x, about->location.y, about->location.z, believed.x, believed.y, believed.z,
+          contact ? 1 : 0, contact ? contact->uncertaintyRadius : -1.0f, game::Distance(lktp, about->location),
+          contact ? game::Distance(lktp, believed) : -1.0f,
+          game::IsAlive(activity) ? IndexOf(roster, activity->Instigator) : -1, investigating,
+          doing ? game::ClassName(doing).c_str() : "-", who->fired, who->location.x, who->location.y,
+          who->location.z, now - who->targetedAt, static_cast<int>(targeting->IsComponentTickEnabled()),
+          targeting->PrimaryComponentTick.TickInterval);
+}
+
+bool ReadPoint(const Command& c, const char* key, neoai::Vec3& out) {
+    const std::string text = c.Text(key);
+    return std::sscanf(text.c_str(), "%f,%f,%f", &out.x, &out.y, &out.z) == 3;
+}
+
+struct Reaction {
+    bool active = false;
+    double start = 0, view = -1, seen = -1, can = -1, tracked = -1, fired = -1;
+    int shots = 0;
+} g_reaction;
+
+// Turns `who` to `target` and times what follows. True when the command is finished.
+bool React(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who"));
+    Agent* target = Named(roster, c.Text("target", "player"));
+    SDK::ACyberneticController* brain = who ? BrainOf(*who) : nullptr;
+    if (!who || !target || !brain || !game::IsAlive(brain->TargetingComponent)) {
+        Reply(c, "fail", "no such pair");
+        g_reaction = {};
+        return true;
+    }
+    const double now = game::Time(world);
+    if (!g_reaction.active) {
+        g_reaction = {};
+        g_reaction.active = true;
+        g_reaction.start = now;
+        g_reaction.shots = who->fired;
+        neoai::Vec3 at;
+        if (ReadPoint(c, "at", at)) {  // the target walks on: the clock starts as they appear
+            StopMoving(target->actor);
+            target->actor->K2_SetActorLocation(game::ToGame(at), false, nullptr, true);
+            Face(who->actor, at, 0);
+        } else {
+            Face(who->actor, target->location, 0);
+        }
+        return false;
+    }
+    const double since = now - g_reaction.start;
+    auto* targeting = brain->TargetingComponent;
+    auto& seen = targeting->CharactersSeen;
+    for (int i = 0; i < seen.NumAllocated(); ++i) {
+        if (seen.IsValidIndex(i) && seen[i].First == target->actor && g_reaction.view < 0) g_reaction.view = since;
+    }
+    const auto sight = who->sights.find(target->id);
+    if (g_reaction.seen < 0 && sight != who->sights.end() && sight->second.last > g_reaction.start) {
+        g_reaction.seen = since;
+    }
+    if (g_reaction.can < 0 && targeting->CanCharacterBeSeen(target->actor)) g_reaction.can = since;
+    if (g_reaction.tracked < 0 && targeting->TrackedTarget == target->actor) g_reaction.tracked = since;
+    if (g_reaction.fired < 0 && who->fired > g_reaction.shots) g_reaction.fired = since;
+    if (g_reaction.fired >= 0 || since > c.Number("timeout", 6.0f)) {
+        Reply(c, "ok", "view=%.3f seen=%.3f can=%.3f tracked=%.3f fired=%.3f down=%d compliant=%d", g_reaction.view,
+              g_reaction.seen, g_reaction.can, g_reaction.tracked, g_reaction.fired, who->down, who->compliant);
+        g_reaction = {};
+        return true;
+    }
+    return false;
+}
+
+// Puts `who` on a nav point that `from` cannot see, `min`..`max` cm from them.
+void HideFrom(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who", "player"));
+    Agent* from = Named(roster, c.Text("from"));
+    if (!who || !from) {
+        Reply(c, "fail", "no such pair");
+        return;
+    }
+    neoai::Vec3 to, clear;
+    const bool apart = ReadPoint(c, "apartfrom", clear);
+    if (MoveOutOfSight(world, roster, *who, *from, c.Number("min", 300.0f), c.Number("max", 1500.0f), &to,
+                       apart ? &clear : nullptr, c.Number("far", 800.0f))) {
+        Reply(c, "ok", "pos=%.0f,%.0f,%.0f dist=%.0f", to.x, to.y, to.z, game::Distance(to, from->location));
+    } else {
+        Reply(c, "fail", "no hidden spot among %zu points", g_points.size());
+    }
+}
+
+std::vector<SDK::ADoor*> Doors(SDK::UWorld* world) {
+    SDK::TArray<SDK::AActor*> found;
+    SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ADoor::StaticClass(), &found);
+    std::vector<SDK::ADoor*> doors;
+    for (int i = 0; i < found.Num(); ++i) {
+        if (game::IsAlive(found[i])) doors.push_back(static_cast<SDK::ADoor*>(found[i]));
+    }
+    return doors;
+}
+
+// The verbs that stage what a character hears, sees and is ordered to do. False: not one.
+bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finished) {
+    finished = true;
+    if (c.verb == "beliefs") {
+        Beliefs(world, roster, c);
+    } else if (c.verb == "react") {
+        finished = React(world, roster, c);
+    } else if (c.verb == "hide") {
+        HideFrom(world, roster, c);
+    } else if (c.verb == "doors") {
+        Agent* who = Named(roster, c.Text("near", "player"));
+        const float range = c.Number("range", 3000.0f);
+        int count = 0;
+        for (SDK::ADoor* door : Doors(world)) {
+            const neoai::Vec3 at = game::Location(door);
+            const float distance = who ? game::Distance(at, who->location) : 0.0f;
+            if (distance > range) continue;
+            Reply(c, "item", "id=%d dist=%.0f open=%d locked=%d pos=%.0f,%.0f,%.0f", door->Index, distance,
+                  static_cast<int>(door->IsOpen()), static_cast<int>(door->IsLocked()), at.x, at.y, at.z);
+            ++count;
+        }
+        Reply(c, "ok", "doors=%d", count);
+    } else if (c.verb == "door") {
+        Agent* who = Named(roster, c.Text("who", "player"));
+        const int id = static_cast<int>(c.Number("id", -1));
+        const std::string action = c.Text("action", "kick");
+        for (SDK::ADoor* door : Doors(world)) {
+            if (door->Index != id || !who) continue;
+            struct Breaking {
+                SDK::ADoor* door;
+                SDK::AReadyOrNotCharacter* by;
+                const std::string* action;
+            } breaking{door, who->actor, &action};
+            AsTheGame(
+                [](void* context) {
+                    auto* b = static_cast<Breaking*>(context);
+                    if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
+                    else if (*b->action == "ram") b->door->RamDoor(b->by, true);
+                    else b->door->ExplodeDoor(b->by, b->by, false);
+                },
+                &breaking);
+            Reply(c, "ok", "%s door %d", action.c_str(), id);
+            return true;
+        }
+        Reply(c, "fail", "no such door or character");
+    } else if (c.verb == "senses") {
+        const std::string report = targeting::Report();
+        Reply(c, "ok", "%s", report.empty() ? "senses: nothing to report" : report.c_str());
+    } else {
+        Agent* who = Named(roster, c.Text("who", "player"));
+        if (c.verb == "face") {
+            Agent* at = Named(roster, c.Text("at", "player"));
+            if (!who || !at) Reply(c, "fail", "no such pair");
+            else {
+                Face(who->actor, at->location, 0, c.Number("turn", 0));
+                Reply(c, "ok", "turned=%.0f", c.Number("turn", 0));
+            }
+        } else if (c.verb == "teleport") {
+            neoai::Vec3 to;
+            if (!who || !ReadPoint(c, "pos", to)) Reply(c, "fail", "need who= and pos=x,y,z");
+            else {
+                StopMoving(who->actor);
+                who->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+                Reply(c, "ok", "pos=%.0f,%.0f,%.0f", to.x, to.y, to.z);
+            }
+        } else if (c.verb == "noise") {
+            neoai::Vec3 at = who ? who->location : neoai::Vec3{};
+            ReadPoint(c, "pos", at);
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                const std::string tag = c.Text("tag", "Gunshot");
+                SDK::UAISense_Hearing::ReportNoiseEvent(world, game::ToGame(at), c.Number("loud", 2.5f), who->actor,
+                                                        c.Number("range", 0), game::MakeName(Wide(tag).c_str()));
+                Reply(c, "ok", "%s at %.0f,%.0f,%.0f", tag.c_str(), at.x, at.y, at.z);
+            }
+        } else if (c.verb == "voice") {
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                const std::wstring key = Wide(c.Text("key", "[BARK]Pain"));
+                struct Line {
+                    SDK::AReadyOrNotCharacter* who;
+                    const wchar_t* key;
+                    bool said;
+                } line{who->actor, key.c_str(), false};
+                AsTheGame(
+                    [](void* context) {
+                        auto* l = static_cast<Line*>(context);
+                        l->said = l->who->PlayRawVO(SDK::FString(l->key), SDK::FString(L""), false);
+                    },
+                    &line);
+                Reply(c, "ok", "said=%d", static_cast<int>(line.said));
+            }
+        } else if (c.verb == "surrender") {
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                static_cast<SDK::ACyberneticCharacter*>(who->actor)->Surrender();
+                Reply(c, "ok", "surrendered");
+            }
+        } else if (c.verb == "state") {
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                // name: how the log names them.
+                Reply(c, "ok", "down=%d compliant=%d surrendered=%d arrested=%d stress=%.2f morale=%.2f fired=%d "
+                      "pos=%.0f,%.0f,%.0f health=%.2f name=%s",
+                      who->down, who->compliant, static_cast<int>(who->actor->IsSurrendered()),
+                      static_cast<int>(who->actor->IsArrested()), who->stress, who->morale, who->fired,
+                      who->location.x, who->location.y, who->location.z, who->health,
+                      game::Name(who->actor).c_str());
+            }
+        } else if (c.verb == "quarry") {
+            // Names whom an investigator is after, as the game does when it ties a noise to
+            // somebody: it then walks to where that character really is.
+            SDK::ACyberneticController* brain = who ? BrainOf(*who) : nullptr;
+            Agent* target = Named(roster, c.Text("target", "player"));
+            auto* activity = brain ? brain->InvestigateStimulusActivity : nullptr;
+            if (!game::IsAlive(activity) || brain->CurrentActivity != activity || !target) {
+                Reply(c, "fail", "not investigating");
+            } else {
+                activity->Instigator = target->actor;
+                Reply(c, "ok", "quarry=%d", target->index);
+            }
+        } else if (c.verb == "config") {
+            SDK::ACyberneticController* brain = who ? BrainOf(*who) : nullptr;
+            if (!brain || !game::IsAlive(brain->SightConfig) || !game::IsAlive(brain->HearingConfig)) {
+                Reply(c, "fail", "no AI");
+            } else {
+                Reply(c, "ok", "sight=%.0f lose=%.0f halfAngle=%.0f hearing=%.0f", brain->SightConfig->SightRadius,
+                      brain->SightConfig->LoseSightRadius, brain->SightConfig->PeripheralVisionAngleDegrees,
+                      brain->HearingConfig->HearingRange);
+            }
+        } else if (c.verb == "order") {
+            auto* manager = static_cast<SDK::USWATManager*>(
+                SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
+            Agent* target = Named(roster, c.Text("target"));
+            if (!game::IsAlive(manager) || !target) {
+                Reply(c, "fail", "no SWAT manager or target");
+            } else {
+                const std::string kind = c.Text("kind", "restrain");
+                const SDK::FVector at = game::ToGame(target->location);
+                if (kind == "restrain") manager->GiveRestrainCommand(target->actor, SDK::ETeamType::TT_SQUAD, at);
+                else if (kind == "move") manager->GiveMoveCommand(SDK::ETeamType::TT_SQUAD, at);
+                else manager->GiveSearchAndSecureCommand(SDK::ETeamType::TT_SQUAD, at, false);
+                Reply(c, "ok", "ordered %s", kind.c_str());
+            }
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 // True when the command is finished.
 bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     SDK::APlayerController* pc = Controller(world);
@@ -558,6 +885,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "released");
         return true;
     }
+    if (bool finished = true; Situation(world, *roster, c, finished)) return finished;
 
     Agent* who = Named(*roster, c.Text("who", c.Text("shooter").c_str()));
     if (!who) {
@@ -677,6 +1005,7 @@ void Reset() {
     g_held.clear();
     g_points.clear();
     g_search = {};
+    g_reaction = {};
 }
 
 }  // namespace mod::stage

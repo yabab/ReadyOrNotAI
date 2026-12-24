@@ -20,6 +20,7 @@
 #include "senses.h"
 #include "shotlog.h"
 #include "stage.h"
+#include "targeting.h"
 #include "weapons.h"
 
 namespace mod::director {
@@ -31,6 +32,10 @@ constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
+// One bang is one fright, and one cry one scream, however many times the game reports it.
+constexpr double kOneBangSeconds = 2.0;
+constexpr double kOneScreamSeconds = 4.0;
+constexpr float kDoorHeight = 90.0f;  // a door's noise comes from its floor; a body is this much up
 constexpr double kSenseEverySeconds = 0.2;
 constexpr double kThinkEverySeconds = 0.1;
 constexpr int kLookTraces = 28;  // the most one character's look around is likely to cost
@@ -40,6 +45,8 @@ const SDK::UWorld* g_world = nullptr;
 bool g_live = false;    // in a level we may change
 bool g_change = true;   // master switch (F7)
 bool g_overlay = true;  // F8
+bool g_acting = false;  // the senses are steering the stock AI
+int g_breaches = 0, g_screams = 0, g_noises = 0;
 bool g_started = false;
 double g_lastThink = -1;
 double g_nextSurvey = 0, g_nextSummary = 0;
@@ -83,13 +90,14 @@ std::string Status() {
     snprintf(text, sizeof text,
              "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s",
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s",
              g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
              !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
-             cfg.lean && cfg.placement ? "on" : "off");
+             cfg.lean && cfg.placement ? "on" : "off",
+             !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off");
     return text;
 }
 
@@ -103,6 +111,9 @@ void EnterWorld(const SDK::UWorld* world) {
     placement::Reset();
     shotlog::Reset();
     stage::Reset();
+    targeting::Reset();  // nothing of the old level's to give back
+    g_acting = false;
+    g_breaches = g_screams = g_noises = 0;
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -117,6 +128,36 @@ float Muffled(SDK::UWorld* world, const neoai::Vec3& point, const Agent& agent, 
                                                                                        : distance * kWallMuffle;
 }
 
+void Breach(Agent& listener, float distance, double now) {
+    if (now - listener.breachAt < kOneBangSeconds) return;
+    const float before = listener.stress;
+    mind::Stress(listener, neoai::StressEvent::DoorBreached, distance);
+    if (listener.stress == before) return;  // too far to count: a nearer one still may
+    listener.breachAt = now;
+    ++g_breaches;
+    if (Cfg().sensesLog) {
+        Log("breach: %s at %.0f cm, stress %.2f -> %.2f", game::Name(listener.actor).c_str(), distance, before,
+            listener.stress);
+    }
+}
+
+// A cry of pain or fear, heard by everyone near enough.
+void Scream(Agent& screamer, double now, const char* what) {
+    if (now - screamer.screamedAt < kOneScreamSeconds) return;
+    screamer.screamedAt = now;
+    ++g_screams;
+    for (Agent* agent : g_roster.All()) {
+        if (agent == &screamer) continue;
+        const float before = agent->stress;
+        mind::Stress(*agent, neoai::StressEvent::ScreamNearby, game::Distance(screamer.location, agent->location));
+        if (Cfg().sensesLog && agent->stress != before) {
+            Log("scream: %s (%s) heard by %s at %.0f cm, stress %.2f -> %.2f", game::Name(screamer.actor).c_str(),
+                what, game::Name(agent->actor).c_str(), game::Distance(screamer.location, agent->location), before,
+                agent->stress);
+        }
+    }
+}
+
 void OnShout(SDK::UWorld* world, Agent& source, double now) {
     const neoai::Vec3 mouth = game::Eyes(source.actor);
     for (Agent* agent : g_roster.All()) {
@@ -124,16 +165,7 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
         const float distance = game::Distance(source.location, agent->location);
         if (distance > kShoutRange) continue;
         const bool fresh = senses::IsFresh(*agent, source, now);
-
-        neoai::Stimulus stimulus;
-        stimulus.source = source.id;
-        stimulus.sourceRole = source.role;
-        stimulus.sense = neoai::Sense::Hearing;
-        stimulus.noise = neoai::Noise::Shout;
-        stimulus.location = source.location;
-        stimulus.time = now;
-        stimulus.distance = distance;
-        agent->memory.Observe(stimulus);
+        senses::Hear(*agent, source, neoai::Noise::Shout, source.location, distance, now);
 
         if (!IsThreat(*agent, source)) continue;
         const float heard = Muffled(world, mouth, *agent, source.actor);
@@ -168,15 +200,7 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         }
         if (felt < 600.0f) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
         if (thrower && agent != thrower) {
-            neoai::Stimulus stimulus;
-            stimulus.source = thrower->id;
-            stimulus.sourceRole = thrower->role;
-            stimulus.sense = neoai::Sense::Hearing;
-            stimulus.noise = neoai::Noise::Explosion;
-            stimulus.location = at;
-            stimulus.time = now;
-            stimulus.distance = felt;
-            agent->memory.Observe(stimulus);
+            senses::Hear(*agent, *thrower, neoai::Noise::Explosion, at, felt, now);
         }
     }
 }
@@ -269,7 +293,131 @@ bool LeanTest(double now) {
     return wanted;
 }
 
+// The AI whose controller this is, or whose controller has this targeting component.
+Agent* ByBrain(const SDK::UObject* controller, const SDK::UObject* component, SDK::ACyberneticController** brain) {
+    for (Agent* agent : g_roster.All()) {
+        if (!agent->ai || !game::IsAlive(agent->actor, agent->index)) continue;
+        SDK::AController* mine = agent->actor->Controller;
+        if (!mine || (controller && mine != controller)) continue;
+        if (!game::IsA(mine, SDK::ACyberneticController::StaticClass())) continue;
+        auto* cybernetic = static_cast<SDK::ACyberneticController*>(mine);
+        if (component && cybernetic->TargetingComponent != component) continue;
+        *brain = cybernetic;
+        return agent;
+    }
+    return nullptr;
+}
+
+// The level we may change, or null.
+SDK::UWorld* Live() {
+    if (!g_live) return nullptr;
+    SDK::UWorld* world = game::World();
+    return world == g_world ? world : nullptr;
+}
+
 }  // namespace
+
+void TargetingTick(const SDK::UObject* component, bool after) {
+    const bool act = g_change && Cfg().senses;
+    if (!act && !Cfg().sensesLog) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(nullptr, component, &brain);
+    if (!self) return;
+    auto* targeting = brain->TargetingComponent;
+    if (after) targeting::After(g_roster, *self, brain, targeting, game::Time(world), act);
+    else targeting::Before(g_roster, *self, brain, targeting, game::Time(world), act);
+}
+
+void PositionOf(const SDK::UObject* controller, const SDK::UObject* actor, SDK::FVector& where) {
+    if (!g_change || !Cfg().senses || !controller) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    const Agent* other = g_roster.Find(actor);
+    if (!other) return;
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(controller, nullptr, &brain);
+    if (self && self != other) targeting::Position(*self, *other, brain, where, game::Time(world));
+}
+
+bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor) {
+    if (!g_change || !Cfg().senses || !component) return true;
+    SDK::UWorld* world = Live();
+    if (!world) return true;
+    const perf::Scope timed;
+    const Agent* other = g_roster.Find(actor);
+    if (!other) return true;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(nullptr, component, &brain);
+    return !self || self == other || targeting::MayLookAt(*self, *other, brain, game::Time(world));
+}
+
+void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
+           const SDK::UObject* instigator) {
+    if ((!Cfg().senses && !Cfg().stress) || !controller) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    Agent* source = g_roster.Find(instigator);
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self || self->down) return;
+    const double now = game::Time(world);
+    const std::string name = tag.ToString();
+    neoai::Vec3 at = game::ToCore(location);
+
+    // What a shot or a blast does where it lands says nothing of where its maker stands.
+    static const std::pair<const char*, neoai::Noise> kPlaced[] = {
+        {"Gunshot", neoai::Noise::Gunshot},  {"SuppressedGunshot", neoai::Noise::Gunshot},
+        {"Footstep", neoai::Noise::Footstep}, {"Falling", neoai::Noise::Footstep},
+        {"KickDoor", neoai::Noise::Door},    {"RamDoor", neoai::Noise::Door},
+        {"RammedDoor", neoai::Noise::Door},  {"ExplodeDoor", neoai::Noise::Door},
+        {"MoveDoor", neoai::Noise::Door},    {"DoorUse", neoai::Noise::Door},
+        {"SWATYellForCompliance", neoai::Noise::Shout}, {"DeathScream", neoai::Noise::Voice},
+        {"Trap", neoai::Noise::None},        {"AlarmTrap", neoai::Noise::None},
+        {"TrapAlert", neoai::Noise::None}};
+    const auto placed = std::find_if(std::begin(kPlaced), std::end(kPlaced),
+                                     [&](const auto& entry) { return name == entry.first; });
+    const bool breach = name == "KickDoor" || name == "RamDoor" || name == "RammedDoor" || name == "ExplodeDoor" ||
+                        name.rfind("Explosion", 0) == 0;
+
+    ++g_noises;
+    if (Cfg().sensesLog) {
+        const float off = source ? game::Distance(at, source->location) : -1.0f;
+        Log("heard: %s %s by %s, %.0f cm off, %.0f cm from them (%.0f up)", game::Name(self->actor).c_str(),
+            name.c_str(), source ? game::Name(source->actor).c_str() : "nobody",
+            game::Distance(self->location, at), off, source ? at.z - source->location.z : 0.0f);
+    }
+    if (Cfg().stress && breach) Breach(*self, game::Distance(self->location, at), now);
+    if (!source || source == self) return;
+    if (Cfg().stress && name == "DeathScream") Scream(*source, now, "death");
+    if (Cfg().senses && placed != std::end(kPlaced)) {
+        if (placed->second == neoai::Noise::Door) at.z += kDoorHeight;
+        const bool hostile = IsThreat(*self, *source) && placed->second == neoai::Noise::Gunshot;
+        senses::Hear(*self, *source, placed->second, at, game::Distance(self->location, at), now, hostile);
+    }
+}
+
+void Voice(const SDK::UObject* character, const SDK::FString& key) {
+    if (!Cfg().stress || !key.IsValid()) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    Agent* who = g_roster.Find(character);
+    if (!who) return;
+    const std::string line = key.ToString();
+    // The lines that are a cry: of pain, or of someone at the end of their nerve.
+    static const char* const kCries[] = {"Pain", "Death", "Hostage", "Flashed", "Gassed", "Tased", "Stunned",
+                                         "ToxicGas", "Fleeing"};
+    const std::size_t close = line.find(']');
+    const std::string word = close == std::string::npos ? line : line.substr(close + 1);
+    if (Cfg().sensesLog) Log("voice: %s %s", game::Name(who->actor).c_str(), line.c_str());
+    if (std::none_of(std::begin(kCries), std::end(kCries), [&](const char* cry) { return word == cry; })) return;
+    Scream(*who, game::Time(world), line.c_str());
+}
 
 void Frame() {
     SDK::UWorld* world = game::World();
@@ -300,6 +448,9 @@ void Frame() {
     const double now = game::Time(world);
     g_roster.Refresh(world, now);
     g_live = true;
+    const bool acting = g_change && Cfg().senses;
+    if (g_acting && !acting) targeting::Restore(g_roster);  // F7 or Senses=0: the stock AI again
+    g_acting = acting;
     stage::Frame(world, &g_roster, now);
     shotlog::Flush(now);
 
@@ -364,6 +515,12 @@ void Frame() {
         if (!strings.empty()) Log("%s", strings.c_str());
         const std::string placing = placement::Report();
         if (!placing.empty()) Log("%s", placing.c_str());
+        const std::string senses = targeting::Report();
+        if (!senses.empty()) Log("%s", senses.c_str());
+        if (g_noises || g_breaches || g_screams) {
+            Log("So far this level: %d noises the AI heard, %d frights from doors and blasts, %d screams", g_noises,
+                g_breaches, g_screams);
+        }
         const std::string cost = perf::Report();
         if (!cost.empty()) Log("%s", cost.c_str());
     }
@@ -426,13 +583,7 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             if (Agent* source = g_roster.Find(object)) OnShout(world, *source, now);
             break;
         case Event::Scream:
-            if (Agent* source = g_roster.Find(object)) {
-                for (Agent* agent : g_roster.All()) {
-                    if (agent == source) continue;
-                    mind::Stress(*agent, neoai::StressEvent::ScreamNearby,
-                                 game::Distance(source->location, agent->location));
-                }
-            }
+            if (Agent* source = g_roster.Find(object)) Scream(*source, now, "injured");
             break;
         case Event::GrenadeDetonated:
             if (game::IsA(object, SDK::ABaseGrenade::StaticClass())) {
@@ -460,12 +611,21 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
         case Event::Posed:
             lean::OnPose(object, g_roster, now);
             break;
+        case Event::DoorDamaged: {
+            const auto* damage = static_cast<const SDK::Params::Door_Multicast_PlayDoorDamageSound*>(params);
+            if (!damage || (damage->DoorDamage != SDK::EDoorDamageType::DDT_Ramming &&
+                            damage->DoorDamage != SDK::EDoorDamageType::DDT_Kicking)) {
+                break;
+            }
+            [[fallthrough]];
+        }
         case Event::Breach: {
-            if (!game::IsA(object, SDK::AActor::StaticClass())) break;
+            if (!game::IsA(object, SDK::AActor::StaticClass()) || !Cfg().stress) break;
             const neoai::Vec3 at = game::Location(static_cast<const SDK::AActor*>(object));
+            if (Cfg().sensesLog) Log("door bang: %s", game::Name(object).c_str());
             for (Agent* agent : g_roster.All()) {
                 const float distance = game::Distance(at, agent->location);
-                if (distance < kBreachRange) mind::Stress(*agent, neoai::StressEvent::DoorBreached, distance);
+                if (distance < kBreachRange) Breach(*agent, distance, now);
             }
             break;
         }

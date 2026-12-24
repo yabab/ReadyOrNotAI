@@ -13,6 +13,10 @@ bool InstallHook();
 // a fault in it disables the mod. Returns what `body` returned, or false if it did not run.
 bool Guard(bool (*body)(void*), void* context);
 
+// For the test stage, from inside a guarded handler: runs `body` so that the game calls it
+// makes are seen by the hooks, as the game's own are.
+void AsTheGame(void (*body)(void*), void* context);
+
 void Disable(const char* reason);
 bool Disabled();
 

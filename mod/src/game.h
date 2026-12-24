@@ -59,5 +59,8 @@ std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Ve
 // `aim`, when given and something is visible, receives the middle of what can be seen.
 float VisibleFraction(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer,
                       SDK::AReadyOrNotCharacter* target, neoai::Vec3* aim = nullptr);
+// Whether the top of the head or a forearm shows: what the game's own sight also counts,
+// for when VisibleFraction finds nothing and the game says they are in view.
+bool Glimpsed(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer, SDK::AReadyOrNotCharacter* target);
 
 }  // namespace mod::game

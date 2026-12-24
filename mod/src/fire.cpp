@@ -366,16 +366,8 @@ void Consequences(Roster& roster, Agent& shooter, const Ray& ray, double now) {
                 mind::Stress(*other, neoai::StressEvent::GunshotNearby,
                              other->role == shooter.role ? distance * 2 : distance);
             }
-            neoai::Stimulus stimulus;
-            stimulus.source = shooter.id;
-            stimulus.sourceRole = shooter.role;
-            stimulus.sense = neoai::Sense::Hearing;
-            stimulus.noise = neoai::Noise::Gunshot;
-            stimulus.location = shooter.location;
-            stimulus.time = now;
-            stimulus.distance = distance;
-            stimulus.hostile = IsThreat(*other, shooter);
-            other->memory.Observe(stimulus);
+            senses::Hear(*other, shooter, neoai::Noise::Gunshot, shooter.location, distance, now,
+                         IsThreat(*other, shooter));
         }
         if (nearMiss && other->ai && IsThreat(*other, shooter)) senses::Notice(*other, shooter, fresh, now);
     }

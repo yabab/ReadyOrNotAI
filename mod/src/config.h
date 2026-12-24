@@ -26,12 +26,14 @@ struct Config {
     bool fireModes = true;        // burst and automatic fire when the odds call for it
     bool lean = true;             // free lean in six directions for every AI
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
+    bool senses = true;           // AI target and move on what they saw and heard, not on the truth
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm
     int overlayMaxAgents = 8;
     float sightRange = 6000.0f;        // cm
     float sightHalfAngle = 75.0f;      // degrees
+    float lostSightSeconds = 1.0f;     // unseen this long before the stock AI is denied a target
 
     float surrenderSurprise = 0.4f;    // surprise needed before NeoAI offers surrender
     int traceBudget = 200;             // line traces NeoAI may spend in one frame
@@ -62,6 +64,7 @@ struct Config {
     bool survey = false;               // log every AI's raw game state periodically
     bool shotLog = false;              // one record per AI round: odds, conditions, what it hit
     bool stage = false;                // test staging from stage.cmd (scripts/tests); not for play
+    bool sensesLog = false;            // log every change the senses make and what is heard
     std::string leanTest;              // a direction or "cycle": AI just lean, to look at
     std::string leanTestRole;          // suspect, civilian, swat; empty = all
 };

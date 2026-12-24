@@ -20,6 +20,7 @@ enum class Event {
     Damaged,           // object: the character hurt
     Downed,            // object: the character killed or incapacitated
     Breach,            // object: the door blown or kicked in
+    DoorDamaged,       // object: the door, params: what did it (a ram or a kick counts)
     Posed,             // object: an anim instance whose pose has just been evaluated
     PointDamage,       // object: the weapon (or character) reporting a hit, params: what it struck
     DamageBlocked,     // object: the character whose armour stopped a round
@@ -38,5 +39,17 @@ void AfterPull(fire::Pull& pull);
 // Once a frame, from the game's own tick: the rounds of running bursts that are ready to
 // be fired are written to `out`; returns how many.
 int GameTick(fire::Due* out, int capacity);
+
+// The stock targeting component's tick, before (`after` false) and after it has run.
+void TargetingTick(const SDK::UObject* component, bool after);
+// The stock AI (`controller`) has been told where `actor` is: may move `where`.
+void PositionOf(const SDK::UObject* controller, const SDK::UObject* actor, SDK::FVector& where);
+// Head tracking is about to settle on `actor`. False to have it look elsewhere.
+bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor);
+// The stock AI `controller` heard a noise.
+void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
+           const SDK::UObject* instigator);
+// `character` speaks the line `key`.
+void Voice(const SDK::UObject* character, const SDK::FString& key);
 
 }  // namespace mod::director

@@ -230,6 +230,7 @@ void Load() {
     Read(L"Features", L"FireModes", c.fireModes);
     Read(L"Features", L"Lean", c.lean);
     Read(L"Features", L"Placement", c.placement);
+    Read(L"Features", L"Senses", c.senses);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);
@@ -251,6 +252,7 @@ void Load() {
     Read(L"Mod", L"OverlayMaxAgents", c.overlayMaxAgents);
     Read(L"Mod", L"SightRange", c.sightRange);
     Read(L"Mod", L"SightHalfAngle", c.sightHalfAngle);
+    Read(L"Mod", L"LostSightSeconds", c.lostSightSeconds);
     Read(L"Mod", L"SurrenderSurprise", c.surrenderSurprise);
     Read(L"Mod", L"TraceBudget", c.traceBudget);
     Read(L"Mod", L"DecisionsPerFrame", c.decisionsPerFrame);
@@ -258,6 +260,7 @@ void Load() {
     Read(L"Debug", L"Survey", c.survey);
     Read(L"Debug", L"ShotLog", c.shotLog);
     Read(L"Debug", L"Stage", c.stage);
+    Read(L"Debug", L"SensesLog", c.sensesLog);
     g_config = c;
     LoadSkills();
     LoadWeapons();

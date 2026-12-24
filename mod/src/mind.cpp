@@ -20,6 +20,7 @@ constexpr float kBehindDegrees = 110.0f;
 constexpr double kStillAwareSeconds = 5.0;  // how long a threat counts as present
 constexpr float kScreamStress = 0.75f;
 constexpr double kScreamEverySeconds = 12.0;
+constexpr double kRealScreamSeconds = 4.0;
 
 int g_surrenders = 0;
 
@@ -136,8 +137,9 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
     }
 
     // A terrified civilian screams, and that spreads.
-    if (agent.role == neoai::Role::Civilian && agent.stress > kScreamStress && now - agent.screamAt > kScreamEverySeconds) {
-        agent.screamAt = now;
+    if (agent.role == neoai::Role::Civilian && agent.stress > kScreamStress && now - agent.screamAt > kScreamEverySeconds &&
+        now - agent.screamedAt > kRealScreamSeconds) {  // not on top of a cry the game has just made
+        agent.screamAt = agent.screamedAt = now;
         for (Agent* other : roster.All()) {
             if (other != &agent) {
                 Stress(*other, neoai::StressEvent::ScreamNearby, game::Distance(agent.location, other->location));

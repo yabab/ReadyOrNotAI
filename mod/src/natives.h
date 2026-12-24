@@ -14,4 +14,8 @@ bool TriggerHooked();
 // arriving; without them every pull is one round, as the game chooses.
 bool CanString();
 
+// False when the targeting component's tick could not be hooked: the stock AI then targets
+// and moves as it always did, whatever Features Senses says.
+bool SensesHooked();
+
 }  // namespace mod

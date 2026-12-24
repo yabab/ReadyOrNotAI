@@ -179,6 +179,14 @@ bool Guard(bool (*body)(void*), void* context) {
     return result;
 }
 
+void AsTheGame(void (*body)(void*), void* context) {
+    if (GetCurrentThreadId() != g_gameThread) return;
+    const bool busy = g_busy;
+    g_busy = false;
+    body(context);
+    g_busy = busy;
+}
+
 void Disable(const char* reason) {
     if (!g_disabled.exchange(true)) Log("NeoAI disabled for this session: %s. Stock AI continues.", reason);
 }
