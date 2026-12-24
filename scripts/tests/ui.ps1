@@ -30,8 +30,9 @@ function Get-Screen([string]$Do, [string]$With = '') {
                 title = $Matches[5] }
         }
         elseif ($item -match '^entry=(\d+) name=(.*)$') { $entries += $Matches[2] }
-        elseif ($item -match '^row=(\d+) position=(\d+) text=(.*)$') {
-            $rows += [pscustomobject]@{ row = [int]$Matches[1]; position = [int]$Matches[2]; text = $Matches[3] }
+        elseif ($item -match '^row=(\d+) position=(\d+) y=(-?\d+) text=(.*)$') {
+            $rows += [pscustomobject]@{ row = [int]$Matches[1]; position = [int]$Matches[2]; y = [int]$Matches[3]
+                text = $Matches[4] }
         }
     }
     [pscustomobject]@{ Ok = $answer.Ok; Keys = $keys; Entries = $entries; Rows = $rows }
@@ -79,8 +80,10 @@ try {
         Copy-Item -LiteralPath $inputIni $rebound -Force
 
         # ---- the squad list --------------------------------------------------------------
-        $squad = @((Send-Stage 'squad').Items | ForEach-Object {
-                if ($_ -match 'codename=(\S+) ') { $Matches[1].ToUpper() } })
+        $members = @((Send-Stage 'squad').Items | ForEach-Object {
+                if ($_ -match 'codename=(\S+) team=(\d+) ') {
+                    [pscustomobject]@{ Codename = $Matches[1].ToUpper(); Team = [int]$Matches[2] } } })
+        $squad = @($members | ForEach-Object { $_.Codename })
         $list = Get-Screen 'hud'
         $list.Rows | ForEach-Object { Write-Host "     row $($_.row) position $($_.position): $($_.text)" }
         Assert-That ($list.Rows.Count -ge 4) "the squad list has its rows ($($list.Rows.Count))"
@@ -88,9 +91,18 @@ try {
         $codes = @($named | ForEach-Object { [void]($_.text -match '\((\w+)\)$'); $Matches[1] } | Sort-Object -Unique)
         Assert-That (@($squad | Where-Object { $codes -notcontains $_ }).Count -eq 0 -and $squad.Count -gt 0) `
             "every officer is named with their codename (squad $($squad -join ' '); list $($codes -join ' '))"
-        $order = 'ALPHA', 'BRAVO', 'CHARLIE', 'DELTA'
+        # Team 1 is red, 2 blue; the game gives blue the first two squad positions.
+        $wrong = @($members | Where-Object { ($_.Codename -in 'ALPHA', 'BRAVO') -ne ($_.Team -eq 1) })
+        Assert-That ($wrong.Count -eq 0) `
+            "red is Alpha and Bravo, blue Charlie and Delta ($(($members | ForEach-Object { "$($_.Codename)=$($_.Team)" }) -join ' '))"
+        $order = 'CHARLIE', 'DELTA', 'ALPHA', 'BRAVO'
         Assert-That (@($named | Where-Object { $_.text -notmatch "\($($order[$_.position])\)$" }).Count -eq 0) `
-            "each by the codename of the row's own place"
+            "each row by the codename of its own officer"
+        # One of the two lists (mouse or gamepad) is on screen: that one's rows have places.
+        $drawn = @($list.Rows | Where-Object { $_.row -lt 4 -and $_.y -gt 0 })
+        if ($drawn.Count -lt 4) { $drawn = @($list.Rows | Where-Object { $_.row -ge 4 -and $_.y -gt 0 }) }
+        $reads = @($drawn | Sort-Object y | ForEach-Object { if ($_.text -match '\((\w+)\)$') { $Matches[1] } })
+        Assert-That (($reads -join ' ') -eq 'ALPHA BRAVO CHARLIE DELTA') "top to bottom the list reads Alpha to Delta ($($reads -join ' '))"
         Assert-That (@($named | Where-Object { $_.text -match '\)\s*\((ALPHA|BRAVO|CHARLIE|DELTA)\)$' }).Count -eq 0) `
             'and only once'
 

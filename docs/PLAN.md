@@ -67,8 +67,10 @@ has been played through a mission**: the checks place characters and ask one thi
 - **SWAT orders 1-5:** all five. Member keys are F8 to F11 to begin with.
 - **Member keys in the game's settings:** the controls screen lists one for each of Alpha to
   Delta (Teamwork), saved with your other bindings.
-- **Codenames in the squad list:** each officer's codename stands beside their name at the
-  bottom right.
+- **Codenames:** red team is Alpha and Bravo, blue Charlie and Delta. Each stands beside the
+  officer's name at the bottom right, and the list reads Alpha to Delta from the top.
+- **Lowering your weapon near a wall:** by how far it sticks out as fitted, not by the margins
+  typed into the game's data (`LowReadyByLength=1`).
 - **Posture, stress and injury on your own rounds:** built, off (`PlayerPenalties=0`).
 - **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
   your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.

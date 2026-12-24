@@ -638,9 +638,9 @@ for anything else.
 ## 10. Open questions
 * The M249 and RPD have no recoil in the game's data, so neither does the player, nor the AI here:
   their automatic fire is very accurate. Add kick from heft anyway?
-* `LowReadyRangeOffset` is 200 on the G3A3: obeying it, as the player must, stops its owner firing
-  within about 2.7 m of a wall. A setting now decides (`[Features] G3A3LowReady`, 0 by default: an
-  offset of 100 cm or more is left out of the low-ready distance). Which is right is still open.
+* `LowReadyRangeOffset` is 200 on the G3A3, which would stop an AI holding it from firing within
+  about 2.7 m of a wall: it is left out (`[Features] G3A3LowReady=1` obeys it). The player's own
+  weapons are set from their length (`LowReadyByLength`, docs/stock-ai/weapon-handling.md).
 * Keep the weight term (`weight_exponent`), given that the game ignores weight?
 * A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
   very close range?
@@ -678,7 +678,11 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   fullscreen toggle is held off while NeoAI is on.
 * **Codenames.** Where the game writes "Alpha" for the first in a queue at a door and "Bravo" for
   the second ("Swap With Alpha"), the line reads "1. Charlie": the number is the place, the name is
-  who holds it now ("(open)" if nobody). An officer's codename is their `SquadPosition`.
+  who holds it now ("(open)" if nobody). Codenames go by team: red is Alpha and Bravo, blue
+  Charlie and Delta, the first of each team first. The game's `ESquadPosition` has names of its
+  own (`SP_Alpha`, `SP_Beta`, ...) that are not these: its first two positions are blue.
+  The squad list draws blue's box over red's, so the two boxes are shifted past each other
+  (`SetRenderTranslation`; the game's widgets stay as it built them) to read Alpha to Delta.
   The squad list at the bottom right of the screen has it after each name: "Name (ALPHA)".
 
 **How.** The command menu is native code (`USwatCommandWidget`; the widget blueprint is only its

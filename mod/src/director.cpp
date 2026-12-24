@@ -21,6 +21,7 @@
 #include "placement.h"
 #include "search.h"
 #include "log.h"
+#include "lowready.h"
 #include "melee.h"
 #include "mind.h"
 #include "movement.h"
@@ -120,6 +121,7 @@ void EnterWorld(const SDK::UWorld* world) {
     mind::Reset();
     kit::Reset();
     weapons::Clear();
+    lowready::Clear();
     lean::Reset();
     placement::Reset();
     search::Reset();
@@ -348,6 +350,16 @@ SDK::UWorld* Live() {
     return world == g_world ? world : nullptr;
 }
 
+void FitLowReady(Agent& agent) {
+    SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
+    if (!game::IsAlive(inventory)) return;
+    for (SDK::ABaseItem* item : inventory->InventoryItems) {
+        if (game::IsAlive(item) && game::IsA(item, SDK::ABaseMagazineWeapon::StaticClass())) {
+            lowready::Fit(static_cast<SDK::ABaseMagazineWeapon*>(item));
+        }
+    }
+}
+
 }  // namespace
 
 void TargetingTick(const SDK::UObject* component, bool after) {
@@ -565,6 +577,8 @@ void Frame() {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
         if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
+        const bool fitting = g_change && Cfg().lowReadyByLength;
+        if (!fitting) lowready::Restore();
         for (Agent* agent : g_roster.All()) {
             if (g_change && agent->ai) activities::Mend(*agent);
             if (g_change && Cfg().throwables && parts::On(parts::Part::Throwing)) {
@@ -575,6 +589,8 @@ void Frame() {
                 agent->stress = agent->Feels() ? neoai::DecayStress(agent->stress, seconds, agent->skill) : 0.0f;
             }
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
+            // What the player carries is lowered near a wall by how far it sticks out.
+            if (fitting && agent->role == neoai::Role::Player) FitLowReady(*agent);
             // So that every weapon's numbers are read, and logged, as soon as it is held.
             auto* weapon = agent->actor->GetEquippedWeapon();
             if (game::IsAlive(weapon)) {

@@ -137,12 +137,17 @@ std::string GameKeyName(int code) {
     return "";
 }
 
-const char* MemberName(int position) {
-    static const char* const names[] = {"Alpha", "Bravo", "Charlie", "Delta"};
-    return position >= 0 && position < 4 ? names[position] : nullptr;
+int CodenameIndex(int squadPosition, bool red) {
+    if (squadPosition < 0 || squadPosition > 3) return -1;
+    return (red ? 0 : 2) + squadPosition % 2;
 }
 
-std::string WithCodename(const std::string& text, int position) {
+const char* MemberName(int member) {
+    static const char* const names[] = {"Alpha", "Bravo", "Charlie", "Delta"};
+    return member >= 0 && member < 4 ? names[member] : nullptr;
+}
+
+std::string WithCodename(const std::string& text, int member) {
     const auto tail = [](int at) {
         std::string word = MemberName(at);
         for (char& c : word) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -156,7 +161,7 @@ std::string WithCodename(const std::string& text, int position) {
             break;
         }
     }
-    return MemberName(position) && !name.empty() ? name + tail(position) : name;
+    return MemberName(member) && !name.empty() ? name + tail(member) : name;
 }
 
 bool PlaceOfCommand(int type, Place& place) {

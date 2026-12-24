@@ -324,6 +324,7 @@ void Load() {
     Read(L"Features", L"ThreatChoice", c.threatChoice);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
+    Read(L"Features", L"LowReadyByLength", c.lowReadyByLength);
     Read(L"Features", L"CoverFire", c.coverFire);
     Read(L"Features", L"Tactics", c.tactics);
     Read(L"Features", L"Throwables", c.throwables);

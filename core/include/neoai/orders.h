@@ -21,13 +21,16 @@ int GameKeyCode(const std::string& name);
 std::string GameKeyName(int code);
 
 // --- Team members ---------------------------------------------------------------------
-// The codename of the SWAT member at a squad position (the game's ESquadPosition, 0..3),
-// or nullptr.
-const char* MemberName(int position);
-// `text` with the codename of the member at `position` after it, as the squad list shows a
-// name: "Djz (ALPHA)". A codename already there is replaced; position -1 only takes it
-// off. No name, no codename.
-std::string WithCodename(const std::string& text, int position);
+// Codenames go by team: red is Alpha and Bravo, blue Charlie and Delta, the first of each
+// team before the second. `squadPosition` is the game's ESquadPosition (0..3), whose own
+// names put blue first and so are not the codenames. The codename's number, 0..3, or -1.
+int CodenameIndex(int squadPosition, bool red);
+// "Alpha" to "Delta" for 0..3, or nullptr.
+const char* MemberName(int member);
+// `text` with the codename of member `member` after it, as the squad list shows a name:
+// "Djz (ALPHA)". A codename already there is replaced; -1 only takes it off. No name, no
+// codename.
+std::string WithCodename(const std::string& text, int member);
 
 // The commands whose text names a place in a queue.
 struct Place {
@@ -37,7 +40,7 @@ struct Place {
 // False when `type` (an ESwatCommand) is not one of them.
 bool PlaceOfCommand(int type, Place& place);
 // The game writes "Alpha" for whoever is first in line, "Bravo" for the second, and so
-// on. That word of `text` becomes "N. Codename" of `occupant` (a squad position), or
+// on. That word of `text` becomes "N. Codename" of `occupant` (a codename's number), or
 // "N. (open)" when nobody holds the place (occupant -1).
 std::string NameThePlace(const std::string& text, int position, int occupant);
 

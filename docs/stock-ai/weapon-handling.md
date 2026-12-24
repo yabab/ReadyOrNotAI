@@ -218,6 +218,22 @@ Across all weapon assets, non-zero offsets sit on player-class weapons (plus 2 o
 - Subtracting both `LowReadyRangeOffset` and the largest `LowReadyOffset` works (`mod/src/weapons.cpp` does this) and leaves the bone distance plus 5 or 10. It leaves 0 for meshes without the bone, where the mod falls back to a class default.
 - Or measure directly: distance from `ItemMesh`'s world location to `ItemMesh->GetSocketLocation("tag_muzzle")` (reflected; check `DoesSocketExist` first), plus the largest attachment `LowReadyOffset`. Without the bone, use the mesh front above (Superbnova 63, sawn-off 34, flare gun 12).
 
+### The player's distances from the guns themselves (`mod/src/lowready.cpp`)
+
+The mod writes `LowReadyRangeOffset` on the weapons the player carries so that
+`GetLowReadyRange` comes to what really sticks out: the bone distance plus the game's own 5 cm,
+further by the foremost point of any muzzle, over-barrel, under-barrel or illuminator part along
+the gun's +Y; a part whose mesh is a barrel replaces the bone's figure instead. A pistol gets
+20 cm for the arm, which is what the game's typed margins of 15-17 cm on the player's pistols
+amount to. `PushbackRangeOffset` above 0 is taken off long guns. Restored when the mod is off.
+
+Measured from vertices (C): the muzzle bone of every weapon mesh lies along +Y. Skeletal mesh
+boxes are true for most meshes and **exactly twice the mesh** (across and along) for 23 of 104
+attachment meshes and 29 of 103 weapon meshes, so those the mod reads a box of are listed in
+`lowready.cpp` (among them `Pistol_SuppressorSmall`, the mesh of `Rifle_Suppressor`, and the
+M320). The silencers' typed `LowReadyOffset` bears no relation to their size: none on five of
+them, 33 cm on the 20 cm GM9.
+
 ### Only the game can settle
 
 - Log per AI weapon: class name, `GetLowReadyRange()`, both offsets, muzzle bone distance. Expect about 269 on `Primary_G3A3_C`, 69 on `Primary_S_G3A3_C`, 70 on the Superbnova, 0 on the sawn-off.

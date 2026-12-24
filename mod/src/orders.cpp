@@ -32,6 +32,7 @@
 #include "log.h"
 #include "natives.h"
 #include "sdk.h"
+#include "SDK/UMG_classes.hpp"
 #include "SDK/W_HumanCharacter_HUD_V2_classes.hpp"
 #include "SDK/W_Options_Controls_UE5_classes.hpp"
 #include "SDK/W_SWATTeamStatus_V2_classes.hpp"
@@ -352,8 +353,21 @@ int Position(const Officer* officer) {
     return position >= 0 && position < 4 ? position : -1;
 }
 
+// Red or blue. An officer on neither team goes by their position: the game's first two
+// are blue.
+bool OnRed(const Officer* officer) {
+    const SDK::ETeamType team = officer->GetTeam();
+    if (team == SDK::ETeamType::TT_SERT_RED) return true;
+    return team != SDK::ETeamType::TT_SERT_BLUE && Position(officer) >= 2;
+}
+
+// Which codename is theirs, 0 (Alpha) to 3, or -1.
+int Member(const Officer* officer) {
+    return core::CodenameIndex(Position(officer), OnRed(officer));
+}
+
 const char* Codename(const Officer* officer) {
-    const char* name = core::MemberName(Position(officer));
+    const char* name = core::MemberName(Member(officer));
     return name ? name : "?";
 }
 
@@ -409,13 +423,13 @@ bool StackOf(const Officer* officer, Stacked& out) {
     return false;
 }
 
-// The squad position of whoever holds place `place` in line at `area` of the door, or -1.
+// The codename's number of whoever holds place `place` in line at `area` of the door, or -1.
 int Occupant(const std::vector<Officer*>& squad, const SDK::ADoor* door, int area, int place) {
     for (Officer* officer : squad) {
         Stacked stacked;
         if (StackOf(officer, stacked) && stacked.door == door && stacked.area == area &&
             static_cast<int>(stacked.spot->StackUpPosition) == place) {
-            return Position(officer);
+            return Member(officer);
         }
     }
     return -1;
@@ -1099,7 +1113,7 @@ SDK::APlayerCharacter* Player(SDK::UWorld* world) {
 
 struct MemberPress {
     SDK::UWorld* world;
-    int position;
+    int member;  // 0 (Alpha) to 3
     bool shown;
 };
 
@@ -1116,9 +1130,9 @@ void OpenMember(MemberPress& press) {
     if (!player || !game::IsAlive(player->SwatCommandWidget)) return;
     Officer* officer = nullptr;
     for (Officer* one : Officers(Manager())) {
-        if (Position(one) == press.position) officer = one;
+        if (Member(one) == press.member) officer = one;
     }
-    const char* codename = core::MemberName(press.position);
+    const char* codename = core::MemberName(press.member);
     if (!officer) {
         Log("Orders: no %s to command", codename ? codename : "such member");
         return;
@@ -1344,17 +1358,53 @@ std::vector<SDK::USwatCommandStatusWidget*> StatusRows(SDK::UWorld* world) {
     return out;
 }
 
+void MoveDown(SDK::UWidget* widget, double by) {
+    if (std::abs(widget->RenderTransform.Translation.Y - by) < 0.5) return;
+    widget->SetRenderTranslation(SDK::FVector2D{0, by});
+}
+
+// The list is two boxes of two rows, one over the other: the game's first two positions on
+// top, which are blue's. With `redOnTop` the two change places, so that it reads Alpha to
+// Delta. Only where they are drawn moves; the game's widgets stay as it made them.
+void OrderTeams(SDK::USwatCommandStatusWidget* first, SDK::USwatCommandStatusWidget* third, bool redOnTop) {
+    if (!first || !third) return;
+    SDK::UPanelWidget* upper = first->GetParent();
+    SDK::UPanelWidget* lower = third->GetParent();
+    if (!game::IsAlive(upper) || !game::IsAlive(lower) || upper == lower) return;
+    double up = 0, down = 0;
+    if (redOnTop && game::IsAlive(lower->Slot) && game::IsA(lower->Slot, SDK::UVerticalBoxSlot::StaticClass())) {
+        const double gap = static_cast<SDK::UVerticalBoxSlot*>(lower->Slot)->Padding.top;
+        const double above = SDK::USlateBlueprintLibrary::GetLocalSize(upper->GetCachedGeometry()).Y;
+        const double below = SDK::USlateBlueprintLibrary::GetLocalSize(lower->GetCachedGeometry()).Y;
+        if (above > 0 && below > 0) {  // nothing to measure until it has been drawn
+            up = -(above + gap);
+            down = below + gap;
+        }
+    }
+    MoveDown(upper, down);
+    MoveDown(lower, up);
+}
+
 // The game writes a name once and may write it again at any time, so this looks often.
 void NameSquadList(SDK::UWorld* world, bool wanted) {
     const std::vector<SDK::USwatCommandStatusWidget*> rows = StatusRows(world);
+    // By squad position. The dead leave the squad but not the list: as the game sets it up,
+    // blue holds the first two positions.
+    std::array<int, 4> member{2, 3, 0, 1};
+    for (const Officer* officer : Officers(Manager())) {
+        if (Position(officer) >= 0) member[Position(officer)] = Member(officer);
+    }
     for (std::size_t i = 0; i < rows.size(); ++i) {
         if (!rows[i]) continue;
         const std::string shown = Shown(rows[i]->SwatName_Text);
-        const std::string named = core::WithCodename(shown, wanted ? static_cast<int>(i % 4) : -1);
+        const std::string named = core::WithCodename(shown, wanted ? member[i % 4] : -1);
         if (named == shown) continue;
         Show(rows[i]->SwatName_Text, Kept(named));
         static int said = 0;
         if (said < 40 && ++said) Log("Orders: the squad list says %s", named.c_str());
+    }
+    for (std::size_t list = 0; list + 3 < rows.size(); list += 4) {
+        OrderTeams(rows[list], rows[list + 2], wanted && member[2] < member[0]);
     }
 }
 
@@ -1690,9 +1740,9 @@ std::vector<std::string> Menu(SDK::UWorld* world) {
     return out;
 }
 
-bool PressMember(SDK::UWorld* world, int position) {
+bool PressMember(SDK::UWorld* world, int member) {
     if (!Active()) return false;
-    MemberPress press{world, position, false};
+    MemberPress press{world, member, false};
     AsTheGame(&OpenMemberShielded, &press);
     return press.shown;
 }
@@ -1773,6 +1823,10 @@ bool CloseMenu(SDK::UWorld* world) {
     return true;
 }
 
+void PutUp(void* screen) {
+    Shielded([&] { static_cast<SDK::UUserWidget*>(screen)->AddToViewport(1000); });
+}
+
 std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int member, const std::string& key) {
     std::vector<std::string> out;
     if (!g_ready || !world || member < 0 || member > 3) return out;
@@ -1782,9 +1836,11 @@ std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int
             const std::vector<SDK::USwatCommandStatusWidget*> rows = StatusRows(world);
             for (std::size_t i = 0; i < rows.size(); ++i) {
                 if (!rows[i]) continue;
+                // Where on the screen its top is, to see what order they read in.
+                const SDK::FVector2D at = SDK::USlateBlueprintLibrary::LocalToAbsolute(rows[i]->GetCachedGeometry(), {0, 0});
                 out.push_back("row=" + std::to_string(i) + " position=" +
-                              std::to_string(static_cast<int>(rows[i]->SquadPosition)) +
-                              " text=" + Shown(rows[i]->SwatName_Text));
+                              std::to_string(static_cast<int>(rows[i]->SquadPosition)) + " y=" +
+                              std::to_string(static_cast<int>(at.Y)) + " text=" + Shown(rows[i]->SwatName_Text));
             }
             return;
         }
@@ -1796,7 +1852,8 @@ std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int
             screen = SDK::UWidgetBlueprintLibrary::Create(world, type, controller);
             if (!screen) return;
             g_stageScreen.Set(screen);
-            screen->AddToViewport(1000);
+            // In play the game puts this screen up, so the hook on its setting up must see it.
+            AsTheGame(&PutUp, screen);
         }
         if (act == "bind" && screen) {
             SDK::UControlsBind* row = KeyRows(screen, member)[0];

@@ -40,6 +40,7 @@ struct Config {
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
+    bool lowReadyByLength = true;  // the player's weapons are lowered by their own length
     // Your own aim. The game puts nothing on the player's for stress, injury or posture; on,
     // yours suffers what theirs does.
     bool playerPenalties = false;

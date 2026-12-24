@@ -168,6 +168,14 @@ TEST(orders, back_switches_pages_only_where_there_is_a_context) {
 }
 
 TEST(orders, the_squad_list_names_each_member_once) {
+    // Red (the game's third and fourth squad positions) is Alpha and Bravo, blue Charlie and Delta.
+    CHECK(orders::CodenameIndex(2, true) == 0);
+    CHECK(orders::CodenameIndex(3, true) == 1);
+    CHECK(orders::CodenameIndex(0, false) == 2);
+    CHECK(orders::CodenameIndex(1, false) == 3);
+    CHECK(orders::CodenameIndex(0, true) == 0);
+    CHECK(orders::CodenameIndex(3, false) == 3);
+    CHECK(orders::CodenameIndex(8, true) == -1);
     CHECK(orders::WithCodename("Djz", 0) == std::string("Djz (ALPHA)"));
     CHECK(orders::WithCodename("Djz (ALPHA)", 0) == std::string("Djz (ALPHA)"));
     CHECK(orders::WithCodename("Djz (ALPHA)", 3) == std::string("Djz (DELTA)"));

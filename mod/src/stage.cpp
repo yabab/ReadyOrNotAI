@@ -614,6 +614,50 @@ struct Trigger {
 } g_trigger;
 
 // The player fires for a moment, hands off the mouse: how far does the view climb?
+// The player's weapon near a wall. "facewall dist=X" puts the camera X cm from a wall,
+// looking straight at it; "lowready" says what the weapon's distances are and whether it is
+// lowered.
+bool LowReady(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* player = Player(roster);
+    SDK::APlayerController* pc = Controller(world);
+    if (!player || !pc || !game::IsAlive(pc->PlayerCameraManager)) return Reply(c, "fail", "no player"), true;
+    auto* who = static_cast<SDK::APlayerCharacter*>(player->actor);
+    const neoai::Vec3 eye = game::ToCore(pc->PlayerCameraManager->GetCameraLocation());
+    if (c.verb == "facewall") {
+        const neoai::Vec3 body = game::Location(who);
+        const float want = c.Number("dist", 200);
+        for (int turn = 0; turn < 72; ++turn) {
+            const float yaw = turn * 5 * kRadians;
+            const neoai::Vec3 dir{std::cos(yaw), std::sin(yaw), 0};
+            SDK::FHitResult hit{};
+            const neoai::Vec3 reach{eye.x + dir.x * 1500, eye.y + dir.y * 1500, eye.z};
+            if (!game::LineHit(world, eye, reach, who, nullptr, hit) || hit.Distance < want + 30) continue;
+            // A wall met head on.
+            if (hit.ImpactNormal.X * dir.x + hit.ImpactNormal.Y * dir.y > -0.98) continue;
+            const float ahead = (eye.x - body.x) * dir.x + (eye.y - body.y) * dir.y;
+            const float along = hit.Distance - want - ahead;
+            const neoai::Vec3 to{body.x + dir.x * along, body.y + dir.y * along, body.z};
+            SDK::FRotator view{};
+            view.Yaw = yaw / kRadians;
+            who->K2_SetActorRotation(view, true);
+            pc->SetControlRotation(view);
+            who->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+            return Reply(c, "ok", "dist=%.0f yaw=%.0f", want, view.Yaw), true;
+        }
+        return Reply(c, "fail", "no wall to face"), true;
+    }
+    SDK::ABaseMagazineWeapon* weapon = who->GetEquippedWeapon();
+    if (!game::IsAlive(weapon)) return Reply(c, "fail", "no weapon"), true;
+    const float yaw = static_cast<float>(pc->GetControlRotation().Yaw) * kRadians;
+    SDK::FHitResult hit{};
+    const neoai::Vec3 reach{eye.x + std::cos(yaw) * 3000, eye.y + std::sin(yaw) * 3000, eye.z};
+    const float wall = game::LineHit(world, eye, reach, who, nullptr, hit) ? hit.Distance : -1.0f;
+    Reply(c, "ok", "weapon=%s wall=%.0f range=%.1f pushback=%.1f offset=%.1f down=%d up=%d",
+          game::ClassName(weapon).c_str(), wall, weapon->GetLowReadyRange(), weapon->GetPushbackRange(),
+          weapon->LowReadyRangeOffset, static_cast<int>(who->bLowReadyPointDown), static_cast<int>(who->bLowReadyPointUp));
+    return true;
+}
+
 bool Pull(SDK::UWorld* world, Roster& roster, const Command& c) {
     Agent* player = Player(roster);
     SDK::APlayerController* pc = Controller(world);
@@ -1608,6 +1652,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "members=%zu", lines.size());
         return true;
     }
+    if (c.verb == "facewall" || c.verb == "lowready") return LowReady(world, *roster, c);
     if (c.verb == "screens") {  // the controls screen's member keys, and the squad list's names
         const std::string act = c.Text("do", "keys");
         const std::vector<std::string> lines =
@@ -1809,6 +1854,23 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                                       : 0;
             Reply(c, "ok", "weapon=%s magazines=%d", game::ClassName(weapon).c_str(), magazines);
         }
+    } else if (c.verb == "fit") {
+        // The first part the weapon in hand takes whose class name holds part=.
+        SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon();
+        const std::string wanted = c.Text("part");
+        std::string fitted;
+        if (game::IsAlive(weapon) && !wanted.empty()) {
+            for (auto* list : {&weapon->AvailableMuzzleAttachments, &weapon->AvailableOverbarrelAttachments,
+                               &weapon->AvailableUnderbarrelAttachments, &weapon->AvailableIlluminatorAttachments}) {
+                for (int i = 0; fitted.empty() && i < list->Num(); ++i) {
+                    SDK::UClass* type = SDK::UKismetSystemLibrary::LoadClassAsset_Blocking((*list)[i]);
+                    if (!type || game::Name(type).find(wanted) == std::string::npos) continue;
+                    weapon->AddAttachment(type, true);
+                    fitted = game::Name(type);
+                }
+            }
+        }
+        Reply(c, fitted.empty() ? "fail" : "ok", "%s", fitted.empty() ? "no such part for it" : ("part=" + fitted).c_str());
     } else if (c.verb == "refill") {
         SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon();
         if (!game::IsAlive(weapon)) Reply(c, "fail", "no weapon");

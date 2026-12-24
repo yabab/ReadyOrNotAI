@@ -68,6 +68,10 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   of the G3A3 (what a squad member would carry, and some suspects) has a 200 cm extra in the game's
   data, which would stop its owner firing within about 2.7 m of a wall. It is left out, giving the
   G3A3 the suspects' figure (about 0.7 m). `G3A3LowReady=1` under `[Features]` obeys it.
+* **Your own low ready** (`LowReadyByLength`): the mod sets each weapon you carry to be lowered
+  within its own length of a wall: the muzzle and the game's 5 cm, further by whatever a silencer
+  or barrel sticks out (a short barrel takes some off), a pistol by its length and 20 cm for the
+  arm. The G3A3 goes from 2.7 m to about 0.7 m. Guns with no margin typed in do not change.
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD its own recoil (see below) and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
@@ -293,7 +297,8 @@ most of it; to look for yourself:
 1. Look at a door and open the command menu (middle mouse button, or F5 to F7). The bottom line
    reads `TO GENERIC`; press **Tab**: the team page, `TO CONTEXTUAL`. Watch whether Tab also brings
    up the tablet or scoreboard.
-2. Press **F8** to **F11**: the menu of Alpha to Delta, titled with their codename, ending in
+2. Press **F8** to **F11**: the menu of Alpha to Delta (red team's first and second officer,
+   then blue team's), titled with their codename, ending in
    `Equip...`. F11 must not change the window, and no console may open (with UE4SS installed
    it would, on F10 and F11; the mod keeps its keys off the console's list).
    In the game's settings, Controls, Teamwork: four entries, `Alpha Command Menu` to `Delta
@@ -303,6 +308,7 @@ most of it; to look for yourself:
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
 4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
+   The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
 
 If the added lines vanish and the readout says `orders:OFF (fault)`, the menu code hit an error
@@ -319,6 +325,7 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
 | One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians` = 0; `[Placement] BeforeContact=0` |
+| The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |

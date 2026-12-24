@@ -43,6 +43,7 @@ add_library(NeoAI SHARED
     src/hook.cpp
     src/kit.cpp
     src/lean.cpp
+    src/lowready.cpp
     src/log.cpp
     src/main.cpp
     src/melee.cpp
