@@ -14,6 +14,7 @@
 
 #include "activities.h"
 #include "body.h"
+#include "civilian.h"
 #include "config.h"
 #include "cover.h"
 #include "director.h"
@@ -21,6 +22,7 @@
 #include "hook.h"
 #include "log.h"
 #include "melee.h"
+#include "movement.h"
 #include "natives.h"
 #include "orders.h"
 #include "rooms.h"
@@ -58,6 +60,7 @@ struct Held {
     bool walk = false;              // at a steady velocity (cm/s), for the swing tests
     float walkX = 0, walkY = 0;
     bool strafe = false;
+    int aim = -1;                   // the sights held up (1) or down (0), -1: left alone
     float period = 1.5f, scale = 1.0f;
     double since = 0;
     neoai::Vec3 anchor;             // where the player's strafe is centred
@@ -1266,6 +1269,50 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     &line);
                 Reply(c, "ok", "said=%d", static_cast<int>(line.said));
             }
+        } else if (c.verb == "yell") {
+            // The player's (or anyone's) compliance yell, as the game's own key does it.
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                AsTheGame([](void* context) { static_cast<SDK::AReadyOrNotCharacter*>(context)->Server_Yell(); },
+                          who->actor);
+                Reply(c, "ok", "yelled");
+            }
+        } else if (c.verb == "civ") {
+            // A civilian's state. temper= sets the temperament, reset=1 forgets what they are doing.
+            if (!who || who->role != neoai::Role::Civilian) Reply(c, "fail", "need a civilian who=");
+            else {
+                const std::string temper = c.Text("temper");
+                if (!temper.empty()) {
+                    int found = -1;
+                    for (int i = 0; i < neoai::kTemperaments; ++i) {
+                        if (temper == neoai::TemperamentName(static_cast<neoai::Temperament>(i))) found = i;
+                    }
+                    if (found < 0) {
+                        Reply(c, "fail", "unknown temperament %s", temper.c_str());
+                        return true;
+                    }
+                    who->civ.forced = found;
+                    who->civ.temperament = static_cast<neoai::Temperament>(found);
+                }
+                if (c.Number("reset", 0) > 0) {
+                    civilian::Release(*who, "reset by the test");
+                    who->civ.shoutedAt = -1000;
+                    who->bangAt = -1000;
+                    who->stress = 0;
+                    who->memory = neoai::Memory{};
+                    who->sights.clear();
+                    who->others.clear();
+                }
+                Reply(c, "ok", "%s", civilian::Status(*who).c_str());
+            }
+        } else if (c.verb == "pace") {
+            // The speed multiplier and the figures round it; mult= sets one, mult=-1 gives it back.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else if (!c.Text("mult").empty() && !movement::Force(*who, c.Number("mult", -1.0f))) {
+                Reply(c, "fail", "speeds are not available");
+            } else {
+                Reply(c, "ok", "%s", movement::Status(*who).c_str());
+            }
         } else if (c.verb == "surrender") {
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else {
@@ -1393,12 +1440,26 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 Reply(c, "fail", "need an AI who=");
                 return true;
             }
-            g_held.erase(KeyOf(*who));  // a held character is stopped every frame
+            // A held character is stopped every frame: let go of them, but not of a stance.
+            if (const auto held = g_held.find(KeyOf(*who)); held != g_held.end()) {
+                Held stance;
+                stance.crouch = held->second.crouch;
+                stance.crouchSet = held->second.crouchSet;
+                stance.stress = held->second.stress;
+                stance.suppression = held->second.suppression;
+                if (stance.crouchSet) held->second = stance;
+                else g_held.erase(held);
+            }
             auto* ai = static_cast<SDK::AAIController*>(controller);
             const float least = c.Number("min", 500.0f), most = c.Number("max", 2000.0f);
             auto result = SDK::EPathFollowingRequestResult::Failed;
             neoai::Vec3 to{};
             int asked = 0;
+            // to=x,y,z: there and nowhere else.
+            if (ReadPoint(c, "to", to)) {
+                result = ai->MoveToLocation(game::ToGame(to), 30.0f, false, true, true, true, {}, true);
+                asked = 12;
+            }
             for (int i = 0; i < 200 && asked < 12 && result != SDK::EPathFollowingRequestResult::RequestSuccessful; ++i) {
                 SDK::FVector out{};
                 if (!SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(who->location),
@@ -1570,14 +1631,33 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     }
     Held& held = g_held[KeyOf(*who)];
     if (c.verb == "motion") {
-        held.strafe = c.Text("mode", "strafe") == "strafe";
-        if (!held.strafe && who->role == neoai::Role::Player && game::IsAlive(who->actor->CharacterMovement)) {
+        const std::string mode = c.Text("mode", "strafe");
+        held.walk = false;
+        if (mode == "walk") {  // at a steady speed= towards at= or to=x,y,z
+            neoai::Vec3 to{};
+            const bool given = ReadPoint(c, "to", to);
+            const Agent* at = given ? nullptr : Named(*roster, c.Text("at"));
+            if (!given && !at) {
+                Reply(c, "fail", "need at= or to=");
+                return true;
+            }
+            if (at) to = at->location;
+            const float dx = to.x - who->location.x, dy = to.y - who->location.y;
+            const float length = std::max(std::hypot(dx, dy), 1.0f);
+            const float speed = c.Number("speed", 200.0f);
+            held.walk = true;
+            held.walkX = dx / length * speed;
+            held.walkY = dy / length * speed;
+        }
+        held.strafe = mode == "strafe";
+        if (!held.strafe && !held.walk && who->role == neoai::Role::Player &&
+            game::IsAlive(who->actor->CharacterMovement)) {
             who->actor->CharacterMovement->Velocity.X = who->actor->CharacterMovement->Velocity.Y = 0;
         }
         held.period = c.Number("period", 1.5f);
         held.scale = c.Number("scale", 1.0f);
         held.since = 0;
-        Reply(c, "ok", "strafe=%d", held.strafe);
+        Reply(c, "ok", "strafe=%d walk=%d", held.strafe, held.walk);
     } else if (c.verb == "hold") {
         held.hold = c.Number("on", 1) > 0;
         held.focus = kNoFocus;
@@ -1586,7 +1666,18 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
-        Reply(c, "ok", "stress=%.2f suppression=%.2f", held.stress, held.suppression);
+        // crouch=1 or 0 holds the stance, crouch=free lets it go.
+        if (const std::string crouch = c.Text("crouch"); !crouch.empty()) {
+            held.crouchSet = crouch != "free";
+            held.crouch = crouch == "1";
+            if (!held.crouchSet && game::IsAlive(who->actor)) who->actor->bIsCrouching = false;
+        }
+        // aim=1 holds the sights up, aim=0 lowers them and lets go.
+        if (const std::string aim = c.Text("aim"); !aim.empty()) {
+            held.aim = aim == "1" ? 1 : 0;
+        }
+        Reply(c, "ok", "stress=%.2f suppression=%.2f crouch=%s", held.stress, held.suppression,
+              held.crouchSet ? (held.crouch ? "1" : "0") : "free");
     } else if (c.verb == "holster") {
         // Empty hands without being disarmed, which makes a suspect give up.
         if (game::IsAlive(who->actor->InventoryComp)) who->actor->InventoryComp->HolsterEquippedItem(true);
@@ -1654,6 +1745,10 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
                    (now - held.toggled > 0.8 || now < held.toggled)) {
             held.toggled = now;
             static_cast<SDK::APlayerCharacter*>(actor)->ToggleCrouch();  // the player's
+        }
+        if (held.aim >= 0) {
+            actor->bAiming = held.aim == 1;
+            if (!held.aim) held.aim = -1;
         }
         if (held.stress >= 0) agent->stress = held.stress;
         if (held.suppression >= 0) agent->suppression = held.suppression;

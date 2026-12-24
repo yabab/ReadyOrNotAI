@@ -275,6 +275,10 @@ void Load() {
     Read(L"Features", L"Senses", c.senses);
     Read(L"Features", L"Melee", c.melee);
     Read(L"Features", L"Orders", c.orders);
+    Read(L"Features", L"Movement", c.movement);
+    Read(L"Features", L"Yield", c.yield);
+    Read(L"Features", L"CrouchUnderFire", c.crouchUnderFire);
+    Read(L"Features", L"Civilians", c.civilians);
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);

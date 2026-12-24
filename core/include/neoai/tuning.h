@@ -381,6 +381,54 @@ struct Tuning {
         float friendMarginCm = 100.0f;          // plus the spread, from the line of fire
         float pastTargetCm = 300.0f;            // and this far beyond the point aimed at
     } cover;
+
+    // Speed, getting down and room for others (neoai/movement.h), under [movement].
+    struct Movement {
+        float walkShare = 0.75f;        // of the player's run speed: with a gun up on someone
+        float walkPace = 170.0f;        // cm/s: a walk asked for
+        float hurryPace = 320.0f;       // cm/s: a hurry asked for
+        float civilianCalm = 170.0f;    // cm/s: a civilian with nothing to hurry about
+        float escortFactor = 0.6f;      // escorting or carrying someone
+        float fireMaxSpeed = 260.0f;    // cm/s: faster than this is running, no shooting...
+        float fireSettleSeconds = 0.25f;  // ...nor until the gun has come back up
+        float duckAt = 0.45f;           // suppression that puts them down
+        float riseBelow = 0.2f;         // below this for riseSeconds they get up
+        float riseSeconds = 1.5f;
+        float downSeconds = 1.5f;       // down at least this long
+        float upSeconds = 0.5f;         // up at least this long
+        float crouchOnMove = 1.0f;      // 0: only those standing still are put down
+        float stillSpeed = 20.0f;       // cm/s: slower than this is standing
+        float doorSeconds = 1.5f;       // standing in a doorway this long, they step out
+        float doorDepth = 50.0f;        // cm either side of the door that is the doorway
+        float corridorAhead = 250.0f;   // cm in front of the player that is their way
+        float corridorHalf = 60.0f;     // and this far either side of their heading
+        float lineMargin = 45.0f;       // cm either side of a line of fire
+        float lineAhead = 150.0f;       // cm of their own walk looked at for one
+        float lineLength = 1500.0f;     // cm a line of fire reaches when nothing stops it
+        float waitSeconds = 1.5f;       // for a line to clear, then round behind the shooter
+        float spacing = 90.0f;          // cm from others of a spot NeoAI picks
+    } movement;
+
+    // What civilians do (neoai/civilian.h), under [civilians]. Weights in the order
+    // complier, freezer, hider, runner, defiant.
+    struct Civilians {
+        std::array<float, 5> commonWeights{35, 25, 20, 15, 5};
+        std::array<float, 5> hostileWeights{10, 10, 15, 10, 55};
+        float holdSeconds = 3.0f;       // a state is kept at least this long
+        float shoutSeconds = 3.0f;      // a shout still counts
+        float policeAimCm = 800.0f;     // police aiming within this address them
+        float surrenderStress = 0.6f;   // anyone this stressed may give up when addressed
+        float runFromPoliceCm = 500.0f;  // a runner not aimed at may still leave from here
+        float gunmanCloseCm = 400.0f;   // a gunman within this freezes them
+        float freezeStress = 0.85f;     // with danger near: frozen, whatever the temperament
+        float nearCm = 1000.0f;         // danger within this is close
+        float freshSeconds = 10.0f;     // a shot or a gunman this recent is current
+        float watchSeconds = 5.0f;      // police or a gunman seen this recently
+        float quietSeconds = 30.0f;     // of nothing before they ease up
+        float shakenSeconds = 60.0f;    // and then no strolling for this long
+        float thinkSeconds = 0.2f;
+        float refugeTries = 16.0f;      // spots weighed before one is chosen
+    } civilians;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a

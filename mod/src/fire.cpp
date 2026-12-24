@@ -11,6 +11,7 @@
 #include "game.h"
 #include "log.h"
 #include "mind.h"
+#include "movement.h"
 #include "natives.h"
 #include "perf.h"
 #include "senses.h"
@@ -506,6 +507,12 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     const Config& cfg = Cfg();
     Volley& volley = agent.volley;
     EndBlind(agent, "the game has someone to shoot at");
+    // Nobody shoots while running, nor until the gun is back up: the player cannot.
+    if (change && !movement::MayFire(agent, now)) {
+        if (volley.active) EndVolley(agent, "running");
+        agent.Decide(now, "HOLD: running");
+        return true;
+    }
     if (volley.active) {
         if (!change) {
             EndVolley(agent, "NeoAI switched off");
@@ -739,6 +746,7 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
                 EndBlind(*agent, "weapon changed");
             } else if (weapon->bReloading) EndBlind(*agent, "reloading");
             else if (Loaded(weapon) <= 0) EndBlind(*agent, "magazine empty");
+            else if (!movement::MayFire(*agent, now)) EndBlind(*agent, "running");
             else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) EndBlind(*agent, "the game would not fire");
             else if (now >= blind.roundAt && Cooldown(weapon) <= 0.0f && count < capacity) {
                 out[count++] = {blind.activity, nullptr};
@@ -765,6 +773,8 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
             EndVolley(*agent, "the game dropped the attack");
         } else if (!game::IsAlive(weapon) || static_cast<const SDK::UObject*>(weapon) != volley.weapon) {
             EndVolley(*agent, "weapon changed");
+        } else if (!movement::MayFire(*agent, now)) {
+            EndVolley(*agent, "running");
         } else if (weapon->bReloading) {
             EndVolley(*agent, "reloading");
         } else if (Loaded(weapon) <= 0) {

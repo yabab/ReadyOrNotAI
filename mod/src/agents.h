@@ -12,7 +12,9 @@
 #include <neoai/core.h>
 #include <neoai/tactics.h>
 
+#include "civilian.h"
 #include "lean.h"
+#include "movement.h"
 #include "placement.h"
 #include "sdk.h"
 #include "search.h"
@@ -160,6 +162,11 @@ struct Agent {
     placement::State place;
     search::State search;
     tactics::State tactic;
+    movement::State move;
+    civilian::State civ;
+    // The last shot or blast heard, and where hearing put it (senses.cpp).
+    double bangAt = -1000;
+    neoai::Vec3 bangPlace;
     BlindString blind;
     std::map<neoai::ActorId, Seen> others;  // friends and civilians seen (senses.cpp)
     double nextAround = 0;                   // ...looked for again then

@@ -22,6 +22,7 @@ Top left:
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
     stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on orders:on
+    movement:on yield:on crouch:on civilians:on
 
 `UNAVAILABLE` after discipline, aim, bursts, senses, melee or orders means a hook did not install; send the
 log.
@@ -49,6 +50,8 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | `placing: peeking down (sees 100%, shows 20% / 20%)` | holding a spot: the pose (`hiding` while ducked back), how much of you it shows them, and how much of them it shows you when peeking / hiding |
 | `placing: on a way in, peeking left (...)` | holding a spot before anyone has turned up, watching where they would come from |
 | `searching: walking to a doorway, stop 2 of 4` | gone to look for someone they lost |
+| `moving: held to 240, down` | the speed cap on them, whether they are down, and what they just did about others (`waiting for a line of fire`, `out of a doorway`, `out of your way`) |
+| `temperament: hider, hide (danger: hiding), making for it` | a civilian's temperament, state, the reason, and how their walk to a refuge goes |
 
 ## How they shoot now
 
@@ -163,6 +166,39 @@ If walks fail (`gives up going` in the log), `UseActivities=0` uses plain move o
 suspects dither between NeoAI's walk and the game's, keep `VetoStockMoves=1`; `RoomMoves=0`
 leaves rooms and doors alone.
 
+## Movement and civilians
+
+New, and **not yet run in the game**: the rules are unit-tested, the mod builds, nothing else. How
+they work is in [design.md](design.md), "Movement and civilians". Try:
+
+* **Watch them move.** With a gun up on someone, AI should walk (your pace), never jog; nobody
+  should be faster than your sprint; a calm civilian strolls. None should fire while running.
+* **Shoot near one.** They should get down, move low and slow, and stand again once it is quiet.
+* **Walk at your officers, and aim down a corridor.** They should be out of your way before you
+  reach them, leave doorways, and wait or go behind you rather than cross your sights.
+* **Civilians.** Fire a shot near a few: some freeze, some cower behind something, some hide, some
+  leave, none should run past where the shot was. Shout at them: most give up.
+* **Watch for:** sliding feet or no crouch animation (probe P2, P3); officers dithering or blocking
+  your orders (`Yield=0`); a mission's hostage or VIP wandering off (`Civilians=0`).
+
+Each has its own switch under `[Features]`: `Movement`, `CrouchUnderFire`, `Yield`, `Civilians`.
+Numbers are under `[movement]` and `[civilians]`. The log gets `movement:` and `civilians:` counts,
+and with `Trace=1` each step aside, civilian state change and refuge.
+
+### Questions only the game can answer
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\movement-probes.ps1
+
+About 6 minutes (an estimate); answers and screenshots in `out\probes\<time>`. The questions are in
+[stock-ai/movement-civilians.md](stock-ai/movement-civilians.md), at the end.
+
+| | question | if the answer is no |
+| --- | --- | --- |
+| P1 | how fast do AI walk as the game has them | adjust the figures under `[movement]` |
+| P2 | does a held crouch stick while walking, and do they move crouched | `crouch_on_move = 0` |
+| P3 | does the speed multiplier hold and halve the speed; do feet slide | `Movement=0` until it is done with gaits |
+| P5 | which actions the game weighs for civilians | the veto list in `mod/src/civilian.cpp` |
+
 ## Leaning and placement
 
 Every suspect, civilian and officer can lean left, right, up, down, down-left and down-right. The
@@ -254,7 +290,7 @@ most of it; to look for yourself:
 | **F8**..**F11** | the command menu for Alpha..Delta (`[Orders]`) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians` = 0; `[Placement] BeforeContact=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
@@ -309,6 +345,8 @@ the number of steps that failed:
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. **Not yet run** |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. **Not yet run** |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. **Not yet run** |
+| `movement.ps1` | about 5 min (an estimate) | no faster than your sprint, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. **Not yet run** |
+| `civilians.ps1` | about 6 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. **Not yet run** |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
@@ -335,8 +373,9 @@ arm them, make them strafe or crouch and scan a target, through a `stage.cmd` fi
 `ShotLog=1` writes one `shot-record` line per AI round: predicted chance, conditions, and what
 happened to it.
 
-The checks and probes start the game with `CoverFire`, `Tactics` and `Throwables` off unless they
-ask for them, so that the other checks measure what they did before.
+The checks and probes start the game with `CoverFire`, `Tactics`, `Throwables`, `Movement`,
+`Yield`, `CrouchUnderFire` and `Civilians` off unless they ask for them, so that the other checks
+measure what they did before.
 
 ### How a hit is observed, and what that cannot tell
 
@@ -382,7 +421,10 @@ the budget of 200 is checked before each look, which can run a little over).
 * The suspect tactics leave out: locking a door behind them when falling back, stepping out of a
   grenade's way for all the practised (the game does it for one type), reloading only out of
   sight, choosing cover by what stops rifle rounds, and breaching with a tool or launcher (no
-  suspect carries one). Gait and stance while walking are left to the game.
+  suspect carries one). Their walks take the gait the game picks, within the speed cap.
+* Movement and civilian routines have not been run in the game. Civilians do not react to
+  suspects ordering them about, and no weapon or armour weight is made up: the game's weight
+  changes nobody's speed, yours included.
 * NeoAI removes only the two stock moves that send a suspect to a place a squadmate knows of
   (`AdvanceToEnemyPosition`, `KickDoorToTarget`) when they have nothing of their own; the stock
   rally and regroup still share.

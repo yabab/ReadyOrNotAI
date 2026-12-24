@@ -146,7 +146,7 @@ The player's round leaves along the world rotation of the weapon's `BulletSpawn`
 
 ### Weight
 
-`GetWeight` returns `ItemWeight` (kg), plus carried rounds on magazine weapons. No accuracy, sway or recoil code reads it, and no native reader of `MovementSpeedMultiplier` (+0x360) was found. In this game heft is expressed only through the authored inertia, free aim, recoil and ADS-speed values. An AI that should handle a heavy gun differently has to use `ItemWeight` itself.
+`GetWeight` returns `ItemWeight` (kg), plus carried rounds on magazine weapons. No accuracy, sway or recoil code reads it. `MovementSpeedMultiplier` (+0x360) scales the player's walking speed (read at `4B50D27` and `4B50D79` in `4B50C60`; [movement-civilians.md](movement-civilians.md)), not the handling. In this game heft is expressed only through the authored inertia, free aim, recoil and ADS-speed values. An AI that should handle a heavy gun differently has to use `ItemWeight` itself.
 
 ### Size
 

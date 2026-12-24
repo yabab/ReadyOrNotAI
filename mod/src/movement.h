@@ -1,0 +1,71 @@
+// How AI move, in the game: the speed multiplier that holds them to what the player can do,
+// getting down under fire, and keeping out of doorways, the player's way and lines of fire.
+// The rules are in neoai/movement.h; what a civilian wants of their legs is read from
+// civilian::State. Everything taken is given back, unchanged, when its switch goes off.
+// Game thread only.
+#pragma once
+
+#include <string>
+
+#include <neoai/movement.h>
+
+#include "activities.h"
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+class Roster;
+}  // namespace mod
+
+namespace mod::movement {
+
+struct State {
+    // Speed.
+    float base = 1;        // the game's own multiplier
+    float written = -1;    // what NeoAI has in its place, -1: the game's is in force
+    bool forced = false;   // a test set it: left alone until it lets go
+    float cap = 0;         // cm/s now in force, 0: none
+    neoai::Urgency urgency = neoai::Urgency::None;
+    double ranAt = -100;   // last seen running
+    double gaitAt = -100;  // the sprint gait last asked for
+
+    // Getting down.
+    bool down = false;     // crouched by NeoAI
+    double poseAt = -100;  // went down or got up
+    double hurtAt = -100;  // suppression last at rise_below or more
+
+    // Room for others.
+    double doorSince = -1;   // standing in a doorway since
+    double lineSince = -1;   // waiting for a line of fire since
+    double waitUntil = -100; // hold still until
+    neoai::Vec3 waitWay;     // where they were going when stopped
+    activities::Given step;  // a step out of the way under way
+    bool stepping = false;
+    neoai::Vec3 stepTo;
+    double stepAt = -100;
+    const char* note = "";
+    double noteAt = -100;
+    double nextThink = 0;
+};
+
+// Once a frame, after whatever else moves them.
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// Once a game frame: the crouch, which the game takes back unless rewritten.
+void Tick(Roster& roster);
+void Reset();  // a new level
+
+// Whether a gun can be fired: not while running, nor just after. True when Movement is off.
+bool MayFire(Agent& agent, double now);
+
+std::string Describe(const Agent& agent, double now);  // a line for the readout, may be empty
+std::string Status(Agent& agent);                      // for the test stage
+// Sets the speed multiplier by hand for a test (mult below 0: the game's own again).
+bool Force(Agent& agent, float multiplier);
+std::string Report();  // for the log; empty when nothing was done
+
+// The player character's own figures, as last read.
+const neoai::PlayerPace& Pace();
+// False when the game's speed code is not what is expected: speeds are then left alone.
+bool SpeedsAvailable();
+
+}  // namespace mod::movement

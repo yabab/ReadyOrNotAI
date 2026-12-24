@@ -1,0 +1,600 @@
+// What civilians do, in the game. Everything that goes into a decision is something that
+// civilian saw or heard: officers from their memory, gunmen from who they have looked at,
+// shots from the bang they last heard, placed only as well as hearing places it.
+#include "civilian.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+#include <neoai/tuning.h>
+
+#include "agents.h"
+#include "config.h"
+#include "game.h"
+#include "log.h"
+#include "mind.h"
+#include "placement.h"
+
+namespace mod::civilian {
+namespace {
+
+using neoai::CivilianState;
+using neoai::Urgency;
+using neoai::Vec3;
+
+constexpr float kAimedAtDegrees = 8.0f;   // of an officer's gun
+constexpr float kGunmanDegrees = 10.0f;   // of a suspect's
+constexpr float kArrived = 60.0f;
+constexpr float kDangerMoved = 300.0f;    // a refuge is sought again when the danger has moved
+constexpr float kDangerCloser = 150.0f;   // ...this much nearer to it,
+constexpr double kSoughtEvery = 2.0;      // ...and not at once: a placed sound jumps about
+constexpr double kRetrySeconds = 5.0;     // after finding none
+constexpr float kEyeAbove = 60.0f;        // a gunman's eyes above where they are
+constexpr float kSeenAt = 100.0f;         // the part of someone crouched-to-standing that shows
+constexpr float kForgotten = 120.0f;      // s: older news is none
+
+struct Tally {
+    int froze = 0, cowered = 0, hid = 0, fled = 0, nowhere = 0, gaveUp = 0;
+} g_tally;
+std::size_t g_turn = 0;
+std::unordered_map<const SDK::UClass*, std::pair<bool, bool>> g_kinds;  // {moves them, roams}
+std::set<std::tuple<neoai::ActorId, int, const SDK::UClass*>> g_traced;
+
+float Flat(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+float Speed2d(const Vec3& v) { return std::hypot(v.x, v.y); }
+
+SDK::ACyberneticCharacter* Cybernetic(const Agent& agent) {
+    if (!game::IsA(agent.actor, SDK::ACyberneticCharacter::StaticClass())) return nullptr;
+    return static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+}
+
+SDK::ACyberneticController* ControllerOf(const Agent& agent) {
+    auto* controller = agent.actor->Controller;
+    if (!game::IsAlive(controller) || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return nullptr;
+    return static_cast<SDK::ACyberneticController*>(controller);
+}
+
+float Half(const Agent& agent) {
+    auto* capsule = agent.actor->CapsuleComponent;
+    return game::IsAlive(capsule) ? static_cast<float>(capsule->GetScaledCapsuleHalfHeight()) : 90.0f;
+}
+
+bool Police(neoai::Role role) { return role == neoai::Role::Swat || role == neoai::Role::Player; }
+
+// Someone whose part is already written: given up, in somebody's hands, or a mission's.
+bool Untouchable(const Agent& agent) {
+    if (!agent.Active() || agent.surrenderLatched) return true;
+    auto* actor = agent.actor;
+    if (actor->IsSurrendered() || actor->IsArrested() || actor->IsBeingArrested() || actor->IsBeingCarried() ||
+        actor->IsEscorted()) {
+        return true;
+    }
+    if (auto* cybernetic = Cybernetic(agent)) {
+        if (cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage() || cybernetic->IsBeingTakenHostage() ||
+            game::IsAlive(cybernetic->TakenHostageBy)) {
+            return true;
+        }
+    }
+    return agent.archetype.find("Prisoner") != std::string::npos ||
+           agent.archetype.find("Training") != std::string::npos;
+}
+
+// Where a gun is pointed, and whether it is up enough to mean someone.
+bool Points(const Agent& holder, const Vec3& from, const Vec3& at, float degrees) {
+    if (!game::IsAlive(holder.actor->GetEquippedWeapon())) return false;
+    const Vec3 along = game::WeaponDirection(holder.actor);
+    return along.z > -0.5f && game::BearingDegrees(along, from, at) < degrees;
+}
+
+neoai::CivilianInputs Gather(const Roster& roster, Agent& agent, double now) {
+    State& s = agent.civ;
+    neoai::CivilianInputs in;
+    in.temperament = s.temperament;
+    in.untouchable = Untouchable(agent);
+    in.stress = agent.stress;
+
+    // Officers, seen or heard.
+    for (const neoai::Contact& contact : agent.memory.Contacts(now)) {
+        if (!Police(contact.role)) continue;
+        const double sensed = std::max(contact.lastSeen, contact.lastHeard);
+        if (sensed < 0 || now - sensed > kForgotten) continue;
+        const float age = static_cast<float>(std::max(now - sensed, 0.0));
+        const float distance = game::Distance(agent.location, contact.believedLocation);
+        // The newest news; of news as new as that, the nearest.
+        if (in.policeAge < 0 || age < in.policeAge - 0.5f ||
+            (age < in.policeAge + 0.5f && distance < in.policeDistance)) {
+            in.policeAge = age;
+            in.policeDistance = distance;
+            s.police = contact.believedLocation;
+        }
+    }
+    // ...and whose gun is on them, of those in view.
+    for (const auto& [id, sight] : agent.sights) {
+        if (now - sight.last > 1.0) continue;
+        const Agent* other = roster.ById(id);
+        if (!other || !Police(other->role) || other->down || !game::IsAlive(other->actor, other->index)) continue;
+        if (!Points(*other, other->location, agent.location, kAimedAtDegrees)) continue;
+        const float distance = game::Distance(agent.location, other->location);
+        if (!in.policeAiming || distance < in.policeDistance) {
+            in.policeAiming = true;
+            in.policeAge = static_cast<float>(std::max(now - sight.last, 0.0));
+            in.policeDistance = distance;
+            s.police = other->location;
+        }
+    }
+
+    // A shout counts when an officer has been seen or heard about then.
+    auto* cybernetic = Cybernetic(agent);
+    if (cybernetic && cybernetic->WasRecentlyYelledAt(0.5f) && in.policeAge >= 0 && in.policeAge < 5.0f) {
+        s.shoutedAt = now;
+    }
+    if (now >= s.shoutedAt && now - s.shoutedAt < kForgotten) in.shoutAge = static_cast<float>(now - s.shoutedAt);
+
+    // Armed suspects they have looked at.
+    Vec3 gunman{};
+    for (const auto& [id, seen] : agent.others) {
+        if (seen.role != neoai::Role::Suspect || !seen.armed || !seen.active) continue;
+        const float age = static_cast<float>(std::max(now - seen.last, 0.0));
+        if (age > kForgotten) continue;
+        const float distance = game::Distance(agent.location, seen.location);
+        const Agent* other = age < 1.1f ? roster.ById(id) : nullptr;
+        const bool aiming = other && game::IsAlive(other->actor, other->index) &&
+                            Points(*other, seen.location, agent.location, kGunmanDegrees);
+        const bool better = in.gunmanAge < 0 || (aiming && !in.gunmanAiming) ||
+                            (aiming == in.gunmanAiming &&
+                             (age < in.gunmanAge - 0.5f ||
+                              (age < in.gunmanAge + 0.5f && distance < in.gunmanDistance)));
+        if (!better) continue;
+        in.gunmanAge = age;
+        in.gunmanDistance = distance;
+        in.gunmanAiming = aiming;
+        gunman = seen.location;
+    }
+
+    if (now >= agent.bangAt && now - agent.bangAt < kForgotten) {
+        in.gunfireAge = static_cast<float>(now - agent.bangAt);
+        in.gunfireDistance = game::Distance(agent.location, agent.bangPlace);
+    }
+    // The danger is wherever the newer of the two was.
+    if (in.gunmanAge >= 0 && (in.gunfireAge < 0 || in.gunmanAge <= in.gunfireAge + 1.0f)) s.danger = gunman;
+    else if (in.gunfireAge >= 0) s.danger = agent.bangPlace;
+    return in;
+}
+
+void StopMoving(const Agent& agent) {
+    if (auto* controller = ControllerOf(agent)) controller->StopMovement();
+}
+
+void Unfocus(Agent& agent) {
+    State& s = agent.civ;
+    if (!s.focused) return;
+    s.focused = false;
+    auto* controller = ControllerOf(agent);
+    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.focus) < 1) controller->K2_ClearFocus();
+}
+
+void Focus(Agent& agent, const Vec3& at) {
+    State& s = agent.civ;
+    auto* controller = ControllerOf(agent);
+    if (!controller || (s.focused && game::Distance(s.focus, at) < 30)) return;
+    s.focus = at;
+    s.focused = true;
+    controller->K2_SetFocalPoint(game::ToGame(at));
+}
+
+void StopWalk(Agent& agent) {
+    State& s = agent.civ;
+    if (!s.walking) return;
+    s.walking = false;
+    activities::Finish(agent, s.walk);
+    auto* controller = ControllerOf(agent);
+    if (!controller) return;
+    auto* path = controller->GetPathFollowingComponent();
+    if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.spot) < 75.0f) controller->StopMovement();
+}
+
+void Order(SDK::UWorld* world, Agent& agent) {
+    State& s = agent.civ;
+    s.walk = activities::MoveTo(world, agent, s.spot);
+    if (s.walk.Any()) return;
+    if (auto* controller = ControllerOf(agent)) {
+        controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, false);
+    }
+}
+
+void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.civ;
+    StopWalk(agent);
+    placement::Cancel(agent, now);
+    Unfocus(agent);
+    if (auto* controller = ControllerOf(agent)) {
+        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
+    }
+    s.walking = true;
+    s.deadline = now + 6.0 + s.bestWalk / 120.0;
+    s.movedAt = now;
+    s.reissues = 0;
+    Order(world, agent);
+}
+
+void Seek(Agent& agent) {
+    State& s = agent.civ;
+    StopWalk(agent);
+    s.refuge = Refuge::Searching;
+    s.soughtFrom = s.danger;
+    s.soughtAt = -100;
+    s.tries = 0;
+    s.best = -1;
+}
+
+// Weighs one spot for one civilian: a random place they can walk to, and the way there.
+void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    State& s = agent.civ;
+    const neoai::RefugeLimits limits = neoai::RefugeFor(s.decision);
+    const float half = Half(agent);
+    const Vec3 start{agent.location.x, agent.location.y, agent.location.z - half};
+    ++s.tries;
+    SDK::FVector out{};
+    if (SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(start), &out, limits.maxWalk,
+                                                                      nullptr, {})) {
+        const Vec3 end = game::ToCore(out);
+        SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+            world, game::ToGame(start), out, agent.actor, {});
+        if (game::IsAlive(path) && !path->IsPartial() && path->PathPoints.Num() >= 2 && path->PathPoints.Num() <= 64) {
+            std::vector<Vec3> points;
+            float walk = 0;
+            for (int i = 0; i < path->PathPoints.Num(); ++i) {
+                points.push_back(game::ToCore(path->PathPoints[i]));
+                if (i) walk += game::Distance(points[i - 1], points[i]);
+            }
+            const Vec3 eye{s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z + kEyeAbove};
+            const bool hidden =
+                !game::ClearLine(world, eye, {end.x, end.y, end.z + kSeenAt}, agent.actor, nullptr);
+            const float spacing = neoai::GetTuning().movement.spacing;
+            bool taken = false;
+            for (const Agent* other : roster.All()) {
+                if (other == &agent || other->down) continue;
+                taken = taken || (Flat(other->location, end) < spacing && std::fabs(other->location.z - half - end.z) < 150);
+                taken = taken || (other->civ.refuge == Refuge::Going && Flat(other->civ.spot, end) < spacing);
+            }
+            const Vec3 body{end.x, end.y, end.z + half};
+            for (const placement::Doorway& door : placement::Doorways(world)) {
+                taken = taken || neoai::InDoorway(body, door.middle, door.across, door.width);
+            }
+            const Vec3 danger{s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z - half};
+            const float score = neoai::RefugeScore(points, hidden, taken, danger, limits);
+            if (score > s.best) {
+                s.best = score;
+                s.bestSpot = end;
+                s.bestWalk = walk;
+            }
+        }
+    }
+    if (s.tries < static_cast<int>(neoai::GetTuning().civilians.refugeTries)) return;
+    if (s.best >= 0) {
+        s.spot = s.bestSpot;
+        s.refuge = Refuge::Going;
+        StartWalk(world, agent, now);
+        if (Cfg().trace || Cfg().stage) {
+            Log("civilian %s: refuge at %.0f,%.0f,%.0f, %.0f cm on foot", game::Name(agent.actor).c_str(), s.spot.x,
+                s.spot.y, s.spot.z, s.bestWalk);
+        }
+    } else {
+        s.refuge = Refuge::Nowhere;
+        s.retryAt = now + kRetrySeconds;
+        ++g_tally.nowhere;
+        StopMoving(agent);
+        if (Cfg().trace || Cfg().stage) Log("civilian %s: nowhere to go", game::Name(agent.actor).c_str());
+    }
+}
+
+// Takes up a new state.
+void Enter(Agent& agent) {
+    State& s = agent.civ;
+    StopWalk(agent);
+    Unfocus(agent);
+    s.refuge = Refuge::None;
+    s.still = s.crouch = false;
+    s.urgency = Urgency::None;
+    switch (s.decision.state) {
+        case CivilianState::Freeze:
+            ++g_tally.froze;
+            s.still = s.crouch = true;
+            StopMoving(agent);
+            break;
+        case CivilianState::Cower:
+            ++g_tally.cowered;
+            StopMoving(agent);
+            if (s.decision.behind) Seek(agent);
+            break;
+        case CivilianState::Hide:
+            ++g_tally.hid;
+            StopMoving(agent);
+            Seek(agent);
+            break;
+        case CivilianState::Flee:
+            ++g_tally.fled;
+            Seek(agent);  // a stock move under way carries on until there is somewhere better
+            break;
+        case CivilianState::Alert:
+        case CivilianState::Watch:
+            StopMoving(agent);
+            break;
+        default:
+            break;
+    }
+}
+
+// What the state asks of them now, and how their walk is getting on.
+void Carry(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.civ;
+    const CivilianState state = s.decision.state;
+    s.still = s.crouch = false;
+    s.urgency = Urgency::None;
+
+    if (state == CivilianState::Freeze) {
+        s.still = s.crouch = true;
+        Focus(agent, s.danger);
+        return;
+    }
+    if (state == CivilianState::Alert) {
+        Focus(agent, s.danger);
+        return;
+    }
+    if (state == CivilianState::Watch) {
+        Focus(agent, s.police);
+        return;
+    }
+    if (state == CivilianState::Cower && !s.decision.behind) {
+        s.still = s.crouch = true;
+        return;
+    }
+    if (state != CivilianState::Cower && state != CivilianState::Hide && state != CivilianState::Flee) return;
+
+    // The danger has moved towards the refuge: it may not be one any more.
+    if (s.soughtAt < 0 || s.soughtAt > now) s.soughtAt = now;
+    const bool worse = Flat(s.danger, s.soughtFrom) > kDangerMoved &&
+                       Flat(s.danger, s.spot) < Flat(s.soughtFrom, s.spot) - kDangerCloser &&
+                       now - s.soughtAt > kSoughtEvery;
+    if (state != CivilianState::Cower && s.refuge != Refuge::Searching &&
+        (s.refuge == Refuge::None || (worse && s.refuge != Refuge::Nowhere) ||
+         (s.refuge == Refuge::Nowhere && now >= s.retryAt))) {
+        Seek(agent);
+    }
+
+    if (s.refuge == Refuge::Going) {
+        const float half = Half(agent);
+        if (Flat(agent.location, s.spot) < kArrived && std::fabs(agent.location.z - half - s.spot.z) < 150) {
+            StopWalk(agent);
+            s.refuge = Refuge::There;
+        } else {
+            if (Speed2d(agent.velocity) > 20) s.movedAt = now;
+            if (now > s.deadline || now - s.movedAt > 2.0) {
+                if (s.reissues++ < 1 && now <= s.deadline) {
+                    activities::Finish(agent, s.walk);
+                    Order(world, agent);
+                    s.movedAt = now;
+                } else {
+                    StopWalk(agent);
+                    s.refuge = Refuge::Nowhere;
+                    s.retryAt = now + kRetrySeconds;
+                    ++g_tally.nowhere;
+                }
+            }
+        }
+    }
+    switch (s.refuge) {
+        case Refuge::Searching:
+            // Waiting a moment for somewhere to go: still, unless running is the idea.
+            s.still = state != CivilianState::Flee;
+            break;
+        case Refuge::Going:
+            s.urgency = state == CivilianState::Flee                       ? Urgency::Run
+                        : state == CivilianState::Hide && !s.decision.nearRefuge ? Urgency::Hurry
+                                                                                  : Urgency::Walk;
+            break;
+        case Refuge::There:
+            s.crouch = state != CivilianState::Flee;
+            s.still = state == CivilianState::Cower;
+            break;
+        case Refuge::Nowhere:
+            s.still = s.crouch = true;
+            break;
+        case Refuge::None:
+            break;
+    }
+}
+
+std::pair<bool, bool> KindOf(const SDK::UClass* type) {
+    const auto found = g_kinds.find(type);
+    if (found != g_kinds.end()) return found->second;
+    const std::string name = game::Name(type);
+    auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    bool moves = false;
+    for (const char* part : {"Flee", "Hide", "Cover", "Run", "Seek", "Roam", "HesitateMove", "Move", "Retreat",
+                             "Return", "Wander"}) {
+        moves = moves || has(part);
+    }
+    // Giving up, and being led off, are never stood in the way of.
+    if (has("Surrender") || has("Arrest")) moves = false;
+    const std::pair<bool, bool> kind{moves, moves && (has("Roam") || has("Wander"))};
+    g_kinds[type] = kind;
+    return kind;
+}
+
+}  // namespace
+
+bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
+    if (!Cfg().civilians || !agent.ai || agent.role != neoai::Role::Civilian) return true;
+    using A = SDK::EAIAction;
+    const SDK::UClass* type = action.ActionType == A::Custom ? static_cast<const SDK::UClass*>(action.CustomActionClass)
+                                                             : nullptr;
+    // For the probes: which actions the game weighs for them.
+    if (Cfg().trace && g_traced.insert({agent.id, static_cast<int>(action.ActionType), type}).second) {
+        Log("civilian %s: the game weighs action %d %s", game::Name(agent.actor).c_str(),
+            static_cast<int>(action.ActionType), type ? game::Name(type).c_str() : "");
+    }
+    const CivilianState state = agent.civ.decision.state;
+    if (state == CivilianState::Stock) return true;
+
+    bool moves = false, roams = false;
+    switch (action.ActionType) {
+        case A::HardCover:
+        case A::MoveToCover:
+        case A::Hide:
+        case A::HideExit:
+        case A::Flee:
+        case A::Rush:
+        case A::Flank:
+        case A::Duel:
+        case A::Push:
+        case A::Reposition:
+        case A::TraverseHole:
+        case A::Investigate: moves = true; break;
+        case A::Custom:
+            if (type) std::tie(moves, roams) = KindOf(type);
+            break;
+        default: break;
+    }
+    if (state == CivilianState::Shaken) return !roams;
+    if (!moves) return true;
+    return state == CivilianState::Addressed && agent.civ.decision.mayRun;
+}
+
+bool MayPlace(const Agent& agent) {
+    if (!Cfg().civilians || agent.role != neoai::Role::Civilian) return true;
+    const CivilianState state = agent.civ.decision.state;
+    return state == CivilianState::Stock || state == CivilianState::Watch ||
+           (state == CivilianState::Hide && agent.civ.refuge == Refuge::There);
+}
+
+void Release(Agent& agent, const char* why) {
+    State& s = agent.civ;
+    if (s.decision.state == CivilianState::Stock && !s.still && !s.crouch && !s.walking) return;
+    if (Cfg().trace || Cfg().stage) {
+        Log("civilian %s: %s -> stock (%s)", game::Name(agent.actor).c_str(),
+            neoai::CivilianStateName(s.decision.state), why);
+    }
+    StopWalk(agent);
+    Unfocus(agent);
+    s.decision = {};
+    s.refuge = Refuge::None;
+    s.still = s.crouch = false;
+    s.urgency = Urgency::None;
+}
+
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
+    const Config& cfg = Cfg();
+    const bool on = change && cfg.civilians && cfg.senses;
+    const double every = neoai::GetTuning().civilians.thinkSeconds;
+    std::vector<Agent*> seeking;
+    int order = 0;
+    for (Agent* agent : roster.All()) {
+        ++order;
+        if (!agent->ai || agent->role != neoai::Role::Civilian) continue;
+        State& s = agent->civ;
+        if (!game::IsAlive(agent->actor, agent->index)) continue;
+        if (!on || !agent->Active()) {
+            Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of it");
+            continue;
+        }
+        if (s.refuge == Refuge::Searching) seeking.push_back(agent);
+        if (now < s.nextThink && now >= s.nextThink - 2 * every - 1) continue;
+        // Spread the thinking over the frames.
+        s.nextThink = now + every + (s.nextThink <= 0 ? (order % 8) * 0.025 : 0);
+        if (!s.picked) {
+            const bool hostile = agent->archetype.find("Noncompliant") != std::string::npos ||
+                                 agent->archetype.find("NonCompliant") != std::string::npos;
+            s.temperament = s.forced >= 0 ? static_cast<neoai::Temperament>(s.forced)
+                                          : neoai::PickTemperament(hostile, neoai::MixSeed(agent->id, 0x63697669));
+            s.picked = true;
+        }
+        s.inputs = Gather(roster, *agent, now);
+        const neoai::CivilianDecision next =
+            neoai::DecideCivilian(s.inputs, s.decision, static_cast<float>(now - s.since));
+        if (next.state != s.decision.state) {
+            if (cfg.trace || cfg.stage || cfg.sensesLog) {
+                Log("civilian %s (%s): %s -> %s, rule %d: %s", game::Name(agent->actor).c_str(),
+                    neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state),
+                    neoai::CivilianStateName(next.state), next.rule, next.reason);
+            }
+            s.decision = next;
+            s.since = now;
+            Enter(*agent);
+        } else {
+            s.decision = next;
+        }
+        if (s.decision.surrender && mind::CivilianSurrender(roster, *agent, now)) {
+            ++g_tally.gaveUp;
+            Release(*agent, "gave up");
+            continue;
+        }
+        if (s.decision.state != CivilianState::Stock) Carry(world, *agent, now);
+    }
+    // One path a frame, taking those who are looking in turn.
+    if (!seeking.empty()) {
+        Agent* next = seeking[g_turn++ % seeking.size()];
+        if (next->civ.refuge == Refuge::Searching) Sample(world, roster, *next, now);
+    }
+}
+
+void Reset() {
+    g_tally = {};
+    g_turn = 0;
+    g_kinds.clear();
+    g_traced.clear();
+}
+
+std::string Describe(const Agent& agent) {
+    const State& s = agent.civ;
+    if (!Cfg().civilians || !s.picked) return {};
+    static constexpr const char* kRefuges[] = {"", ", looking for somewhere", ", making for it", ", there",
+                                               ", nowhere to go"};
+    char line[200];
+    if (s.decision.state == CivilianState::Stock) {
+        std::snprintf(line, sizeof line, "temperament: %s", neoai::TemperamentName(s.temperament));
+    } else {
+        std::snprintf(line, sizeof line, "temperament: %s, %s (%s)%s", neoai::TemperamentName(s.temperament),
+                      neoai::CivilianStateName(s.decision.state), s.decision.reason,
+                      kRefuges[static_cast<int>(s.refuge)]);
+    }
+    return line;
+}
+
+std::string Status(const Agent& agent) {
+    const State& s = agent.civ;
+    static constexpr const char* kRefuges[] = {"none", "searching", "going", "there", "nowhere"};
+    char line[500];
+    std::snprintf(line, sizeof line,
+                  "temperament=%s state=%s rule=%d surrender=%d mayrun=%d stress=%.2f shout=%.1f police=%.1f@%.0f "
+                  "aiming=%d gunman=%.1f@%.0f gunaimed=%d gunfire=%.1f@%.0f refuge=%s spot=%.0f,%.0f,%.0f "
+                  "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d",
+                  neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state), s.decision.rule,
+                  static_cast<int>(s.decision.surrender), static_cast<int>(s.decision.mayRun), agent.stress,
+                  s.inputs.shoutAge, s.inputs.policeAge, s.inputs.policeDistance,
+                  static_cast<int>(s.inputs.policeAiming), s.inputs.gunmanAge, s.inputs.gunmanDistance,
+                  static_cast<int>(s.inputs.gunmanAiming), s.inputs.gunfireAge, s.inputs.gunfireDistance,
+                  kRefuges[static_cast<int>(s.refuge)], s.spot.x, s.spot.y, s.spot.z, s.danger.x, s.danger.y,
+                  s.danger.z, static_cast<int>(s.still), static_cast<int>(s.crouch), static_cast<int>(s.walking),
+                  static_cast<int>(s.inputs.untouchable));
+    return line;
+}
+
+std::string Report() {
+    if (!g_tally.froze && !g_tally.cowered && !g_tally.hid && !g_tally.fled && !g_tally.gaveUp) return {};
+    char text[200];
+    std::snprintf(text, sizeof text,
+                  "civilians: %d froze, %d cowered, %d hid, %d fled, %d times nowhere to go, %d gave up", g_tally.froze,
+                  g_tally.cowered, g_tally.hid, g_tally.fled, g_tally.nowhere, g_tally.gaveUp);
+    g_tally = {};
+    return text;
+}
+
+}  // namespace mod::civilian

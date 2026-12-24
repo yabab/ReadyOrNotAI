@@ -169,8 +169,9 @@ as hidden; the head, arms, crouched legs and side-on width were modelled too sma
   shooters.
 
 `MovementSpeedScale` and `MovementSpeedRotationScalePitchYawRoll` are accepted but ignored (their
-effect is unknown; `movement_*_reference = 0`), and `MovementSpeedMultiplier` has no native reader
-we know of, so it only scales what counts as "running".
+effect is unknown; `movement_*_reference = 0`). `MovementSpeedMultiplier` is read by the game for
+the player's own walking speed (`4B50C60`, at `4B50D27` and `4B50D79`), not for the gun; here it
+only scales what counts as "running".
 
 ## 3. Perceived chance (`PerceivedHitChance`)
 The misjudgement is added in log-odds, so the result stays in 0..1 and still rises with the truth:
@@ -676,6 +677,62 @@ officer's activity is pointed at a copy: the rest of the team keeps following wh
   nothing was checked with one.
 * BACK is Tab, which is also the game's tablet and scoreboard key.
 
+## Movement and civilians
+
+The reasons and the evidence are in [design-movement-civilians.md](design-movement-civilians.md) and
+[stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Rules in `core/src/movement.cpp`
+and `core/src/civilian.cpp`; the game side in `mod/src/movement.cpp` and `mod/src/civilian.cpp`.
+Four switches under `[Features]`, each on by default and each giving back exactly what it took:
+`Movement`, `CrouchUnderFire`, `Yield`, `Civilians` (needs `Senses`). The master switch gives all of
+it back. **Not yet run in the game.**
+
+**Speed** (`Movement`). The player's run speed, crouch and sprint factors are read from the player's
+character (320, 0.5, 1.3 if absent). An AI's cap: gun up on someone, 0.75 of the run speed (240,
+your walk), unless a tactics request says run; otherwise the sprint (416); asked to walk 170, to
+hurry 320; a calm civilian 170; crouched, times 0.5; escorting, times 0.6. The speed multiplier of
+the move style component is `base x min(1, cap / gait speed)`, `base` being what the game had set:
+never a raise. No shot is taken above 260 cm/s nor for 0.25 s after (the player cannot fire while
+sprinting). `movement::Force` and the stage's `pace` verb set a multiplier by hand.
+
+**Down** (`CrouchUnderFire`). At suppression 0.45 an AI crouches (the flag is rewritten each tick,
+as the game takes it back); it stands when suppression has stayed under 0.2 for 1.5 s, after at
+least 1.5 s down. Flashed, stunned, given up or down: untouched. A crouch the game set itself is
+not taken over.
+
+**Room for others** (`Yield`).
+* Doorway: standing in one for 1.5 s with no gun up on anyone and no job there (breach, stack,
+  open, peek), an AI steps out, to the side it was making for.
+* Your way (SWAT, calm civilians): moving, or aiming through a door, with someone within 2.5 m ahead
+  and 60 cm either side, they step sideways.
+* Line of fire (SWAT): a line is a player's or officer's gun up or fired within a second, to the
+  first wall or 15 m. An officer about to walk across one waits up to 1.5 s, then goes behind the
+  shooter; one standing in it steps out.
+* A wait is a multiplier of 0, a step is a move activity of NeoAI's own that the order under way
+  resumes after. Nothing is cancelled. Placement keeps 90 cm from others and out of doorways.
+
+**Civilians** (`Civilians`). Each has one temperament for the level, from the archetype (non-compliant
+ones are mostly defiant) and their seed: complier, freezer, hider, runner, defiant. Inputs come only
+from what that civilian has seen or heard: officers in memory and whose gun is on them, a shout at
+them, armed suspects they have looked at, shots as far off as hearing places them. The first rule
+that applies (a state is held 3 s against a less pressing one):
+
+| | when | they |
+| --- | --- | --- |
+| 1 | surrendered, arrested, escorted, hostage, down, prisoner or training | are the game's |
+| 2 | shouted at, or aimed at within 8 m | **addressed**: the game's compliance; a complier, or anyone very stressed, also gives up through NeoAI's odds; no running off (a runner not aimed at, beyond 5 m, may) |
+| 3 | a gunman aims at them or is within 4 m | **freeze** |
+| 4 | very stressed with danger within 10 m | **freeze** |
+| 5 | shots or a gunman within 10 m | cower (complier, freezer), hide near (hider), flee (runner), defiant: the game's |
+| 6 | shots or a gunman farther off | flee (runner), hide (hider), alert: stop and look (freezer), cower behind something (complier) |
+| 7 | police seen, no danger | **watch** them |
+| 8 | 30 s of nothing | shaken (no strolling) for 60 s, then themselves |
+
+A refuge is a point on the navmesh, weighed one path a frame over 16 tries: hidden from where the
+danger was sensed (required to hide), farther from it than here, on a way that never comes within
+3 m of it, out of doorways and 90 cm from others. None found: they get down where they are. While a
+state holds, the game's own move actions for them are vetoed (`GateDetour`), except that
+surrender and arrest never are.
+
 ## Default ini
 ```ini
 [accuracy]
@@ -930,4 +987,50 @@ heading_weight = 0.5
 opening_weight = 0.3
 travel_weight = 0.25
 approach_min_cm = 250
+
+[movement]
+; Speed by your own rules, getting down, and room for others (cm and seconds).
+walk_share = 0.75         ; of your run speed: the pace with a gun up on someone
+walk_pace = 170           ; a walk asked for, and a hurry
+hurry_pace = 320
+civilian_calm = 170       ; a civilian with nothing to hurry about
+escort_factor = 0.6       ; escorting someone
+fire_max_speed = 260      ; faster than this is running: no shooting...
+fire_settle_seconds = 0.25  ; ...nor until the gun is back up
+duck_at = 0.45            ; suppression that puts them down
+rise_below = 0.2          ; calm below this for rise_seconds, they get up
+rise_seconds = 1.5
+down_seconds = 1.5        ; down at least this long, and up at least up_seconds
+up_seconds = 0.5
+crouch_on_move = 1        ; 0: only those standing still are put down
+still_speed = 20
+door_seconds = 1.5        ; standing in a doorway this long, they step out
+door_depth_cm = 50        ; either side of the door that counts as the doorway
+corridor_ahead_cm = 250   ; in front of you, and half as wide, is your way
+corridor_half_cm = 60
+line_margin_cm = 45       ; either side of a line of fire
+line_ahead_cm = 150       ; of their own walk looked at for one
+line_length_cm = 1500
+wait_seconds = 1.5        ; for a line to clear, then round behind the shooter
+spacing_cm = 90           ; from others, of a spot NeoAI picks
+
+[civilians]
+; Temperament weights: complier, freezer, hider, runner, defiant. Hostile: the
+; non-compliant archetypes.
+common_weights = 35, 25, 20, 15, 5
+hostile_weights = 10, 10, 15, 10, 55
+hold_seconds = 3          ; a state is kept at least this long, worse news apart
+shout_seconds = 3         ; a police shout still counts
+police_aim_cm = 800       ; officers aiming within this have their attention
+surrender_stress = 0.6    ; anyone this stressed may give up when addressed
+run_from_police_cm = 500  ; a runner not aimed at may still leave from this far
+gunman_close_cm = 400     ; a gunman within this freezes them
+freeze_stress = 0.85      ; with danger near: frozen, whatever the temperament
+near_cm = 1000            ; danger within this is close
+fresh_seconds = 10        ; a shot or a gunman this recent is current
+watch_seconds = 5         ; police or a gunman seen this recently
+quiet_seconds = 30        ; of nothing before they ease up,
+shaken_seconds = 60       ; and no strolling for this long after
+think_seconds = 0.2
+refuge_tries = 16         ; spots weighed, one a frame, before one is chosen
 ```

@@ -1,0 +1,246 @@
+// Temperaments, what a civilian does about what they have sensed, and places of refuge.
+#include <type_traits>
+
+#include "harness.h"
+#include "neoai/civilian.h"
+
+using namespace neoai;
+
+namespace {
+
+CivilianInputs Nothing(Temperament temperament) {
+    CivilianInputs in;
+    in.temperament = temperament;
+    return in;
+}
+
+CivilianDecision Fresh(const CivilianInputs& in) { return DecideCivilian(in, {}, 100); }
+
+const Temperament kAll[] = {Temperament::Complier, Temperament::Freezer, Temperament::Hider, Temperament::Runner,
+                            Temperament::Defiant};
+
+}  // namespace
+
+TEST(civilian, nothing_sensed_nothing_done) {
+    for (const Temperament temperament : kAll) {
+        const CivilianDecision out = Fresh(Nothing(temperament));
+        CHECK(out.state == CivilianState::Stock);
+        CHECK(!out.surrender);
+    }
+}
+
+TEST(civilian, the_untouchable_are_left_alone) {
+    for (const Temperament temperament : kAll) {
+        CivilianInputs in = Nothing(temperament);
+        in.untouchable = true;
+        in.shoutAge = 0;
+        in.gunfireAge = 0;
+        in.gunfireDistance = 100;
+        in.gunmanAge = 0;
+        in.gunmanAiming = true;
+        CHECK(Fresh(in).state == CivilianState::Stock);
+        CHECK(!Fresh(in).surrender);
+        // Even straight out of a flight.
+        CivilianDecision fleeing;
+        fleeing.state = CivilianState::Flee;
+        fleeing.rule = 5;
+        CHECK(DecideCivilian(in, fleeing, 0.1f).state == CivilianState::Stock);
+    }
+}
+
+TEST(civilian, a_police_shout_comes_first) {
+    for (const Temperament temperament : kAll) {
+        CivilianInputs in = Nothing(temperament);
+        in.shoutAge = 0.5f;
+        in.policeAge = 0.5f;
+        in.policeDistance = 300;
+        in.gunfireAge = 0;
+        in.gunfireDistance = 100;
+        in.gunmanAge = 0;
+        in.gunmanAiming = true;
+        const CivilianDecision out = Fresh(in);
+        CHECK(out.state == CivilianState::Addressed);
+        CHECK(out.surrender == (temperament == Temperament::Complier));
+        CHECK(!out.mayRun);  // too near
+    }
+}
+
+TEST(civilian, the_stressed_give_up_and_a_far_runner_may_leave) {
+    CivilianInputs in = Nothing(Temperament::Freezer);
+    in.shoutAge = 0;
+    in.stress = 0.6f;
+    CHECK(Fresh(in).surrender);
+    in.stress = 0.59f;
+    CHECK(!Fresh(in).surrender);
+
+    CivilianInputs runner = Nothing(Temperament::Runner);
+    runner.shoutAge = 0;
+    runner.policeAge = 0.1f;
+    runner.policeDistance = 900;
+    CHECK(Fresh(runner).mayRun);
+    runner.policeAiming = true;
+    CHECK(!Fresh(runner).mayRun);
+}
+
+TEST(civilian, police_aiming_near_addresses_them_without_a_shout) {
+    CivilianInputs in = Nothing(Temperament::Hider);
+    in.policeAge = 0.2f;
+    in.policeDistance = 799;
+    in.policeAiming = true;
+    CHECK(Fresh(in).state == CivilianState::Addressed);
+    in.policeDistance = 801;
+    CHECK(Fresh(in).state == CivilianState::Watch);
+}
+
+TEST(civilian, a_gunman_on_them_freezes_anyone) {
+    for (const Temperament temperament : kAll) {
+        CivilianInputs in = Nothing(temperament);
+        in.gunmanAge = 0.5f;
+        in.gunmanDistance = 1200;
+        in.gunmanAiming = true;
+        CHECK(Fresh(in).state == CivilianState::Freeze);
+        in.gunmanAiming = false;
+        in.gunmanDistance = 300;
+        CHECK(Fresh(in).state == CivilianState::Freeze);
+    }
+}
+
+TEST(civilian, close_danger_by_temperament) {
+    CivilianInputs in = Nothing(Temperament::Complier);
+    in.gunfireAge = 1;
+    in.gunfireDistance = 500;
+    const auto at = [&](Temperament temperament) {
+        in.temperament = temperament;
+        return Fresh(in);
+    };
+    CHECK(at(Temperament::Complier).state == CivilianState::Cower);
+    CHECK(at(Temperament::Freezer).state == CivilianState::Cower);
+    CHECK(at(Temperament::Hider).state == CivilianState::Hide);
+    CHECK(at(Temperament::Hider).nearRefuge);
+    CHECK(at(Temperament::Runner).state == CivilianState::Flee);
+    CHECK(at(Temperament::Defiant).state == CivilianState::Stock);
+    in.stress = 0.9f;
+    CHECK(at(Temperament::Runner).state == CivilianState::Freeze);
+}
+
+TEST(civilian, danger_farther_off_by_temperament) {
+    CivilianInputs in = Nothing(Temperament::Complier);
+    in.gunfireAge = 1;
+    in.gunfireDistance = 1500;
+    const auto at = [&](Temperament temperament) {
+        in.temperament = temperament;
+        return Fresh(in);
+    };
+    CHECK(at(Temperament::Complier).state == CivilianState::Cower);
+    CHECK(at(Temperament::Complier).behind);
+    CHECK(at(Temperament::Freezer).state == CivilianState::Alert);
+    CHECK(at(Temperament::Hider).state == CivilianState::Hide);
+    CHECK(!at(Temperament::Hider).nearRefuge);
+    CHECK(at(Temperament::Runner).state == CivilianState::Flee);
+    CHECK(at(Temperament::Defiant).state == CivilianState::Stock);
+}
+
+TEST(civilian, police_in_sight_and_no_danger) {
+    CivilianInputs in = Nothing(Temperament::Runner);
+    in.policeAge = 1;
+    in.policeDistance = 1000;
+    CHECK(Fresh(in).state == CivilianState::Watch);
+    in.policeAge = 6;
+    CHECK(Fresh(in).state == CivilianState::Stock);
+}
+
+TEST(civilian, it_passes) {
+    CivilianDecision fleeing;
+    fleeing.state = CivilianState::Flee;
+    fleeing.rule = 5;
+    CivilianInputs in = Nothing(Temperament::Runner);
+    in.gunfireAge = 20;  // nothing current, but not long ago
+    in.gunfireDistance = 500;
+    CHECK(DecideCivilian(in, fleeing, 20).state == CivilianState::Flee);
+    in.gunfireAge = 31;
+    CivilianDecision shaken = DecideCivilian(in, fleeing, 31);
+    CHECK(shaken.state == CivilianState::Shaken);
+    in.gunfireAge = 89;
+    CHECK(DecideCivilian(in, shaken, 58).state == CivilianState::Shaken);
+    in.gunfireAge = 91;
+    CHECK(DecideCivilian(in, shaken, 60).state == CivilianState::Stock);
+}
+
+TEST(civilian, a_state_is_held_but_worse_news_is_not) {
+    CivilianDecision cower;
+    cower.state = CivilianState::Cower;
+    cower.rule = 5;
+    CivilianInputs watching = Nothing(Temperament::Freezer);
+    watching.policeAge = 0.1f;
+    watching.policeDistance = 1000;
+    CHECK(DecideCivilian(watching, cower, 1).state == CivilianState::Cower);
+    CHECK(DecideCivilian(watching, cower, 3.1f).state == CivilianState::Watch);
+    CivilianInputs gunman = watching;
+    gunman.gunmanAge = 0;
+    gunman.gunmanDistance = 200;
+    CHECK(DecideCivilian(gunman, cower, 0.1f).state == CivilianState::Freeze);
+}
+
+TEST(civilian, temperament_is_fixed_and_follows_the_weights) {
+    for (std::uint64_t seed = 1; seed < 50; ++seed) {
+        CHECK(PickTemperament(false, seed) == PickTemperament(false, seed));
+    }
+    int common[5] = {}, hostile[5] = {};
+    for (std::uint64_t seed = 0; seed < 4000; ++seed) {
+        ++common[static_cast<int>(PickTemperament(false, MixSeed(seed, 7)))];
+        ++hostile[static_cast<int>(PickTemperament(true, MixSeed(seed, 7)))];
+    }
+    CHECK_NEAR(common[0] / 4000.0, 0.35, 0.03);
+    CHECK_NEAR(common[4] / 4000.0, 0.05, 0.015);
+    CHECK_NEAR(hostile[4] / 4000.0, 0.55, 0.03);
+
+    Tuning tuning;
+    tuning.civilians.commonWeights = {0, 0, 0, 1, 0};
+    harness::DefaultTuningAfter restore;
+    SetTuning(tuning);
+    CHECK(PickTemperament(false, 12345) == Temperament::Runner);
+}
+
+TEST(civilian, refuge_is_away_from_the_danger) {
+    const Vec3 danger{0, 0, 0};
+    const RefugeLimits flee;  // 6 to 25 m
+    const Vec3 start{500, 0, 0};
+    CHECK_OP(RefugeScore({start, {1500, 0, 0}}, false, false, danger, flee), >, 0.0f);
+    CHECK_OP(RefugeScore({start, {-600, 0, 0}}, false, false, danger, flee), <, 0.0f);  // past it
+    CHECK_OP(RefugeScore({start, {0, 900, 0}, {1400, 900, 0}}, false, false, danger, flee), >, 0.0f);
+    // Ends farther off, but by way of the danger.
+    CHECK_OP(RefugeScore({start, {100, 0, 0}, {100, 900, 0}}, false, false, danger, flee), <, 0.0f);
+    CHECK_OP(RefugeScore({start, {300, 0, 0}}, false, false, danger, flee), <, 0.0f);    // no farther
+    CHECK_OP(RefugeScore({start, {900, 0, 0}}, false, false, danger, flee), <, 0.0f);    // too short
+    CHECK_OP(RefugeScore({start, {3100, 0, 0}}, false, false, danger, flee), <, 0.0f);   // too long
+    CHECK_OP(RefugeScore({start, {1500, 0, 0}}, false, true, danger, flee), <, 0.0f);    // taken
+    CHECK_OP(RefugeScore({start}, false, false, danger, flee), <, 0.0f);
+    // Out of sight is worth more.
+    CHECK_OP(RefugeScore({start, {1500, 0, 0}}, true, false, danger, flee), >,
+             RefugeScore({start, {1500, 0, 0}}, false, false, danger, flee));
+}
+
+TEST(civilian, a_hiding_place_must_hide) {
+    CivilianDecision hide;
+    hide.state = CivilianState::Hide;
+    hide.nearRefuge = true;
+    const RefugeLimits near = RefugeFor(hide);
+    CHECK(near.mustHide);
+    CHECK_OP(near.maxWalk, ==, 600.0f);
+    const Vec3 danger{0, 0, 0}, start{500, 0, 0};
+    CHECK_OP(RefugeScore({start, {700, 200, 0}}, false, false, danger, near), <, 0.0f);
+    CHECK_OP(RefugeScore({start, {700, 200, 0}}, true, false, danger, near), >, 0.0f);
+    CHECK_OP(RefugeScore({start, {200, 0, 0}}, true, false, danger, near), <, 0.0f);  // towards it
+    // Start within 3 m of it: still never more than 1 m nearer than that.
+    const Vec3 close{200, 0, 0};
+    CHECK_OP(RefugeScore({close, {20, 60, 0}, {250, 250, 0}}, true, false, danger, near), <, 0.0f);
+    CHECK_OP(RefugeScore({close, {250, 200, 0}, {250, 250, 0}}, true, false, danger, near), >, 0.0f);
+}
+
+TEST(civilian, deciding_takes_no_positions) {
+    // What a civilian knows reaches the decision only as ages and distances to where they
+    // sensed it: there is nowhere to put a true position.
+    static_assert(std::is_standard_layout_v<CivilianInputs>);
+    static_assert(sizeof(CivilianInputs) <= 48);
+    CHECK(true);
+}

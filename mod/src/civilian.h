@@ -1,0 +1,73 @@
+// What civilians do, in the game: what each has sensed goes to neoai/civilian.h, and the
+// answer is carried out here (no stock movement action while they freeze, cower, hide or
+// run; a refuge searched one path a frame; a walk of the game's own move activity) and by
+// movement.cpp (standing still, getting down, the pace). Surrender and argument stay the
+// game's. [Features] Civilians; needs Senses. Game thread only.
+#pragma once
+
+#include <string>
+
+#include <neoai/civilian.h>
+#include <neoai/movement.h>
+
+#include "activities.h"
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+class Roster;
+}  // namespace mod
+
+namespace mod::civilian {
+
+enum class Refuge { None, Searching, Going, There, Nowhere };
+
+struct State {
+    neoai::Temperament temperament = neoai::Temperament::Freezer;
+    bool picked = false;
+    int forced = -1;                  // a temperament a test set
+    neoai::CivilianDecision decision;
+    neoai::CivilianInputs inputs;     // what it was made from
+    double since = 0;
+    double nextThink = 0;
+    double shoutedAt = -1000;         // last shouted at by police
+
+    // What they want of their legs.
+    bool still = false, crouch = false;
+    neoai::Urgency urgency = neoai::Urgency::None;
+
+    neoai::Vec3 danger;               // where they last sensed it
+    neoai::Vec3 police;               // where they last saw or heard an officer
+    bool focused = false;
+    neoai::Vec3 focus;
+
+    // Somewhere to go.
+    Refuge refuge = Refuge::None;
+    neoai::Vec3 spot, soughtFrom;     // the refuge, and the danger it was chosen against
+    double soughtAt = -100;
+    int tries = 0;
+    float best = -1;
+    neoai::Vec3 bestSpot;
+    float bestWalk = 0;
+    activities::Given walk;
+    bool walking = false;
+    double deadline = 0, movedAt = 0;
+    int reissues = 0;
+    double retryAt = 0;
+};
+
+// Once a frame: thinks, walks, and weighs one refuge spot.
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// Whether the game may pick this action for a civilian now.
+bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action);
+// Whether placement may still move them about (to watch from where they are).
+bool MayPlace(const Agent& agent);
+// Gives their legs back to the game.
+void Release(Agent& agent, const char* why);
+void Reset();  // a new level
+
+std::string Describe(const Agent& agent);  // a line for the readout, may be empty
+std::string Status(const Agent& agent);    // for the test stage
+std::string Report();                      // for the log; empty when nothing was done
+
+}  // namespace mod::civilian

@@ -1,7 +1,10 @@
 # Design: movement and civilian routines
 
-Research and evidence: [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Nothing here
-is implemented yet.
+Research and evidence: [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Built as
+below and summarised in [design.md](design.md), "Movement and civilians"; **not yet run in the
+game**. The differences: a step aside is a move activity of NeoAI's own (nothing of the game's push
+activity is finished or reused); an AI holding a spot also gets down under fire; a civilian refuge
+is weighed over `refuge_tries` paths, one a frame.
 
 ## What is wrong, and what the user will see instead
 
@@ -51,7 +54,7 @@ existing `TryFireWeapon` fire discipline.
 - Crouch when suppression reaches 0.45 (rounds passing within 2.5 m, the player's too, which the mod
   already counts in `fire.cpp`); stand again when it has been under 0.2 for 1.5 s. Never toggle faster than that.
 - A flashed, stunned or compliant character is left to the game's animations.
-- Cover spots chosen by placement keep their own stance; this rule applies when idle or moving.
+- It applies while holding a cover spot too.
 
 ### 3. Room for others
 
@@ -66,8 +69,8 @@ existing `TryFireWeapon` fire discipline.
 - Spots NeoAI chooses itself keep 90 cm from others and never lie in a doorway.
 - Suspects give way to nobody hostile to them; nobody compliant or down is moved.
 
-A wait is a speed multiplier of 0 and a step is the stock `PushMoveToActivity`, so an order in
-progress resumes by itself. Neither cancels anything.
+A wait is a speed multiplier of 0 and a step is a short move activity over the one under way, so an
+order in progress resumes by itself. Neither cancels anything.
 
 ### 4. Civilians
 
