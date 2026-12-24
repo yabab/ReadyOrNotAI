@@ -37,6 +37,8 @@
 4. "The keybinds (new and old) should open the command menu, not just select the team."
 5. "Reference to team members in the menus are generic. First in line is ALPHA, second in line is always BRAVO. Change that, use their actual codenames and add a prefix ("1.", "2.", etc.) to specify their order in any queue."
 
+**Movement and civilians.** "Make a pass on Movement and Civilian routines and rewrite as you see fit."
+
 ## Where it stands (2026-12-23)
 - **Senses:** built. What AI have seen and heard now decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Which threat to take on and how to search are still the stock AI's, and flanking still picks its spot from your true position. Not yet played through a mission.
 - **Accuracy:** built for guns; predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled. Melee with hands or a knife too (`Melee`): 340 staged swings, 54% predicted, 57% struck (design.md §7c). That last full `melee.ps1` pass predates the final simplification of the model and is to be re-run on the merged build; not yet played through a mission. Thrown grenades are not covered: suspects and civilians have no throw, and SWAT throw on your orders.

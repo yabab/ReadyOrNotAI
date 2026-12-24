@@ -1,0 +1,222 @@
+# Stock tactics: doors, entries, throwables, cover fire, moving and grouping
+
+What the game already has for the suspect tactics in `docs/PLAN.md`, and how a mod can use it.
+Game build 5.3.2; addresses are RVAs in `ReadyOrNot-Win64-Shipping.exe`. Nothing here was run in
+game. Marks: **(C)** read from code, **(D)** read from extracted assets or config, **(I)** inferred,
+**Pn** needs the probe of that number (section 8). Design built on this: `docs/design-tactics.md`.
+
+## 1. Who can do what today (D)
+
+| Capability | Archetypes that have it | Notes |
+|---|---|---|
+| Kick a door to reach a target | `Suspect_Tactical` only | action "Kick Door" = `AIAction_KickDoorToTarget` |
+| Walk up to a door, open it, look (calm) | `Suspect_ActiveShooter`, `_RoamingShooter`, `_Disguised` (unalerted) | `AIAction_CheckDoors`, gate: random |
+| Fire at a door just kicked | Common, Tactical, Professional, Terrorist, Sentry, ActiveShooter, RoamingShooter, Irrational, Twitchy, Gerard | `AIAction_FireAtDoor` |
+| Breach and clear (with flashbang) | squad actions on `Suspect_Tactical`, `_Terrorist` (follower only) | needs squad rules `MLO_SquadRules` (**P1**) |
+| Carry grenades | rows `sp_m_mlo`, `sp_m_mlo_guard` (Tower) | 3 x `Grenade_Flashbang_V2` per loadout. No other suspect row. |
+| Carry a launcher or breaching tool | none | M320, M32A1 exist; no suspect row has a `TacticalItem` |
+| Advance on the enemy | Common, ActiveShooter, Professional, Sentry, Terrorist, Tactical and Irrational (inline), Bomber | combat move `AdvanceToEnemyPosition` |
+| Flank | Common, ActiveShooter, RoamingShooter, Sneaky, Professional, Terrorist, Disguised, Twitchy | gates need a target in view |
+| Zone advance / fall back | Common, Tactical, Professional, Sneaky, Terrorist, Twitchy | level-defined zones |
+| Avoid danger | `Suspect_Tactical` | |
+| Suppressing fire at a last-seen spot | Common, Tactical, Professional, Terrorist, Irrational, Twitchy, Sentry | only while that spot is in sight |
+| Squad: Rally, Regroup, Call for help | all armed suspect archetypes | share knowledge (section 6) |
+
+Data tables give 303 AI rows; only `sp_m_mlo` allows the `Squads.BreachAndClear.*` roles.
+The only other place that wires up `MLO_SquadRules` is the mission builder
+(`DefaultGame.ini`, `SuspectArchetypes["Tactical"]`). Squad rules are per spawn
+(`FSpawnData::SquadRules`, `+0x20`), so a campaign level sets them; maps were not extracted (**P1**).
+
+## 2. Doors
+
+### Opening while walking (C)
+* The path follower is `UReadyOrNotPathFollowingComp` (keeps `LastUsedDoorLinkComp`, `+0x308`).
+  Its segment update `4BE4C70` opens a closed door ahead through a character virtual (slot 545,
+  `ACyberneticCharacter` `4B32780`: checks jammed / doorway only, plays the animation), skipped in
+  that branch when `AwarenessState` (`+0x623`) is `Alerted`. A second caller, `4BD2DA0`, uses the
+  same virtual when a door link finishes. So calm suspects open doors on their own; whether alerted
+  ones get through every door by another route is **P3**.
+* Controller flag `bCanOpenDoorThroughNavLink` (`+0x4B8`, reflected) is set in the controller.
+* Reflected on the door: `OpenDoor`, `CloseDoor`, `PeekDoor`, `PushDoor`, `KickDoor`, `LockDoor`,
+  `IsOpen`, `IsClosed`, `IsLocked`, `IsJammed`, `GetDoorMidLocation`, `IsActorInFrontOfDoorway`;
+  data `FrontThreat`/`BackThreat` (`+0x3A0/+0x3A8`), stack-up points, `bKickAlwaysFails`,
+  `DoorKickSuccessChance`, `NumSuccessfulKicksToBreakDown`, `bSuspectKnowsLockState`.
+* `ACyberneticController::DoesPathGoThroughDoor(Door)` is reflected.
+
+### Kicking (C)
+`UKickDoorAction` (native base of `AIAction_KickDoor`): begin `4A976E0` asks the Blueprint
+`GetTargetDoor`, creates a `UKickDoorActivity` with `NewObject` and sets:
+`Door` (`+0x240`), `CommandLocation` (`+0x248`, the threat actor of the door on the kicker's side),
+`OriginalLocation` (`+0x260`), no return (`+0x278` bit 0 = 0), player interaction allowed
+(bit 1 = 0), binds `OnBreachFinished`, then starts it on the character (`4DC3580`). Its tick
+`4AA14D0` re-adds the activity if something else became current.
+
+`AIAction_KickDoorToTarget::GetTargetDoor` (D): threat actors within 600 cm of the target position,
+their nearest exit door that is closed. Its gates: a squadmate has a target, none of its own, the
+door to the target is not open. **The target position can be a squadmate's** (shared knowledge).
+
+### Breach and clear, with flashbang (D)
+`BP_Squad_BreachandClear` (squad activity; leader + up to 3 support; cooldown 10 s, max 25 s):
+* door: the leader's last heard gunshot, explosion, alarm or SWAT yell (5000 cm, 4 s) -> threat
+  actors there -> an exit that the leader's nearest-threat actor also uses;
+* grenade: used if a SWAT actor exists near the door (a true position, not a sensed one) and the
+  leader sees no SWAT or at least two squadmates;
+* method: kick; peeks and "slices" first when the leader is nearly alone or only suspicious.
+`UBreachAndClearActivity` runs stack-up, breach, throw, scan and clear stages and needs its
+`SquadsActivity`. A member joins through `AIAction_BreachandClear`, which does exactly this (all
+reflected): `SpawnObject(BP_BreachAndClearActivity, controller)` then
+`ActivityManager::GiveActivityTo(activity, character, true, true)`.
+
+### Door activities a mod can give (C for the fields, I that a lone suspect can run them)
+| Activity | Fields to set | Needs |
+|---|---|---|
+| `UKickDoorActivity` | `Door`, `CommandLocation` | nothing carried |
+| `UToggleDoorActivity` | `Door`, `CommandLocation` | nothing |
+| `UThrowGrenadeThroughDoorActivity` | also `ThrowItemClass` (`+0x2D0`) | the item in inventory |
+| `UShotgunDoorActivity`, `URamDoorActivity`, `UC2DoorActivity` | | `BreachItem`: no suspect has one |
+| `ULaunchGrenadeThroughDoorActivity` | | a launcher: no suspect has one |
+
+`UDoorInteractionActivity` moves to `CommandLocation`, so a mod can compute it itself (door mid
++ about 100 cm along the door's forward vector, on its own side). Whether every suspect skeleton
+has the kick montage is **P4**.
+
+## 3. Giving a suspect something to do (C: reflected, in `research/disasm/execs.tsv`)
+* `UActivityManager::CreateActivity(Context, Class, Name, StartDelay)` `4772C60`,
+  `GiveActivityTo(Activity, Character, bOverride, bClearList)` `47735D0`;
+  or `UGameplayStatics::SpawnObject` as the Blueprints do.
+* `UBaseActivity::SetLocation(Location, bRequestMove, Extent)` (native `4D1BC60`); `UMoveToActivity`
+  is the plain "go there".
+* `ACyberneticController::AddActivity`, `FinishActivity`, `RemoveActivitiesOfType`, `GetActivity`.
+* Combat moves instead run inside the combat activity (controller `+0x9A0`):
+  `StartRunningCombatMove(Move)`, `GetCombatMoveActivity`, `CombatMoveActivity` (`+0x2D0`);
+  `UBaseCombatMoveActivity::FinishCombatMove(bSuccess)`.
+* `RequestMoveAsync` (`4B72FE0`) returns -1 while the controller has a `CurrentActivity`
+  (`+0x888`), so a given activity owns the movement. That firing carries on meanwhile is **I** (**P4**).
+
+## 4. Throwables and launchers
+
+### Grenade release (C)
+* Item pointer `PendingThrownItem` (char `+0x2178`), aim `PendingThrowFocalPoint` (`+0x2180`), both
+  reflected.
+* `UAnimNotify_AIThrowGrenade` `4AF5370` (montage `tp_throw_grenade`, 1.18 s): if the item is
+  valid, calls `4985B10`, which throws it from `hand_LE` toward the character's `Rep_FocalPoint`
+  (`+0x22A0`), sets `ThrownBy` and fires `OnGrenadeThrown`. `UAnimNotify_AIThrowPendingItem`
+  `4AF5490` is the variant using the pending focal point (door throws).
+* `UThrowItemThroughDoorActivity` slot 150 (`4D7CB50`) sets it up: item of `ThrowItemClass` from
+  inventory (`4BCBD10`), pending item and focal point, montage.
+* Reflected pieces for a throw anywhere:
+  `UInventoryComponent::GetInventoryItemOfClass` / `EquipItemOfClass(Class, bInstant)`;
+  `ACyberneticCharacter::PlayMontageFromTableWithFocalPoint("tp_throw_grenade", Point)` `48043A0`
+  (sets the focus and plays); or `ABaseGrenade::Throw(bLocalOnly, bOverarm, Direction, Start)`
+  `47942A0`, `Server_ThrowGrenade`, with our own direction.
+* Arc and accuracy of the stock release, and whether non-MLO animation sets have the montage: **P5**.
+* Flashbang: radius 2 to 10 m, detonation `498AEE0`, no AI noise tag. It does not spare the
+  thrower or their side as far as the code read shows (**P6**).
+
+### Launchers (C/I)
+`AGrenadeLauncher` is an `ABaseMagazineWeapon` that overrides virtual 342 (the fire/spawn step) and
+shares the rest, so `TryFireWeapon` should fire it (**I**, **P8**). Projectiles:
+`LauncherProjectile_Flash_V2`, `Gas_V2`, `Stinger_V2`. Ammo `40MM_Flash`, `40MM_Gas`.
+
+## 5. Shooting through cover
+
+AI bullets go through the same code as the player's: `SpawnProjectile` `49A7F20` calls the hitscan
+`4999410` (weapon virtual 304) (C).
+
+### The trace (C)
+* Channel 14 (`ECC_GameTraceChannel1` "Projectile", an object channel), every response overlap, so
+  all hits come back; traced forward and backward for exit points. Length 1 km.
+* Capacity `C = ammo PenetrationDistance x 0.1` (no ammo: weapon `PenetrationDistance x 2`).
+* For each solid: stops if the material is not penetrable, or ammo `PenetrationLevel` < its
+  `ArmourLevel`, or it is a ballistic shield; armour on a character has its own test. Otherwise
+  `P += 0.5 x (density_in + density_out) x thickness_cm`. Flesh is density 3, so bodies shield.
+* Ricochet (surface allows it, at most 2) is a separate branch.
+
+### Damage behind cover (C, `4986340`; `Server_HitscanHit` is weapon virtual 303, `49A5E10`)
+```
+D  = ammo Damage (or weapon Damage), from the damage-over-range curve at that distance if it has one
+C' = max(PenetrationDistance x 0.1, 1)
+f  = clamp(C' - P, 0, C') / C';   f < 0.1 -> 0
+if the target is a character, the shooter is a SUSPECT (or unknown) and f <= 0.9:
+      D = min(D, 5)
+damage = D x f                    (then body part, armour and the rest as usual)
+```
+**A suspect's round through more than 10 % of its capacity does at most 4.5 damage.** Thin cover
+costs it almost nothing; anything heavier turns it into harassment. SWAT and player rounds have no
+cap. (`4E9CFD0` = `IsSuspect`, team type 3.)
+
+### Ammo (D, `AmmoDataTable`): level / PenetrationDistance, so C
+9x19 FMJ 2/250 (25) - 9x19 JHP 0/100 (10) - 45 FMJ 2/300 (30) - 9x18 FMJ 3/225 (22) -
+12ga buck 1/150 (15) - slug 3/750 (75) - 545x39 4/550 (55) - 556 FMJ 4/700 (70) - 556 JHP 2/175
+(17) - 300 BLK 4/550 (55) - 762x39 FMJ 4/700 (70) - 762x51 FMJ 4/1250 (125) - 792x57 4/400 (40) -
+57x28 3/250 (25) - 4.6x30 3/350 (35) - default 2/400 (40) - 40 mm 1/150 - beanbag 0/25.
+
+### Materials (D, `/Game/Blueprints/Info/PenetrationData`): density, armour level
+Paper 0.25 - Cardboard, thin fabric, carpet 0.5 - Drywall, plate glass 0.6 - Leaves, wallpaper 0.7 -
+Plaster 0.8 - Plastic 0.85 - wood (pine, plywood, mahogany, tree), windshield, rubber, ceramic,
+tin, water, vehicle, default 1 - Rock 1.5 - Brick 1.95 - Galvanised 2 (lvl 3) - Aluminium 2.5
+(lvl 1) - Flesh 3 - Concrete soft 4.25 (lvl 2) - Concrete strong 5.5 (lvl 3) - Marble coated 8
+(lvl 4) - Marble thick 8.5 (lvl 5) - Steel 8 (lvl 4) - not penetrable: dirt, grass, lava, mud,
+powder, sand, snow.
+
+Worked (P from nominal thicknesses): 2.5 cm of drywall = 1.5 -> 556 f 0.98, 9 mm 0.94 (full
+damage). 4.5 cm wooden door = 4.5 -> 556 0.94 (full), 9 mm 0.82 (capped), buck 0.70 (capped).
+15 cm soft concrete = 64 -> nothing for any pistol or rifle calibre except 762x51 (0.49, capped).
+
+### What a mod can call (C: all reflected)
+`UBpGameplayHelperLib::GetPenetrationData()` -> `UPenetrationData::GetPenetrationData(Surface)`
+(`FMaterialPenetration`: `bIsPenetrable` +0, `PenetrationDensity` +4, `PenetrationMultiplier` +8,
+`ArmourLevel` +0xC); `UGameplayStatics::GetSurfaceType(Hit)`;
+`UKismetSystemLibrary::LineTraceMultiForObjects` (object queries return every component, as the
+game's overlap query does). The kismet trace does not use the Projectile channel's ignore rules,
+and whether its hits carry physical materials is **I** (**P2**). The mod's current traces are on
+Visibility, which is not what stops bullets.
+
+### How stock AI shoots at what it cannot see
+* `AIAction_FireAtDoor` (D): after **hearing** a kick (`LastHeardDoorKick`), 1 to 2 s later
+  (`TimeToFireAtDoorAfterKick`), if it can see a point 50 cm on its side of the door, it fires at
+  the door for 1 to 10 s. This is the through-cover fire seen in the stock game.
+* `UBaseCombatActivity::ScriptedFireAtLocation(Location, Time, bOverride, AccuracyPenalty,
+  bInfiniteAmmo)` `4793970` -> `4D1B930` (reflected) stores the point; `ComputeAimAndTrace` aims
+  there; `ScriptedFireAtActor`, `StopScriptedFire`. NeoAI's `TryFireWeapon` hook leaves calls with
+  no target alone, so these are stock aim today. That it fires with no target in the combat tick
+  (`4CFB010`) for a location is **I** from the stock action using it (**P7**).
+* `AP_SuppressingFire` fires only while the last-seen spot is visible.
+
+## 6. Moving, advancing, grouping
+
+* Decisions: weighted actions per archetype (`findings.md`); combat moves are `CombatMoveActions`.
+* `AdvanceToEnemyPosition` (D): goal = own `TargetingComponent.LastKnownEnemyPosition`; if it has
+  none, **a squadmate's**. `AIAction_KickDoorToTarget` does the same. These, `Rally`, `Regroup`,
+  `Call for help` and `AwarenessStateShareMap` are stock knowledge sharing.
+* Squads (`ASquadManager`: `SquadMembers` `+0x2A8`, `SquadActionRules` `+0x308`,
+  `ActiveSquadActivity` `+0x320`): default rules Rally, Execute hostages, Regroup; MLO rules Rally,
+  Group investigate, Breach and clear, Regroup. Membership comes from the level's spawns.
+* Rooms (C): `UThreatAwarenessSubsystem.AllThreatActors`; each `AThreatAwarenessActor` has
+  `OwningRoom`, `UniqueExits` (doors), `PathableThreatAwarenessActors`, `bIsOutside`. A room graph
+  can be built from this once per level, all reflected. Also `GetThreatsForLocation(...)`, and on
+  the door `GetFrontThreatOwningRoom` / `GetBackThreatOwningRoom`.
+
+## 7. New addresses (signatures from `pe.py sig`)
+```
+4999410 hitscan            40 55 53 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 68 47 00 00
+4986340 damage             48 8B C4 57 41 56 48 81 EC 68 01 00 00 80 B9 ?? ?? ?? ?? 03
+4B32780 AI opens door      48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 54 41 55 41 56 41 57 48 8D 6C 24 D1 48 81 EC C0 00 00 00 45 0F B6 F9
+4A976E0 KickDoorAction     40 55 53 57 48 8D 6C 24 F0 48 81 EC 10 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 00
+4985B10 grenade release    48 89 7C 24 20 55 48 8D 6C 24 A9 48 81 EC B0 00 00 00 48 8B F9 E8 ?? ?? ?? ?? 48 85 C0
+4D7CB50 door-throw stage   40 53 48 83 EC 70 48 8B 01 48 8B D9 FF 90 ?? ?? ?? ?? 84 C0
+4C04060 material by surface (strict) 41 FF C8 41 83 F8 33 0F 87 ?? ?? ?? ?? 49 63 C0 4C 8D 0D ?? ?? ?? ?? 45 8B 84 81 D4 45 C0 04
+```
+The design needs no new hook from this list.
+
+## 8. Probes (each a stage command plus a log line)
+| | Question | Probe |
+|---|---|---|
+| P1 | Which squads have breach rules? | On Tower and two other maps log every `ASquadManager`: `SquadName`, members' archetypes, `SquadActionRules` name, `SquadActivities` classes; watch 3 min for `ActiveSquadActivity` |
+| P2 | Is the cover model right? | Multi-trace player-to-suspect through drywall, a door, concrete: log component, surface, thickness, predicted damage. Then `god off`, fire one AI round, compare the health lost |
+| P3 | Do alerted AI open doors? | Give an alerted suspect `UMoveToActivity` through a closed door; log `IsOpen`, `AwarenessState` for 10 s |
+| P4 | Can any suspect run a given activity? | Give `Suspect_Common` and `_Cowardly` a `UKickDoorActivity` at a closed door; log `CurrentActivity` every 0.5 s, door state, montage, and whether it still shoots when shown the player |
+| P5 | Does the stock throw work, and where does it land? | Put a flashbang in a non-MLO suspect's inventory, equip, set `PendingThrownItem`, call `PlayMontageFromTableWithFocalPoint` at 5, 10, 15 m; log montage (null?), detonation point - aim point |
+| P6 | Who does a flashbang stun? | Detonate at 3 m from thrower, friend, player: log `GetStun` on each |
+| P7 | Does scripted fire work through cover? | `ScriptedFireAtLocation` behind a wall from 0.5 m, 3 m, 10 m: count rounds, note a lowered weapon |
+| P8 | Can AI fire a launcher? | Equip a suspect with an M320, `TryFireWeapon`: does a projectile spawn? |
