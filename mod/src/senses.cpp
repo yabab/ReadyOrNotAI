@@ -15,6 +15,11 @@ constexpr float kFootstepRange = 800.0f;
 constexpr float kQuietFootstepRange = 300.0f;
 constexpr float kWalkingSpeed = 150.0f;
 constexpr double kSamePlaceSeconds = 3.0;
+constexpr float kAlarmRange = 2000.0f;  // a noise further off than this is somebody else's
+
+float FootstepRange(const Agent& walker) {
+    return game::Crouched(walker.actor) ? kQuietFootstepRange : kFootstepRange;
+}
 
 // How far round and how far a character sees: what the game itself gives that AI, so that
 // NeoAI is never blind where the stock AI is not. Someone already in view is held to the
@@ -40,6 +45,24 @@ Field FieldOf(const Agent& self) {
 
 }  // namespace
 
+bool Footfall(SDK::UWorld* world, const Agent& self, const Agent& source, float& distance) {
+    if (game::ClearLine(world, game::Eyes(self.actor), game::Eyes(source.actor), self.actor, source.actor)) return true;
+    distance *= 2;  // as a shout is muffled
+    return distance < FootstepRange(source);
+}
+
+neoai::Vec3 Placed(const Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance,
+                   double now) {
+    if (!Cfg().senses) return at;
+    neoai::Stimulus stimulus;
+    stimulus.sense = neoai::Sense::Hearing;
+    stimulus.noise = noise;
+    stimulus.location = at;
+    stimulus.distance = distance;
+    const auto window = static_cast<std::uint64_t>(std::max(now, 0.0) / kSamePlaceSeconds);
+    return neoai::HeardLocation(stimulus, neoai::MixSeed(neoai::MixSeed(self.id, source.id), window));
+}
+
 void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance, double now,
           bool hostile) {
     neoai::Stimulus stimulus;
@@ -47,34 +70,52 @@ void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec
     stimulus.sourceRole = source.role;
     stimulus.sense = neoai::Sense::Hearing;
     stimulus.noise = noise;
-    stimulus.location = at;
+    stimulus.location = Placed(self, source, noise, at, distance, now);
     stimulus.time = now;
     stimulus.distance = distance;
     stimulus.hostile = hostile;
-    if (Cfg().senses) {
-        const auto window = static_cast<std::uint64_t>(std::max(now, 0.0) / kSamePlaceSeconds);
-        stimulus.location = neoai::HeardLocation(stimulus, neoai::MixSeed(neoai::MixSeed(self.id, source.id), window));
-    }
     self.memory.Observe(stimulus);
+
+    // The other side making itself heard. Footsteps only as far as they are heard at all; a
+    // bang or a shout leaves no doubt who it is, a step or a door does.
+    const float reach = noise == neoai::Noise::Footstep ? kFootstepRange : kAlarmRange;
+    if (IsThreat(self, source) && distance <= reach) {
+        self.memory.Alarm(now, noise == neoai::Noise::Gunshot || noise == neoai::Noise::Explosion ||
+                                   noise == neoai::Noise::Shout);
+    }
 }
 
 bool IsFresh(const Agent& self, const Agent& other, double now) {
     const auto contact = self.memory.Recall(other.id, now);
-    return !contact || now - std::max(contact->lastSeen, contact->lastHeard) > kForgetSightSeconds;
+    return !contact || contact->lastSeen < 0 || now - contact->lastSeen > kForgetSightSeconds ||
+           contact->lastSeen <= self.blindedAt;
 }
 
-void Notice(Agent& self, const Agent& threat, bool fresh, double now) {
+bool Faces(const Agent& self, const neoai::Vec3& at) {
+    if (self.Blinded()) return false;
+    const Field field = FieldOf(self);
+    return game::Distance(self.location, at) <= field.find &&
+           game::BearingDegrees(game::ViewDirection(self.actor), self.location, at) <= field.halfAngle;
+}
+
+void Notice(Agent& self, const Agent& threat, bool fresh, bool sighted, double now) {
     if (fresh) {
+        // Asked before this appearance raises the alarm: the first one finds them unwarned.
         const float surprise = self.memory.Surprise(threat.id, self.location,
                                                     game::ViewDirection(self.actor), threat.location, now);
         if (surprise > self.Surprise(now)) {
             self.surprise = surprise;
             self.surpriseAt = now;
         }
-        // A new engagement restarts the reaction clock; a second enemy does not.
-        if (now - self.threatAt > kForgetSightSeconds) self.noticedAt = now;
+        // A new engagement restarts the reaction clock; a second enemy does not. It runs from
+        // the appearance, so a shout or a noise before it does not use it up, and what was
+        // seen before a flash does not count.
+        const double since = sighted ? self.seenAt : self.threatAt;
+        if (now - since > kForgetSightSeconds || since <= self.blindedAt) self.noticedAt = now;
     }
+    if (sighted) self.seenAt = now;
     self.threatAt = now;
+    self.memory.Alarm(now, true);
 }
 
 void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
@@ -82,6 +123,9 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
     const Field field = FieldOf(self);
     const neoai::Vec3 eyes = game::Eyes(self.actor);
     const neoai::Vec3 view = game::ViewDirection(self.actor);
+    // A flashbang takes the eyes, not the ears.
+    const bool blind = self.Blinded();
+    if (blind) self.blindedAt = now;
 
     for (Agent* other : roster.All()) {
         if (other == &self || other->down || !IsThreat(self, *other)) continue;
@@ -91,9 +135,9 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
 
         bool seen = false;
         // Within arm's reach nothing needs to be in front of the eyes.
-        if (distance < 100.0f ||
-            (distance <= (held ? field.keep : field.find) &&
-             game::BearingDegrees(view, self.location, other->location) <= field.halfAngle)) {
+        if (!blind && (distance < 100.0f ||
+                       (distance <= (held ? field.keep : field.find) &&
+                        game::BearingDegrees(view, self.location, other->location) <= field.halfAngle))) {
             float visible = game::VisibleFraction(world, eyes, self.actor, other->actor);
             // The game's eyes count a forearm or the top of a head: where it claims to have
             // them and the body shows nothing, look for those too.
@@ -127,22 +171,22 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                 stimulus.distance = distance;
                 stimulus.hostile = !other->compliant;
                 self.memory.Observe(stimulus);
-                Notice(self, *other, fresh, now);
+                Notice(self, *other, fresh, true, now);
             }
         }
         if (!seen) {
             // The first look since the game claimed them: what it found, for tuning.
             const auto claim = self.denied.find(other->id);
-            if (cfg.sensesLog && claim != self.denied.end() && claim->second.firstWanted > self.lookedAt) {
+            if (!blind && cfg.sensesLog && claim != self.denied.end() && claim->second.firstWanted > self.lookedAt) {
                 Log("senses: missed %s -> %s: %.0f cm of %.0f, bearing %.0f of %.0f, visible %.2f",
                     game::Name(self.actor).c_str(), game::Name(other->actor).c_str(), distance,
                     held ? field.keep : field.find, game::BearingDegrees(view, self.location, other->location),
                     field.halfAngle, game::VisibleFraction(world, eyes, self.actor, other->actor));
             }
-            const float range = game::Crouched(other->actor) ? kQuietFootstepRange : kFootstepRange;
             const float speed = std::hypot(other->velocity.x, other->velocity.y);
-            if (speed > kWalkingSpeed && distance < range) {
-                Hear(self, *other, neoai::Noise::Footstep, other->location, distance, now);
+            float heard = distance;
+            if (speed > kWalkingSpeed && distance < FootstepRange(*other) && Footfall(world, self, *other, heard)) {
+                Hear(self, *other, neoai::Noise::Footstep, other->location, heard, now);
             }
         }
     }

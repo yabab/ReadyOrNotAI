@@ -170,6 +170,23 @@ TEST(accuracy, posture_and_patience_help) {
     CHECK_OP(TrueHitChance(diagonal, At(10)), <, TrueHitChance(leaning, At(10)));
 }
 
+TEST(accuracy, sights_help_only_as_far_as_they_are_raised) {
+    ShooterState hip = Ganger();
+    ShooterState raising = hip;
+    raising.aimingDownSights = true;
+    ShooterState up = raising;
+    raising.sightsUp = 0;
+    CHECK_NEAR(TrueHitChance(raising, At(15)), TrueHitChance(hip, At(15)), 1e-6);
+    float previous = TrueHitChance(hip, At(15));
+    for (int i = 1; i <= 4; ++i) {
+        raising.sightsUp = i / 4.0f;
+        const float p = TrueHitChance(raising, At(15));
+        CHECK_OP(p, >, previous);
+        previous = p;
+    }
+    CHECK_NEAR(previous, TrueHitChance(up, At(15)), 1e-6);
+}
+
 TEST(accuracy, moving_penalty_depends_on_the_weapon) {
     ShooterState pistol = Rifleman();
     pistol.weapon.movingSpreadMultiplier = 1.3f;

@@ -155,6 +155,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("surprise", "known_behind", s.knownBehind, 0, 1);
     one("surprise", "alert_seconds", s.alertSeconds, 0.01f, kBig);
     one("surprise", "alert_relief", s.alertRelief, 0, 1);
+    one("surprise", "muster_seconds", s.musterSeconds, 0, kBig);
+    one("surprise", "stand_down_seconds", s.standDownSeconds, 0, kBig);
 
     auto& st = t.stress;
     many("stress", "shouted_at", st.shoutedAt, 0, kBig);

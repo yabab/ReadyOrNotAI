@@ -111,6 +111,90 @@ TEST(memory, gunfire_puts_people_on_edge) {
     CHECK_OP(SurpriseAt(edgy, kBehind, 10), >, 0.7f);
 }
 
+TEST(memory, whoever_is_caught_at_once_is_still_surprised) {
+    // A kick at 10 s, then the officer: the noise told them where, too late to help.
+    Memory m;
+    m.Observe(Heard(kAhead, 10, Noise::Door));
+    m.Alarm(10, true);
+    CHECK(!m.Mustered(10.5));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 10.5), 0.6, 1e-5);
+    CHECK_NEAR(SurpriseAt(m, kAhead, 12.9), 0.6, 1e-5);
+    CHECK_NEAR(SurpriseAt(m, kBehind, 11), 1.0, 1e-5);
+}
+
+TEST(memory, given_the_muster_time_they_are_braced) {
+    Memory m;
+    m.Alarm(10, true);
+    CHECK(m.Mustered(13.1));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 13.1), 0.0, 1e-5);
+    CHECK_NEAR(SurpriseAt(m, kAhead, 25), 0.0, 1e-5);
+    // Braced for what they face, not for their back.
+    CHECK_NEAR(SurpriseAt(m, kBehind, 15), 1.0, 1e-5);
+    CHECK_OP(SurpriseAt(m, {0, 800, 0}, 15), >, 0.1f);
+    CHECK_OP(SurpriseAt(m, {0, 800, 0}, 15), <, 0.6f);
+
+    const harness::DefaultTuningAfter restore;
+    Tuning t;
+    t.surprise.musterSeconds = 8;
+    SetTuning(t);
+    CHECK_NEAR(SurpriseAt(m, kAhead, 15), 0.6, 1e-5);
+}
+
+TEST(memory, more_signs_do_not_put_the_muster_off) {
+    Memory m;
+    for (double t = 10; t <= 16; t += 0.5) m.Alarm(t, true);
+    CHECK(m.Mustered(16));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 16), 0.0, 1e-5);
+}
+
+TEST(memory, a_bang_after_only_quiet_signs_starts_the_time_over) {
+    Memory m;
+    m.Alarm(10, false);             // footsteps outside
+    CHECK(m.Mustered(14));
+    m.Alarm(16, true);              // then the door goes in
+    CHECK(!m.Mustered(17));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 17), 0.6, 1e-5);
+    CHECK(m.Mustered(19.1));
+    m.Alarm(20, true);              // the next bang finds them ready
+    CHECK(m.Mustered(20.5));
+}
+
+TEST(memory, a_long_quiet_ends_the_alarm) {
+    Memory m;
+    CHECK(!m.Mustered(10));
+    m.Alarm(10, true);
+    CHECK(m.Mustered(40));
+    CHECK(!m.Mustered(41));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 100), 0.6, 1e-5);
+    m.Alarm(100, false);
+    CHECK_NEAR(SurpriseAt(m, kAhead, 101), 0.6, 1e-5);
+    CHECK(m.Mustered(103.1));
+}
+
+TEST(memory, nothing_is_mustered_while_stunned) {
+    Memory m;
+    m.Alarm(10, true);
+    for (int i = 0; i <= 50; ++i) m.Stun(20 + i * 0.1);   // flashed from 20 to 25 s
+    CHECK(!m.Mustered(25.5));
+    CHECK_NEAR(SurpriseAt(m, kAhead, 27), 0.6, 1e-5);
+    CHECK(m.Mustered(28.1));
+
+    // Being stunned is a sign in itself.
+    Memory other;
+    other.Stun(5);
+    CHECK(!other.Mustered(6));
+    CHECK(other.Mustered(8.1));
+}
+
+TEST(memory, a_blast_from_nowhere_alarms_and_puts_them_on_edge) {
+    Memory m;
+    m.Startle(10);
+    CHECK_OP(m.Alertness(10), >, 0.99f);
+    CHECK_NEAR(SurpriseAt(m, kAhead, 11), 0.6, 1e-5);   // its own noise is no warning
+    CHECK(m.Mustered(13.1));
+    CHECK(m.Contacts(11).empty());                      // and it places nobody
+}
+
 TEST(memory, records_what_was_sensed) {
     Memory m;
     m.Observe(Heard(kAhead, 10));

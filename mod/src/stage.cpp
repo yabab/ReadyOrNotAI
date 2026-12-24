@@ -563,7 +563,7 @@ void Beliefs(SDK::UWorld* world, Roster& roster, const Command& c) {
           "view=%.2f canSee=%d sightAge=%.2f lookAge=%.2f tracked=%d last=%d lktp=%.0f,%.0f,%.0f "
           "truth=%.0f,%.0f,%.0f believed=%.0f,%.0f,%.0f known=%d radius=%.0f toTruth=%.0f toBelief=%.0f "
           "instigator=%d investigating=%d activity=%s fired=%d pos=%.0f,%.0f,%.0f tickAge=%.2f tickOn=%d "
-          "interval=%.2f",
+          "interval=%.2f heardAge=%.2f",
           view, static_cast<int>(targeting->CanCharacterBeSeen(about->actor)), sightAge, now - who->lookedAt,
           IndexOf(roster, targeting->TrackedTarget), IndexOf(roster, targeting->LastTrackedTarget), lktp.x, lktp.y,
           lktp.z, about->location.x, about->location.y, about->location.z, believed.x, believed.y, believed.z,
@@ -572,7 +572,8 @@ void Beliefs(SDK::UWorld* world, Roster& roster, const Command& c) {
           game::IsAlive(activity) ? IndexOf(roster, activity->Instigator) : -1, investigating,
           doing ? game::ClassName(doing).c_str() : "-", who->fired, who->location.x, who->location.y,
           who->location.z, now - who->targetedAt, static_cast<int>(targeting->IsComponentTickEnabled()),
-          targeting->PrimaryComponentTick.TickInterval);
+          targeting->PrimaryComponentTick.TickInterval,
+          contact && contact->lastHeard >= 0 ? now - contact->lastHeard : -1.0);
 }
 
 bool ReadPoint(const Command& c, const char* key, neoai::Vec3& out) {
@@ -1070,6 +1071,85 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 else if (kind == "move") manager->GiveMoveCommand(SDK::ETeamType::TT_SQUAD, at);
                 else manager->GiveSearchAndSecureCommand(SDK::ETeamType::TT_SQUAD, at, false);
                 Reply(c, "ok", "ordered %s", kind.c_str());
+            }
+        } else if (c.verb == "mind") {
+            // NeoAI's state of them, and what it has done to the game's.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                auto* body = static_cast<SDK::ACyberneticCharacter*>(who->actor);
+                const double now = game::Time(world);
+                const neoai::ShooterState shooter = ShooterOf(*who, ReadGun(*who, now), now);
+                const neoai::Vec3 v = game::Velocity(who->actor);
+                Reply(c, "ok",
+                      "surprise=%.2f noticed=%.2f mustered=%d blind=%d stress=%.3f gamestress=%.3f skill=%d "
+                      "aiming=%d aimflag=%d sights=%.2f placing=%d speed=%.0f surrendered=%d archetype=%s",
+                      who->Surprise(now), now - who->noticedAt, static_cast<int>(who->memory.Mustered(now)),
+                      static_cast<int>(who->Blinded()), who->stress, body->Stress, static_cast<int>(who->skill),
+                      static_cast<int>(body->bAiming), static_cast<int>(body->bAimingAtTarget),
+                      shooter.aimingDownSights ? shooter.sightsUp : 0.0f,
+                      static_cast<int>(who->place.phase == placement::Phase::Moving), std::hypot(v.x, v.y),
+                      static_cast<int>(who->actor->IsSurrendered()), who->archetype.c_str());
+            }
+        } else if (c.verb == "aim") {
+            // As an ImproveAim verdict does: the sights come up and stay for so long.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                who->aimUntil = game::Time(world) + c.Number("seconds", 3.0f);
+                Reply(c, "ok", "aiming");
+            }
+        } else if (c.verb == "stun") {
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                const std::string type = c.Text("type", "flash");
+                struct Stunned {
+                    SDK::AReadyOrNotCharacter* who;
+                    SDK::EStunType type;
+                    float seconds;
+                } stunned{who->actor, SDK::EStunType::ST_Flash, c.Number("seconds", 5.0f)};
+                if (type == "gas") stunned.type = SDK::EStunType::ST_Gassed;
+                else if (type == "sting") stunned.type = SDK::EStunType::ST_Stung;
+                AsTheGame(
+                    [](void* context) {
+                        auto* s = static_cast<Stunned*>(context);
+                        s->who->StartStun(s->type, s->who, s->seconds);
+                    },
+                    &stunned);
+                Reply(c, "ok", "stunned=%d flashed=%d", static_cast<int>(who->actor->IsStunned()),
+                      static_cast<int>(who->Blinded()));
+            }
+        } else if (c.verb == "bang") {
+            // Sets off a flashbang from somebody's kit at pos=, as thrown by who=.
+            neoai::Vec3 to;
+            SDK::TArray<SDK::AActor*> found;
+            SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ABaseGrenade::StaticClass(), &found);
+            SDK::ABaseGrenade* grenade = nullptr;
+            for (int i = 0; i < found.Num() && !grenade; ++i) {
+                auto* g = static_cast<SDK::ABaseGrenade*>(found[i]);
+                if (game::IsAlive(g) && g->Type == SDK::EGrenadeType::Flashbang && !g->bDetonationEffectsPlayed) {
+                    grenade = g;
+                }
+            }
+            if (!who || !ReadPoint(c, "pos", to)) Reply(c, "fail", "need who= and pos=x,y,z");
+            else if (!grenade) Reply(c, "fail", "no flashbang among %d grenades", found.Num());
+            else {
+                grenade->K2_DetachFromActor(SDK::EDetachmentRule::KeepWorld, SDK::EDetachmentRule::KeepWorld,
+                                            SDK::EDetachmentRule::KeepWorld);
+                grenade->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+                grenade->ThrownBy = who->actor;
+                AsTheGame([](void* context) { static_cast<SDK::ABaseGrenade*>(context)->Detonate(); }, grenade);
+                Reply(c, "ok", "bang at %.0f,%.0f,%.0f", to.x, to.y, to.z);
+            }
+        } else if (c.verb == "walk") {
+            // A move order of somebody else's, over whatever they are doing.
+            neoai::Vec3 to;
+            SDK::AController* controller = who ? who->actor->Controller : nullptr;
+            if (!who || !ReadPoint(c, "pos", to) || !game::IsA(controller, SDK::AAIController::StaticClass())) {
+                Reply(c, "fail", "need an AI who= and pos=x,y,z");
+            } else {
+                g_held.erase(KeyOf(*who));  // a held character is stopped every frame
+                const auto result = static_cast<SDK::AAIController*>(controller)->MoveToLocation(
+                    game::ToGame(to), 30.0f, false, true, true, true, {}, true);
+                Reply(c, "ok", "result=%d", static_cast<int>(result));
             }
         } else {
             return false;

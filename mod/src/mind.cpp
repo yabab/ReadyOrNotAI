@@ -57,6 +57,10 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
 
         const bool behind = game::BearingDegrees(view, self.location, other->location) > kBehindDegrees;
         if (distance > kAimedRange) continue;
+        // Nobody they have neither seen nor heard of late holds them up, however close.
+        const auto contact = self.memory.Recall(other->id, now);
+        const double sensed = contact ? std::max(contact->lastSeen, contact->lastHeard) : -1.0;
+        if (sensed < 0 || now - sensed > kStillAwareSeconds) continue;
         const neoai::Vec3 theirEyes = game::Eyes(other->actor);
         const bool aiming = game::BearingDegrees(game::ViewDirection(other->actor), other->location,
                                                  self.location) < kAimedDegrees;
@@ -116,6 +120,10 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
     agent.morale = neoai::RecoverMorale(agent.morale, seconds);
     agent.suppression = neoai::DecaySuppression(agent.suppression, seconds);
 
+    // Flashed or stunned, nobody gathers themselves: the muster time waits.
+    if (agent.Impairment() > 0) agent.memory.Stun(now);
+    UpdateAim(agent, now, change);
+
     if (agent.Surprise(now) > 0.6f && now - agent.surprisedAt > 10.0) {
         agent.surprisedAt = now;
         Stress(agent, neoai::StressEvent::Surprised, 0);
@@ -128,10 +136,19 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
     if (agent.writtenStress >= 0 && theirs > agent.writtenStress + 0.002f) {
         agent.stress = std::clamp(theirs, agent.stress, 1.0f);
     }
-    if (!Cfg().stress) agent.stress = theirs;  // switched off: the game's value is the truth
+    // While ours is written over it, keep what the game's own would be: its changes since.
+    if (agent.gameStress >= 0) {
+        agent.gameStress = std::clamp(agent.gameStress + theirs - agent.writtenStress, 0.0f, 1.0f);
+    }
+    // Switched off, the game's value is the truth.
+    if (!Cfg().stress) agent.stress = agent.gameStress >= 0 ? agent.gameStress : theirs;
     if (change && Cfg().stress && Cfg().shareStress) {
-        cybernetic->Stress = agent.stress;
-        agent.writtenStress = agent.stress;
+        if (agent.gameStress < 0) agent.gameStress = theirs;
+        cybernetic->Stress = agent.writtenStress = agent.stress;
+    } else if (agent.gameStress >= 0) {
+        // F7, Stress=0 or ShareStress=0: give the game its own value back.
+        cybernetic->Stress = agent.writtenStress = agent.gameStress;
+        agent.gameStress = -1;
     } else {
         agent.writtenStress = theirs;
     }

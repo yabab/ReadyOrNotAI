@@ -58,6 +58,30 @@ float Agent::Impairment() const {
     return 0.0f;
 }
 
+bool Agent::Blinded() const {
+    return actor->IsCurrentlyFlashed() || actor->IsStunnedWith(SDK::EStunType::ST_Flash);
+}
+
+void UpdateAim(Agent& agent, double now, bool change) {
+    if (!agent.ai) return;
+    auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+    // bAiming is the character's aim state, as on a player; bAimingAtTarget is what the AI's
+    // animation reads. Only what NeoAI raised is lowered again.
+    if (change && agent.Active() && now < agent.aimUntil) {
+        if (!character->bAiming) character->bAiming = agent.aimSet = true;
+        if (!character->bAimingAtTarget) {
+            character->bAimingAtTarget = true;
+            agent.aimAtSet = true;
+        }
+    } else {
+        if (agent.aimSet) character->bAiming = false;
+        if (agent.aimAtSet) character->bAimingAtTarget = false;
+        agent.aimSet = agent.aimAtSet = false;
+    }
+    if (!character->bAiming && now >= agent.aimUntil) agent.aimSince = -1;
+    else if (agent.aimSince < 0) agent.aimSince = now;
+}
+
 bool IsThreat(const Agent& self, const Agent& other) {
     using neoai::Role;
     const bool police = other.role == Role::Swat || other.role == Role::Player;
@@ -114,6 +138,12 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     state.stress = agent.stress;
     state.health = agent.health;
     state.aimingDownSights = c->bAiming || now < agent.aimUntil;
+    if (agent.ai && state.aimingDownSights) {
+        // They come up over the weapon's own settling time, which goes by its heft and its
+        // ADS speed, as a player's do over its animation.
+        const double up = agent.aimSince < 0 ? 0.0 : now - agent.aimSince;
+        state.sightsUp = std::clamp(static_cast<float>(up / std::max(gun.profile.settleSeconds, 0.05f)), 0.0f, 1.0f);
+    }
     state.recentShots = now - agent.lastShot > kQuietSeconds ? 0 : agent.recentShots;
     state.secondsSinceShot = agent.fired > 0 ? static_cast<float>(std::max(now - agent.lastShot, 0.0)) : -1.0f;
     state.turnRate = agent.turnRate;
@@ -173,10 +203,10 @@ void Roster::Refresh(SDK::UWorld* world, double now) {
                     slot->stress = std::clamp(cybernetic->Stress, 0.0f, 1.0f);
                     slot->writtenStress = slot->stress;
                 }
-                slot->skill = SkillFor(slot->archetype, slot->role);
                 // Spread the sense updates over the interval instead of doing them all at once.
                 slot->nextSense = now + 0.2 * (i % 16) / 16.0;
             }
+            slot->skill = SkillFor(slot->archetype, slot->role);  // [Skills] can be edited live
             ReadState(*slot);
         }
     }

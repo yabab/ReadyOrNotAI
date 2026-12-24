@@ -129,13 +129,42 @@ void Memory::Observe(const Stimulus& stimulus) {
 
     Merge(index, {stimulus.time, stimulus.time, stimulus.location, BaseRadius(stimulus)});
 
-    if (stimulus.sense == Sense::Hearing && IsAlarming(stimulus.noise)) {
-        // The first noise of a slot is kept: a burst should not keep postponing itself.
-        if (alarms_.empty() ||
-            (stimulus.time > alarms_.back() && !SameSlot(stimulus.time, alarms_.back())))
-            alarms_.push_back(stimulus.time);
-        if (alarms_.size() > kHistoryLength) alarms_.erase(alarms_.begin());
+    if (stimulus.sense == Sense::Hearing && IsAlarming(stimulus.noise)) KeepAlarm(stimulus.time);
+}
+
+void Memory::KeepAlarm(double time) {
+    // The first noise of a slot is kept: a burst should not keep postponing itself.
+    if (alarms_.empty() || (time > alarms_.back() && !SameSlot(time, alarms_.back()))) alarms_.push_back(time);
+    if (alarms_.size() > kHistoryLength) alarms_.erase(alarms_.begin());
+}
+
+bool Memory::Alarmed(double now) const {
+    return alarmedAt_ >= 0 && now - lastSign_ <= GetTuning().surprise.standDownSeconds;
+}
+
+bool Memory::Mustered(double now) const {
+    return Alarmed(now) && now - musterFrom_ >= GetTuning().surprise.musterSeconds;
+}
+
+void Memory::Alarm(double now, bool unmistakable) {
+    if (!Alarmed(now)) {
+        alarmedAt_ = musterFrom_ = now;
+        sure_ = unmistakable;
+    } else if (unmistakable && !sure_) {
+        musterFrom_ = now;
+        sure_ = true;
     }
+    lastSign_ = std::max(lastSign_, now);
+}
+
+void Memory::Stun(double now) {
+    Alarm(now, true);
+    musterFrom_ = std::max(musterFrom_, now);
+}
+
+void Memory::Startle(double now) {
+    KeepAlarm(now);
+    Alarm(now, true);
 }
 
 void Memory::Receive(const Contact& report, double now) {
@@ -230,7 +259,15 @@ float Memory::Surprise(ActorId id, Vec3 self, Vec3 facing, Vec3 from, double now
 
     const float unknown = s.unknownInFront + (1.0f - s.unknownInFront) * behind;
     const float known = s.knownBehind * behind;
-    float surprise = unknown + (known - unknown) * expected;
+    const bool alarmed = Alarmed(now);
+    if (alarmed && !Mustered(now)) {
+        // Caught before they could gather themselves: what the alarm told them is no help
+        // yet, and neither is the edge it put them on.
+        return Clamp01(unknown * (1.0f - s.alertRelief * Alertness(alarmedAt_ - s.reactionSeconds)));
+    }
+    // Braced, a stranger is no shock where they are looking.
+    const float stranger = alarmed ? behind : unknown;
+    float surprise = stranger + (known - stranger) * expected;
     surprise *= 1.0f - s.alertRelief * Alertness(ready);
     return Clamp01(surprise);
 }

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <string>
 
 #include "agents.h"
@@ -32,6 +33,7 @@ constexpr float kShoutSurpriseRange = 1200.0f;
 constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
+constexpr float kArmsReach = 200.0f;
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
 // One bang is one fright, and one cry one scream, however many times the game reports it.
 constexpr double kOneBangSeconds = 2.0;
@@ -173,7 +175,7 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
         if (!IsThreat(*agent, source)) continue;
         const float heard = Muffled(world, mouth, *agent, source.actor);
         mind::Stress(*agent, neoai::StressEvent::ShoutedAt, heard);
-        if (heard <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, now);
+        if (heard <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
     }
 }
 
@@ -202,9 +204,9 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
                 game::Distance(at, agent->location), felt, before, agent->stress);
         }
         if (felt < 600.0f) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
-        if (thrower && agent != thrower) {
-            senses::Hear(*agent, *thrower, neoai::Noise::Explosion, at, felt, now);
-        }
+        // It says nothing of where the thrower is, only that they are about (and an officer's
+        // own side's grenade not even that).
+        if (thrower ? IsThreat(*agent, *thrower) : agent->role != neoai::Role::Swat) agent->memory.Startle(now);
     }
 }
 
@@ -224,8 +226,13 @@ void OnDamaged(Agent& victim, void* params, double now) {
     stimulus.sense = neoai::Sense::Damage;
     stimulus.location = attacker->location;
     stimulus.time = now;
+    // Past arm's reach a hit says no more of where it came from than the shot's noise does.
+    const float distance = game::Distance(victim.location, attacker->location);
+    if (distance > kArmsReach) {
+        stimulus.location = senses::Placed(victim, *attacker, neoai::Noise::Gunshot, attacker->location, distance, now);
+    }
     victim.memory.Observe(stimulus);
-    if (IsThreat(victim, *attacker)) senses::Notice(victim, *attacker, fresh, now);
+    if (IsThreat(victim, *attacker)) senses::Notice(victim, *attacker, fresh, false, now);
 }
 
 void OnDowned(SDK::UWorld* world, Agent& victim) {
@@ -236,10 +243,11 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
         if (agent == &victim || !agent->ai || agent->down) continue;
         const float distance = game::Distance(at, agent->location);
         if (distance > kAllyDownRange) continue;
-        // Within a few metres you hear it happen; further off you have to see it.
-        if (distance > 500.0f && !game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor)) {
-            continue;
-        }
+        // Within a few metres you hear it happen (a wall halves that); further off you have
+        // to be looking, with nothing in the way.
+        const bool clear = game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor);
+        const bool heard = distance * (clear ? 1.0f : kWallMuffle) <= 500.0f;
+        if (!heard && !(clear && senses::Faces(*agent, at))) continue;
         if (agent->role == victim.role) {
             mind::Stress(*agent, neoai::StressEvent::AllyDown, distance);
             mind::Morale(*agent, neoai::MoraleEvent::AllyDown);
@@ -400,7 +408,10 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
     if (Cfg().senses && placed != std::end(kPlaced)) {
         if (placed->second == neoai::Noise::Door) at.z += kDoorHeight;
         const bool hostile = IsThreat(*self, *source) && placed->second == neoai::Noise::Gunshot;
-        senses::Hear(*self, *source, placed->second, at, game::Distance(self->location, at), now, hostile);
+        // The game's hearing goes through walls and floors; steps should not carry so.
+        float distance = game::Distance(self->location, at);
+        if (placed->second == neoai::Noise::Footstep && !senses::Footfall(world, *self, *source, distance)) return;
+        senses::Hear(*self, *source, placed->second, at, distance, now, hostile);
     }
 }
 
@@ -427,7 +438,7 @@ void Frame() {
     if (!world) return;
     // Without the game's tick to mark the frames, this has to do.
     if (!CanString()) perf::NextFrame();
-    const perf::Scope timed;
+    std::optional<perf::Scope> timed(std::in_place);
     if (!g_started) {
         g_started = true;
         g_overlay = Cfg().overlay;
@@ -445,6 +456,7 @@ void Frame() {
         g_live = false;
         g_roster.Clear();
         overlay::Hide();
+        timed.reset();
         stage::Frame(world, nullptr, 0);
         return;
     }
@@ -454,7 +466,9 @@ void Frame() {
     const bool acting = g_change && Cfg().senses;
     if (g_acting && !acting) targeting::Restore(g_roster);  // F7 or Senses=0: the stock AI again
     g_acting = acting;
+    timed.reset();  // test commands, navmesh sampling among them, are not the mod's cost
     stage::Frame(world, &g_roster, now);
+    timed.emplace();
     shotlog::Flush(now);
     melee::Flush(now);
 
@@ -672,12 +686,15 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             [[fallthrough]];
         }
         case Event::Breach: {
-            if (!game::IsA(object, SDK::AActor::StaticClass()) || !Cfg().stress) break;
+            if (!game::IsA(object, SDK::AActor::StaticClass())) break;
             const neoai::Vec3 at = game::Location(static_cast<const SDK::AActor*>(object));
             if (Cfg().sensesLog) Log("door bang: %s", game::Name(object).c_str());
             for (Agent* agent : g_roster.All()) {
                 const float distance = game::Distance(at, agent->location);
-                if (distance < kBreachRange) Breach(*agent, distance, now);
+                if (distance >= kBreachRange) continue;
+                // Whoever is on the far side of it has been warned; the officers doing it not.
+                if (agent->ai && !agent->down && agent->role != neoai::Role::Swat) agent->memory.Alarm(now, true);
+                if (Cfg().stress) Breach(*agent, distance, now);
             }
             break;
         }

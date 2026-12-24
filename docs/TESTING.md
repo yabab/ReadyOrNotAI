@@ -88,6 +88,8 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
   remembering you.
 * **Noise tells them roughly where.** A shot or a kicked door is remembered within a few metres, not
   to the centimetre, and someone investigating it goes to the noise, not to you.
+* **A flashbang blinds them.** While flashed they see nothing (they still hear); gas and stingers
+  leave their eyes working. Steps behind a wall or on another floor carry only half as far.
 * **In plain view nothing changes:** they pick you up as fast as before. With you appearing in front
   of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.
@@ -122,7 +124,9 @@ everyone. Placement pauses while it is set; clear it to resume.
    share give up within a second or two (tests saw odds from 14% to 93%, depending on type, nerves,
    who else is around and whether you are aiming at them). The log gets a `SURRENDER` line with the reasons.
 2. **Compare with a fair warning.** Let a suspect see you from a distance first. Surprise is low, so NeoAI
-   adds nothing and the stock compliance rules apply.
+   adds nothing and the stock compliance rules apply. The same goes for noise: go in within about
+   3 s of kicking the door (`muster_seconds` under `[surprise]`) and they are still caught out; wait
+   longer and only coming from behind surprises them.
 3. **Flashbang.** Throw one near suspects and watch `stress` jump (4% to 41% for one at arm's length).
    Behind a wall the effect is much weaker. Shouting raises it too.
 4. **Fire fight from cover.** Stay mostly hidden or far off. Expect `HOLD` and `AIMING` lines and a rising
@@ -198,6 +202,7 @@ the number of steps that failed:
 | `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
 | `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
 | `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
+| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; F7 and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. **Not yet run** |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |

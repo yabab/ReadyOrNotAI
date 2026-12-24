@@ -52,6 +52,12 @@ double Within(double half, double mean, double sigma, double even) {
 // kick back and counts from the start of the recoil pattern again.
 float ResetSeconds(const WeaponProfile& weapon) { return 2.0f * SecondsBetweenRounds(weapon) + 0.05f; }
 
+// How far up the sights are, and a multiplier that they bring in with them.
+float SightsUp(const ShooterState& shooter) {
+    return shooter.aimingDownSights ? Clamp01(shooter.sightsUp) : 0.0f;
+}
+float Sighted(const ShooterState& shooter, float whenUp) { return 1.0f + (whenUp - 1.0f) * SightsUp(shooter); }
+
 bool Rested(const ShooterState& shooter) {
     return shooter.recentShots <= 0 || shooter.secondsSinceShot >= ResetSeconds(shooter.weapon);
 }
@@ -72,7 +78,7 @@ float SpreadFactor(const ShooterState& shooter, bool first) {
     const float players = FirstShot(weapon.handling, first) ? flagged : 1.0f;
     // What the game has already put on the bullet cannot be taken off again.
     if (!shooter.replacesGameSpread) return std::max(flagged, players);
-    return players * (shooter.aimingDownSights ? Clamp(weapon.adsSpreadMultiplier, 0.0f, 4.0f) : 1.0f);
+    return players * Sighted(shooter, Clamp(weapon.adsSpreadMultiplier, 0.0f, 4.0f));
 }
 
 float MovingSpread(const ShooterState& shooter) {
@@ -91,11 +97,10 @@ Scatter WeaponScatter(const ShooterState& shooter, int before, float since, bool
     Scatter out;
 
     if (!h.gameSpread) {  // a hand-made profile: one bell-shaped cone
-        float ads = 1.0f;
-        if (shooter.aimingDownSights) {
-            // A zero read from the game means "no data", not a perfect weapon.
-            ads = weapon.adsSpreadMultiplier > 0 ? Clamp(weapon.adsSpreadMultiplier, 0.05f, 1.0f) : 0.5f;
-        }
+        // A zero read from the game means "no data", not a perfect weapon.
+        const float ads = Sighted(shooter, weapon.adsSpreadMultiplier > 0
+                                               ? Clamp(weapon.adsSpreadMultiplier, 0.05f, 1.0f)
+                                               : 0.5f);
         const float bloom = static_cast<float>(shots) * (since > 0 ? std::exp(-fade * since) : 1.0f);
         const float scale = first ? Clamp(h.firstShotSpreadScale, 0.0f, 4.0f) : 1.0f;
         const float cone = (Clamp(weapon.baseSpreadDegrees, 0, 45) * ads + Clamp(weapon.recoilDegrees, 0, 45) * bloom) *
@@ -162,7 +167,7 @@ float KickScale(const ShooterState& shooter) {
     const auto& t = GetTuning();
     const WeaponHandling& h = shooter.weapon.handling;
     float scale = 1.0f;
-    if (shooter.aimingDownSights) scale *= Clamp(h.adsClimbScale, 0, 10);
+    scale *= Sighted(shooter, Clamp(h.adsClimbScale, 0, 10));
     if (shooter.stance == Stance::Crouched) scale *= t.recoil.crouchClimb;
     // The game kicks less the slower the shooter moves.
     const float pace = Clamp01(shooter.speed / (t.accuracy.fullSpeed * Clamp(h.speedScale, 0.25f, 2.0f)));
@@ -237,7 +242,6 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     const auto& a = t.accuracy;
     const WeaponProfile& weapon = shooter.weapon;
     const WeaponHandling& handling = weapon.handling;
-    const bool ads = shooter.aimingDownSights;
 
     const float swing = SwingSeconds(shooter, shooter.acquireDegrees);
     const float onTarget = Clamp(shooter.secondsOnTarget, 0, 1000);
@@ -247,7 +251,7 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     // The hands: wobble, a weapon floating off the view, a weapon bouncing with each step.
     float hand = a.handErrorDegrees * a.skillAimMultiplier[Index(shooter.skill)] *
                  Clamp(handling.holdFactor, 0.1f, 10);
-    if (ads) hand *= a.handAdsMultiplier / std::pow(Clamp(handling.adsZoom, 1, 20), a.zoomExponent);
+    hand *= Sighted(shooter, a.handAdsMultiplier / std::pow(Clamp(handling.adsZoom, 1, 20), a.zoomExponent));
 
     const float running =
         Clamp01(shooter.speed / (a.fullSpeed * Clamp(handling.speedScale, 0.25f, 2.0f)));
@@ -255,13 +259,13 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     const float adrift =
         std::max({std::exp(-settled * rate), Clamp01(turnRate / a.freeAimTurnRate), running});
     // The game has no free aim for someone aiming while leaning.
-    const float freeLimit = !ads ? handling.freeAimDegrees
-                            : shooter.lean != Lean::None ? 0.0f : handling.freeAimAdsDegrees;
+    const float aimedLimit = shooter.lean != Lean::None ? 0.0f : handling.freeAimAdsDegrees;
+    const float freeLimit = handling.freeAimDegrees + (aimedLimit - handling.freeAimDegrees) * SightsUp(shooter);
     const float floating = Clamp(freeLimit, 0, 45) *
                            a.freeAimShare * (a.freeAimRest + (1.0f - a.freeAimRest) * adrift);
 
     const float strafing = Clamp01((shooter.speed - kStrafeStart) / kStrafeSpan);
-    const float sway = Clamp(handling.swayDegrees, 0, 45) * running * (ads ? a.swayAdsMultiplier : 1.0f) +
+    const float sway = Clamp(handling.swayDegrees, 0, 45) * running * Sighted(shooter, a.swayAdsMultiplier) +
                        Clamp(handling.strafeDegrees, 0, 180) * strafing * Clamp01(t.handling.strafeShare);
 
     // The class's "worse on the move" is about the hands; the weapon's own movement is

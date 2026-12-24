@@ -68,10 +68,13 @@ struct Agent {
     std::map<neoai::ActorId, Sight> sights;
     float stress = 0, morale = 1, suppression = 0;
     float writtenStress = -1;  // what we last put into the game's own stress value
+    float gameStress = -1;     // what it would be had we not, kept while we write it; else -1
     float surprise = 0;        // of the last first contact
     double surpriseAt = -100;
     double noticedAt = -100;   // when the current threat was first noticed
     double threatAt = -100;    // last time a threat was seen, heard close by or shot near us
+    double seenAt = -100;      // last time one was seen
+    double blindedAt = -100;   // last time they were found flashed
     double nextSense = 0;
     double lookedAt = -100;    // last time they looked around (senses::Look)
     double targetedAt = -100;  // last time their targeting component ticked (targeting.cpp)
@@ -93,6 +96,8 @@ struct Agent {
     int recentShots = 0;
     double lastShot = -100;
     double aimUntil = 0;  // ImproveAim: the weapon counts as shouldered until then
+    double aimSince = -1;  // since when the sights have been coming up, -1: they are down
+    bool aimSet = false, aimAtSet = false;  // the game's aim flags that NeoAI raised
     float trueChance = -1, perceivedChance = -1;
     double chanceAt = -100;
     int fired = 0, held = 0;
@@ -133,6 +138,8 @@ struct Agent {
     float Surprise(double now) const;
     // 0..1: flashbang, gas, sting or taser still in effect.
     float Impairment() const;
+    // Flashed, so seeing nothing. Gas and the rest leave the eyes working.
+    bool Blinded() const;
 };
 
 // Whether `other` is someone `self` would treat as a threat.
@@ -147,6 +154,10 @@ struct Gun {
     int total = 0;
 };
 Gun ReadGun(const Agent& agent, double now);
+
+// Raises or lowers the character's own aim state after aimUntil, and notes since when the
+// sights have been coming up. `change` false lowers what NeoAI raised.
+void UpdateAim(Agent& agent, double now, bool change);
 
 // Everything but secondsOnTarget and clearanceCm, which depend on what is being aimed at.
 neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now);
