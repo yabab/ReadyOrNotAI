@@ -56,6 +56,10 @@ void TargetingTick(const SDK::UObject* component, bool after);
 void PositionOf(const SDK::UObject* controller, const SDK::UObject* actor, SDK::FVector& where);
 // Head tracking is about to settle on `actor`. False to have it look elsewhere.
 bool MayLookAt(const SDK::UObject* component, const SDK::UObject* actor);
+// The controller is about to run a search that reads where its target really is. Returns its
+// targeting component when NeoAI has not seen that target, so that the target can be taken
+// away for the call; else null.
+SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller);
 // The stock AI `controller` heard a noise.
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator);

@@ -2,11 +2,14 @@
 // less of oneself. Spots come from the edges of whatever hides the threat, from the game's
 // cover points and from door frames; each lean is judged by where the character's own
 // skeleton would be, without posing anyone (lean::Leaned), and the threat is only where
-// the character believes it to be. Game thread only.
+// the character believes it to be. Before any contact a suspect who has heard something, or
+// is waiting, takes up such a position on a way in: a doorway, or where the sound was.
+// Game thread only.
 #pragma once
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <neoai/core.h>
 
@@ -44,11 +47,22 @@ struct State {
     neoai::Vec3 idleAt, idleThreat;  // where both were when standing was last as good as it got
     float doors = 0;  // how far the doors around stood open when this was decided
     bool civilian = false;
+    bool approach = false;    // watching a way in: nobody is known to be there
+    double stillSince = -1;   // standing since, -1: on the move
 };
+
+// A doorway of the level: the middle of it on the floor, and which way it faces.
+struct Doorway {
+    neoai::Vec3 middle, across;
+};
+const std::vector<Doorway>& Doorways(SDK::UWorld* world);
+const std::vector<neoai::Vec3>& CoverPoints(SDK::UWorld* world);  // on the floor
 
 void Reset();  // a new level
 // Once a frame: carries out what has been decided, and works on one character's search.
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// Lets go of whatever placement has the character doing.
+void Cancel(Agent& agent, double now);
 // A line for the readout, empty when there is nothing to say.
 std::string Describe(const Agent& agent);
 // What was done since the last call, for the log; empty when nothing was.

@@ -45,6 +45,17 @@ constexpr const char* kMeleeBytes = "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 08 5
 constexpr std::uintptr_t kGateRva = 0x4A96DA0;
 constexpr const char* kGateBytes = "48 89 5C 24 08 55 56 57 41 56 41 57 48 83 EC 40 48 8B BA ?? ?? ?? ??";
 
+// The flanking move's start and its spot search read the target's true position, facing and
+// head. Unseen by NeoAI, the target is taken away for the call: both then go by the last known
+// position, which NeoAI keeps to what the AI believes (docs/stock-ai/targeting.md, L6).
+constexpr std::uintptr_t kFlankStartRva = 0x4D1F1F0;
+constexpr const char* kFlankStartBytes =
+    "40 55 53 56 57 41 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 90 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 "
+    "48 89 85 ?? ?? ?? ?? 80 89 ?? ?? ?? ?? 01";
+constexpr std::uintptr_t kFlankSpotRva = 0x4D0E400;
+constexpr const char* kFlankSpotBytes = "40 55 53 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 40 06 00 00";
+constexpr std::uintptr_t kActivityController = 0x200;
+
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
@@ -304,6 +315,51 @@ std::uint64_t __fastcall VoiceDetour(SDK::AActor* character, const SDK::FString*
     return result;
 }
 
+// Both take the activity and up to three more registers' worth of arguments, passed on as
+// they came.
+using FlankFn = void(__fastcall*)(void* activity, void* a, void* b, void* c);
+FlankFn g_flankStart = nullptr;
+FlankFn g_flankSpot = nullptr;
+
+struct Blind {
+    const void* activity;
+    SDK::UTargetingComponent* component = nullptr;
+    SDK::AReadyOrNotCharacter* tracked = nullptr;
+    SDK::AReadyOrNotCharacter* last = nullptr;
+};
+
+bool Blinding(void* context) {
+    auto* blind = static_cast<Blind*>(context);
+    const auto* bytes = static_cast<const std::uint8_t*>(blind->activity);
+    const auto* controller = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityController);
+    SDK::UTargetingComponent* component = director::UnseenTarget(controller);
+    if (!component) return true;
+    blind->tracked = component->TrackedTarget;
+    blind->last = component->LastTrackedTarget;
+    component->TrackedTarget = nullptr;
+    component->LastTrackedTarget = nullptr;
+    blind->component = component;
+    return true;
+}
+
+void Flank(FlankFn original, void* activity, void* a, void* b, void* c) {
+    Blind blind{activity};
+    if (activity) Guard(&Blinding, &blind);
+    original(activity, a, b, c);
+    if (blind.component) {
+        blind.component->TrackedTarget = blind.tracked;
+        blind.component->LastTrackedTarget = blind.last;
+    }
+}
+
+void __fastcall FlankStartDetour(void* activity, void* a, void* b, void* c) {
+    Flank(g_flankStart, activity, a, b, c);
+}
+
+void __fastcall FlankSpotDetour(void* activity, void* a, void* b, void* c) {
+    Flank(g_flankSpot, activity, a, b, c);
+}
+
 bool Matches(const std::uint8_t* at, const char* pattern) {
     for (const char* p = pattern; *p;) {
         if (*p == ' ') {
@@ -341,6 +397,10 @@ void InstallNativeHooks() {
              reinterpret_cast<void**>(&g_position), "the AI's where-is-it");
         Hook(kPickRva, kPickBytes, reinterpret_cast<void*>(&PickDetour), reinterpret_cast<void**>(&g_pick),
              "the head tracking choice");
+        Hook(kFlankStartRva, kFlankStartBytes, reinterpret_cast<void*>(&FlankStartDetour),
+             reinterpret_cast<void**>(&g_flankStart), "the flanking move's start");
+        Hook(kFlankSpotRva, kFlankSpotBytes, reinterpret_cast<void*>(&FlankSpotDetour),
+             reinterpret_cast<void**>(&g_flankSpot), "the flanking spot search");
     } else {
         Log("AI targeting stays stock");
     }

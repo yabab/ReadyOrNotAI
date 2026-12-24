@@ -14,6 +14,7 @@
 #include "lean.h"
 #include "placement.h"
 #include "sdk.h"
+#include "search.h"
 
 namespace mod {
 
@@ -22,6 +23,7 @@ struct Sight {
     double since = 0;      // in view continuously since
     double last = -100;    // last look that saw anything
     float offAngle = 0;    // degrees between the gun and them when they came into view
+    neoai::Vec3 moving;    // how they were moving at that last look
 };
 
 // A burst or a string of automatic fire being carried out, a round per TryFireWeapon call.
@@ -122,12 +124,14 @@ struct Agent {
         double liftedAt = -100;
     };
     std::map<neoai::ActorId, Denied> denied;
+    neoai::ActorId chosenThreat = 0;  // of those in view, the one NeoAI has it take on
     const SDK::UObject* heldActivity = nullptr;    // the investigate activity whose quarry we hid
     int heldActivityIndex = -1;
     neoai::ActorId heldQuarry = 0;
 
     lean::State lean;
     placement::State place;
+    search::State search;
 
     std::string decision = "-";
     double decisionAt = -100;

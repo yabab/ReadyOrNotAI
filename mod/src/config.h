@@ -28,6 +28,8 @@ struct Config {
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
     bool melee = true;            // suspects and civilians swing only when they think it will land
+    bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
+    bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
 
     // [Mod]
@@ -60,6 +62,7 @@ struct Config {
     float civilianSearch = 150.0f;  // ...a civilian, never towards the threat
     float swatStep = 100.0f;        // ...SWAT, only while engaging someone in view; 0 = lean only
     int peekTraces = 60;            // line traces per frame for choosing spots and leans
+    bool beforeContact = true;      // suspects who have heard something, or wait, set up on a way in
 
     // [Debug]
     bool trace = false;                // log hook events and every AI shot

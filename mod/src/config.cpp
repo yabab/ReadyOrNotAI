@@ -257,6 +257,8 @@ void Load() {
     Read(L"Features", L"Placement", c.placement);
     Read(L"Features", L"Senses", c.senses);
     Read(L"Features", L"Melee", c.melee);
+    Read(L"Features", L"ThreatChoice", c.threatChoice);
+    Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
@@ -273,6 +275,7 @@ void Load() {
     Read(L"Placement", L"CivilianRadius", c.civilianSearch);
     Read(L"Placement", L"SwatStep", c.swatStep);
     Read(L"Placement", L"Traces", c.peekTraces);
+    Read(L"Placement", L"BeforeContact", c.beforeContact);
     c.leanTest = Narrow(Text(L"Debug", L"LeanTest"));
     c.leanTestRole = Narrow(Text(L"Debug", L"LeanTestRole"));
     Read(L"Mod", L"OverlayRange", c.overlayRange);

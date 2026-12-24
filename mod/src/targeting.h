@@ -2,7 +2,9 @@
 // Memory say (docs/stock-ai/targeting.md). Nothing is ever added to the game's data and no
 // target is made up: someone the stock AI has down as in view, and NeoAI has not seen, has
 // that entry hidden (its value less 1000, so the game's own timer keeps running), and
-// positions it takes from the truth are replaced by the believed ones. Game thread only.
+// positions it takes from the truth are replaced by the believed ones. Which of several in
+// view an AI takes on is chosen the same way: the nearer ones passed over are hidden, and the
+// game's nearest-first rule then lands on the chosen one. Game thread only.
 #pragma once
 
 #include <string>
@@ -25,6 +27,8 @@ void Position(Agent& self, const Agent& other, const SDK::ACyberneticController*
               double now);
 // Whether head tracking may settle on `other`.
 bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
+// Whether a search that reads where `other` really is may run with them as its target.
+bool MayReadTarget(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
 // Whether `self` has had `other` in view lately (their own eyes, or being hurt by them).
 bool Sees(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
 // Gives back everything hidden: Senses switched off, or F7.

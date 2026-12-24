@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <vector>
 
 #include "config.h"
 #include "game.h"
@@ -20,6 +21,11 @@ constexpr double kQuickSeconds = 0.5;
 constexpr float kVeto = 1000.0f;
 constexpr float kVetoed = -500.0f;  // below this an entry is one we have hidden
 constexpr int kMaxEntries = 128;
+// The game takes the nearest it may target: one passed over is one no further off than the
+// chosen, with this much to spare for how the game measures.
+constexpr float kStockMargin = 100.0f;
+constexpr double kFiringSeconds = 1.0;  // since a shot: they are shooting
+constexpr float kHurtSeconds = 2.0f;    // since a hit: it has just landed
 
 struct Stats {
     long ticks = 0;
@@ -32,6 +38,10 @@ struct Stats {
     long looksAway = 0;     // head tracking refused
     long trackedUnseen = 0; // tracking someone NeoAI has not seen
     long omniscient = 0;    // the game's position on top of the truth of someone unseen
+    long choices = 0;       // times there was more than one to choose from
+    long passed = 0;        // vetoes because another was chosen
+    long farther = 0;       // ...of which the chosen was not the nearest
+    long blinded = 0;       // flanking searches kept from the truth
 } g_stats;
 
 bool Damaged(const SDK::ACyberneticController* brain, const SDK::AReadyOrNotCharacter* other) {
@@ -47,6 +57,92 @@ bool Damaged(const SDK::ACyberneticController* brain, const SDK::AReadyOrNotChar
 bool Hidden(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now) {
     return self.Active() && other.Active() && IsThreat(self, other) && now - self.lookedAt <= kOverdueSeconds &&
            !Sees(self, other, brain, now);
+}
+
+// How long this AI has to have had someone in view before the game lets it target them: the
+// controller's own virtual, as CanCharacterBeSeen calls it. Only used beside the detoured
+// targeting tick, whose signature says the game is the one these offsets are for.
+float ReactionSeconds(SDK::ACyberneticController* brain) {
+    using Fn = float(__fastcall*)(void*, bool*);
+    void** const table = *reinterpret_cast<void***>(brain);
+    bool flag = false;
+    const float seconds = reinterpret_cast<Fn>(table[0x9B0 / sizeof(void*)])(brain, &flag);
+    return seconds >= 0 && seconds < 10 ? seconds : 1.0f;
+}
+
+float SecondsSinceHurt(const SDK::ACyberneticController* brain, const SDK::AReadyOrNotCharacter* by) {
+    const auto& map = brain->DamagedBy;
+    for (int i = 0; i < std::min(map.NumAllocated(), kMaxEntries); ++i) {
+        if (map.IsValidIndex(i) && map[i].First == by) return map[i].Second;
+    }
+    return 1e9f;
+}
+
+bool Armed(const SDK::AReadyOrNotCharacter* actor) {
+    if (game::IsAlive(actor->GetEquippedWeapon())) return true;
+    const SDK::ABaseItem* item = actor->GetEquippedItem();
+    return game::IsAlive(item) && game::IsA(item, SDK::AMeleeWeapon::StaticClass());
+}
+
+// An officer carrying out an order that names whom it is for keeps the game's own choice.
+bool UnderOrders(const Agent& self, const SDK::ACyberneticController* brain) {
+    if (self.role != neoai::Role::Swat) return false;
+    const SDK::UBaseActivity* activity = brain->CurrentActivity;
+    return game::IsAlive(activity) && (game::IsA(activity, SDK::UEngageTargetLessLethalActivity::StaticClass()) ||
+                                       game::IsA(activity, SDK::UArrestTargetActivity::StaticClass()));
+}
+
+// Which of those in view this AI takes on, and how far off that one is: judged on what can
+// be seen of each. 0 when the choice is not NeoAI's to make or there is nothing to choose.
+struct Chosen {
+    neoai::ActorId id = 0;
+    float distance = 0;
+};
+
+Chosen Choose(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::UTargetingComponent* targeting,
+              double now) {
+    if (!Cfg().threatChoice || !self.Active() || UnderOrders(self, brain) ||
+        (self.role != neoai::Role::Suspect && self.role != neoai::Role::Swat)) {
+        self.chosenThreat = 0;
+        return {};
+    }
+    auto& seen = targeting->CharactersSeen;
+    std::vector<neoai::ThreatView> views;
+    float reaction = -1;
+    for (int i = 0; i < std::min(seen.NumAllocated(), kMaxEntries); ++i) {
+        if (!seen.IsValidIndex(i)) continue;
+        const Agent* other = roster.Find(seen[i].First);
+        if (!other || other == &self || !other->Active() || !IsThreat(self, *other) ||
+            !Sees(self, *other, brain, now)) {
+            continue;
+        }
+        if (reaction < 0) reaction = ReactionSeconds(brain);
+        // One the game would not yet target is no choice.
+        const float inView = seen[i].Second < kVetoed ? seen[i].Second + kVeto : seen[i].Second;
+        if (inView < reaction) continue;
+
+        neoai::ThreatView view;
+        view.id = other->id;
+        view.distance = game::Distance(self.location, other->location);
+        const auto sight = self.sights.find(other->id);
+        view.visible = sight != self.sights.end() ? sight->second.visible : 0.5f;
+        view.aimDegrees = game::AngleDegrees(game::WeaponDirection(other->actor),
+                                             {self.location.x - other->location.x, self.location.y - other->location.y,
+                                              self.location.z - other->location.z});
+        view.armed = Armed(other->actor);
+        view.firing = now - other->lastShot < kFiringSeconds;
+        view.hurtUs = SecondsSinceHurt(brain, other->actor) < kHurtSeconds;
+        views.push_back(view);
+    }
+    const int index = neoai::ChooseThreat(views, self.chosenThreat, self.skill, self.stress);
+    if (index < 0) {
+        self.chosenThreat = 0;
+        return {};
+    }
+    const neoai::ThreatView& pick = views[static_cast<std::size_t>(index)];
+    self.chosenThreat = pick.id;
+    if (views.size() > 1) ++g_stats.choices;
+    return {pick.id, pick.distance};
 }
 
 bool IsZero(const SDK::FVector& v) {
@@ -74,10 +170,12 @@ void LogClaim(const Agent& self, const Agent& other, float value, double now) {
         sight == self.sights.end() ? -1.0 : now - sight->second.last);
 }
 
-// The veto. Given back the moment NeoAI sees them; imposed only after a look, made since the
-// game first claimed them, has found nothing.
+// The veto, for two reasons. Unseen: given back the moment NeoAI sees them, imposed only
+// after a look, made since the game first claimed them, has found nothing. Passed over:
+// another enemy in view was chosen and the game, which takes the nearest, would take this one.
 void Vet(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::UTargetingComponent* targeting,
          double now, bool act) {
+    const Chosen chosen = act ? Choose(roster, self, brain, targeting, now) : Chosen{};
     auto& seen = targeting->CharactersSeen;  // value: seconds in view
     for (int i = 0; i < std::min(seen.NumAllocated(), kMaxEntries); ++i) {
         if (!seen.IsValidIndex(i)) continue;
@@ -106,16 +204,25 @@ void Vet(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::UT
             }
             hide = vetoed || self.lookedAt > denial.firstWanted;
         }
+        const bool passed = sees && threat && chosen.id && other->id != chosen.id && self.Active() &&
+                            game::Distance(self.location, other->location) < chosen.distance + kStockMargin;
+        hide = hide || passed;
 
         if (!act) {
             if (vetoed) value += kVeto;  // switched off: give it back
         } else if (hide && !vetoed) {
             value -= kVeto;
-            ++g_stats.vetoes;
-            Agent::Denied& denial = entry->second;
-            if (now - denial.liftedAt < kQuickSeconds) ++g_stats.quick;
-            denial.since = now;
-            LogChange("hide", self, *other, now);
+            if (passed) {
+                ++g_stats.passed;
+                if (game::Distance(self.location, other->location) + 1 < chosen.distance) ++g_stats.farther;
+                LogChange("pass over", self, *other, now);
+            } else {
+                ++g_stats.vetoes;
+                Agent::Denied& denial = entry->second;
+                if (now - denial.liftedAt < kQuickSeconds) ++g_stats.quick;
+                denial.since = now;
+                LogChange("hide", self, *other, now);
+            }
         } else if (!hide && vetoed) {
             value += kVeto;
             ++g_stats.lifts;
@@ -223,6 +330,12 @@ bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticCont
     return false;
 }
 
+bool MayReadTarget(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now) {
+    if (!Hidden(self, other, brain, now)) return true;
+    ++g_stats.blinded;
+    return false;
+}
+
 void Restore(Roster& roster) {
     for (Agent* agent : roster.All()) {
         if (!agent->ai || !game::IsAlive(agent->actor, agent->index)) continue;
@@ -241,20 +354,22 @@ void Restore(Roster& roster) {
             if (const Agent* other = roster.ById(agent->heldQuarry)) activity->Instigator = other->actor;
         }
         agent->heldQuarry = 0;
+        agent->chosenThreat = 0;
         agent->denied.clear();
     }
 }
 
 std::string Report() {
     if (!g_stats.ticks) return {};
-    char line[320];
+    char line[420];
     snprintf(line, sizeof line,
              "senses: %ld targeting ticks, %ld threats the game had in view (%ld unseen by NeoAI), hidden %ld, "
              "shown %ld, flickers %ld, investigators %ld, positions %ld, moved %ld, looks refused %ld, "
-             "tracked unseen %ld, on the truth %ld",
+             "tracked unseen %ld, on the truth %ld, choices %ld, passed over %ld (%ld nearer than the chosen), "
+             "flank searches blinded %ld",
              g_stats.ticks, g_stats.claimed, g_stats.unseen, g_stats.vetoes, g_stats.lifts, g_stats.quick,
              g_stats.investigators, g_stats.positions, g_stats.moved, g_stats.looksAway, g_stats.trackedUnseen,
-             g_stats.omniscient);
+             g_stats.omniscient, g_stats.choices, g_stats.passed, g_stats.farther, g_stats.blinded);
     g_stats = {};
     return line;
 }

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <vector>
 
 #include "agents.h"
@@ -13,6 +14,7 @@
 #include "lean.h"
 #include "log.h"
 #include "perf.h"
+#include "search.h"
 
 namespace mod::placement {
 namespace {
@@ -23,6 +25,13 @@ using neoai::Vec3;
 constexpr int kLeans = 7;  // none and the six directions, in the order of neoai::Lean
 constexpr float kPi = 3.14159265f;
 constexpr double kThreatSeconds = 10.0;  // how long a threat last known of is still peeked at
+// Before contact: how long what was heard is worth watching for, how long someone who has
+// heard nothing stands about before setting up, and how far off a way in may be.
+constexpr double kHeardSeconds = 60.0;
+constexpr double kWaitSeconds = 8.0;
+constexpr double kStandSeconds = 1.5;
+constexpr float kAlert = 0.25f;
+constexpr float kApproachRange = 1500.0f;
 constexpr float kTooClose = 250.0f;      // nearer than this it is a fight, not a peek
 constexpr float kEdgeInset = 25.0f;      // behind an edge: enough to hide standing, to clear leaning
 constexpr float kRelocate = 35.0f;       // less than this is staying put
@@ -52,6 +61,7 @@ struct Belief {
     Vec3 at;            // the middle of the body
     Vec3 eyes, head, chest;
     float spread = 0;  // cm of doubt about where
+    bool approach = false;  // nobody: a way in that is watched
 };
 
 struct Spot {
@@ -99,8 +109,10 @@ bool g_gathered = false;
 double g_gatherAt = 0;
 int g_logged = 0;
 int g_frameTraces = 0;
+std::vector<Doorway> g_doorways;
+std::vector<Vec3> g_coverFloor;
 struct {
-    int searches, reviews, moves, arrived, gaveUp, holds, stayed, traces;
+    int searches, reviews, moves, arrived, gaveUp, holds, stayed, traces, ambushes;
 } g_stats{};
 
 bool Clear(SDK::UWorld* world, const Vec3& from, const Vec3& to, const Agent& self, const Belief& threat) {
@@ -123,6 +135,8 @@ void Gather(SDK::UWorld* world) {
     g_gathered = true;
     g_cover.clear();
     g_doors.clear();
+    g_doorways.clear();
+    g_coverFloor.clear();
     SDK::TArray<SDK::AActor*> found;
     SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ACoverPoint::StaticClass(), &found);
     for (int i = 0; i < found.Num(); ++i) {
@@ -147,6 +161,10 @@ void Gather(SDK::UWorld* world) {
         out.along = right * (middle.x * right.x + middle.y * right.y < -10 ? -1.0f : 1.0f);
         g_doors.push_back(out);
     }
+    for (const Door& door : g_doors) {
+        g_doorways.push_back({door.hinge + door.along * (door.width / 2), door.normal});
+    }
+    for (const Cover& cover : g_cover) g_coverFloor.push_back(cover.at);
     Log("Placement: %zu cover points, %zu doors", g_cover.size(), g_doors.size());
 }
 
@@ -194,6 +212,67 @@ bool Believe(Roster& roster, const Agent& self, double now, Belief& out) {
         out.chest = out.at + Up(30);
         out.spread = chosen.uncertaintyRadius;
     }
+    return true;
+}
+
+// Someone who could be waiting for whoever comes: an armed suspect on their feet.
+bool MayAmbush(const Agent& agent, double now) {
+    return Cfg().beforeContact && agent.ai && agent.Active() && agent.role == neoai::Role::Suspect &&
+           agent.place.stillSince >= 0 && now - agent.place.stillSince >= kStandSeconds;
+}
+
+// The newest thing heard or seen of the other side, recent enough to wait for.
+std::optional<Vec3> Heard(Roster& roster, const Agent& self, double now) {
+    for (const neoai::Contact& contact : self.memory.Contacts(now)) {
+        const Agent* other = roster.ById(contact.id);
+        if (!other || other->down || !IsThreat(self, *other)) continue;
+        if (now - std::max(contact.lastSeen, contact.lastHeard) > kHeardSeconds) continue;
+        return contact.believedLocation;
+    }
+    return std::nullopt;
+}
+
+// Where someone not yet upon them would come from, for one who has heard something or is
+// waiting: the point to watch. From nothing but what they heard and the doorways around.
+bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now, Belief& out) {
+    const std::optional<Vec3> heard = Heard(roster, self, now);
+    if (!heard && self.memory.Alertness(now) < kAlert) {
+        // Nothing to go on: some set up anyway, once they have stood about a while.
+        if (!neoai::SetsUpWaiting(self.skill, neoai::MixSeed(self.id, 0x7761697400ull))) return false;
+        const bool waiting = self.place.phase == Phase::Holding && self.place.approach;
+        if (!waiting && now - self.place.stillSince < kWaitSeconds) return false;
+    }
+
+    Vec3 at;
+    bool found = false;
+    // Heard in this very room: that is where to look.
+    if (heard && game::Distance(self.location, *heard) <= Cfg().peekRange &&
+        Flat(self.location, *heard) >= kTooClose &&
+        game::ClearLine(world, game::Eyes(self.actor), *heard + Up(30), self.actor, nullptr)) {
+        at = *heard;
+        found = true;
+    }
+    if (!found) {
+        std::vector<Vec3> openings;
+        for (const Doorway& door : g_doorways) openings.push_back(door.middle);
+        // Doorways are on the floor, and so is what they are measured against.
+        const Vec3 feet = self.location - Up(90);
+        std::optional<Vec3> from;
+        if (heard) from = *heard - Up(90);
+        const int index = neoai::ChooseApproach(feet, from, openings, kApproachRange);
+        if (index < 0) return false;
+        const Doorway& door = g_doorways[static_cast<std::size_t>(index)];
+        const Vec3 offset = self.location - door.middle;
+        const float ours = offset.x * door.across.x + offset.y * door.across.y < 0 ? -1.0f : 1.0f;
+        // Just on our side of it, at the height of a body: whoever comes through appears there.
+        at = door.middle + door.across * (ours * 30.0f) + Up(90);
+    }
+    out = {};
+    out.approach = true;
+    out.at = at;
+    out.eyes = out.head = at + Up(65);
+    out.chest = at + Up(30);
+    out.spread = 40;
     return true;
 }
 
@@ -566,6 +645,7 @@ void Stop(Agent& agent, double now, double again) {
     s.focused = false;
     lean::Want(agent, Lean::None);
     s.phase = Phase::Idle;
+    s.approach = false;
     s.nextSearch = now + again;
 }
 
@@ -584,10 +664,10 @@ void Write(const Agent& agent, const char* what, const Spot& spot, float travel)
     if (!Cfg().trace && g_logged >= kLogLines) return;
     ++g_logged;
     const State& s = agent.place;
-    Log("PEEK %s: %s %s %.0f cm, threat %.0f cm%s: peek %s (sees %.0f%%, shows %.0f%%), hide %s (shows %.0f%%)",
-        game::Name(agent.actor).c_str(), what, spot.kind, travel, game::Distance(spot.at, g_job.belief.at),
-        g_job.belief.seen ? "" : " (believed)", lean::Name(s.peek), s.sees * 100, s.shows * 100, lean::Name(s.hide),
-        s.hideShows * 100);
+    Log("PEEK %s: %s %s %.0f cm, %s %.0f cm%s: peek %s (sees %.0f%%, shows %.0f%%), hide %s (shows %.0f%%)",
+        game::Name(agent.actor).c_str(), what, spot.kind, travel, g_job.belief.approach ? "way in" : "threat",
+        game::Distance(spot.at, g_job.belief.at), g_job.belief.seen || g_job.belief.approach ? "" : " (believed)",
+        lean::Name(s.peek), s.sees * 100, s.shows * 100, lean::Name(s.hide), s.hideShows * 100);
 }
 
 // The search is over: keep what we have, or take up the better pose.
@@ -653,8 +733,10 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
         s.nextSearch = now + wait;
         return;
     }
+    if (g_job.belief.approach && !(s.phase == Phase::Holding && s.approach)) ++g_stats.ambushes;
     s.threat = g_job.belief.id;
     s.threatAt = g_job.belief.at;
+    s.approach = g_job.belief.approach;
     s.decidedAt = now;
     s.doors = DoorsAt(spot.at);
     s.civilian = agent.role == neoai::Role::Civilian;
@@ -719,9 +801,12 @@ void Check(Agent& agent, double now, Lean wanted) {
 void Drive(Roster& roster, Agent& agent, double now) {
     State& s = agent.place;
     const Gun gun = ReadGun(agent, now);
-    const Agent* threat = roster.ById(s.threat);
-    if (!Able(agent, gun, now) || !threat || threat->down || now - agent.threatAt > kThreatSeconds) {
-        Stop(agent, now, kSearchEvery);
+    const Agent* threat = s.approach ? nullptr : roster.ById(s.threat);
+    // A real threat ends the waiting: the ordinary rules then take over.
+    const bool over = s.approach ? !Cfg().beforeContact || now - agent.threatAt <= kThreatSeconds
+                                 : !threat || threat->down || now - agent.threatAt > kThreatSeconds;
+    if (!Able(agent, gun, now) || over) {
+        Stop(agent, now, s.approach ? 0 : kSearchEvery);
         return;
     }
     const float speed = std::hypot(agent.velocity.x, agent.velocity.y);
@@ -748,8 +833,12 @@ void Drive(Roster& roster, Agent& agent, double now) {
         }
         return;
     }
-    // Something else has taken the character elsewhere, or the threat is upon it.
-    if (Flat(agent.location, s.spot) > 70 || Flat(agent.location, threat->location) < kTooClose) {
+    // Something else has taken the character elsewhere, or the threat is upon it: where it
+    // really is if it is in view, else where it is believed to be.
+    const auto sight = agent.sights.find(s.threat);
+    const Vec3 upon = threat && sight != agent.sights.end() && now - sight->second.last < 0.6 ? threat->location
+                                                                                              : s.threatAt;
+    if (Flat(agent.location, s.spot) > 70 || (!s.approach && Flat(agent.location, upon) < kTooClose)) {
         Stop(agent, now, 2.0);
         return;
     }
@@ -757,8 +846,9 @@ void Drive(Roster& roster, Agent& agent, double now) {
     const bool pinned = agent.suppression > 0.5f || now - agent.shotAtAt < 0.8;
     const bool swat = agent.role == neoai::Role::Swat;
     if (now >= s.switchAt) {
-        // Officers stay on their angle; the others duck back between looks.
-        s.peeking = swat || !s.peeking;
+        // Officers stay on their angle, and so does someone waiting on a way in; the others
+        // duck back between looks.
+        s.peeking = swat || s.approach || !s.peeking;
         const double span = s.civilian ? (s.peeking ? Span(agent, now, 0.6, 1.5) : Span(agent, now, 2.0, 4.0))
                                        : (s.peeking ? Span(agent, now, 1.2, 3.0) : Span(agent, now, 0.6, 2.0));
         s.switchAt = now + span;
@@ -790,14 +880,21 @@ bool Stale(const Agent& agent, const Belief& threat) {
 // Picks whose turn it is and sets up the search.
 bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     Agent* next = nullptr;
+    bool nextKnows = false;
     for (Agent* agent : roster.All()) {
         if (!agent->ai || !agent->Active() || agent->place.phase == Phase::Moving) continue;
+        if (agent->search.phase != search::Phase::Idle) continue;  // off looking for someone
         State& s = agent->place;
-        if (now - agent->threatAt > kThreatSeconds) continue;
+        const bool knows = now - agent->threatAt <= kThreatSeconds;
+        if (!knows && !MayAmbush(*agent, now)) continue;
         // A holding character is looked at again early when what it rests on has moved.
         const bool due = now >= s.nextSearch || (s.phase == Phase::Holding && now - s.decidedAt > 0.5 &&
                                                  s.nextSearch - now > 0.2 && Flat(s.spot, agent->location) > kMoved);
-        if (due && (!next || s.nextSearch < next->place.nextSearch)) next = agent;
+        // Whoever has a threat to answer goes before whoever is only waiting.
+        if (due && (!next || (knows && !nextKnows) || (knows == nextKnows && s.nextSearch < next->place.nextSearch))) {
+            next = agent;
+            nextKnows = knows;
+        }
     }
     if (!next) return false;
 
@@ -807,14 +904,16 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     const Gun gun = ReadGun(agent, now);
     Belief belief;
     const float speed = std::hypot(agent.velocity.x, agent.velocity.y);
-    if (!Able(agent, gun, now) || speed > 60 || !Believe(roster, agent, now, belief) ||
-        Flat(agent.location, belief.at) < kTooClose) {
-        Stop(agent, now, kSearchEvery);
+    const bool known = now - agent.threatAt <= kThreatSeconds;
+    if (!g_gathered) Gather(world);
+    if (!Able(agent, gun, now) || speed > 60 ||
+        !(known ? Believe(roster, agent, now, belief) : Approach(world, roster, agent, now, belief)) ||
+        (!belief.approach && Flat(agent.location, belief.at) < kTooClose)) {
+        Stop(agent, now, known ? kSearchEvery : kAfterNothing);
         return false;
     }
     // SWAT hold what they were ordered to: they only work an angle on someone they can see.
     if (agent.role == neoai::Role::Swat && !belief.seen && s.phase == Phase::Idle) return false;
-    if (!g_gathered) Gather(world);
     // A stopped skeleton says nothing of how it stands now: have it posed, then look.
     const bool posed = lean::Posed(agent, now);
     lean::Wake(agent, now + 1.5);
@@ -852,8 +951,10 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
 bool Step(SDK::UWorld* world, Roster& roster, double now) {
     Agent* agent = roster.ById(g_job.agent);
     Belief& belief = g_job.belief;
-    belief.actor = roster.ById(belief.id);
-    if (!agent || !agent->Active() || !belief.actor || belief.actor->down ||
+    belief.actor = belief.approach ? nullptr : roster.ById(belief.id);
+    const bool gone = belief.approach ? !agent || now - agent->threatAt <= kThreatSeconds
+                                      : !belief.actor || belief.actor->down;
+    if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle ||
         (agent->place.phase == Phase::Moving)) {
         g_job.active = false;
         return true;
@@ -890,10 +991,27 @@ bool Step(SDK::UWorld* world, Roster& roster, double now) {
 
 }  // namespace
 
+const std::vector<Doorway>& Doorways(SDK::UWorld* world) {
+    if (!g_gathered) Gather(world);
+    return g_doorways;
+}
+
+const std::vector<Vec3>& CoverPoints(SDK::UWorld* world) {
+    if (!g_gathered) Gather(world);
+    return g_coverFloor;
+}
+
+void Cancel(Agent& agent, double now) {
+    Stop(agent, now, kSearchEvery);
+    if (g_job.active && g_job.agent == agent.id) g_job.active = false;
+}
+
 void Reset() {
     g_job = {};
     g_cover.clear();
     g_doors.clear();
+    g_doorways.clear();
+    g_coverFloor.clear();
     g_gathered = false;
     g_logged = 0;
     g_stats = {};
@@ -903,6 +1021,10 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const Config& cfg = Cfg();
     const bool on = change && cfg.placement && cfg.lean;
     for (Agent* agent : roster.All()) {
+        // How long they have been standing: what someone waiting does.
+        const float speed = std::hypot(agent->velocity.x, agent->velocity.y);
+        if (speed > 15) agent->place.stillSince = -1;
+        else if (agent->place.stillSince < 0 || agent->place.stillSince > now) agent->place.stillSince = now;
         if (agent->place.phase == Phase::Idle) continue;
         if (!on) Stop(*agent, now, 0);
         else Drive(roster, *agent, now);
@@ -930,9 +1052,9 @@ std::string Describe(const Agent& agent) {
         snprintf(line, sizeof line, "placing: walking %.0f cm to %s", Flat(agent.location, s.spot),
                  lean::Name(s.peek));
     } else if (s.phase == Phase::Holding) {
-        snprintf(line, sizeof line, "placing: %s %s (sees %.0f%%, shows %.0f%% / %.0f%%)",
-                 s.peeking ? "peeking" : "hiding", lean::Name(s.peeking ? s.peek : s.hide), s.sees * 100,
-                 s.shows * 100, s.hideShows * 100);
+        snprintf(line, sizeof line, "placing: %s%s %s (sees %.0f%%, shows %.0f%% / %.0f%%)",
+                 s.approach ? "on a way in, " : "", s.peeking ? "peeking" : "hiding",
+                 lean::Name(s.peeking ? s.peek : s.hide), s.sees * 100, s.shows * 100, s.hideShows * 100);
     } else {
         return {};
     }
@@ -944,9 +1066,9 @@ std::string Report() {
     char text[256];
     snprintf(text, sizeof text,
              "placement: %d searches, %d reviews, %d moves (%d arrived, %d gave up), %d holds, %d stayed upright, "
-             "%d traces",
+             "%d traces, %d positions on a way in",
              g_stats.searches, g_stats.reviews, g_stats.moves, g_stats.arrived, g_stats.gaveUp, g_stats.holds,
-             g_stats.stayed, g_stats.traces);
+             g_stats.stayed, g_stats.traces, g_stats.ambushes);
     g_stats = {};
     return text;
 }

@@ -47,6 +47,7 @@ add_library(NeoAI SHARED
     src/overlay.cpp
     src/perf.cpp
     src/placement.cpp
+    src/search.cpp
     src/senses.cpp
     src/shotlog.cpp
     src/stage.cpp

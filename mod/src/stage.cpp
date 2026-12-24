@@ -576,6 +576,34 @@ void Beliefs(SDK::UWorld* world, Roster& roster, const Command& c) {
           contact && contact->lastHeard >= 0 ? now - contact->lastHeard : -1.0);
 }
 
+// What NeoAI has the character doing: whom it takes on, searching, and placing.
+void ReportTactics(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who"));
+    SDK::ACyberneticController* brain = who ? BrainOf(*who) : nullptr;
+    if (!who || !brain || !game::IsAlive(brain->TargetingComponent)) {
+        Reply(c, "fail", "no such AI");
+        return;
+    }
+    const double now = game::Time(world);
+    const auto index = [&](neoai::ActorId id) {
+        const Agent* other = roster.ById(id);
+        return other ? other->index : -1;
+    };
+    const search::State& s = who->search;
+    const placement::State& p = who->place;
+    static const char* const kSearch[] = {"idle", "going", "looking", "waiting"};
+    static const char* const kPlace[] = {"idle", "moving", "holding"};
+    Reply(c, "ok",
+          "tracked=%d chosen=%d search=%s stops=%d quarry=%d searchGoal=%.0f,%.0f,%.0f opening=%d place=%s "
+          "approach=%d watch=%.0f,%.0f,%.0f peek=%s hide=%s sees=%.2f shows=%.2f threatAge=%.1f still=%.1f "
+          "skill=%d",
+          IndexOf(roster, brain->TargetingComponent->TrackedTarget), index(who->chosenThreat),
+          kSearch[static_cast<int>(s.phase)], s.stops, index(s.quarry), s.goal.x, s.goal.y, s.goal.z,
+          static_cast<int>(s.opening), kPlace[static_cast<int>(p.phase)], static_cast<int>(p.approach), p.threatAt.x,
+          p.threatAt.y, p.threatAt.z, lean::Name(p.peek), lean::Name(p.hide), p.sees, p.shows, now - who->threatAt,
+          p.stillSince < 0 ? -1.0 : now - p.stillSince, static_cast<int>(who->skill));
+}
+
 bool ReadPoint(const Command& c, const char* key, neoai::Vec3& out) {
     const std::string text = c.Text(key);
     return std::sscanf(text.c_str(), "%f,%f,%f", &out.x, &out.y, &out.z) == 3;
@@ -933,6 +961,8 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
     finished = true;
     if (c.verb == "beliefs") {
         Beliefs(world, roster, c);
+    } else if (c.verb == "tactics") {
+        ReportTactics(world, roster, c);
     } else if (c.verb == "react") {
         finished = React(world, roster, c);
     } else if (c.verb == "hide") {
