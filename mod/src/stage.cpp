@@ -12,14 +12,18 @@
 #include <string>
 #include <vector>
 
+#include "activities.h"
 #include "body.h"
 #include "config.h"
+#include "cover.h"
 #include "director.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
 #include "melee.h"
 #include "natives.h"
+#include "rooms.h"
+#include "tactics.h"
 #include "targeting.h"
 
 namespace mod::stage {
@@ -351,8 +355,9 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
     return false;
 }
 
-SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
-                      const std::string& name, std::string& why) {
+// An item of the game's by its asset name, spawned on someone; null and `why` otherwise.
+SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
+                       const std::string& name, std::string& why) {
     const std::wstring asset = Wide(name);
     const std::wstring path = L"/Game/Blueprints/Items/" +
                               std::wstring(folder == "suspect" ? L"WeaponsSuspect/" : L"WeaponsRevised/") + asset +
@@ -361,7 +366,7 @@ SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const 
     const auto reference = SDK::UKismetSystemLibrary::Conv_SoftClassPathToSoftClassRef(soft);
     SDK::UClass* type = SDK::UKismetSystemLibrary::LoadClassAsset_Blocking(reference);
     if (!type) {
-        why = "no such weapon class";
+        why = "no such item class";
         return nullptr;
     }
     SDK::FTransform transform{};
@@ -373,12 +378,23 @@ SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const 
         world, type, transform, SDK::ESpawnActorCollisionHandlingMethod::AlwaysSpawn, who,
         SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
     if (actor) actor = SDK::UGameplayStatics::FinishSpawningActor(actor, transform, SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
-    if (!game::IsA(actor, SDK::ABaseWeapon::StaticClass())) {
+    if (!game::IsA(actor, SDK::ABaseItem::StaticClass())) {
         why = "spawn failed";
         return nullptr;
     }
+    actor->SetOwner(who);
+    return actor;
+}
+
+SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
+                      const std::string& name, std::string& why) {
+    SDK::AActor* actor = SpawnItem(world, who, folder, name, why);
+    if (!actor) return nullptr;
+    if (!game::IsA(actor, SDK::ABaseWeapon::StaticClass())) {
+        why = "not a weapon";
+        return nullptr;
+    }
     auto* weapon = static_cast<SDK::ABaseWeapon*>(actor);
-    weapon->SetOwner(who);
     if (!game::IsAlive(who->InventoryComp)) {
         why = "no inventory";
         return nullptr;
@@ -596,12 +612,13 @@ void ReportTactics(SDK::UWorld* world, Roster& roster, const Command& c) {
     Reply(c, "ok",
           "tracked=%d chosen=%d search=%s stops=%d quarry=%d searchGoal=%.0f,%.0f,%.0f opening=%d place=%s "
           "approach=%d watch=%.0f,%.0f,%.0f peek=%s hide=%s sees=%.2f shows=%.2f threatAge=%.1f still=%.1f "
-          "skill=%d",
+          "skill2=%d %s",
           IndexOf(roster, brain->TargetingComponent->TrackedTarget), index(who->chosenThreat),
           kSearch[static_cast<int>(s.phase)], s.stops, index(s.quarry), s.goal.x, s.goal.y, s.goal.z,
           static_cast<int>(s.opening), kPlace[static_cast<int>(p.phase)], static_cast<int>(p.approach), p.threatAt.x,
           p.threatAt.y, p.threatAt.z, lean::Name(p.peek), lean::Name(p.hide), p.sees, p.shows, now - who->threatAt,
-          p.stillSince < 0 ? -1.0 : now - p.stillSince, static_cast<int>(who->skill));
+          p.stillSince < 0 ? -1.0 : now - p.stillSince, static_cast<int>(who->skill),
+          tactics::Status(roster, *who, now).c_str());
 }
 
 bool ReadPoint(const Command& c, const char* key, neoai::Vec3& out) {
@@ -956,6 +973,166 @@ std::vector<SDK::ADoor*> Doors(SDK::UWorld* world) {
     return doors;
 }
 
+// A point given as pos= x,y,z, or else where someone named by `key` is.
+bool ReadTarget(Roster& roster, const Command& c, const char* key, neoai::Vec3& out) {
+    if (ReadPoint(c, key, out)) return true;
+    const Agent* at = Named(roster, c.Text(key));
+    if (at) out = at->location;
+    return at != nullptr;
+}
+
+SDK::ADoor* DoorById(SDK::UWorld* world, int id) {
+    for (SDK::ADoor* door : Doors(world)) {
+        if (door->Index == id) return door;
+    }
+    return nullptr;
+}
+
+// The verbs of the suspect tactics' tests and probes. False: not one.
+bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
+    const double now = game::Time(world);
+    if (c.verb == "squads") {
+        SDK::TArray<SDK::AActor*> found;
+        SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ASquadManager::StaticClass(), &found);
+        for (int i = 0; i < found.Num(); ++i) {
+            const auto* squad = static_cast<const SDK::ASquadManager*>(found[i]);
+            if (!game::IsAlive(squad)) continue;
+            std::string members, activities;
+            for (int m = 0; m < std::min(squad->SquadMembers.Num(), 16); ++m) {
+                const Agent* member = roster.Find(squad->SquadMembers[m]);
+                if (member) members += std::to_string(member->index) + ":" + member->archetype + ",";
+            }
+            for (int a = 0; a < std::min(squad->SquadActivities.Num(), 16); ++a) {
+                const SDK::UObject* activity = squad->SquadActivities[a];
+                if (game::IsAlive(activity)) activities += game::ClassName(activity) + ",";
+            }
+            const SDK::UObject* rules = squad->SquadActionRules;
+            const SDK::UObject* active = squad->ActiveSquadActivity;
+            Reply(c, "item", "squad=%s rules=%s members=%s activities=%s active=%s",
+                  squad->SquadName.ToString().c_str(), game::IsAlive(rules) ? game::Name(rules).c_str() : "-",
+                  members.c_str(), activities.c_str(), game::IsAlive(active) ? game::ClassName(active).c_str() : "-");
+        }
+        Reply(c, "ok", "squads=%d", found.Num());
+        return true;
+    }
+    if (c.verb == "rooms") {
+        Agent* who = Named(roster, c.Text("who", "player"));
+        if (!who) return Reply(c, "fail", "no such character"), true;
+        const rooms::Building& building = rooms::Get(world);
+        const int mine = rooms::RoomOf(world, who->location);
+        for (std::size_t i = 0; i < building.ways.size(); ++i) {
+            const neoai::Portal& portal = building.portals[i];
+            if (portal.a != mine && portal.b != mine) continue;
+            const rooms::Way& way = building.ways[i];
+            const neoai::Vec3 a = rooms::SideOf(building, static_cast<int>(i), portal.a, 150);
+            const neoai::Vec3 b = rooms::SideOf(building, static_cast<int>(i), portal.b, 150);
+            const bool door = way.door && game::IsAlive(way.door, way.doorIndex);
+            Reply(c, "item", "way=%zu door=%d open=%d rooms=%d,%d mid=%.0f,%.0f,%.0f mine=%.0f,%.0f,%.0f "
+                  "beyond=%.0f,%.0f,%.0f",
+                  i, door ? way.doorIndex : -1, door && way.door->IsOpen() ? 1 : 0, portal.a, portal.b, way.middle.x,
+                  way.middle.y, way.middle.z, (portal.a == mine ? a : b).x, (portal.a == mine ? a : b).y,
+                  (portal.a == mine ? a : b).z, (portal.a == mine ? b : a).x, (portal.a == mine ? b : a).y,
+                  (portal.a == mine ? b : a).z);
+        }
+        Reply(c, "ok", "rooms=%zu ways=%zu mine=%d", building.points.size(), building.ways.size(), mine);
+        return true;
+    }
+    const bool known = c.verb == "cover" || c.verb == "give" || c.verb == "doing" || c.verb == "throwat" ||
+                       c.verb == "firethrough" || c.verb == "activity";
+    if (!known) return false;
+    Agent* who = Named(roster, c.Text("who", "player"));
+    if (!who) return Reply(c, "fail", "no such character"), true;
+
+    if (c.verb == "cover") {
+        // What a round from their muzzle would get through on the way to at=.
+        neoai::Vec3 to;
+        auto* weapon = who->actor->GetEquippedWeapon();
+        if (!ReadTarget(roster, c, "at", to) || !game::IsAlive(weapon) || !game::IsAlive(weapon->BulletSpawn)) {
+            return Reply(c, "fail", "need an armed who= and at="), true;
+        }
+        const neoai::Vec3 from = game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation());
+        const cover::Ammo ammo = cover::AmmoOf(weapon);
+        const cover::Probe probe = cover::Measure(world, roster, from, to, ammo.level);
+        const float factor = neoai::CoverFactor(ammo.distance, probe.path);
+        for (std::size_t i = 0; i < probe.solids.size(); ++i) {
+            const neoai::Solid& solid = probe.solids[i];
+            Reply(c, "item", "name=%s cm=%.1f densityIn=%.2f densityOut=%.2f armour=%d penetrable=%d",
+                  probe.names[i].c_str(), solid.thicknessCm, solid.densityIn, solid.densityOut, solid.armourLevel,
+                  static_cast<int>(solid.penetrable));
+        }
+        Reply(c, "ok", "solids=%zu depth=%.1f stopped=%d factor=%.3f damage=%.1f capped=%.1f uncapped=%.1f "
+              "ammoDistance=%.0f ammoLevel=%d dist=%.0f traces=%d",
+              probe.solids.size(), probe.path.depth, static_cast<int>(probe.path.stopped), factor, ammo.damage,
+              neoai::CoverDamage(ammo.damage, factor, true), neoai::CoverDamage(ammo.damage, factor, false),
+              ammo.distance, ammo.level, game::Distance(from, to), probe.traces);
+    } else if (c.verb == "give") {
+        // Into their kit without taking it in hand: a grenade or a launcher.
+        std::string why;
+        const std::string item = c.Text("item", "Grenade_Flashbang_V2");
+        SDK::AActor* actor = SpawnItem(world, who->actor, c.Text("folder", "revised"), item, why);
+        if (!actor || !game::IsAlive(who->actor->InventoryComp)) {
+            return Reply(c, "fail", "%s", why.empty() ? "no inventory" : why.c_str()), true;
+        }
+        auto* given = static_cast<SDK::ABaseItem*>(actor);
+        who->actor->InventoryComp->AddInventoryItem(given);
+        if (game::IsA(given, SDK::ABaseMagazineWeapon::StaticClass())) {
+            Refill(static_cast<SDK::ABaseMagazineWeapon*>(actor));
+        }
+        Reply(c, "ok", "given=%s", game::ClassName(actor).c_str());
+    } else if (c.verb == "doing") {
+        // What the game has them at, for the probes.
+        SDK::ACyberneticController* brain = BrainOf(*who);
+        const SDK::UObject* activity = brain ? brain->CurrentActivity : nullptr;
+        const SDK::UObject* combat = brain ? static_cast<const SDK::UObject*>(brain->CombatActivity) : nullptr;
+        const SDK::UObject* move = game::IsAlive(combat) ? static_cast<const SDK::UBaseCombatActivity*>(combat)->CombatMoveActivity
+                                                         : nullptr;
+        const SDK::UObject* montage = who->actor->GetCurrentMontage();
+        const SDK::UObject* held = who->actor->GetEquippedItem();
+        Reply(c, "ok", "activity=%s aware=%d queued=%d combatMove=%s montage=%s held=%s stunned=%d flashStun=%d "
+              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f",
+              game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
+              brain ? static_cast<int>(brain->GetAwarenessState()) : -1,
+              brain ? brain->ActivityQueue.Num() : 0, game::IsAlive(move) ? game::ClassName(move).c_str() : "-",
+              game::IsAlive(montage) ? game::Name(montage).c_str() : "-",
+              game::IsAlive(held) ? game::ClassName(held).c_str() : "-", static_cast<int>(who->actor->IsStunned()),
+              static_cast<int>(who->actor->IsStunnedWith(SDK::EStunType::ST_Flash)), static_cast<int>(who->Blinded()),
+              who->health, who->fired, who->location.x, who->location.y, who->location.z);
+    } else if (c.verb == "throwat" || c.verb == "firethrough") {
+        neoai::Vec3 to;
+        std::string why;
+        if (!ReadTarget(roster, c, "at", to)) return Reply(c, "fail", "need at="), true;
+        const bool done = c.verb == "throwat"
+                              ? tactics::ForceThrow(world, *who, to, now, why)
+                              : tactics::ForceFire(world, *who, to, static_cast<int>(c.Number("rounds", 3)), now, why);
+        Reply(c, done ? "ok" : "fail", "%s", done ? "started" : why.c_str());
+    } else {
+        // One of the game's activities handed to them as NeoAI would, to see what it does.
+        const std::string kind = c.Text("kind", "move");
+        SDK::ADoor* door = DoorById(world, static_cast<int>(c.Number("id", -1)));
+        activities::Given given;
+        if (kind == "move") {
+            neoai::Vec3 to;
+            if (!ReadTarget(roster, c, "pos", to)) return Reply(c, "fail", "need pos="), true;
+            given = activities::MoveTo(world, *who, to);
+        } else if (kind == "kick" && door) {
+            given = activities::Kick(world, *who, door, who->location);
+        } else if (kind == "flash" && door) {
+            SDK::UClass* item = nullptr;
+            SDK::TArray<SDK::AActor*> found;
+            SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ABaseGrenade::StaticClass(), &found);
+            for (int i = 0; i < found.Num() && !item; ++i) {
+                if (game::IsAlive(found[i]) && found[i]->GetOwner() == who->actor) item = found[i]->Class;
+            }
+            if (!item) return Reply(c, "fail", "they carry no grenade: give one first"), true;
+            given = activities::ThrowThrough(world, *who, door, who->location, item);
+        } else {
+            return Reply(c, "fail", "kind=move|kick|flash, the last two with id=<door>"), true;
+        }
+        Reply(c, given.Any() ? "ok" : "fail", "%s", given.Any() ? "given" : "the game would not take it");
+    }
+    return true;
+}
+
 // The verbs that stage what a character hears, sees and is ordered to do. False: not one.
 bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finished) {
     finished = true;
@@ -994,7 +1171,9 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             AsTheGame(
                 [](void* context) {
                     auto* b = static_cast<Breaking*>(context);
-                    if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
+                    if (*b->action == "open") b->door->OpenDoor(b->by, true, false, false);
+                    else if (*b->action == "close") b->door->CloseDoor(b->by, true, false);
+                    else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
@@ -1328,6 +1507,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "released");
         return true;
     }
+    if (Tactical(world, *roster, c)) return true;
     if (bool finished = true; Situation(world, *roster, c, finished)) return finished;
 
     Agent* who = Named(*roster, c.Text("who", c.Text("shooter").c_str()));

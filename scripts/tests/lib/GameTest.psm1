@@ -93,7 +93,10 @@ function Start-GameTest {
     }
     try {
         Copy-Item -LiteralPath $IniBase $paths.Ini -Force
-        $all = @{ 'Debug/Stage' = 1 } + $Settings
+        # The suspect tactics move suspects and fire and throw on their own: checks of
+        # other things run without them unless they ask.
+        $all = @{ 'Debug/Stage' = 1; 'Features/CoverFire' = 0; 'Features/Tactics' = 0; 'Features/Throwables' = 0 }
+        foreach ($name in $Settings.Keys) { $all[$name] = $Settings[$name] }
         foreach ($name in $all.Keys) {
             $section, $key = $name -split '/', 2
             Set-IniValue -Path $paths.Ini -Section $section -Key $key -Value $all[$name]
