@@ -1009,10 +1009,13 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
     } else {
         Agent* who = Named(roster, c.Text("who", "player"));
         if (c.verb == "face") {
-            Agent* at = Named(roster, c.Text("at", "player"));
-            if (!who || !at) Reply(c, "fail", "no such pair");
+            // At somebody, or at pos= (where somebody is yet to be).
+            neoai::Vec3 towards;
+            const bool given = ReadPoint(c, "pos", towards);
+            Agent* at = given ? nullptr : Named(roster, c.Text("at", "player"));
+            if (!who || (!given && !at)) Reply(c, "fail", "no such pair");
             else {
-                Face(who->actor, at->location, 0, c.Number("turn", 0));
+                Face(who->actor, given ? towards : at->location, 0, c.Number("turn", 0));
                 Reply(c, "ok", "turned=%.0f", c.Number("turn", 0));
             }
         } else if (c.verb == "teleport") {
@@ -1170,16 +1173,39 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 Reply(c, "ok", "bang at %.0f,%.0f,%.0f", to.x, to.y, to.z);
             }
         } else if (c.verb == "walk") {
-            // A move order of somebody else's, over whatever they are doing.
-            neoai::Vec3 to;
+            // A move order of somebody else's, over whatever they are doing: to a place they
+            // can get to, min= to max= cm off.
             SDK::AController* controller = who ? who->actor->Controller : nullptr;
-            if (!who || !ReadPoint(c, "pos", to) || !game::IsA(controller, SDK::AAIController::StaticClass())) {
-                Reply(c, "fail", "need an AI who= and pos=x,y,z");
+            if (!who || !who->ai || !game::IsA(controller, SDK::AAIController::StaticClass())) {
+                Reply(c, "fail", "need an AI who=");
+                return true;
+            }
+            g_held.erase(KeyOf(*who));  // a held character is stopped every frame
+            auto* ai = static_cast<SDK::AAIController*>(controller);
+            const float least = c.Number("min", 500.0f), most = c.Number("max", 2000.0f);
+            auto result = SDK::EPathFollowingRequestResult::Failed;
+            neoai::Vec3 to{};
+            int asked = 0;
+            for (int i = 0; i < 200 && asked < 12 && result != SDK::EPathFollowingRequestResult::RequestSuccessful; ++i) {
+                SDK::FVector out{};
+                if (!SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(who->location),
+                                                                                  &out, most, nullptr, {})) {
+                    continue;
+                }
+                to = game::ToCore(out);
+                if (game::Distance(to, who->location) < least) continue;
+                // Should the move under way not give up its place, it is stopped first.
+                if (++asked > 6) ai->StopMovement();
+                result = ai->MoveToLocation(out, 30.0f, false, true, true, true, {}, true);
+            }
+            if (result == SDK::EPathFollowingRequestResult::RequestSuccessful) {
+                Reply(c, "ok", "result=%d pos=%.0f,%.0f,%.0f asked=%d", static_cast<int>(result), to.x, to.y, to.z, asked);
             } else {
-                g_held.erase(KeyOf(*who));  // a held character is stopped every frame
-                const auto result = static_cast<SDK::AAIController*>(controller)->MoveToLocation(
-                    game::ToGame(to), 30.0f, false, true, true, true, {}, true);
-                Reply(c, "ok", "result=%d", static_cast<int>(result));
+                SDK::ACyberneticController* brain = BrainOf(*who);
+                const SDK::UObject* doing = brain ? brain->CurrentActivity : nullptr;
+                Reply(c, "fail", "no move taken: asked=%d result=%d status=%d activity=%s", asked,
+                      static_cast<int>(result), static_cast<int>(ai->GetMoveStatus()),
+                      doing ? game::ClassName(doing).c_str() : "-");
             }
         } else {
             return false;
