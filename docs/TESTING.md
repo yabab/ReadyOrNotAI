@@ -191,13 +191,15 @@ they work is in [design.md](design.md), "Movement and civilians". Try:
 
 * **Watch them move.** With a gun up on someone, AI should walk (your pace), never jog; nobody
   should be faster than your sprint; a calm civilian strolls. None should fire while running.
-* **Shoot near one.** They should get down, move low and slow, and stand again once it is quiet.
+* **Shoot near one.** Your officers should crouch and move low and slow, a civilian standing still
+  should cower, and both be up again once it is quiet. Suspects do not crouch: the game has no
+  animation for it.
 * **Walk at your officers, and aim down a corridor.** They should be out of your way before you
   reach them, leave doorways, and wait or go behind you rather than cross your sights.
 * **Civilians.** Fire a shot near a few: some freeze, some cower behind something, some hide, some
   leave, none should run past where the shot was. Shout at them: most give up.
-* **Watch for:** sliding feet or no crouch animation (probe P2, P3); officers dithering or blocking
-  your orders (`Yield=0`); a mission's hostage or VIP wandering off (`Civilians=0`).
+* **Watch for:** sliding feet (probe P3); a civilian who cowers while sliding along; officers
+  dithering or blocking your orders (`Yield=0`); a mission's hostage or VIP wandering off (`Civilians=0`).
 
 Each has its own switch under `[Features]`: `Movement`, `CrouchUnderFire`, `Yield`, `Civilians`.
 Numbers are under `[movement]` and `[civilians]`. The log gets `movement:` and `civilians:` counts,
@@ -214,7 +216,7 @@ when told are asked about; what could not be answered is listed at the end, and 
 | | question | if the answer is no |
 | --- | --- | --- |
 | P1 | how fast do AI walk as the game has them | adjust the figures under `[movement]` |
-| P2 | does getting down show: height with no crouch, with the flag NeoAI sets, with the engine's `Crouch()` | if only `Crouch()` lowers them, NeoAI should use it; if only the flag does so while walking, keep it |
+| P2 | does getting down show: height with no crouch, with the game's flag, with the engine's `Crouch()`, and a civilian's cowering | answered for the first three (only officers, only with `Crouch()`); the cowering is to be seen |
 | P3 | does the speed multiplier hold and halve the speed; do feet slide | `Movement=0` until it is done with gaits |
 | P5 | which actions the game weighs for civilians | the veto list in `mod/src/civilian.cpp` |
 
@@ -368,8 +370,8 @@ the number of steps that failed:
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
-| `movement.ps1` | about 7 min (an estimate) | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. Speeds, the master switch, under fire and the surrendered passed on 2026-12-24 (10 checks) before the script crashed (none of them showed a limit biting: the game's gaits were already under it); its staging has since been rewritten, and the doorway, your path, your line of fire and shooting while running have **not yet run** |
-| `civilians.ps1` | about 8 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. Its first run could not stage most cases (the source of the shots had been parked); rewritten, **not yet run** |
+| `movement.ps1` | about 7 min (an estimate) | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. Run twice on 2026-12-24; after the second the multiplier, surrendered and open-ground cases and everything about getting down were rewritten, **not yet run** in this form. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
+| `civilians.ps1` | about 8 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. In its second run no staged shot was heard: the shots named a suspect as their maker, which the game hands to nobody. They are now made by the suspect's gun; **not yet run** since |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each

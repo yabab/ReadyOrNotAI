@@ -30,8 +30,9 @@ struct State {
     double gaitAt = -100;  // the sprint gait last asked for
 
     // Getting down.
-    bool down = false;     // crouched by NeoAI
+    bool down = false;     // crouched or cowering by NeoAI
     double poseAt = -100;  // went down or got up
+    double cowerAt = -100;  // the cower montage last started
     double hurtAt = -100;  // suppression last at rise_below or more
 
     // Room for others.
@@ -43,6 +44,7 @@ struct State {
     bool stepping = false;
     neoai::Vec3 stepTo;
     double stepAt = -100;
+    neoai::Vec3 stepFrom;
     const char* note = "";
     double noteAt = -100;
     double nextThink = 0;
@@ -50,7 +52,7 @@ struct State {
 
 // Once a frame, after whatever else moves them.
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
-// Once a game frame: the crouch, which the game takes back unless rewritten.
+// Once a game frame: an officer's crouch flag, which the game takes back unless rewritten.
 void Tick(Roster& roster);
 void Reset();  // a new level
 

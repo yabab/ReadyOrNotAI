@@ -20,6 +20,25 @@ function Set-Setting($Section, $Key, $Value) {
     Start-Sleep -Seconds 2.5   # the mod re-reads the ini every couple of seconds
 }
 
+# ---- time --------------------------------------------------------------------------------
+# A game in the background can run slowly, and what is timed against it then says nothing.
+# Frames a second and game seconds per second, over a second.
+function Measure-Clock {
+    $before = Fields 'clock'
+    $began = Get-Date
+    Start-Sleep -Seconds 1
+    $after = Fields 'clock'
+    $wall = ((Get-Date) - $began).TotalSeconds
+    [pscustomobject]@{ fps = ([double]$after.frames - [double]$before.frames) / $wall
+        rate = ([double]$after.time - [double]$before.time) / $wall }
+}
+# Why nothing can be timed just now; nothing when it can.
+function Get-Slow {
+    $clock = Measure-Clock
+    if ($clock.fps -ge 20 -and $clock.rate -ge 0.8) { return $null }
+    return 'the game ran at {0:0} frames a second, {1:0.00} times real time' -f $clock.fps, $clock.rate
+}
+
 # ---- the log -----------------------------------------------------------------------------
 function Get-LogMark { (Get-SessionLog).Count }
 # The lines matching $Pattern written since mark $From. Wrap the call in @().

@@ -7,10 +7,12 @@
 #   ... -Only P2,P3            some of them
 #
 #   P1  how fast suspects, SWAT and civilians walk, as the game has them
-#   P2  does a held crouch show: height standing and walking with no crouch, with the flag
-#       NeoAI sets, and with the engine's own Crouch()
+#   P2  does getting down show: height standing and walking with no crouch, with the game's
+#       crouch flag and with the engine's own Crouch(); for civilians, with the game's
+#       cowering montage
 #   P3  does a speed multiplier hold, halve the speed, and survive stun, surrender and a
-#       holstered gun; do the feet slide (screenshots at 0.5 and 0.8)
+#       holstered gun; do the feet slide (screenshots at 0.5 and 0.8). The game eases a
+#       character to a new speed over several seconds: the speed come to is what is told
 #   P5  which action types the game weighs for civilians
 #
 # Only characters who walk when told are asked about. A question that could not be answered is
@@ -91,7 +93,7 @@ function Measure-Walk([int]$Who, [double]$Seconds = 5, [string]$Shot, $From) {
         Start-Sleep -Milliseconds 500
     }
     $start = Point (Fields "status who=$Who").pos
-    $walk = Stage "walk who=$Who min=1200 max=2500"
+    $walk = Stage "walk who=$Who min=1500 max=3000"
     if (-not $walk.Ok) { return $null }
     $speeds = @(); $talls = @(); $crouched = 0; $count = 0
     $began = Get-Date
@@ -108,7 +110,10 @@ function Measure-Walk([int]$Who, [double]$Seconds = 5, [string]$Shot, $From) {
     $end = Point (Fields "status who=$Who").pos
     $moved = [math]::Sqrt([math]::Pow($end[0] - $start[0], 2) + [math]::Pow($end[1] - $start[1], 2))
     if ($moved -lt 80 -or -not $speeds.Count) { return $null }
-    [pscustomobject]@{ top = ($speeds | Measure-Object -Maximum).Maximum; moved = $moved
+    # What they came to: the middle of the last few samples in which they were still walking.
+    $last = @($speeds | Where-Object { $_ -gt 10 } | Select-Object -Last 9 | Sort-Object)
+    $steady = if ($last.Count) { $last[[int]($last.Count / 2 - 0.5)] } else { 0 }
+    [pscustomobject]@{ top = ($speeds | Measure-Object -Maximum).Maximum; steady = $steady; moved = $moved
         tallLow = ($talls | Measure-Object -Minimum).Minimum; tallHigh = ($talls | Measure-Object -Maximum).Maximum
         crouched = $crouched; samples = $count }
 }
@@ -150,6 +155,13 @@ try {
     [void](Stage 'god on=1')
     [void](Stage 'navsample count=600 radius=7000' 120)
     $characters = @(Get-Characters)
+    $before = Fields 'clock'
+    $began = Get-Date
+    Start-Sleep -Seconds 1
+    $after = Fields 'clock'
+    $wall = ((Get-Date) - $began).TotalSeconds
+    Say ('the game ran at {0:0} frames a second, {1:0.00} times real time' -f (([double]$after.frames -
+                [double]$before.frames) / $wall), (([double]$after.time - [double]$before.time) / $wall))
     $suspects = @(); $officers = @(); $civilians = @()
     if (@($Only | Where-Object { $_ -in 'P1', 'P2', 'P3' }).Count) {
         $suspects = @(Get-Walkers 'suspect' 4)
@@ -175,8 +187,8 @@ try {
     }
 
     if ($Only -contains 'P2') {
-        Say ''; Say 'P2  getting down: no crouch, the flag NeoAI sets, the engine''s Crouch()'
-        foreach ($id in $suspects + $officers) {
+        Say ''; Say 'P2  getting down: no crouch, the game''s flag, the engine''s Crouch(), a civilian''s cowering'
+        foreach ($id in $suspects + $officers + $civilians) {
             Hide-From $id
             $here = Point (Fields "status who=$id").pos
             [void](Stage "set who=$id crouch=free")
@@ -200,6 +212,18 @@ try {
                 Say ("    {0,-6} standing height {1} cm; walking {2}" -f $way, $stand[$way], (Format-Walk $walk[$way]))
                 if (-not $walk[$way]) { Note-Unanswered "P2 for $id, walking with $way" }
             }
+            if ($civilians -contains $id) {
+                [void](Stage "teleport who=$id pos=$(Join-Point $here)")
+                [void](Stage "hold who=$id on=1")
+                [void](Stage "set who=$id cower=1")
+                Start-Sleep -Milliseconds 1500
+                $playing = (Fields "status who=$id").cower
+                Say ("    cower  standing height {0} cm (montage playing {1})" -f (Measure-Stand $id), $playing)
+                Watch-From $id
+                Save-Screen "p2-cowering-$id"
+                [void](Stage "set who=$id cower=0")
+                [void](Stage 'release')
+            }
             Watch-From $id
             [void](Stage "set who=$id crouch=1")
             [void](Measure-Walk $id 4 "p2-crouched-$id")
@@ -210,17 +234,17 @@ try {
     }
 
     if ($Only -contains 'P3') {
-        Say ''; Say 'P3  speed multiplier: top speed at 1 (game), 0.5 and 0.8; does it survive'
+        Say ''; Say 'P3  speed multiplier: the speed come to at 1 (game), 0.5 and 0.8; does it survive'
         foreach ($id in @($suspects | Select-Object -First 2) + @($civilians | Select-Object -First 1)) {
             Hide-From $id
             $here = Point (Fields "status who=$id").pos
-            $own = Measure-Walk $id 5 '' $here
-            $line = "  $id : game $(if ($own) { $own.top } else { 'did not walk' })"
+            $own = Measure-Walk $id 9 '' $here
+            $line = "  $id : game $(if ($own) { $own.steady } else { 'did not walk' })"
             if (-not $own) { Note-Unanswered "P3 for $id at the game's speed" }
             foreach ($mult in 0.5, 0.8) {
                 [void](Stage "pace who=$id mult=$mult")
-                $m = Measure-Walk $id 5 '' $here
-                $line += ", x$mult $(if ($m) { $m.top } else { 'did not walk' }) (multiplier after $((Fields "pace who=$id").mult))"
+                $m = Measure-Walk $id 9 '' $here
+                $line += ", x$mult $(if ($m) { $m.steady } else { 'did not walk' }) (multiplier after $((Fields "pace who=$id").mult))"
                 if (-not $m) { Note-Unanswered "P3 for $id at x$mult" }
             }
             Say $line
@@ -253,7 +277,7 @@ try {
         $source = (Get-Some 'suspect' 1)[0]
         foreach ($id in @(Get-Some 'civilian' 4)) {
             $at = Point (Fields "status who=$id").pos
-            $made = Stage ("noise who=$source pos={0:0},{1:0},{2:0} tag=Gunshot" -f ($at[0] + 500), $at[1], $at[2])
+            $made = Stage ("noise who=$source pos={0:0},{1:0},{2:0} tag=Gunshot gun=1" -f ($at[0] + 500), $at[1], $at[2])
             if (-not $made.Ok) { Note-Unanswered "P5: no shot could be made near $id ($($made.Message))" }
         }
         Start-Sleep -Seconds 10

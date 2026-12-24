@@ -3,8 +3,8 @@
 Research and evidence: [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md). Built as
 below and summarised in [design.md](design.md), "Movement and civilians"; **not yet run in the
 game**. The differences: a step aside is a move activity of NeoAI's own (nothing of the game's push
-activity is finished or reused); an AI holding a spot also gets down under fire; a civilian refuge
-is weighed over `refuge_tries` paths, one a frame.
+activity is finished or reused); a civilian refuge is weighed over `refuge_tries` paths, one a frame;
+**only officers crouch and only civilians cower**: suspects' animations have no crouch (section 2).
 
 ## What is wrong, and what the user will see instead
 
@@ -49,7 +49,12 @@ alone.
 after (the gun has to come back up). The player cannot fire while sprinting at all. Joins the
 existing `TryFireWeapon` fire discipline.
 
-### 2. Getting down (all AI)
+### 2. Getting down (officers and civilians)
+
+Found in game: suspects and civilians use an animation blueprint with no crouch state, so neither
+the game's crouch flag nor the engine's `Crouch()` shows on them. Officers crouch (`Crouch()`), a
+civilian standing still plays the game's cower montage (`tp_civ_cower`), a suspect does neither.
+The rule for when:
 
 - Crouch when suppression reaches 0.45 (rounds passing within 2.5 m, the player's too, which the mod
   already counts in `fire.cpp`); stand again when it has been under 0.2 for 1.5 s. Never toggle faster than that.
@@ -167,7 +172,8 @@ crouch flag NeoAI set (only that), no vetoes.
 
 1. A suspect walks 15 m with no target: speed never above 416; with a target: never above 240.
 2. A calm civilian ordered to walk: never above 170. Master off: stock speeds return.
-3. `set suppression=0.8`: crouched within 0.5 s, speed at most half; standing again 1.5 s after.
+3. `set suppression=0.8`: an officer is lower within 0.5 s and no faster than a crouch, standing again
+   1.5 s after; a civilian cowers; a suspect is not marked as down.
 4. SWAT standing in a doorway: out of it within 3 s; while breaching it: stays.
 5. Player strafes or walks at a SWAT member in the arena: they are gone from the path before contact.
 6. SWAT ordered across the aiming player's line: does not enter the 45 cm band while the player aims.
@@ -178,7 +184,7 @@ crouch flag NeoAI set (only that), no vetoes.
 
 1. Each temperament (forced by a staging option): gunshot 15 m off behind a wall; check state, that a
    flee ends farther from the noise than it began and never passes within 3 m of it.
-2. Gunshot at 5 m: Freezer's position unchanged and crouched; Runner moving.
+2. Gunshot at 5 m: Freezer's position unchanged and cowering; Runner moving.
 3. Gunman 3 m ahead aiming: no movement.
 4. A civilian who has sensed nothing, with a suspect behind a wall: stays calm (no omniscience).
 5. Player yells at each temperament in turn, repeatedly: all but Defiant surrender; then restrain and
@@ -205,8 +211,8 @@ Steps 2 to 5 and 6 to 7 are independent once step 1 is done.
   keep the game's value as `base`, leave compliant characters alone.
 - **Feet slide** at low multipliers. If probe 3 shows it, switch style or gait
   (`SetMovementGaitByName walk`) for the large reductions and keep the multiplier for small ones.
-- **No moving crouch animation** for most suspects (probe 2). Fall-back: crouch only while still, and
-  stop rather than creep.
+- **No crouch animation** for suspects or civilians (settled: see section 2). Giving suspects one
+  would take a new animation blueprint or montage, which a code mod does not add.
 - **A stock activity re-issues its move** after `StopMovement`. The speed multiplier of 0 holds
   regardless; vetoing the action is what stops the source.
 - **Mission logic**: hostages, VIPs and scripted civilians moved away from where an objective expects

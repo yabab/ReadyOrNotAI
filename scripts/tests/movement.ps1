@@ -26,6 +26,12 @@ function Assert-That([bool]$Condition, [string]$What) {
     if (-not $Condition) { $failures.Add($What) }
 }
 function Fail-Unstaged([string]$What) { Assert-That $false "$What (could not be staged)" }
+# For what is timed: a failure while the game crawls is not one of the mod's.
+function Assert-Timed([bool]$Condition, [string]$What) {
+    $slow = if ($Condition) { $null } else { Get-Slow }
+    if ($slow) { Assert-That $false "$What (could not be measured: $slow)" }
+    else { Assert-That $Condition $What }
+}
 function Get-Pace($Who) { Fields "pace who=$Who" }
 function Get-Status($Who) { Fields "status who=$Who" }
 function Move-To($Who, $P) { [void](Stage "teleport who=$Who pos=$(Join-Point $P)") }
@@ -54,10 +60,31 @@ function Watch-Walk($Who, [double]$Seconds, [double]$Min = 1200, [double]$Max = 
     }
     return $samples
 }
-# The top speed once they have had a second to get going or to slow down.
+# The speed a walk comes to. The game eases a character to a new speed once a second, over
+# several seconds, so the last 2.5 s are waited for to agree; nothing when they never do.
+function Get-Settled($Who, [double]$Seconds = 14) {
+    $walk = Stage "walk who=$Who min=1500 max=3000"
+    if (-not $walk.Ok) { return $null }
+    $samples = [System.Collections.Generic.List[object]]::new()
+    $began = Get-Date
+    while (((Get-Date) - $began).TotalSeconds -lt $Seconds) {
+        $samples.Add([pscustomobject]@{ speed = [double](Get-Pace $Who).speed; t = (Get-Date) })
+        $last = $samples[$samples.Count - 1].t
+        if (($last - $began).TotalSeconds -ge 4) {
+            $range = $samples | Where-Object { $_.t -ge $last.AddSeconds(-2.5) } |
+                Measure-Object -Property speed -Minimum -Maximum
+            if ($range.Minimum -gt 10 -and $range.Maximum - $range.Minimum -le [math]::Max(4, 0.04 * $range.Maximum)) {
+                return [math]::Round(($range.Maximum + $range.Minimum) / 2)
+            }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    return $null
+}
+# The top speed once they have had two seconds to get going or to slow down.
 function Top-Speed($Samples) {
     if (-not $Samples) { return $null }
-    $from = $Samples[0].t.AddSeconds(1)
+    $from = $Samples[0].t.AddSeconds(2)
     return ($Samples | Where-Object { $_.t -ge $from } | Measure-Object -Property speed -Maximum).Maximum
 }
 # Walks the first of $Ids who gets going at all, two tries each: somebody standing still
@@ -84,6 +111,8 @@ try {
     Assert-That ($suspects.Count -ge 6 -and $here.officers.Count -ge 1) `
         "characters to use ($($suspects.Count) armed suspects, $($here.officers.Count) SWAT, $($here.civilians.Count) civilians)"
     [void](Stage 'navsample count=600 radius=7000' 120)
+    $clock = Measure-Clock
+    Write-Host ('info the game runs at {0:0} frames a second, {1:0.00} times real time' -f $clock.fps, $clock.rate)
 
     $probe = Get-Pace $suspects[0]
     Assert-That ([double]$probe.base -gt 0) "speeds can be read (base $($probe.base), gait $($probe.gait) cm/s)"
@@ -98,29 +127,30 @@ try {
     $walk = Watch-Walker $walkers[0..1] 6
     if (-not $walk) { Fail-Unstaged '1: a suspect walking with no target: nobody walked' }
     else {
-        Assert-That ($walk.top -le 431) "1: no target, never above your sprint (top $($walk.top) cm/s)"
+        Assert-Timed ($walk.top -le 431) "1: no target, never above your sprint (top $($walk.top) cm/s)"
         # What every limit rests on, shown directly: two walks from the same spot.
         $from = Point (Get-Status $walk.who).pos
         $speeds = foreach ($mult in -1, 0.5) {
             Move-To $walk.who $from
             Start-Sleep -Milliseconds 500
             [void](Stage "pace who=$($walk.who) mult=$mult")
-            $top = Top-Speed (Watch-Walk $walk.who 5)
-            if ($top) { $top } else { 0 }
+            $steady = Get-Settled $walk.who
+            if ($steady) { $steady } else { 0 }
         }
         [void](Stage "pace who=$($walk.who) mult=-1")
         if ($speeds[0] -le 50 -or $speeds[1] -le 10) {
-            Fail-Unstaged "1: the multiplier slows them: they did not walk twice ($($speeds -join ', ') cm/s)"
+            $slow = Get-Slow
+            Fail-Unstaged "1: the multiplier slows them: no steady speed to compare ($($speeds -join ', ') cm/s$(if ($slow) { "; $slow" }))"
         }
         else {
-            Assert-That ($speeds[1] -le 0.65 * $speeds[0]) "1: NeoAI's multiplier slows them (at 0.5: $($speeds[1]) of $($speeds[0]) cm/s)"
+            Assert-Timed ($speeds[1] -le 0.65 * $speeds[0]) "1: NeoAI's multiplier slows them (at 0.5: $($speeds[1]) of $($speeds[0]) cm/s)"
         }
         [void](Stage "aim who=$($walk.who) seconds=20")
         $up = Watch-Walker @($walk.who) 6
         if (-not $up) { Fail-Unstaged '1: walking with the gun up: they did not walk again' }
         else {
             $held = @($up.samples | Where-Object { $_.cap -gt 0 -and $_.cap -le 241 }).Count
-            Assert-That ($held -gt 0 -and $up.top -le 255) "1: gun up, never above your walk (top $($up.top) cm/s, $held samples held to 240)"
+            Assert-Timed ($held -gt 0 -and $up.top -le 255) "1: gun up, never above your walk (top $($up.top) cm/s, $held samples held to 240)"
         }
     }
 
@@ -128,7 +158,7 @@ try {
     $walk = if ($calm.Count) { Watch-Walker $calm 6 800 2000 } else { $null }
     if (-not $walk) { Fail-Unstaged "2: a calm civilian strolls: nobody of $($calm.Count) civilians walked" }
     else {
-        Assert-That ($walk.top -le 185) "2: a calm civilian strolls (top $($walk.top) cm/s)"
+        Assert-Timed ($walk.top -le 185) "2: a calm civilian strolls (top $($walk.top) cm/s)"
         [void](Stage 'master on=0')
         Start-Sleep -Seconds 1
         $p = Get-Pace $walk.who
@@ -138,28 +168,34 @@ try {
     }
 
     # ---- 3: under fire -----------------------------------------------------------------
-    $moved = $null; $first = $true
-    foreach ($who in @($walkers[2..4])) {
+    # Only what can be seen: a suspect's animations have no crouch, so none is marked down.
+    # (Your officers, who crouch, are asked further on.)
+    $who = $walkers[2]
+    [void](Stage "set who=$who suppression=0.8")
+    Start-Sleep -Milliseconds 800
+    $p = Get-Pace $who
+    Assert-That ($p.down -eq '0') "3: a suspect under fire is not marked as down, having no crouch to show (down $($p.down))"
+    [void](Stage "set who=$who suppression=0")
+
+    # A civilian cowers, as the game's own do.
+    $who = if ($calm.Count) { $calm[0] } else { $null }
+    if ($null -eq $who) { Fail-Unstaged '3: a civilian under fire cowers: there are none' }
+    else {
+        [void](Stage "hold who=$who on=1")   # the montage is for someone standing still
+        Start-Sleep -Seconds 1
+        $standing = [double](Get-Status $who).tall
         [void](Stage "set who=$who suppression=0.8")
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 1500
         $state = Get-Status $who
-        if ($first) { Assert-That ($state.crouch -eq '1') "3: down within half a second of coming under fire" }
-        $first = $false
-        $samples = Watch-Walk $who 5
-        $top = Top-Speed $samples
-        if ($top -gt 20) {
-            $moved = $who
-            $p = Get-Pace $who
-            Assert-That ($top -le 230) "3: no faster than a crouch while down (top $top cm/s; the game's gait $($p.gait), NeoAI's limit $($p.cap))"
-        }
+        $p = Get-Pace $who
+        $got = $p.down -eq '1' -and $state.cower -eq '1'
+        Assert-Timed $got `
+            "3: a civilian under fire cowers (down $($p.down), montage $($state.cower), height $($state.tall) from $standing cm)"
         [void](Stage "set who=$who suppression=0")
         Start-Sleep -Seconds 4
-        if ($null -ne $moved) {
-            Assert-That ((Get-Pace $who).down -eq '0') "3: up again once it is quiet"
-            break
-        }
+        if (-not $got) { Fail-Unstaged '3: and is up again once it is quiet: they never got down' }
+        else { Assert-Timed ((Get-Pace $who).down -eq '0' -and (Get-Status $who).cower -eq '0') '3: and is up again once it is quiet' }
     }
-    if ($null -eq $moved) { Fail-Unstaged '3: no faster than a crouch: nobody under fire walked' }
     [void](Stage 'release')
 
     # ---- 7: given up -------------------------------------------------------------------
@@ -168,13 +204,19 @@ try {
     Start-Sleep -Seconds 2
     if ((Fields "state who=$who").surrendered -ne '1') { Fail-Unstaged '7: someone who gave up is left alone: they did not give up' }
     else {
+        # The game walks some of them on after they give up: waited out, then watched.
+        $until = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $until -and [double](Get-Status $who).speed -ge 5) { Start-Sleep -Milliseconds 500 }
+        $name = Get-Name $who
         $before = Get-Status $who
+        $from = Get-LogMark
         [void](Stage "set who=$who suppression=0.9")
         Start-Sleep -Seconds 2
         $p = Get-Pace $who
-        $after = Get-Status $who
-        Assert-That ($p.down -eq '0' -and [double]$p.cap -eq 0 -and (Gap (Point $before.pos) (Point $after.pos)) -lt 40) `
-            "7: someone who gave up is left alone (crouched by NeoAI $($p.down), cap $($p.cap))"
+        $drift = Gap (Point $before.pos) (Point (Get-Status $who).pos)
+        $orders = @(Get-Lines $from "(movement: |TACTICS |civilian )$name\b").Count
+        Assert-That ($p.down -eq '0' -and [double]$p.cap -eq 0 -and $orders -eq 0) `
+            ("7: someone who gave up is left alone (down by NeoAI {0}, cap {1}, {2} NeoAI orders; the game moved them {3:0} cm)" -f $p.down, $p.cap, $orders, $drift)
     }
     [void](Stage 'release')
 
@@ -226,8 +268,32 @@ try {
     if (-not $officers.Count) { throw 'no SWAT left after the fight' }
     Set-Alone $officers
 
-    # ---- 4: a doorway ------------------------------------------------------------------
+    # ---- 3 again: your officers under fire crouch --------------------------------------
     $officer = $officers[0]
+    Move-To 'player' $base
+    [void](Stage "hold who=$officer on=1")
+    Start-Sleep -Seconds 1
+    $standing = [double](Get-Status $officer).tall
+    [void](Stage "set who=$officer suppression=0.8")
+    Start-Sleep -Milliseconds 700
+    $state = Get-Status $officer
+    $got = $state.crouch -eq '1' -and $standing - [double]$state.tall -ge 25
+    Assert-Timed $got "3: your officer is seen to get down under fire (height $($state.tall) from $standing cm)"
+    [void](Stage "hold who=$officer on=0")
+    $samples = Watch-Walk $officer 5
+    $top = Top-Speed $samples
+    if ($top -gt 20) {
+        Assert-Timed ($top -le 230) "3: no faster than a crouch while down (top $top cm/s)"
+    }
+    else { Fail-Unstaged '3: no faster than a crouch: the officer under fire did not walk' }
+    [void](Stage "set who=$officer suppression=0")
+    Start-Sleep -Seconds 4
+    $state = Get-Status $officer
+    if (-not $got) { Fail-Unstaged '3: up again once it is quiet: the officer never got down' }
+    else { Assert-Timed ($state.crouch -eq '0') "3: up again once it is quiet (height $($state.tall) cm)" }
+    [void](Stage 'release')
+
+    # ---- 4: a doorway ------------------------------------------------------------------
     $name = Get-Name $officer
     Move-To 'player' $base   # you far off, so that nothing calls them
     $staged = $false
@@ -244,13 +310,18 @@ try {
         $moved = Gap $spot (Point (Get-Status $officer).pos)
         # Their own wandering would move them too: the mod has to have sent them.
         $sent = @(Get-Lines $from "movement: $name steps to .*\(out of a doorway\)").Count
-        Assert-That ($moved -ge 60 -and $sent -gt 0) ("4: out of the doorway within 5 s ({0:0} cm from the middle, sent by NeoAI {1} times)" -f $moved, $sent)
+        Assert-Timed ($moved -ge 60 -and $sent -gt 0) ("4: out of the doorway within 5 s ({0:0} cm from the middle, sent by NeoAI {1} times)" -f $moved, $sent)
         break
     }
     if (-not $staged) { Fail-Unstaged "4: out of the doorway: the officer could not be stood in any of $($doors.Count) doors" }
 
     # ---- 5 and 6: you, on open floor ---------------------------------------------------
-    $arena = Stage 'arena radius=350' 120
+    # The open spots are few, and a sample of the floor may miss them all: others, then.
+    foreach ($radius in 350, 350, 300) {
+        $arena = Stage "arena radius=$radius" 120
+        if ($arena.Ok) { break }
+        [void](Stage 'navsample count=600 radius=7000' 120)
+    }
     if (-not $arena.Ok) { Fail-Unstaged "5 and 6: no open floor: $($arena.Message)" }
     else {
         $floor = Point (ConvertFrom-StageText $arena.Message).pos
@@ -277,7 +348,7 @@ try {
         if ($reached -lt $floor[0] - 50) {
             Fail-Unstaged ("5: out of your way: you did not get to where they stood ({0:0} cm short)" -f ($floor[0] - $reached))
         }
-        else { Assert-That ($near -ge 75) ("5: out of your way before you got there (nearest {0:0} cm)" -f $near) }
+        else { Assert-Timed ($near -ge 75) ("5: out of your way before you got there (nearest {0:0} cm)" -f $near) }
         [void](Stage 'release')
 
         $south = @($floor[0], ($floor[1] - 250), $z)
@@ -302,7 +373,7 @@ try {
             }
             # Somebody who never set off has not been near the line either.
             if ($came -lt 80 -and -not $waited) { Fail-Unstaged ("6: your line of fire: the officer got only {0:0} cm towards it" -f $came) }
-            else { Assert-That ($clear -ge 40) ("6: never stepped into your line of fire (nearest {0:0} cm, waited {1})" -f $clear, $waited) }
+            else { Assert-Timed ($clear -ge 40) ("6: never stepped into your line of fire (nearest {0:0} cm, waited {1})" -f $clear, $waited) }
         }
         [void](Stage 'set who=player aim=0')
         [void](Stage 'release')

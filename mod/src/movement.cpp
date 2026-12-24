@@ -2,7 +2,7 @@
 //
 //   Movement         the move style component's speed multiplier, so that nobody outruns
 //                    what the player can do (and fire.cpp holds the gun while they run)
-//   CrouchUnderFire  the AI's crouch flag, rewritten each tick: the game takes it back
+//   CrouchUnderFire  what can be seen of getting down: see "Getting down" below
 //   Yield            a speed multiplier of 0 to wait, a short walk of the game's own move
 //                    activity to get out of the way; neither cancels an order
 //
@@ -40,6 +40,8 @@ constexpr std::size_t kGaitSpeed = 0x1AC, kMultiplier = 0x1B4;
 constexpr double kThinkEvery = 0.1;
 constexpr double kStepEvery = 1.0;
 constexpr double kStepTimeout = 3.0;
+constexpr double kStepGiveUp = 20.0;  // before another try for someone who did not budge
+constexpr double kCowerAgain = 2.0;   // the montage is not restarted more often than this
 constexpr double kWaitRefresh = 0.25;
 constexpr double kGaitRefresh = 0.5;  // a forced gait holds for 1 s
 constexpr double kEngagedSeconds = 1.5;
@@ -227,13 +229,61 @@ void SetSpeed(Agent& agent, double now, bool change, bool free) {
 }
 
 // ---- Getting down ---------------------------------------------------------------
+//
+// What shows depends on who it is. Your officers have the player's animations, which crouch.
+// A civilian cowers with the montage the game has for that. Suspects' animations have no
+// crouch at all (the flag only swaps in their crouched hit reactions), so nothing is
+// pretended of them.
+
+const SDK::FName& Cower() {
+    static const SDK::FName name = game::MakeName(L"tp_civ_cower");
+    return name;
+}
+
+bool Officer(const Agent& agent) { return agent.role == neoai::Role::Swat; }
+
+// Whether there would be anything to see: not for a suspect, nor for a civilian who is going
+// somewhere, whom the montage would drag along.
+bool CanGetDown(const Agent& agent) {
+    if (Officer(agent)) return true;
+    if (agent.role != neoai::Role::Civilian || !agent.actor->DoesMontageFromTableExist(Cower())) return false;
+    if (Speed2d(agent.velocity) > neoai::GetTuning().movement.stillSpeed) return false;
+    auto* controller = ControllerOf(agent);
+    return !controller || controller->GetMoveStatus() != SDK::EPathFollowingStatus::Moving;
+}
+
+bool DownAlready(const Agent& agent) {  // by someone else's doing
+    if (Officer(agent)) return agent.actor->bIsCrouching || agent.actor->bIsCrouched;
+    return agent.actor->IsTableMontagePlayingByName(Cower());
+}
+
+void GoDown(Agent& agent, double now) {
+    if (Officer(agent)) {
+        agent.actor->bIsCrouching = true;  // what the game's own code reads
+        if (!agent.actor->bIsCrouched) agent.actor->Crouch(false);  // what shows
+    } else if (now - agent.move.cowerAt >= kCowerAgain && !agent.actor->IsTableMontagePlayingByName(Cower())) {
+        agent.actor->PlayMontageFromTableByName(Cower());
+        agent.move.cowerAt = now;
+    }
+}
+
+void GetUp(Agent& agent) {
+    if (Officer(agent)) {
+        agent.actor->bIsCrouching = false;
+        agent.actor->UnCrouch(false);
+    } else {
+        agent.actor->StopTPMontageFromTable(Cower(), 0.3f);
+        agent.move.cowerAt = -100;
+    }
+}
 
 void Duck(Agent& agent, double now, bool change, bool theirs) {
     State& s = agent.move;
     const Config& cfg = Cfg();
-    auto* actor = agent.actor;
-    // Dead, given up, flashed or stunned: their body is the game's, hands off.
+    // Dead, given up, flashed or stunned: their body is the game's, hands off but for taking
+    // back what would play on.
     if (!agent.Active() || agent.Impairment() > 0) {
+        if (s.down && !agent.down) GetUp(agent);
         s.down = false;
         return;
     }
@@ -247,16 +297,17 @@ void Duck(Agent& agent, double now, bool change, bool theirs) {
         if (want && !s.down && m.crouchOnMove < 0.5f && Speed2d(agent.velocity) > m.stillSpeed) want = false;
     }
     if (free && cfg.civilians && agent.civ.crouch) want = true;
+    if (want && !CanGetDown(agent)) want = false;
     if (want) {
         if (!s.down) {
-            if (actor->bIsCrouching) return;  // down already, by someone else's doing
+            if (DownAlready(agent)) return;
             s.down = true;
             s.poseAt = now;
             ++g_tally.ducked;
         }
-        actor->bIsCrouching = true;
+        GoDown(agent, now);
     } else if (s.down) {
-        actor->bIsCrouching = false;
+        GetUp(agent);
         s.down = false;
         s.poseAt = now;
     }
@@ -322,9 +373,11 @@ void EndStep(Agent& agent) {
 void FollowStep(Agent& agent, double now, bool free) {
     State& s = agent.move;
     if (!s.stepping) return;
-    if (!free || Flat(agent.location, s.stepTo) < kArrived || (s.step.Any() && activities::Done(s.step)) ||
-        now - s.stepAt > kStepTimeout) {
+    const bool late = now - s.stepAt > kStepTimeout;
+    if (!free || Flat(agent.location, s.stepTo) < kArrived || (s.step.Any() && activities::Done(s.step)) || late) {
         EndStep(agent);
+        // Someone who cannot be moved is not asked again every few seconds.
+        if (late && Flat(agent.location, s.stepFrom) < kArrived) s.stepAt = now + kStepGiveUp;
     }
 }
 
@@ -347,6 +400,7 @@ bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vec
         }
         s.stepping = true;
         s.stepTo = floor;
+        s.stepFrom = agent.location;
         s.note = why;
         s.noteAt = now;
         if (Cfg().trace) {
@@ -567,7 +621,9 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
 
 void Tick(Roster& roster) {
     for (Agent* agent : roster.All()) {
-        if (agent->move.down && game::IsAlive(agent->actor, agent->index)) agent->actor->bIsCrouching = true;
+        if (agent->move.down && Officer(*agent) && game::IsAlive(agent->actor, agent->index)) {
+            agent->actor->bIsCrouching = true;
+        }
     }
 }
 
