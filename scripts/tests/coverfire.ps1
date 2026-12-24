@@ -27,12 +27,18 @@ function Show-ThenShut($At, $Friend) {
     [void](Stage "refill who=$($At.who)")
     [void](Stage "hold who=$($At.who)")
     if ($Friend) {
-        # A quarter of the way to the player and 60 cm to one side, not to block the sight.
+        # A quarter of the way to the player and 60 cm to one side, not to block the sight:
+        # whichever side the suspect has a clear line to.
         $dx = $At.beyond[0] - $At.mine[0]; $dy = $At.beyond[1] - $At.mine[1]
         $length = [math]::Max((Gap $At.mine $At.beyond), 1)
-        $near = @(($At.mine[0] + $dx * 0.25 - $dy / $length * 60), ($At.mine[1] + $dy * 0.25 + $dx / $length * 60),
-            $At.mine[2])
-        [void](Stage "teleport who=$Friend pos=$(Join-Point $near)")
+        $clear = $false
+        foreach ($side in 60, -60) {
+            $near = @(($At.mine[0] + $dx * 0.25 - $dy / $length * $side),
+                ($At.mine[1] + $dy * 0.25 + $dx / $length * $side), $At.mine[2])
+            [void](Stage "teleport who=$Friend pos=$(Join-Point $near)")
+            if ((Fields "cover who=$($At.who) at=$Friend").solids -eq '0') { $clear = $true; break }
+        }
+        if (-not $clear) { Write-Host "  no room beside door $($At.door) for a friend"; return $false }
         [void](Stage "hold who=$Friend")
         [void](Stage "face who=$Friend at=player")
     }
@@ -110,22 +116,23 @@ try {
     $weighed = 0; $fired = 0
     foreach ($who in $practised) {
         if ($weighed -ge 2) { break }
-        $door = Get-Door
-        $friend = Get-Suspect -Again
-        if (-not $door -or $null -eq $friend) { break }
-        $at = [pscustomobject]@{ who = $who; door = $door.id; mine = $door.mine; beyond = $door.beyond }
         $name = Get-Name $who
-        $from = Get-LogMark
-        if (-not (Show-ThenShut $at $friend)) {
-            Write-Host "  suspect $who never saw the player past $friend"
-            Remove-Suspect $who
-            continue
+        foreach ($try in 1..3) {      # not every door has room for two
+            $door = Get-Door
+            $friend = Get-Suspect -Again
+            if (-not $door -or $null -eq $friend) { break }
+            $at = [pscustomobject]@{ who = $who; door = $door.id; mine = $door.mine; beyond = $door.beyond }
+            $from = Get-LogMark
+            if (-not (Show-ThenShut $at $friend)) {
+                Write-Host "  suspect $who not set up at door $($door.id) with $friend"
+                continue
+            }
+            Start-Sleep -Seconds 4
+            $rounds = Get-Through $name $from
+            $held = @(Get-Lines $from "through cover ${name}: none \(a friend near the line\)").Count
+            Write-Host "  suspect $who with $friend on the line: $rounds rounds, held for a friend $held times"
+            if ($rounds -gt 0 -or $held -gt 0) { $weighed++; $fired += $rounds; break }
         }
-        Start-Sleep -Seconds 4
-        $rounds = Get-Through $name $from
-        $held = @(Get-Lines $from "through cover ${name}: none \(a friend near the line\)").Count
-        Write-Host "  suspect $who with $friend on the line: $rounds rounds, held for a friend $held times"
-        if ($rounds -gt 0 -or $held -gt 0) { $weighed++; $fired += $rounds }
         Remove-Suspect $who
     }
     if ($weighed) { Assert-That ($fired -eq 0) "a practised suspect holds fire with a friend on the line ($weighed tried)" }

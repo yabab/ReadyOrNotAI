@@ -153,9 +153,10 @@ try {
         [void](Stage "hide who=player from=$first min=1500 max=6000")
         if ($placed.Ok) {
             $followers = @()
-            foreach ($i in 1..30) {      # what they heard before has to grow old
+            foreach ($i in 1..35) {
                 [void](Stage "face who=$first at=$second"); [void](Stage "face who=$second at=$first")
                 Start-Sleep -Seconds 1
+                if ($i -lt 15) { continue }   # what they heard and saw before has to grow old
                 $followers = @(foreach ($id in $first, $second) {
                         if ((Fields "tactics who=$id").posture -eq 'follow') { $id }
                     })

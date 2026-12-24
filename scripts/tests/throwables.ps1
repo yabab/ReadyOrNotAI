@@ -29,7 +29,13 @@ function Show-AndGo($Who, [switch]$NoGrenade, $Friend) {
     $to = Point (ConvertFrom-StageText $placed.Message).to
     if (-not $NoGrenade) { [void](Stage "give who=$Who item=Grenade_Flashbang_V2") }
     if ($Friend) {
-        [void](Stage "teleport who=$Friend pos=$(Join-Point @(($to[0] + 150), $to[1], ($to[2] + 92)))")
+        $clear = $false      # one the suspect cannot see protects nobody
+        foreach ($off in @(@(150, 0), @(-150, 0), @(0, 150), @(0, -150))) {
+            $near = @(($to[0] + $off[0]), ($to[1] + $off[1]), ($to[2] + 92))
+            [void](Stage "teleport who=$Friend pos=$(Join-Point $near)")
+            if ((Fields "cover who=$Who at=$Friend").solids -eq '0') { $clear = $true; break }
+        }
+        if (-not $clear) { Write-Host "  suspect ${Who}: no room beside the spot for a friend"; return $null }
         [void](Stage "hold who=$Friend")
         [void](Stage "face who=$Friend at=player")
     }
@@ -105,17 +111,18 @@ try {
         $friend = Get-Suspect -Again
         if ($null -eq $friend) { break }
         $name = Get-Name $who
-        $from = Get-LogMark
-        if (-not (Show-AndGo $who -Friend $friend)) { Remove-Suspect $who; continue }
-        $why = @{}
-        foreach ($i in 1..16) {
-            Start-Sleep -Milliseconds 500
-            $why[[string](Fields "tactics who=$who").throwWhy] = $true
+        foreach ($try in 1..3) {      # not every spot has room for two
+            $from = Get-LogMark
+            if (-not (Show-AndGo $who -Friend $friend)) { continue }
+            $why = @{}
+            foreach ($i in 1..16) {
+                Start-Sleep -Milliseconds 500
+                $why[[string](Fields "tactics who=$who").throwWhy] = $true
+            }
+            $throws = Get-Throws $name $from
+            Write-Host "  suspect $who with $friend beside the spot: $throws throws; reasons $($why.Keys -join ',')"
+            if ($throws -gt 0 -or $why['a_friend_near_it']) { $weighed++; $friendly += $throws; break }
         }
-        $throws = Get-Throws $name $from
-        $friendly += $throws
-        if ($throws -gt 0 -or $why['a_friend_near_it']) { $weighed++ }
-        Write-Host "  suspect $who with $friend beside the spot: $throws throws; reasons $($why.Keys -join ',')"
         Remove-Suspect $who
     }
     if ($weighed) { Assert-That ($friendly -eq 0) "a practised suspect does not throw with a friend beside the spot ($weighed weighed)" }

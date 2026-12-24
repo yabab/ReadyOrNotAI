@@ -128,6 +128,9 @@ try {
             $who = $at.who
             $ux = $at.beyond[0] - $at.mine[0]; $uy = $at.beyond[1] - $at.mine[1]
             $n = [math]::Max([math]::Sqrt($ux * $ux + $uy * $uy), 1); $ux /= $n; $uy /= $n
+            # Counted round both shots: a stage command apiece is too slow to do it twice.
+            $others = @($script:castInPlay | Where-Object { $_ -ne $who })
+            $noise = Get-Fired $others
             foreach ($shot in @(@('through the door', 0), @('through the wall beside it', 160))) {
                 $mine = @(($at.mine[0] - $uy * $shot[1]), ($at.mine[1] + $ux * $shot[1]), $at.mine[2])
                 $beyond = @(($at.beyond[0] - $uy * $shot[1]), ($at.beyond[1] + $ux * $shot[1]), $at.beyond[2])
@@ -137,8 +140,6 @@ try {
                 $cover = Stage "cover who=$who at=player"
                 Say "  $($shot[0]): $($cover.Message)"
                 foreach ($item in $cover.Items) { Say "      $item" }
-                $others = @($script:castInPlay | Where-Object { $_ -ne $who })
-                $noise = Get-Fired $others
                 [void](Stage 'god on=0')
                 $before = [double](Fields 'state who=player').health
                 $fired = [int](Fields "state who=$who").fired
@@ -148,8 +149,8 @@ try {
                 [void](Stage 'god on=1')
                 Say ("      rounds fired {0}, player health {1:0.00} -> {2:0.00}" -f `
                     ([int](Fields "state who=$who").fired - $fired), $before, $after)
-                if ((Get-Fired $others) -ne $noise) { Say '      (others fired too: the health figure may not be this round)' }
             }
+            if ((Get-Fired $others) -ne $noise) { Say '      (others fired too: the health figures above may not be these rounds)' }
         }
         Say '  Compare health lost (of 1.00) with capped/uncapped damage above; armour takes some.'
     }
