@@ -217,6 +217,28 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("fire", "min_gain", f.minGain, 0, 1);
     one("fire", "tactical_reload_fraction", f.tacticalReloadFraction, 0, 1);
 
+    auto& me = t.melee;
+    one("melee", "reach_cm", me.reachCm, 0, 1000);
+    one("melee", "ball_cm", me.ballCm, 0, 100);
+    one("melee", "front_cm", me.front, -100, 100);
+    one("melee", "half_width_cm", me.halfWidth, 1, 200);
+    many("melee", "bare_seconds", me.bareSeconds, 0.05f, 3);
+    many("melee", "bare_lunge_cm", me.bareLungeCm, 0, 500);
+    many("melee", "bare_side_cm", me.bareSideCm, -200, 200);
+    many("melee", "rifle_seconds", me.rifleSeconds, 0.05f, 3);
+    many("melee", "rifle_lunge_cm", me.rifleLungeCm, 0, 500);
+    many("melee", "pistol_seconds", me.pistolSeconds, 0.05f, 3);
+    many("melee", "pistol_lunge_cm", me.pistolLungeCm, 0, 500);
+    many("melee", "knife_seconds", me.knifeSeconds, 0.05f, 3);
+    one("melee", "gap_cm", me.gapCm, 0, 500);
+    one("melee", "turn_rate", me.turnRate, 0, 100);
+    one("melee", "bare_turn_rate", me.bareTurnRate, 0, 100);
+    one("melee", "sigma_along_cm", me.sigmaAlongCm, 0.1f, 200);
+    one("melee", "sigma_side_cm", me.sigmaSideCm, 0.1f, 200);
+    one("melee", "motion_uncertainty", me.motionUncertainty, 0, 5);
+    one("melee", "min_chance", me.minChance, 0, 1);
+    one("melee", "injury_misjudge", me.injuryMisjudge, 0, 10);
+
     auto& k = t.peek;
     one("peek", "see", k.see, 0, 100);
     one("peek", "exposure", k.exposure, 0, 100);

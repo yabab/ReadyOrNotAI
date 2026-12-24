@@ -25,6 +25,8 @@ enum class Event {
     PointDamage,       // object: the weapon (or character) reporting a hit, params: what it struck
     DamageBlocked,     // object: the character whose armour stopped a round
     Hitscan,           // object: the weapon, params: the shot's broadcast line
+    MeleeSweep,        // object: the character whose swing has reached its notify
+    Meleed,            // object: the character struck, params: who struck
 };
 
 // A safe point, at most once a frame.
@@ -39,6 +41,14 @@ void AfterPull(fire::Pull& pull);
 // Once a frame, from the game's own tick: the rounds of running bursts that are ready to
 // be fired are written to `out`; returns how many.
 int GameTick(fire::Due* out, int capacity);
+// An AI is about to swing at `target`. Returns true to keep the swing back.
+bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target);
+// The game's swing function has returned.
+void SwingStarted(const SDK::UObject* attacker);
+// The AI's decision system is weighing a melee action: false to leave it out.
+bool MeleeWanted(const SDK::UObject* controller);
+// The master switch (F7), for the test stage.
+void SetMaster(bool on);
 
 // The stock targeting component's tick, before (`after` false) and after it has run.
 void TargetingTick(const SDK::UObject* component, bool after);

@@ -41,6 +41,7 @@ add_library(NeoAI SHARED
     src/lean.cpp
     src/log.cpp
     src/main.cpp
+    src/melee.cpp
     src/mind.cpp
     src/natives.cpp
     src/overlay.cpp

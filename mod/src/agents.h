@@ -100,6 +100,12 @@ struct Agent {
     neoai::ActorId triggerTarget = 0;  // whom the trigger was last held on, and when
     double heldAt = -100, countedAt = -100;
 
+    // Melee (melee.cpp).
+    float swingChance = -1, swingPerceived = -1;  // of the swing last weighed, for the readout
+    double swingAt = -100;
+    double swingAskedAt = -100, swingHeldAt = -100, swingLoggedAt = -100;
+    int swings = 0, swingsHeld = 0;
+
     // Rate limits, so one burst is not thirty separate frights.
     double gunshotAt = -100, gunfireHeardAt = -100, shotAtAt = -100, woundedAt = -100, screamAt = -100,
            surprisedAt = -100, breachAt = -100, screamedAt = -100;

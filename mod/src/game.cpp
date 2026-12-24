@@ -170,6 +170,21 @@ bool LineHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
     return Trace(world, from, to, ignoreA, ignoreB, hit);
 }
 
+bool SphereHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, float radius,
+               SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::FHitResult& hit) {
+    SDK::AActor* ignored[2];
+    int count = 0;
+    for (SDK::AActor* actor : {ignoreA, ignoreB}) {
+        if (actor) ignored[count++] = actor;
+    }
+    const SDK::TArray<SDK::AActor*> ignore(ignored, count, 2);
+    perf::CountTrace();
+    SDK::FLinearColor none{};
+    return SDK::UKismetSystemLibrary::SphereTraceSingle(world, ToGame(from), ToGame(to), radius,
+                                                        SDK::ETraceTypeQuery::TraceTypeQuery1, false, ignore,
+                                                        SDK::EDrawDebugTrace::None, &hit, true, none, none, 0.0f);
+}
+
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC, SDK::AActor* ignoreD) {
     SDK::FHitResult hit{};

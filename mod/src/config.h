@@ -27,6 +27,7 @@ struct Config {
     bool lean = true;             // free lean in six directions for every AI
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
+    bool melee = true;            // suspects and civilians swing only when they think it will land
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm

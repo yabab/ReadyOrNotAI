@@ -182,6 +182,11 @@ std::string Describe(const Agent& agent, double now) {
                  agent.Surprise(now) * 100);
         text += line;
     }
+    if (now - agent.swingAt < 3.0) {
+        snprintf(line, sizeof line, "\nswing %.0f%% (believes %.0f%%)  taken %d held %d", agent.swingChance * 100,
+                 agent.swingPerceived * 100, agent.swings, agent.swingsHeld);
+        text += line;
+    }
     const std::string placing = placement::Describe(agent);
     if (!placing.empty()) text += "\n" + placing;
     if (agent.surrenderLatched) {

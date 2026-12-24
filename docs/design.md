@@ -332,6 +332,56 @@ What that does with default tuning (settled unless said):
 `plan.pauseSeconds` (`reaction_seconds` + the weapon's settle time) is how long a deliberate
 shooter waits before the next pull.
 
+## 7c. Melee (`TrueMeleeHitChance`, `[Features] Melee`)
+Suspects and civilians, with hands or a knife (a gun is swung by hand too). The player's melee has no
+roll and no wobble, so theirs has none: the odds come from where both bodies will be.
+
+### How the game decides a hit
+One 10 cm ball swept 150 cm forward from the attacker's centre, once, at the animation's notify, then
+a facing test (`docs/stock-ai/attacks-and-noises.md`). Stress and injury do not touch it.
+
+### The formula (`core/src/melee.cpp`)
+1. What is held picks the swing: knife, pistol, long gun, or nothing. Each has two animations and
+   the game takes either, so the chance is the mean of both.
+2. Both are played forward to the notify in 12 steps. The target keeps its velocity. A knife swing
+   leaves the legs to the attacker, who keeps their own pace; the others are carried by the
+   animation's lunge. The two bodies collide, and the attacker turns after the target meanwhile.
+3. Chance = P(ahead + e <= 150 + `front_cm` x round) x P(|side + e| <= `half_width_cm`), `e`
+   normal: `sigma_along_cm` / `sigma_side_cm`, growing with how far a moving target goes. A body
+   is round: `round = sqrt(1 - (side / half_width_cm)^2)`.
+4. 0 when something else is in the way, the target is more than 85 cm up or down, or more than 90°
+   off the attacker's facing.
+
+The target's place is its **pelvis**: the player's body stands about 30 cm behind the position the
+game gives, and measured to that position the reach was wrong by as much.
+
+### The decision
+The AI believes the odds as it does for a shot (§3), with stress + impairment + half the lost health
+as the stress that widens the error. It swings when
+
+    perceived >= (min_chance + discipline[skill]) x (1 - panic[skill] x stress)
+
+It is asked in two places: the AI's decision system (`4A96DA0`, action Melee), so that a poor swing
+is **not chosen** and it does something else; and `AI_DoMelee` (`4B1C0B0`), which also covers the
+charge: not calling it plays no animation, and the action ends and is scored again.
+
+Left alone: a suspect wearing a bomb vest (their "melee" sets it off), SWAT (their less-lethal melee
+is a sure hit), and everything while the master switch is off or when you are a client.
+
+### Thrown grenades: not gated
+Suspects and civilians have no grenade action in the game's data, and SWAT throw only on your
+orders, so there is no AI decision to gate. One exception was not ruled out: the Tactical and
+Terrorist squad-breach presets can ask to use a grenade on a door (`SetUseGrenade`,
+`ShouldThrowGrenade`) and two rows of the Tower table carry a flashbang. Not seen in play.
+
+### Measured, and unfinished
+Last full run of `melee.ps1` (2026-12-23, 340 staged swings): predicted 51.9%, the sweep struck
+53.2% (rifle 53.2/47.9, pistol 45.1/50.0, bare 52.9/59.3, knife 54.3/55.3). 22 of 23 checks
+passed. The one that failed asks the odds to tell hits from misses swing by swing (Brier score
+0.104, 0.08 allowed). Targets moving across disagree most, on 6 swings each: rifle 39% predicted
+and 0% struck, pistol 20% and 100%, bare 41% and 83%. The later shortcut that skips judging
+beyond 6 m builds but has not been run in game, and a run on turning attackers was cut off by a
+GPU crash before it gave results.
 ## 8. Peeking (`ChoosePeek`)
     score = see × sqrt(targetVisible) × (peek_only if the muzzle is blocked)
           + lean_bonus (leaning, seeing, and selfExposed <= lean_cover)
@@ -462,7 +512,7 @@ for anything else.
 * A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
   very close range?
 * Should experience also tighten true aim (`skill_aim_multiplier`)?
-* Melee and thrown grenades have no hit formula; cover penetration and armour are not considered.
+* Thrown grenades have no hit formula (§7c); cover penetration and armour are not considered.
 * The in-game checks listed at the end of `weapon-handling.md` are still to be done.
 
 ## Default ini
@@ -660,6 +710,28 @@ patient_chance = 0.65
 patient_gain = 0.2
 min_gain = 0.05
 tactical_reload_fraction = 0.35
+
+[melee]
+reach_cm = 150
+ball_cm = 10
+front_cm = 23
+half_width_cm = 32
+bare_seconds = 0.448, 0.604
+bare_lunge_cm = 72, 81
+bare_side_cm = -23, 0
+rifle_seconds = 0.442, 0.497
+rifle_lunge_cm = 60.5, 46.4
+pistol_seconds = 0.458, 0.618
+pistol_lunge_cm = 44, 75
+knife_seconds = 0.379, 0.281
+gap_cm = 75
+turn_rate = 5.2
+bare_turn_rate = 7
+sigma_along_cm = 3
+sigma_side_cm = 5
+motion_uncertainty = 0.25
+min_chance = 0.5
+injury_misjudge = 0.5
 
 [peek]
 see = 1

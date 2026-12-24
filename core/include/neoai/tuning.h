@@ -249,6 +249,35 @@ struct Tuning {
         float tacticalReloadFraction = 0.35f;   // reload when idle below this magazine share
     } fire;
 
+    // A suspect's or civilian's swing (docs/design.md, "Melee"). The game sweeps a ball
+    // forward from the attacker when the animation reaches its notify; these are that sweep,
+    // the animations as measured in game, and when the AI takes a swing.
+    struct Melee {
+        using Pair = std::array<float, 2>;      // the two animations each set can play
+        float reachCm = 150.0f;                 // the sweep's length
+        float ballCm = 10.0f;                   // ...and the radius of its ball
+        // A body as the sweep meets it, round: the ball touches when its way passes within
+        // `halfWidth` of the middle and comes within `front` of it, less the further off to
+        // one side it passes.
+        float front = 23.0f;
+        float halfWidth = 32.0f;
+        // Seconds to the notify, cm the animation has carried the attacker forward by then
+        // and, bare-handed, to the right.
+        Pair bareSeconds{0.448f, 0.604f}, bareLungeCm{72.0f, 81.0f}, bareSideCm{-23.0f, 0.0f};
+        Pair rifleSeconds{0.442f, 0.497f}, rifleLungeCm{60.5f, 46.4f};
+        Pair pistolSeconds{0.458f, 0.618f}, pistolLungeCm{44.0f, 75.0f};
+        Pair knifeSeconds{0.379f, 0.281f};      // no lunge: the attacker keeps its own pace
+        float gapCm = 75.0f;                    // closer together than this the bodies collide
+        float turnRate = 5.2f;                  // 1/s at which the attacker turns after the target
+        float bareTurnRate = 7.0f;              // bare-handed, and not after its own sidestep
+        // What cannot be told in advance: standard deviations of where the target will be.
+        float sigmaAlongCm = 3.0f, sigmaSideCm = 5.0f;
+        float motionUncertainty = 0.25f;        // plus this share of how far a moving one goes
+        // The decision.
+        float minChance = 0.5f;                 // as the AI perceives it, else it waits
+        float injuryMisjudge = 0.5f;            // a wound misjudges like this much stress
+    } melee;
+
     struct Peek {
         float see = 1.0f;                       // x sqrt(targetVisible)
         float exposure = 0.8f;                  // x selfExposed

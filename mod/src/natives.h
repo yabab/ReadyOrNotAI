@@ -2,6 +2,10 @@
 // from docs/stock-ai/hooks.md; each is checked before it is touched.
 #pragma once
 
+namespace SDK {
+class AActor;
+}
+
 namespace mod {
 
 // Call once, after MinHook is initialised. A function whose bytes do not match is left alone.
@@ -17,5 +21,10 @@ bool CanString();
 // False when the targeting component's tick could not be hooked: the stock AI then targets
 // and moves as it always did, whatever Features Senses says.
 bool SensesHooked();
+
+// False when AI_DoMelee could not be hooked: melee then stays as the game has it.
+bool MeleeHooked();
+// For the test stage: the game's own swing, through the hook as the game's calls go.
+void CallMelee(SDK::AActor* character, SDK::AActor* target);
 
 }  // namespace mod

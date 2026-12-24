@@ -14,9 +14,12 @@
 
 #include "body.h"
 #include "config.h"
+#include "director.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
+#include "melee.h"
+#include "natives.h"
 #include "targeting.h"
 
 namespace mod::stage {
@@ -41,16 +44,21 @@ struct Command {
     }
 };
 
+constexpr int kNoFocus = -2;
+
 struct Held {
     bool hold = false;              // stand where put
     bool crouch = false, crouchSet = false;
     float stress = -1, suppression = -1, health = -1;
+    bool walk = false;              // at a steady velocity (cm/s), for the swing tests
+    float walkX = 0, walkY = 0;
     bool strafe = false;
     float period = 1.5f, scale = 1.0f;
     double since = 0;
     neoai::Vec3 anchor;             // where the player's strafe is centred
     int leg = -1;                   // which way the player is being walked
     double toggled = -100;          // the player's crouch is a toggle: give it time to take
+    int focus = kNoFocus;           // whom a staged attacker keeps its eyes on (-1 the player)
 };
 
 struct Search {
@@ -63,6 +71,24 @@ std::deque<Command> g_commands;
 std::map<int, Held> g_held;        // by object index; -1 is the player
 std::vector<neoai::Vec3> g_points;
 Search g_search;
+
+// An open, level patch of floor for staged swings, and the direction the swings face.
+struct Arena {
+    bool found = false;
+    neoai::Vec3 floor;
+    float yaw = 0;
+    std::size_t next = 0;  // search position in g_points
+    bool searching = false;
+    float radius = 0;
+} g_arena;
+
+// A staged swing under way: the two placed, walking, waiting for the moment.
+struct PendingSwing {
+    bool active = false;
+    double at = 0;
+    neoai::Vec3 from, to;  // where the two were put
+    bool still = false;    // neither of them walks
+} g_swing;
 ULONGLONG g_nextRead = 0, g_menuSince = 0;
 bool g_announced = false;
 unsigned g_random = 12345;
@@ -73,7 +99,7 @@ int Random(int below) {
 }
 
 void Reply(const Command& c, const char* kind, const char* format, ...) {
-    char text[512];
+    char text[1024];
     va_list args;
     va_start(args, format);
     std::vsnprintf(text, sizeof text, format, args);
@@ -325,8 +351,8 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
     return false;
 }
 
-SDK::ABaseMagazineWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
-                             const std::string& name, std::string& why) {
+SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
+                      const std::string& name, std::string& why) {
     const std::wstring asset = Wide(name);
     const std::wstring path = L"/Game/Blueprints/Items/" +
                               std::wstring(folder == "suspect" ? L"WeaponsSuspect/" : L"WeaponsRevised/") + asset +
@@ -347,11 +373,11 @@ SDK::ABaseMagazineWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who
         world, type, transform, SDK::ESpawnActorCollisionHandlingMethod::AlwaysSpawn, who,
         SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
     if (actor) actor = SDK::UGameplayStatics::FinishSpawningActor(actor, transform, SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
-    if (!game::IsA(actor, SDK::ABaseMagazineWeapon::StaticClass())) {
+    if (!game::IsA(actor, SDK::ABaseWeapon::StaticClass())) {
         why = "spawn failed";
         return nullptr;
     }
-    auto* weapon = static_cast<SDK::ABaseMagazineWeapon*>(actor);
+    auto* weapon = static_cast<SDK::ABaseWeapon*>(actor);
     weapon->SetOwner(who);
     if (!game::IsAlive(who->InventoryComp)) {
         why = "no inventory";
@@ -626,6 +652,227 @@ void HideFrom(SDK::UWorld* world, Roster& roster, const Command& c) {
     }
 }
 
+// Open in all directions out to `radius` at knee, waist and head height, on a floor.
+bool OpenAt(SDK::UWorld* world, const neoai::Vec3& floor, float radius, SDK::AActor* a, SDK::AActor* b) {
+    for (int i = 0; i < 16; ++i) {
+        const float yaw = static_cast<float>(i) * 22.5f * kRadians;
+        const float x = std::cos(yaw), y = std::sin(yaw);
+        for (const float up : {45.0f, 95.0f, 150.0f}) {
+            if (!game::ClearLine(world, {floor.x, floor.y, floor.z + up},
+                                 {floor.x + x * radius, floor.y + y * radius, floor.z + up}, a, b)) {
+                return false;
+            }
+        }
+        for (const float out : {radius * 0.5f, radius * 0.85f}) {
+            const neoai::Vec3 top{floor.x + x * out, floor.y + y * out, floor.z + 60};
+            SDK::FHitResult hit{};
+            if (!game::LineHit(world, top, {top.x, top.y, floor.z - 40}, a, b, hit)) return false;
+            if (std::fabs(static_cast<float>(hit.ImpactPoint.Z) - floor.z) > 25.0f) return false;
+        }
+    }
+    return true;
+}
+
+// Finds the arena, a few spots a frame. True when the command is finished.
+bool FindArena(SDK::UWorld* world, Roster& roster, const Command& c) {
+    if (!g_arena.searching) {
+        if (g_points.size() < 100) SampleNavigation(world, roster, 600, 7000.0f);
+        g_arena = {};
+        g_arena.searching = true;
+        g_arena.radius = c.Number("radius", 350.0f);
+    }
+    Agent* player = Player(roster);
+    SDK::AActor* me = player ? player->actor : nullptr;
+    for (int tried = 0; tried < 6 && g_arena.next < g_points.size(); ++tried) {
+        const neoai::Vec3 p = g_points[g_arena.next++];
+        if (!OpenAt(world, p, g_arena.radius, me, nullptr)) continue;
+        g_arena.found = true;
+        g_arena.searching = false;
+        g_arena.floor = p;
+        g_arena.yaw = c.Number("yaw", 0.0f);
+        Reply(c, "ok", "pos=%.0f,%.0f,%.0f tried=%zu", p.x, p.y, p.z, g_arena.next);
+        return true;
+    }
+    if (g_arena.next >= g_points.size()) {
+        g_arena.searching = false;
+        Reply(c, "fail", "no open spot of %.0f cm among %zu points", g_arena.radius, g_points.size());
+        return true;
+    }
+    return false;
+}
+
+void StopMontages(SDK::AReadyOrNotCharacter* actor) {
+    if (!game::IsAlive(actor->Mesh)) return;
+    SDK::UAnimInstance* anim = actor->Mesh->GetAnimInstance();
+    if (game::IsAlive(anim)) anim->Montage_Stop(0.0f, nullptr);
+}
+
+// Where a staged swing puts the two: the attacker on the arena's middle, the target `dist`
+// away `bearing` degrees right of where the attacker faces, facing back (`turn` off).
+void PlaceSwing(Roster& roster, const Command& c, Agent& who, Agent& target, double lead) {
+    const float yaw = g_arena.yaw + c.Number("face", 0);
+    const float toTarget = (yaw + c.Number("bearing", 0)) * kRadians;
+    const float dist = c.Number("dist", 100);
+    const neoai::Vec3 from{g_arena.floor.x, g_arena.floor.y, g_arena.floor.z + kHalfHeight + 2};
+    neoai::Vec3 to{from.x + std::cos(toTarget) * dist, from.y + std::sin(toTarget) * dist, from.z};
+
+    Held& mine = g_held[KeyOf(who)];
+    mine = {};
+    mine.hold = c.Number("free", 0) <= 0;
+    mine.crouch = c.Number("acrouch", 0) > 0;
+    mine.crouchSet = true;
+    mine.focus = KeyOf(target);
+    Held& theirs = g_held[KeyOf(target)];
+    theirs = {};
+    theirs.hold = true;
+    theirs.crouch = c.Number("tcrouch", 0) > 0;
+    theirs.crouchSet = true;
+
+    // Walking: angle from the line attacker->target, 0 away, 90 to the attacker's right.
+    const auto walking = [&](Held& held, const char* speedKey, const char* angleKey, neoai::Vec3& place) {
+        const float speed = c.Number(speedKey, 0);
+        if (speed <= 0) return;
+        const float heading = toTarget + c.Number(angleKey, 0) * kRadians;
+        held.walk = true;
+        held.walkX = std::cos(heading) * speed;
+        held.walkY = std::sin(heading) * speed;
+        place.x -= held.walkX * static_cast<float>(lead);
+        place.y -= held.walkY * static_cast<float>(lead);
+    };
+    neoai::Vec3 start = from;
+    walking(theirs, "speed", "angle", to);
+    walking(mine, "aspeed", "aangle", start);
+
+    g_swing.from = start;
+    g_swing.to = to;
+    g_swing.still = !mine.walk && !theirs.walk;
+    StopMoving(who.actor);
+    StopMontages(who.actor);
+    who.actor->ResetHealth();  // a blow struck at close range costs its owner health
+    who.actor->K2_SetActorLocation(game::ToGame(start), false, nullptr, true);
+    target.actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+    Face(who.actor, {start.x + std::cos(yaw * kRadians) * 100, start.y + std::sin(yaw * kRadians) * 100, start.z}, 0);
+    Face(target.actor, start, 0, c.Number("turn", 0));
+    if (game::IsAlive(target.actor->CharacterMovement)) {
+        target.actor->CharacterMovement->Velocity.X = theirs.walkX;
+        target.actor->CharacterMovement->Velocity.Y = theirs.walkY;
+    }
+    // Someone else standing in the way, `at` of the distance along.
+    if (Agent* blocker = Named(roster, c.Text("blocker")); blocker && blocker != &who && blocker != &target) {
+        const float at = c.Number("at", 0.5f);
+        Held& between = g_held[KeyOf(*blocker)];
+        between = {};
+        between.hold = true;
+        StopMoving(blocker->actor);
+        blocker->actor->ResetHealth();  // or the blows it stops kill it
+        blocker->actor->K2_SetActorLocation(
+            game::ToGame({start.x + (to.x - start.x) * at, start.y + (to.y - start.y) * at, start.z}), false,
+            nullptr, true);
+    }
+}
+
+// `swing who= target= dist= [bearing= face= turn= speed= angle= aspeed= aangle= lead=
+// acrouch= tcrouch= free= force= blocker= at=]`: places the two in the arena, lets whoever walks get
+// going and then calls the game's own swing. True when the command is finished.
+bool Swing(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who"));
+    Agent* target = Named(roster, c.Text("target", "player"));
+    if (!who || !target || !who->ai || !g_arena.found || !MeleeHooked()) {
+        Reply(c, "fail", !MeleeHooked() ? "melee not hooked" : !g_arena.found ? "no arena" : "no such pair");
+        g_swing = {};
+        return true;
+    }
+    const double now = game::Time(world);
+    const double lead = c.Number("lead", 0.3f);
+    if (!g_swing.active) {
+        g_swing.active = true;
+        g_swing.at = now + lead;
+        PlaceSwing(roster, c, *who, *target, lead);
+        return false;
+    }
+    if (now < g_swing.at) return false;
+    const PendingSwing placed = g_swing;
+    g_swing = {};
+
+    StopMontages(who->actor);  // nothing of the game's own may stand in the way
+    if (placed.still) {  // a blow from the swing before may have pushed one of them since
+        who->actor->K2_SetActorLocation(game::ToGame(placed.from), false, nullptr, true);
+        target->actor->K2_SetActorLocation(game::ToGame(placed.to), false, nullptr, true);
+        if (game::IsAlive(target->actor->CharacterMovement)) {
+            target->actor->CharacterMovement->Velocity.X = target->actor->CharacterMovement->Velocity.Y = 0;
+        }
+    }
+    Held& mine = g_held[KeyOf(*who)];
+    if (mine.hold) {  // the AI may have turned in the meantime
+        const float yaw = (g_arena.yaw + c.Number("face", 0)) * kRadians;
+        const neoai::Vec3 at = game::Location(who->actor);
+        Face(who->actor, {at.x + std::cos(yaw) * 100, at.y + std::sin(yaw) * 100, at.z}, 0);
+    }
+    // The attacker turns after whom it has its eye on; in play that is whom it swings at.
+    SDK::AController* mind = ControllerOf(who->actor);
+    if (game::IsAlive(mind) && game::IsA(mind, SDK::AAIController::StaticClass())) {
+        static_cast<SDK::AAIController*>(mind)->K2_SetFocus(target->actor);
+    }
+    struct Call {
+        SDK::AReadyOrNotCharacter* who;
+        SDK::AReadyOrNotCharacter* target;
+    } call{who->actor, target->actor};
+    const std::string tag = c.seq + ":" + c.Text("label");
+    melee::Stage(tag, c.Number("force", 1) > 0);
+    AsTheGame(
+        [](void* context) {
+            auto* s = static_cast<Call*>(context);
+            CallMelee(s->who, s->target);
+        },
+        &call);
+    const neoai::Vec3 a = game::Location(who->actor), b = game::Location(target->actor);
+    Reply(c, "ok", "tag=%s dist=%.0f canmelee=%d", tag.c_str(), std::hypot(a.x - b.x, a.y - b.y),
+          static_cast<int>(who->actor->CanMelee()));
+    return true;
+}
+
+// `probe who= target=`: what the game's sweep would meet if the attacker stood shifted
+// sideways by each of a row of offsets: the target's width as the sweep sees it.
+void Probe(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* who = Named(roster, c.Text("who"));
+    Agent* target = Named(roster, c.Text("target", "player"));
+    if (!who || !target) {
+        Reply(c, "fail", "no such pair");
+        return;
+    }
+    const neoai::Vec3 at = game::Location(who->actor);
+    const neoai::Vec3 to = game::Location(target->actor);
+    const float yaw = std::atan2(to.y - at.y, to.x - at.x);
+    const neoai::Vec3 forward{std::cos(yaw), std::sin(yaw), 0}, right{-std::sin(yaw), std::cos(yaw), 0};
+    const float step = c.Number("step", 4), wide = c.Number("wide", 72);
+    std::string out;
+    for (float offset = -wide; offset <= wide + 0.1f; offset += step) {
+        const neoai::Vec3 from{at.x + right.x * offset, at.y + right.y * offset, at.z};
+        const neoai::Vec3 end{from.x + forward.x * 150, from.y + forward.y * 150, from.z};
+        SDK::FHitResult hit{};
+        char one[64];
+        int struck = 0;
+        float depth = -1;
+        if (game::SphereHit(world, from, end, 10.0f, who->actor, nullptr, hit)) {
+            SDK::UPrimitiveComponent* component = hit.Component.Get();
+            SDK::AActor* owner = game::IsAlive(component) ? component->GetOwner() : nullptr;
+            struck = owner == target->actor ? 1 : 2;
+            depth = hit.Distance;
+        }
+        std::snprintf(one, sizeof one, "%s%.0f:%d:%.0f", out.empty() ? "" : ";", offset, struck, depth);
+        out += one;
+    }
+    static const SDK::FName hips = game::MakeName(L"pelvis");
+    float behind = 0, aside = 0;  // the body's middle from the character's place, as the sweep goes
+    if (game::IsAlive(target->actor->Mesh)) {
+        const neoai::Vec3 bone = game::ToCore(target->actor->Mesh->GetSocketLocation(hips));
+        behind = (bone.x - to.x) * forward.x + (bone.y - to.y) * forward.y;
+        aside = (bone.x - to.x) * right.x + (bone.y - to.y) * right.y;
+    }
+    Reply(c, "ok", "dist=%.0f dz=%.0f body=%.0f,%.0f probe=%s", std::hypot(to.x - at.x, to.y - at.y), to.z - at.z,
+          behind, aside, out.c_str());
+}
+
 std::vector<SDK::ADoor*> Doors(SDK::UWorld* world) {
     SDK::TArray<SDK::AActor*> found;
     SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ADoor::StaticClass(), &found);
@@ -831,6 +1078,21 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Scan(world, *roster, c);
         return true;
     }
+    if (c.verb == "mark") {  // names what follows in the log, for the analyzers
+        Reply(c, "ok", "mark=%s", c.Text("label").c_str());
+        return true;
+    }
+    if (c.verb == "master") {  // what F7 does
+        director::SetMaster(c.Number("on", 1) > 0);
+        Reply(c, "ok", "master=%d", static_cast<int>(c.Number("on", 1) > 0));
+        return true;
+    }
+    if (c.verb == "arena") return FindArena(world, *roster, c);
+    if (c.verb == "swing") return Swing(world, *roster, c);
+    if (c.verb == "probe") {
+        Probe(world, *roster, c);
+        return true;
+    }
     if (c.verb == "status") {
         Agent* who = Named(*roster, c.Text("who", "player"));
         if (!who) {
@@ -904,18 +1166,30 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "strafe=%d", held.strafe);
     } else if (c.verb == "hold") {
         held.hold = c.Number("on", 1) > 0;
+        held.focus = kNoFocus;
         Reply(c, "ok", "hold=%d", held.hold);
     } else if (c.verb == "set") {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
         Reply(c, "ok", "stress=%.2f suppression=%.2f", held.stress, held.suppression);
+    } else if (c.verb == "holster") {
+        // Empty hands without being disarmed, which makes a suspect give up.
+        if (game::IsAlive(who->actor->InventoryComp)) who->actor->InventoryComp->HolsterEquippedItem(true);
+        Reply(c, "ok", "held=%s", game::ClassName(who->actor->GetEquippedItem()).c_str());
+    } else if (c.verb == "disarm") {
+        if (game::IsAlive(who->actor->InventoryComp)) who->actor->InventoryComp->DestroyAllEquippedItems();
+        Reply(c, "ok", "held=%s", game::ClassName(who->actor->GetEquippedItem()).c_str());
     } else if (c.verb == "arm") {
         std::string why;
-        SDK::ABaseMagazineWeapon* weapon =
-            Arm(world, who->actor, c.Text("folder", "revised"), c.Text("weapon"), why);
+        SDK::ABaseWeapon* weapon = Arm(world, who->actor, c.Text("folder", "revised"), c.Text("weapon"), why);
         if (!weapon) Reply(c, "fail", "%s", why.c_str());
-        else Reply(c, "ok", "weapon=%s magazines=%d", game::ClassName(weapon).c_str(), Refill(weapon));
+        else {
+            const int magazines = game::IsA(weapon, SDK::ABaseMagazineWeapon::StaticClass())
+                                      ? Refill(static_cast<SDK::ABaseMagazineWeapon*>(weapon))
+                                      : 0;
+            Reply(c, "ok", "weapon=%s magazines=%d", game::ClassName(weapon).c_str(), magazines);
+        }
     } else if (c.verb == "refill") {
         SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon();
         if (!game::IsAlive(weapon)) Reply(c, "fail", "no weapon");
@@ -970,7 +1244,12 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         if (held.stress >= 0) agent->stress = held.stress;
         if (held.suppression >= 0) agent->suppression = held.suppression;
         if (held.health >= 0) agent->health = held.health;
-        if (held.strafe) {
+        if (held.walk) {
+            if (game::IsAlive(actor->CharacterMovement)) {
+                actor->CharacterMovement->Velocity.X = held.walkX;
+                actor->CharacterMovement->Velocity.Y = held.walkY;
+            }
+        } else if (held.strafe) {
             const Agent* toward = key == -1 ? other : player;
             if (!toward) continue;
             const bool start = held.since == 0;
@@ -997,6 +1276,14 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         } else if (held.hold && key != -1) {
             StopMoving(actor);
         }
+        // In play a swing is at whom the AI has its eyes on; a staged one must keep them there.
+        if (held.focus != kNoFocus && key != -1) {
+            const Agent* at = held.focus == -1 ? player : ByIndex(roster, held.focus);
+            SDK::AController* mind = ControllerOf(actor);
+            if (at && game::IsAlive(mind) && game::IsA(mind, SDK::AAIController::StaticClass())) {
+                static_cast<SDK::AAIController*>(mind)->K2_SetFocus(at->actor);
+            }
+        }
     }
     (void)world;
 }
@@ -1006,6 +1293,8 @@ void Reset() {
     g_points.clear();
     g_search = {};
     g_reaction = {};
+    g_arena = {};
+    g_swing = {};
 }
 
 }  // namespace mod::stage

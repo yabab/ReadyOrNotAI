@@ -12,7 +12,7 @@ namespace mod {
 namespace {
 
 enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach, DoorDamaged,
-                  PointDamage, Blocked, Hitscan };
+                  PointDamage, Blocked, Hitscan, Swept, Meleed };
 
 struct Seen {
     Kind kind = Kind::Ignore;
@@ -53,6 +53,9 @@ Kind Classify(const std::string& name) {
     if (name == "Server_ApplyPointDamage") return Kind::PointDamage;
     if (name == "Multicast_DamageBlocked") return Kind::Blocked;
     if (name == "Multicast_PerformHitscan") return Kind::Hitscan;
+    // A swing at its notify: the sweep, then this RPC, then the victim's OnMelee.
+    if (name == "Server_DoMelee") return Kind::Swept;
+    if (name == "OnMelee") return Kind::Meleed;
     return Kind::Ignore;
 }
 
@@ -121,6 +124,10 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
             return director::OnEvent(director::Event::DamageBlocked, object, params);
         case Kind::Hitscan:
             return director::OnEvent(director::Event::Hitscan, object, params);
+        case Kind::Swept:
+            return director::OnEvent(director::Event::MeleeSweep, object, params);
+        case Kind::Meleed:
+            return director::OnEvent(director::Event::Meleed, object, params);
     }
     return false;
 }

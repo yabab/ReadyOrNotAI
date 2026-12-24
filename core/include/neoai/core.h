@@ -316,6 +316,51 @@ struct Bystander {
 float BystanderRisk(const ShooterState& shooter, const TargetView& target,
                     const Bystander& bystander, int rounds);
 
+// ---- Melee -------------------------------------------------------------------
+// The game has no roll for a swing: at the animation's notify it sweeps a small ball
+// forward from the attacker, and what that meets is struck. The odds are those of the
+// target being where the sweep will pass. The same rules for anyone swinging.
+
+// What the attacker holds decides which of the game's swings it plays.
+enum class SwingKind { Bare, Rifle, Pistol, Knife };
+
+struct MeleeAttacker {
+    SwingKind kind = SwingKind::Bare;
+    // cm/s ahead and to the right of where it faces. A swing with a lunge replaces it.
+    float speedAhead = 0, speedRight = 0;
+    // Condition: none of these move the sweep; they widen the attacker's misjudgement.
+    Skill skill = Skill::Amateur;
+    float stress = 0;                   // 0..1
+    float health = 1;                   // 0..1
+    float impairment = 0;               // 0..1, flashbang / gas / sting still in effect
+};
+
+struct MeleeTarget {
+    // To the middle of the target's body (its hips), which is not always where the game
+    // says the character is: the player's body stands a little behind that.
+    float distance = 0;                 // cm from the attacker, on the level
+    float bearing = 0;                  // degrees off the attacker's facing, right positive
+    float speedAway = 0;                // cm/s along the line from the attacker to it
+    float speedAcross = 0;              // cm/s across that line, right positive
+    float beyond = 0;                   // cm that middle lies behind where the bodies collide from
+    bool blocked = false;               // something else is in the swing's way
+};
+
+// Where the model expects the target to be when animation `variant` (0 or 1) sweeps: cm
+// ahead and to the right of the attacker as it then faces, `seconds` after the start.
+struct SwingPoint {
+    float seconds = 0;
+    float ahead = 0, side = 0;
+};
+SwingPoint PredictSwing(const MeleeAttacker& attacker, const MeleeTarget& target, int variant);
+
+// Probability that a swing started now strikes the target, 0..1.
+float TrueMeleeHitChance(const MeleeAttacker& attacker, const MeleeTarget& target);
+// What the attacker believes that is (PerceivedHitChance, with its condition).
+float PerceivedMeleeHitChance(float trueChance, const MeleeAttacker& attacker, std::uint64_t seed);
+// Below this the attacker does not swing.
+float MinMeleeChance(const MeleeAttacker& attacker);
+
 // ---- Senses and memory -------------------------------------------------------
 
 enum class Sense { Sight, Hearing, Damage };

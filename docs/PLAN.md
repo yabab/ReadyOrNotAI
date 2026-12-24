@@ -25,7 +25,7 @@
 
 ## Where it stands (2026-12-23)
 - **Senses:** built. What AI have seen and heard now decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Which threat to take on and how to search are still the stock AI's, and flanking still picks its spot from your true position. Not yet played through a mission.
-- **Accuracy:** built for guns; not knives or grenades. Predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled.
+- **Accuracy:** built for guns; predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled. Melee with hands or a knife is built but not finished (`Melee`, on by default): 22 of 23 staged checks passed, and odds against moving targets are still off (design.md §7c). Thrown grenades are not covered: suspects and civilians have no throw, and SWAT throw on your orders.
 - **Experience:** built. Common suspects are set to "amateur", who misjudge less than your ganger example.
 - **Placement:** built. Only reacts after contact; finds side edges, cover points and the nearest door.
 - **Problems 1–7:** addressed (the stock game already counted ammo). Door breaches and screams now stress those who hear them, once each (`scripts/tests/stress.ps1`).

@@ -52,6 +52,10 @@ bool LineHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC = nullptr,
                SDK::AActor* ignoreD = nullptr);
+// A ball of `radius` cm swept from `from` to `to` on the same channel, as the game's melee
+// does it. True when it meets something.
+bool SphereHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, float radius,
+               SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::FHitResult& hit);
 // What the straight line hits first, for diagnostics: "actor/component", or "clear".
 std::string Blocker(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                     SDK::AActor* ignoreA, SDK::AActor* ignoreB);

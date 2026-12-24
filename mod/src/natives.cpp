@@ -32,6 +32,19 @@ constexpr const char* kAimBytes =
 constexpr std::uintptr_t kTickRva = 0x4EFD800;
 constexpr const char* kTickBytes = "40 55 57 41 57 48 8D 6C 24 D0 48 81 EC 30 01 00 00";
 
+// void ACyberneticCharacter::AI_DoMelee(AActor* target): a suspect's or civilian's swing, the
+// only way to one (the combat activity's melee action and the charge move). It plays the
+// montage; the sweep that decides the hit comes at the montage's notify
+// (docs/stock-ai/attacks-and-noises.md).
+constexpr std::uintptr_t kMeleeRva = 0x4B1C0B0;
+constexpr const char* kMeleeBytes = "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 08 57 48 83 EC 30 48 8B 01";
+
+// bool (the decision system's gates)({controller, world}*, FAIActionData*): whether an action
+// may be chosen at all. A melee action left out here lets the AI do something else instead
+// of committing to a swing that would not be taken.
+constexpr std::uintptr_t kGateRva = 0x4A96DA0;
+constexpr const char* kGateBytes = "48 89 5C 24 08 55 56 57 41 56 41 57 48 83 EC 40 48 8B BA ?? ?? ?? ??";
+
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
@@ -218,6 +231,58 @@ void __fastcall HeardDetour(void* controller, const SDK::FName* tag, const SDK::
     Guard(&Listened, &noise);
 }
 
+using MeleeFn = void(__fastcall*)(SDK::AActor* character, SDK::AActor* target);
+MeleeFn g_melee = nullptr;
+bool g_meleeHooked = false;
+
+struct Swing {
+    const SDK::UObject* attacker;
+    const SDK::UObject* target;
+    bool held;
+};
+
+bool Swinging(void* context) {
+    auto* swing = static_cast<Swing*>(context);
+    swing->held = director::HoldSwing(swing->attacker, swing->target);
+    return true;
+}
+
+bool Swung(void* context) {
+    director::SwingStarted(static_cast<const Swing*>(context)->attacker);
+    return true;
+}
+
+void __fastcall MeleeDetour(SDK::AActor* character, SDK::AActor* target) {
+    if (!character || !target) return g_melee(character, target);
+    Swing swing{character, target, false};
+    Guard(&Swinging, &swing);
+    if (swing.held) return;
+    g_melee(character, target);
+    Guard(&Swung, &swing);
+}
+
+using GateFn = std::uint64_t(__fastcall*)(const SDK::UObject* const* who, const SDK::FAIActionData* action);
+GateFn g_gate = nullptr;
+
+struct Choice {
+    const SDK::UObject* controller;
+    bool wanted;
+};
+
+bool Choosing(void* context) {
+    auto* choice = static_cast<Choice*>(context);
+    choice->wanted = director::MeleeWanted(choice->controller);
+    return true;
+}
+
+std::uint64_t __fastcall GateDetour(const SDK::UObject* const* who, const SDK::FAIActionData* action) {
+    const std::uint64_t open = g_gate(who, action);
+    if (!(open & 0xff) || !who || !action || action->ActionType != SDK::EAIAction::Melee) return open;
+    Choice choice{*who, true};
+    Guard(&Choosing, &choice);
+    return choice.wanted ? open : 0;
+}
+
 struct Line {
     const SDK::UObject* character;
     const SDK::FString* key;
@@ -283,6 +348,10 @@ void InstallNativeHooks() {
          "AddExposedToStimulusTag");
     Hook(kVoiceRva, kVoiceBytes, reinterpret_cast<void*>(&VoiceDetour), reinterpret_cast<void**>(&g_voice),
          "PlayRawVO");
+    g_meleeHooked = Hook(kMeleeRva, kMeleeBytes, reinterpret_cast<void*>(&MeleeDetour),
+                         reinterpret_cast<void**>(&g_melee), "AI_DoMelee");
+    Hook(kGateRva, kGateBytes, reinterpret_cast<void*>(&GateDetour), reinterpret_cast<void**>(&g_gate),
+         "the action gates");
 
     g_triggerHooked = Hook(kAimRva, kAimBytes, reinterpret_cast<void*>(&AimDetour), reinterpret_cast<void**>(&g_aim),
                            "ComputeAimAndTrace");
@@ -307,6 +376,14 @@ bool CanString() {
 
 bool SensesHooked() {
     return g_sensesHooked;
+}
+
+bool MeleeHooked() {
+    return g_meleeHooked;
+}
+
+void CallMelee(SDK::AActor* character, SDK::AActor* target) {
+    if (g_meleeHooked) MeleeDetour(character, target);
 }
 
 }  // namespace mod

@@ -231,6 +231,7 @@ void Load() {
     Read(L"Features", L"Lean", c.lean);
     Read(L"Features", L"Placement", c.placement);
     Read(L"Features", L"Senses", c.senses);
+    Read(L"Features", L"Melee", c.melee);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);

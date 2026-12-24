@@ -13,6 +13,7 @@
 #include "lean.h"
 #include "placement.h"
 #include "log.h"
+#include "melee.h"
 #include "mind.h"
 #include "natives.h"
 #include "overlay.h"
@@ -90,14 +91,15 @@ std::string Status() {
     snprintf(text, sizeof text,
              "NeoAI %s  (F7 on/off, F8 hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s",
+             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s",
              g_change ? "ON" : "OFF (stock AI)", suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
              !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
              cfg.lean && cfg.placement ? "on" : "off",
-             !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off");
+             !SensesHooked() ? "UNAVAILABLE" : cfg.senses ? "on" : "off",
+             !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off");
     return text;
 }
 
@@ -110,6 +112,7 @@ void EnterWorld(const SDK::UWorld* world) {
     lean::Reset();
     placement::Reset();
     shotlog::Reset();
+    melee::Reset();
     stage::Reset();
     targeting::Reset();  // nothing of the old level's to give back
     g_acting = false;
@@ -453,6 +456,7 @@ void Frame() {
     g_acting = acting;
     stage::Frame(world, &g_roster, now);
     shotlog::Flush(now);
+    melee::Flush(now);
 
     if (g_announced == 0 && g_roster.All().size() > 1) {
         g_announced = g_roster.All().size();
@@ -549,6 +553,44 @@ void AfterPull(fire::Pull& pull) {
     fire::AfterPull(g_roster, pull, game::Time(world));
 }
 
+bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target) {
+    const perf::Scope timed;
+    SDK::UWorld* world = Live();
+    if (!world) return false;
+    Agent* agent = g_roster.Find(attacker);
+    const Agent* victim = g_roster.Find(target);
+    if (!agent || !agent->ai || !victim) return false;
+    return melee::HoldSwing(world, *agent, *victim, game::Time(world), g_change);
+}
+
+bool MeleeWanted(const SDK::UObject* controller) {
+    if (!g_change || !Cfg().melee || !controller) return true;
+    SDK::UWorld* world = Live();
+    if (!world) return true;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self || !game::IsAlive(brain->TargetingComponent)) return true;
+    // Whom the melee action would go for (the game's own choice).
+    const SDK::AActor* target = brain->TargetingComponent->TrackedTarget;
+    if (!target) target = brain->TargetingComponent->LastTrackedTarget;
+    const Agent* victim = g_roster.Find(target);
+    return !victim || melee::Wanted(world, *self, *victim, game::Time(world), g_change);
+}
+
+void SetMaster(bool on) {
+    if (g_change == on) return;
+    g_change = on;
+    Log("Behaviour changes %s", g_change ? "ON" : "OFF");
+}
+
+void SwingStarted(const SDK::UObject* attacker) {
+    const perf::Scope timed;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    if (Agent* agent = g_roster.Find(attacker)) melee::Started(*agent, game::Time(world));
+}
+
 int GameTick(fire::Due* out, int capacity) {
     perf::NextFrame();
     const perf::Scope timed;
@@ -604,6 +646,12 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             break;
         case Event::Hitscan:
             shotlog::Hitscan(object, params);
+            break;
+        case Event::MeleeSweep:
+            melee::Swept(g_roster, object, now);
+            break;
+        case Event::Meleed:
+            melee::Meleed(object, params);
             break;
         case Event::Downed:
             if (Agent* victim = g_roster.Find(object)) OnDowned(world, *victim);

@@ -2,7 +2,7 @@
 
 Same build as hooks.md (v1.6.1, shipping exe `b1a96b28e6a489e7...`); RVAs are for it. **C** = confirmed by
 disassembly/decompile or asset data. **I** = inferred, verify at run time. Function names that are not
-reflected UFunctions are **my labels**. Static research only: nothing here was seen running.
+reflected UFunctions are **my labels**. Static research, except where marked as measured in game.
 
 ## Re-running the checks
 
@@ -61,25 +61,35 @@ zeroes `TimeSinceLastAggressiveForce` (`+0x22E0`). Montage: suspect with vest `t
   ballistic shield multiplies (config `PlayerShieldedMeleeDamageMultiplier`, 0.7 per comment in data: **I**).
 - Damage to an AI: health only if the attacker holds an `AMeleeWeapon`; otherwise stagger, voice, morale.
 
-### Timing (C, `montage_notifies.py`)
+### Timing (C, `montage_notifies.py`; measured in game 2026-12-23)
 
-| Montage | Notify at (montage s) | Notes |
-|---|---|---|
-| `tp_melee` (6 variants) | 0.45 – 0.62, rate 1 | **root motion: the attacker lunges** (distance not measured) |
-| `tp_spct_knife` | 0.37 / 0.49, rate 1.3 (≈0.29 / 0.38 real) | upper body only, can walk |
-| `tp_spct_detonatevest` | ≈0.6 (vest explodes) | |
+| Held | Montage (a, b) | Notify, game seconds | Root motion at the notify |
+|---|---|---|---|
+| long gun | `tp_spct_rif_melee_a`, `_b` | 0.442, 0.497 | forward 60, 46 cm |
+| pistol | `tp_spct_wp_melee_a`, `_b` | 0.458, 0.618 | forward 44, 75 cm |
+| nothing | `tp_spct_melee_a`, `_b` | 0.448, 0.604 | forward 72, 81 cm; `a` also 21-24 cm left |
+| knife | `tp_spct_knife_attack_1`, `_2` | 0.379, 0.281 | none (upper body; the legs keep their pace) |
+| bomb vest | `tp_spct_detonatevest` | ≈0.6 (vest explodes; asset only) | |
+
+`scripts/tests/melee.ps1 -Plan measure` re-measures the first four rows. Also seen there:
+
+- The attacker turns after its focus during the windup, roughly as a first-order lag at 5 /s (bare
+  hands faster, and not after their own side step).
+- Two bodies do not get closer than 75 cm between centres.
+- The player's body (pelvis) stands about 30 cm behind the actor location; an AI's is on it. The
+  sweep meets the middle of a body from about 173 cm ahead (150 + 23) and up to 30 cm to the side.
+- The montage does not reach its notify when something else takes over (a weapon switch, say), and a
+  crouched attacker with a knife plays none at all.
+- A blow with gun or fist from about a metre or closer costs the attacker a few percent of health.
 
 ### Mod hooks and formula
 
-- **Read**: attacker and target location/velocity, capsule radius, attacker forward, equipped item class
-  (knife or not), Morale, stun, a Visibility line between them.
-- **Veto/delay**: detour `4B1C0B0`; return without calling it. The action ends as "montage not playing" and is
-  re-scored (action cooldown 2-3 s), so a veto is also a delay (**I** for the re-score). Covers charge-melee too.
+- **Built**: `AI_DoMelee` `4B1C0B0` (veto: return without calling it; also covers the charge) and the
+  decision gate `4A96DA0` (hooks.md) for `ActionType` Melee, so that a poor swing is not chosen at all.
+  The formula is design.md §7c.
+- A vetoed swing does not leave the AI stuck: told that no swing could land, a knife suspect kept
+  walking after the player, and swung again as soon as it could (`melee.ps1`, the `natural` checks).
 - Fallback without a native hook: skip ProcessEvent `Server_DoMelee` or `OnMelee` (whiff after the swing).
-- Odds, to be tuned in core: `t` = notify time; predict the target relative to the attacker at `t`;
-  `along`/`lat` = that offset on the attacker's facing; `reach = 160 + R_target + lunge`, `half = 10 + R_target`;
-  `p = P(along + e1 <= reach) * P(|lat + e2| <= half)`, `e` = normal with sigma growing with target speed and
-  falling with skill. Feed the AI's own reading with skill-dependent noise on distance, speed and `t`.
 
 ## 2. Throws
 
