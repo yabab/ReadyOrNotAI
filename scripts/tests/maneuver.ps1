@@ -1,14 +1,15 @@
 # Push, hold or give ground, taking doors and staying together, in one mission:
 #   - a suspect who hears the player through a shut door decides something, and names why;
 #   - one that advances takes the door (opens, peeks, kicks or flashes it);
-#   - after contact the player moves without a sound: where the suspect is going stays put;
+#   - after that the player moves without a sound: where they are thought to be stays put;
 #   - a badly hurt one does not advance;
-#   - two practised suspects side by side with nothing known: one stays with the other;
-#   - with Tactics=0 none of it happens.
-# Postures go by each suspect's nerve, so several get the chance. Exit 1 on any failure.
-# About six minutes.
+#   - with Tactics=0 none of it happens;
+#   - two practised suspects side by side with nothing known: one stays with the other.
+# Postures go by each suspect's nerve, so several get the chance. A case that could not be
+# staged fails. Exit 1 on any failure. About six minutes.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+. (Join-Path $PSScriptRoot 'lib\Cast.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -16,77 +17,38 @@ function Assert-That([bool]$Condition, [string]$What) {
     Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
     if (-not $Condition) { $failures.Add($What) }
 }
-function Stage([string]$Command, [double]$Seconds = 60) { Send-Stage $Command -Seconds $Seconds -AllowFail }
-function Fields([string]$Command) { ConvertFrom-StageText (Stage $Command).Message }
-function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]$_ }) }
-function Join-Point($P) { '{0:0},{1:0},{2:0}' -f $P[0], $P[1], $P[2] }
-function Gap($A, $B) { [math]::Sqrt([math]::Pow($A[0] - $B[0], 2) + [math]::Pow($A[1] - $B[1], 2)) }
-function Set-Setting($Section, $Key, $Value) {
-    Set-IniValue -Path (Get-TestPaths).Ini -Section $Section -Key $Key -Value $Value
-    Start-Sleep -Seconds 2.5
-}
 
-$script:pool = [System.Collections.Generic.Queue[int]]::new()
-function Get-Suspect([int]$Skill = -1) {
-    $passed = [System.Collections.Generic.List[int]]::new()
-    $found = $null
-    while ($script:pool.Count -and $null -eq $found) {
-        $id = $script:pool.Dequeue()
-        $state = Fields "state who=$id"
-        if ($state.down -ne '0' -or $state.surrendered -ne '0') { continue }
-        if ($Skill -ge 0 -and [int](Fields "mind who=$id").skill -lt $Skill) { $passed.Add($id); continue }
-        $found = $id
-    }
-    foreach ($id in $passed) { $script:pool.Enqueue($id) }
-    return $found
-}
-function Get-AtDoor {
-    while ($true) {
-        $who = Get-Suspect
-        if ($null -eq $who) { return $null }
-        foreach ($item in (Stage "rooms who=$who").Items) {
-            $way = ConvertFrom-StageText $item
-            if ([int]$way.door -ge 0 -and $way.open -eq '0') {
-                return [pscustomobject]@{ who = $who; door = [int]$way.door; mine = Point $way.mine
-                    beyond = Point $way.beyond }
-            }
-        }
-    }
-}
 # The player makes a noise on the far side of the door; what the suspect does about it.
-function Hear-Beyond($At, [double]$Seconds = 12, [double]$Health = 1) {
+function Hear-Beyond($At, [double]$Seconds = 12, [double]$Health = 1, [double]$Stress = -1) {
     [void](Stage 'release')
-    [void](Stage "park keep=$($At.who)")
     [void](Stage "door id=$($At.door) who=$($At.who) action=close")
     [void](Stage "teleport who=$($At.who) pos=$(Join-Point $At.mine)")
     [void](Stage "teleport who=player pos=$(Join-Point $At.beyond)")
-    [void](Stage "set who=$($At.who) health=$Health")
+    [void](Stage "set who=$($At.who) health=$Health stress=$Stress")
     [void](Stage "face who=$($At.who) at=player")
     Start-Sleep -Milliseconds 500
     [void](Stage "noise who=player pos=$(Join-Point $At.beyond) tag=Gunshot loud=2.5")
     $result = [pscustomobject]@{ postures = [System.Collections.Generic.List[string]]::new()
-        entries = [System.Collections.Generic.List[string]]::new(); goals = [System.Collections.Generic.List[string]]::new()
-        opened = $false; moved = 0 }
+        entries = [System.Collections.Generic.List[string]]::new()
+        heard = $false; opened = $false; moved = 0 }
     $until = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $until) {
         $t = Fields "tactics who=$($At.who)"
         if ($t.posture) { $result.postures.Add($t.posture) }
         if ($t.task -eq 'door') { $result.entries.Add($t.entry) }
-        if ($t.walking -eq '1') { $result.goals.Add($t.goal) }
+        if ($t.contact -and [double]$t.contact -ge 0) { $result.heard = $true }
         Start-Sleep -Milliseconds 500
     }
-    foreach ($item in (Stage 'doors range=100000').Items) {
-        $d = ConvertFrom-StageText $item
-        if ([int]$d.id -eq $At.door) { $result.opened = $d.open -eq '1' }
-    }
+    $result.opened = -not (Test-Shut $At.door)
     $result.moved = Gap (Point (Fields "state who=$($At.who)").pos) $At.mine
     return $result
 }
 function Say-Result($Who, $R) {
-    Write-Host ("  suspect {0}: {1}; entry {2}; door open {3}; {4:0} cm from the start" -f $Who,
+    Write-Host ("  suspect {0}: heard {1}; {2}; entry {3}; door open {4}; {5:0} cm from the start" -f $Who, $R.heard,
         (($R.postures | Select-Object -Unique) -join ','), (($R.entries | Select-Object -Unique) -join ','),
         $R.opened, $R.moved)
 }
+function Test-Pushes($R) { @($R.postures | Where-Object { $_ -eq 'advance' -or $_ -eq 'flank' }).Count -gt 0 }
 
 $out = Join-Path $repo ('out\tests\maneuver-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
@@ -94,83 +56,130 @@ try {
         'Features/Search' = 0 }
     Open-Mission
     [void](Stage 'god on=1')
-    Get-Characters | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' -and $_.down -eq '0' } |
-        ForEach-Object { $script:pool.Enqueue([int]$_.id) }
+    [void](Stage 'navsample count=600 radius=7000' 120)
+    $cast = Initialize-Cast
+    $doors = Find-Doors
+    Assert-That ($cast -ge 8 -and $doors -ge 1) "characters and doors to stage with ($cast armed suspects, $doors shut doors)"
 
-    $decided = 0; $advanced = 0; $took = 0; $advancer = $null; $advanceAt = $null; $tried = 0
-    while ($tried -lt 6 -and ($took -lt 1 -or $decided -lt 2)) {
+    # Set aside for the last case, before the others use them up.
+    $pair = @()
+    foreach ($i in 1..2) { $id = Get-Suspect -Skill 2; if ($null -ne $id) { $pair += $id } }
+
+    # ---- deciding, and taking the door ---------------------------------------------------
+    $heard = 0; $decided = 0; $advanced = 0; $took = 0; $advancer = $null; $advanceAt = $null
+    foreach ($attempt in 1..6) {
+        if ($took -ge 1 -and $decided -ge 2) { break }
         $at = Get-AtDoor
         if (-not $at) { break }
-        $tried++
         $r = Hear-Beyond $at
         Say-Result $at.who $r
+        if (-not $r.heard) { Remove-Suspect $at.who; continue }
+        $heard++
         if (@($r.postures | Where-Object { $_ -ne 'stock' }).Count) { $decided++ }
-        if (@($r.postures | Where-Object { $_ -eq 'advance' -or $_ -eq 'flank' }).Count) {
-            $advanced++; $advancer = $at.who; $advanceAt = $at
+        if (Test-Pushes $r) {
+            $advanced++
             if ($r.opened -or $r.entries.Count) { $took++ }
+            if (-not $advancer) { $advancer = $at.who; $advanceAt = $at; continue }
         }
+        Remove-Suspect $at.who
     }
-    Assert-That ($decided -ge 1) "suspects who hear someone decide what to do ($decided of $tried)"
-    Assert-That ($advanced -eq 0 -or $took -ge 1) "one that advances takes the door ($took of $advanced)"
+    Assert-That ($heard -ge 1) "could be staged: a suspect who heard the player through a door ($heard)"
+    Assert-That ($decided -ge 1) "suspects who hear someone decide what to do ($decided of $heard)"
+    Assert-That ($advanced -ge 1) "could be staged: a suspect who advances ($advanced of $heard)"
+    if ($advanced) { Assert-That ($took -ge 1) "one that advances takes the door ($took of $advanced)" }
 
+    # ---- a silent player does not move the belief ----------------------------------------
     if ($advancer) {
-        # The same again; then the player walks off without a sound.
         [void](Hear-Beyond $advanceAt 3)
-        $before = (Fields "tactics who=$advancer").believed
-        $off = @(($advanceAt.beyond[0] + 600), ($advanceAt.beyond[1] + 600), $advanceAt.beyond[2])
-        [void](Stage "teleport who=player pos=$(Join-Point $off)")
-        Start-Sleep -Seconds 1.5
-        $after = (Fields "tactics who=$advancer").believed
-        Assert-That ((Gap (Point $before) (Point $after)) -lt 250) `
-            "a player who leaves without a sound does not move where they are thought to be ($before -> $after)"
+        $before = Fields "tactics who=$advancer"
+        $hidden = Stage "hide who=player from=$advancer min=600 max=2500"
+        if ($hidden.Ok -and [double]$before.contact -ge 0) {
+            Start-Sleep -Seconds 1.5
+            $after = Fields "tactics who=$advancer"
+            Assert-That ((Gap (Point $before.believed) (Point $after.believed)) -lt 250) `
+                "a player who leaves without a sound does not move where they are thought to be ($($before.believed) -> $($after.believed))"
+        }
+        else { Assert-That $false "could be staged: the player leaving unheard ($($hidden.Message))" }
+        Remove-Suspect $advancer
     }
+    else { Assert-That $false 'could be staged: the silent move (nobody advanced)' }
 
+    # ---- badly hurt ----------------------------------------------------------------------
     $hurtAdvances = 0; $hurt = 0
-    while ($hurt -lt 2) {
+    foreach ($attempt in 1..3) {
+        if ($hurt -ge 2) { break }
         $at = Get-AtDoor
         if (-not $at) { break }
-        $hurt++
-        $r = Hear-Beyond $at 6 0.15
+        # Hurt and shaken: nerve cannot make up for both.
+        $r = Hear-Beyond $at 6 0.25 0.6
         Say-Result $at.who $r
-        if (@($r.postures | Where-Object { $_ -eq 'advance' -or $_ -eq 'flank' }).Count) { $hurtAdvances++ }
+        $state = Fields "state who=$($at.who)"
+        if ($r.heard -and $state.down -eq '0' -and [double]$state.health -lt 0.5) {
+            $hurt++
+            if (Test-Pushes $r) { $hurtAdvances++ }
+        }
+        else { Write-Host "  (not counted: health $($state.health), down $($state.down))" }
+        Remove-Suspect $at.who
     }
     if ($hurt) { Assert-That ($hurtAdvances -eq 0) "badly hurt ones do not advance ($hurtAdvances of $hurt)" }
+    else { Assert-That $false 'could be staged: a badly hurt suspect who heard the player' }
 
-    # Two practised ones side by side, nothing known.
-    $first = Get-Suspect -Skill 2; $second = Get-Suspect -Skill 2
-    if ($first -and $second) {
-        [void](Stage 'release')
-        [void](Stage "park keep=$first,$second")
-        $at = Point (Fields "state who=$first").pos
-        [void](Stage "teleport who=$second pos=$(Join-Point @(($at[0] + 250), $at[1], $at[2]))")
-        [void](Stage "face who=$first at=$second"); [void](Stage "face who=$second at=$first")
-        $followers = @()
-        foreach ($i in 1..16) {
-            Start-Sleep -Milliseconds 500
-            $followers = @(foreach ($id in $first, $second) {
-                    if ((Fields "tactics who=$id").posture -eq 'follow') { $id }
-                })
-            if ($followers.Count) { break }
-        }
-        Assert-That ($followers.Count -eq 1) "of two practised suspects one stays with the other ($($followers -join ','))"
-    }
-    else { Write-Host 'skipped: fewer than two practised suspects' }
-
+    # ---- switched off --------------------------------------------------------------------
     Set-Setting 'Features' 'Tactics' 0
-    $at = Get-AtDoor
-    if ($at) {
+    $off = 0; $acted = 0
+    foreach ($attempt in 1..2) {
+        if ($off -ge 1) { break }
+        $at = Get-AtDoor
+        if (-not $at) { break }
         $r = Hear-Beyond $at 6
-        Assert-That (@($r.postures | Where-Object { $_ -ne 'stock' }).Count -eq 0) 'with Tactics=0 none of it happens'
+        Say-Result $at.who $r
+        if ($r.heard) {
+            $off++
+            if (@($r.postures | Where-Object { $_ -ne 'stock' }).Count) { $acted++ }
+        }
+        Remove-Suspect $at.who
     }
+    if ($off) { Assert-That ($acted -eq 0) 'with Tactics=0 none of it happens' }
+    else { Assert-That $false 'could be staged: Tactics=0 (nobody heard the player)' }
+    Set-Setting 'Features' 'Tactics' 1
+
+    # ---- together ------------------------------------------------------------------------
+    # Last: everyone but the two goes, so neither has another to stay with.
+    if ($pair.Count -eq 2) {
+        $first = $pair[0]; $second = $pair[1]
+        Remove-Suspect @($script:castInPlay | Where-Object { $pair -notcontains $_ })
+        [void](Stage 'release')
+        $placed = Stage "place shooter=$first target=$second dist=250 tol=0.3 covermin=0.95 seed=7" 120
+        [void](Stage "hide who=player from=$first min=1500 max=6000")
+        if ($placed.Ok) {
+            $followers = @()
+            foreach ($i in 1..30) {      # what they heard before has to grow old
+                [void](Stage "face who=$first at=$second"); [void](Stage "face who=$second at=$first")
+                Start-Sleep -Seconds 1
+                $followers = @(foreach ($id in $first, $second) {
+                        if ((Fields "tactics who=$id").posture -eq 'follow') { $id }
+                    })
+                if ($followers.Count) { break }
+            }
+            Assert-That ($followers.Count -eq 1) "of two practised suspects one stays with the other ($($followers -join ','))"
+        }
+        else { Assert-That $false "could be staged: two suspects side by side ($($placed.Message))" }
+    }
+    else { Assert-That $false "could be staged: two practised suspects on this mission ($($pair.Count))" }
 
     $log = Get-SessionLog
     $log | Where-Object { $_ -match 'TACTICS|\] Rooms:|\] tactics:' } | Select-Object -Last 16 |
         ForEach-Object { Write-Host "  $_" }
     $faults = @($log | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
-    Write-Host "log: $(Save-SessionLog $out)"
+}
+catch {
+    Assert-That $false "the run stopped: $($_.Exception.Message)"
+    Write-Host $_.ScriptStackTrace
 }
 finally {
+    try { Write-Host "log: $(Save-SessionLog $out)" }
+    catch { Write-Host "log not saved: $($_.Exception.Message)" }
     Stop-GameTest
 }
 

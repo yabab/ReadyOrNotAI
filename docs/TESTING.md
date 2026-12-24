@@ -148,7 +148,10 @@ The overlay adds a `tactics:` line, and the log `TACTICS` lines and a `tactics:`
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 
-About 20 minutes; answers in `out\probes\<time>\answers.txt`. The questions are in
+About 20 minutes; answers in `out\probes\<time>\answers.txt`; what could not be staged is listed
+there as `NOT STAGED`. Answered so far: P1 (only the Tower mission's squads have breach rules,
+of the two looked at) and the first case of P2 (a wall stopped a round as predicted; through a
+door the player lost health). The questions are in
 [stock-ai/tactics.md](stock-ai/tactics.md) 8.
 
 | | question | if the answer is no |
@@ -346,9 +349,9 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
-| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. **Not yet run** |
-| `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. **Not yet run** |
-| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. **Not yet run** |
+| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. The first two have passed; the friend case is **not yet run** |
+| `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. **Not yet run** (its first run could not stage anyone) |
+| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
 | `movement.ps1` | about 5 min (an estimate) | no faster than your sprint, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. **Not yet run** |
 | `civilians.ps1` | about 6 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. **Not yet run** |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
@@ -380,6 +383,10 @@ happened to it.
 The checks and probes start the game with `CoverFire`, `Tactics`, `Throwables`, `Movement`,
 `Yield`, `CrouchUnderFire` and `Civilians` off unless they ask for them, so that the other checks
 measure what they did before.
+
+A character parked under the map is gone from the mod and cannot be brought back, so the tactics
+checks and probes keep the suspects they will use and park only the rest and the finished ones
+(`lib\Cast.ps1`). In `place`, `covermin` and `covermax` are the share of the target **in view**.
 
 ### How a hit is observed, and what that cannot tell
 

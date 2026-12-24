@@ -2,11 +2,13 @@
 # only the Tower mission's MLO suspects carry any.
 #   - one who loses sight of the player in the open throws it at where the player was, and it
 #     goes off near there;
-#   - none throws with a friend beside that spot (practised), with Throwables=0, or with
-#     nothing to throw.
-# Exit 1 on any failure. About six minutes.
+#   - none throws with a friend beside that spot (practised), with nothing to throw, or with
+#     Throwables=0.
+# Throws and their reasons are read from the log (Debug Trace) and the stage. A case that could
+# not be staged fails. Exit 1 on any failure. About six minutes.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+. (Join-Path $PSScriptRoot 'lib\Cast.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -14,34 +16,16 @@ function Assert-That([bool]$Condition, [string]$What) {
     Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
     if (-not $Condition) { $failures.Add($What) }
 }
-function Stage([string]$Command, [double]$Seconds = 60) { Send-Stage $Command -Seconds $Seconds -AllowFail }
-function Fields([string]$Command) { ConvertFrom-StageText (Stage $Command).Message }
-function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]$_ }) }
-function Join-Point($P) { '{0:0},{1:0},{2:0}' -f $P[0], $P[1], $P[2] }
-function Set-Setting($Section, $Key, $Value) {
-    Set-IniValue -Path (Get-TestPaths).Ini -Section $Section -Key $Key -Value $Value
-    Start-Sleep -Seconds 2.5
-}
 
-$script:pool = [System.Collections.Generic.Queue[int]]::new()
-function Get-Suspect([int]$Skill = -1) {
-    while ($script:pool.Count) {
-        $id = $script:pool.Dequeue()
-        $state = Fields "state who=$id"
-        if ($state.down -ne '0' -or $state.surrendered -ne '0') { continue }
-        if ($Skill -ge 0 -and [int](Fields "mind who=$id").skill -lt $Skill) { continue }
-        return $id
-    }
-    return $null
-}
-
-# The suspect sees the player across open ground, who then goes out of sight. A friend,
-# when given, waits beside where the player was seen. Returns that spot, or nothing.
+# The suspect sees the player across open ground (at least 95% of them in view), who then goes
+# out of sight. A friend, when given, waits beside where the player was seen. Returns that
+# spot, or nothing when it could not be staged.
+$script:seed = 0
 function Show-AndGo($Who, [switch]$NoGrenade, $Friend) {
     [void](Stage 'release')
-    [void](Stage "park keep=$((@($Who) + $(if ($Friend) { $Friend })) -join ',')")
-    $placed = Stage "place shooter=$Who target=player dist=1000 covermin=0 covermax=0.05 seed=$($Who % 97)" 120
-    if (-not $placed.Ok) { return $null }
+    $script:seed++
+    $placed = Stage "place shooter=$Who target=player dist=1000 covermin=0.95 seed=$script:seed" 120
+    if (-not $placed.Ok) { Write-Host "  suspect ${Who}: no open spot ($($placed.Message))"; return $null }
     $to = Point (ConvertFrom-StageText $placed.Message).to
     if (-not $NoGrenade) { [void](Stage "give who=$Who item=Grenade_Flashbang_V2") }
     if ($Friend) {
@@ -50,26 +34,30 @@ function Show-AndGo($Who, [switch]$NoGrenade, $Friend) {
         [void](Stage "face who=$Friend at=player")
     }
     $seen = $false
-    foreach ($i in 1..10) {
+    foreach ($i in 1..20) {
+        [void](Stage "face who=$Who at=player")   # the game turns them away otherwise
         Start-Sleep -Milliseconds 200
         $b = Fields "beliefs who=$Who about=player"
-        if ([double]$b.sightAge -ge 0 -and [double]$b.sightAge -lt 0.4) { $seen = $true; break }
+        if ($b.sightAge -and [double]$b.sightAge -ge 0 -and [double]$b.sightAge -lt 0.4) { $seen = $true; break }
     }
-    if (-not $seen) { return $null }
+    if (-not $seen) {
+        $doing = Fields "doing who=$Who"
+        Write-Host "  suspect ${Who} never saw the player (activity $($doing.activity), pos $($doing.pos))"
+        return $null
+    }
+    if ($Friend) { Start-Sleep -Seconds 1.5 }     # time to see who stands there
     $hidden = Stage "hide who=player from=$Who min=600 max=2500"
-    if (-not $hidden.Ok) { return $null }
+    if (-not $hidden.Ok) { Write-Host "  suspect ${Who}: nowhere to hide ($($hidden.Message))"; return $null }
     return $to
 }
-# What the log says went off since line $From: how far from $Spot, or -1.
+# What the log says went off since mark $From: how far from $Spot, or -1.
 function Get-Bang([int]$From, $Spot) {
-    $line = @((Get-SessionLog) | Select-Object -Skip $From |
-        Where-Object { $_ -match 'Grenade type \d+ went off at' }) | Select-Object -First 1
+    $line = @(Get-Lines $From 'Grenade type \d+ went off at') | Select-Object -First 1
     if ($line -and $line -match 'went off at (-?\d+) (-?\d+)') {
-        return [math]::Sqrt([math]::Pow([double]$Matches[1] - $Spot[0], 2) + [math]::Pow([double]$Matches[2] - $Spot[1], 2))
+        return Gap @([double]$Matches[1], [double]$Matches[2]) $Spot
     }
     return -1
 }
-function Get-Throws { @((Get-SessionLog) | Where-Object { $_ -match 'TACTICS .*: throws at' }).Count }
 
 $out = Join-Path $repo ('out\tests\throwables-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
@@ -78,66 +66,96 @@ try {
     Open-Mission
     [void](Stage 'god on=1')
     [void](Stage 'navsample count=600 radius=7000' 120)
-    Get-Characters | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' -and $_.down -eq '0' } |
-        ForEach-Object { $script:pool.Enqueue([int]$_.id) }
+    $cast = Initialize-Cast
+    Assert-That ($cast -ge 8) "characters to stage with ($cast armed suspects)"
 
+    # Set aside for the friend case, before the first case uses them up.
+    $practised = @()
+    foreach ($i in 1..2) { $id = Get-Suspect -Skill 2; if ($null -ne $id) { $practised += $id } }
+
+    # ---- at where the player was ---------------------------------------------------------
     $threw = 0; $landed = @(); $tried = 0
-    while ($tried -lt 6 -and $threw -lt 2) {
+    foreach ($attempt in 1..5) {
+        if ($threw -ge 2) { break }
         $who = Get-Suspect
         if ($null -eq $who) { break }
-        $from = (Get-SessionLog).Count
-        $before = Get-Throws
+        $name = Get-Name $who
+        $from = Get-LogMark
         $spot = Show-AndGo $who
-        if (-not $spot) { continue }
+        if (-not $spot) { Remove-Suspect $who; continue }
         $tried++
         Start-Sleep -Seconds 9
-        if ((Get-Throws) -gt $before) {
+        if ((Get-Throws $name $from) -gt 0) {
             $threw++
             $miss = Get-Bang $from $spot
             $landed += $miss
             Write-Host ("  suspect {0} threw; it went off {1:0} cm from where the player had been" -f $who, $miss)
         }
         else { Write-Host "  suspect $who did not throw: $((Fields "tactics who=$who").throwWhy)" }
+        Remove-Suspect $who
     }
+    Assert-That ($tried -ge 1) "could be staged: a suspect who saw the player and lost them ($tried)"
     Assert-That ($threw -ge 1) "a suspect throws at where the player was ($threw of $tried)"
     Assert-That (@($landed | Where-Object { $_ -ge 0 -and $_ -lt 350 }).Count -ge 1) 'and it goes off near there'
 
-    $friendly = 0; $tried = 0
-    while ($tried -lt 3) {
-        $who = Get-Suspect -Skill 2
-        $friend = Get-Suspect
-        if ($null -eq $who -or $null -eq $friend) { break }
-        $before = Get-Throws
-        if (-not (Show-AndGo $who -Friend $friend)) { continue }
-        $tried++
-        Start-Sleep -Seconds 9
-        $friendly += (Get-Throws) - $before
+    # ---- a friend beside the spot --------------------------------------------------------
+    Assert-That ($practised.Count -ge 1) "could be staged: practised suspects on this mission ($($practised.Count))"
+    $friendly = 0; $weighed = 0
+    foreach ($who in $practised) {
+        $friend = Get-Suspect -Again
+        if ($null -eq $friend) { break }
+        $name = Get-Name $who
+        $from = Get-LogMark
+        if (-not (Show-AndGo $who -Friend $friend)) { Remove-Suspect $who; continue }
+        $why = @{}
+        foreach ($i in 1..16) {
+            Start-Sleep -Milliseconds 500
+            $why[[string](Fields "tactics who=$who").throwWhy] = $true
+        }
+        $throws = Get-Throws $name $from
+        $friendly += $throws
+        if ($throws -gt 0 -or $why['a_friend_near_it']) { $weighed++ }
+        Write-Host "  suspect $who with $friend beside the spot: $throws throws; reasons $($why.Keys -join ',')"
+        Remove-Suspect $who
     }
-    if ($tried) { Assert-That ($friendly -eq 0) "a practised suspect does not throw with a friend beside the spot" }
-    else { Write-Host 'skipped: no practised suspect' }
+    if ($weighed) { Assert-That ($friendly -eq 0) "a practised suspect does not throw with a friend beside the spot ($weighed weighed)" }
+    else { Assert-That $false 'could be staged: a practised suspect weighing a throw with a friend beside the spot' }
 
-    foreach ($case in @(@('with nothing to throw', $true, 1), @('with Throwables=0', $false, 0))) {
-        Set-Setting 'Features' 'Throwables' $case[2]
-        $count = 0; $tried = 0
-        while ($tried -lt 3) {
+    # ---- nothing to throw, and switched off ----------------------------------------------
+    foreach ($case in @(@{ what = 'with nothing to throw'; bare = $true; on = 1 },
+            @{ what = 'with Throwables=0'; bare = $false; on = 0 })) {
+        Set-Setting 'Features' 'Throwables' $case.on
+        $count = 0; $tried = 0; $back = @()
+        foreach ($attempt in 1..3) {
+            if ($tried -ge 2) { break }
             $who = Get-Suspect
             if ($null -eq $who) { break }
-            $before = Get-Throws
-            if (-not (Show-AndGo $who -NoGrenade:$case[1])) { continue }
+            $name = Get-Name $who
+            $from = Get-LogMark
+            if (-not (Show-AndGo $who -NoGrenade:$case.bare)) { Remove-Suspect $who; continue }
             $tried++
             Start-Sleep -Seconds 8
-            $count += (Get-Throws) - $before
+            $count += Get-Throws $name $from
+            # Given nothing, they can serve the next case.
+            if ($case.bare) { $back += $who } else { Remove-Suspect $who }
         }
-        Assert-That ($count -eq 0) "$($case[0]) nothing is thrown ($tried tried)"
+        foreach ($id in $back) { Restore-Suspect $id }
+        if ($tried) { Assert-That ($count -eq 0) "$($case.what) nothing is thrown ($tried tried)" }
+        else { Assert-That $false "could be staged: $($case.what)" }
     }
 
     $log = Get-SessionLog
     $log | Where-Object { $_ -match 'TACTICS' } | Select-Object -Last 12 | ForEach-Object { Write-Host "  $_" }
     $faults = @($log | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
-    Write-Host "log: $(Save-SessionLog $out)"
+}
+catch {
+    Assert-That $false "the run stopped: $($_.Exception.Message)"
+    Write-Host $_.ScriptStackTrace
 }
 finally {
+    try { Write-Host "log: $(Save-SessionLog $out)" }
+    catch { Write-Host "log not saved: $($_.Exception.Message)" }
     Stop-GameTest
 }
 
