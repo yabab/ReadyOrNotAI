@@ -32,6 +32,9 @@ bool PressTeam(SDK::UWorld* world, int team);        // 1 red, 2 blue, 5 gold
 bool PressBack(SDK::UWorld* world);
 bool PressLine(SDK::UWorld* world, int line);  // 1..9 of the page shown
 bool CloseMenu(SDK::UWorld* world);
+// The OpenSwatCommand button: the game's own way in, also while the menus are not ours, so a
+// test can ask the same of the game's menu.
+bool PressOpen(SDK::UWorld* world);
 // The next member page faults half-way, to check what that leaves behind.
 void FaultNext();
 

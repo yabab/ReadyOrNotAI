@@ -11,7 +11,10 @@
 #   - Equip changes what a member holds, and it stays in their hands;
 #   - the master switch and [Features] Orders=0 give the game its own menus back.
 # Then with real key presses (only while the game window is in front): the bindings of
-# Input.ini and NeoAI.ini, and that F11 does not change the window.
+# Input.ini and NeoAI.ini, and that F11 does not change the window. This moves the mouse
+# pointer to the middle of the game window and clicks its middle button there.
+# Where a stack up or the BACK key fails, the same is asked of the game's own menu, so the
+# output says whether the mod or the staging is at fault.
 # Exit 1 on any failure.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -27,14 +30,16 @@ function Assert-That([bool]$Condition, [string]$What) {
 function Get-Menu {
     $items = @((Send-Stage 'menu do=show').Items)
     $menu = [pscustomobject]@{ Open = $false; Team = 0; Depth = 0; Member = 'none'; Bottom = -1; BottomText = ''
-        Title = ''; Lines = @() }
-    if ($items.Count -eq 0 -or
-        $items[0] -notmatch '^open=1 team=(\d+) depth=(-?\d+) member=(\S+) bottom=(-?\d+) bottomtext=(.*?) title=(.*)$') {
+        Title = ''; Heading = $false; Lines = @() }
+    if ($items.Count -eq 0 -or $items[0] -notmatch
+        '^open=1 team=(\d+) depth=(-?\d+) member=(\S+) bottom=(-?\d+) heading=(-?\d+) bottomtext=(.*?) title=(.*)$') {
         return $menu
     }
     $menu.Open = $true
     $menu.Team = [int]$Matches[1]; $menu.Depth = [int]$Matches[2]; $menu.Member = $Matches[3]
-    $menu.Bottom = [int]$Matches[4]; $menu.BottomText = $Matches[5]; $menu.Title = $Matches[6]
+    $menu.Bottom = [int]$Matches[4]; $menu.BottomText = $Matches[6]; $menu.Title = $Matches[7]
+    # ESlateVisibility 1 and 2: collapsed and hidden.
+    $menu.Heading = @(0, 3, 4) -contains [int]$Matches[5]
     $menu.Lines = @($items | Select-Object -Skip 1 | ForEach-Object {
             if ($_ -match '^line=([\d.]+) type=(\d+) subs=(\d+) target=(.*?) target2=(.*?) text=(.*)$') {
                 [pscustomobject]@{ Path = $Matches[1]; Type = [int]$Matches[2]; Subs = [int]$Matches[3]
@@ -86,9 +91,15 @@ Add-Type -Namespace NeoAITest -Name Window -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
 [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
+[StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 '@
+$digits = 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'
 function Get-KeyCode([string]$Name) {
     if ($Name -match '^F(\d+)$') { return 0x6F + [int]$Matches[1] }
+    if ($digits -contains $Name) { return 0x31 + $digits.IndexOf($Name) }
     switch ($Name) { 'Tab' { 0x09 } 'Insert' { 0x2D } 'Home' { 0x24 } default { 0 } }
 }
 # The key bound to an action: the user's Input.ini.
@@ -121,6 +132,85 @@ function Send-GameKey([string]$Name) {
     Start-Sleep -Milliseconds 900
     return $true
 }
+# A middle click in the middle of the game window, only into the game.
+function Send-GameClick {
+    if (-not (Test-GameInFront)) { return $false }
+    $window = (Get-Process -Id (Get-GamePid)).MainWindowHandle
+    $size = New-Object NeoAITest.Window+Rect
+    [void][NeoAITest.Window]::GetClientRect($window, [ref]$size)
+    $middle = New-Object NeoAITest.Window+Point
+    $middle.X = [int]($size.Right / 2); $middle.Y = [int]($size.Bottom / 2)
+    [void][NeoAITest.Window]::ClientToScreen($window, [ref]$middle)
+    [void][NeoAITest.Window]::SetCursorPos($middle.X, $middle.Y)
+    [NeoAITest.Window]::mouse_event(0x20, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 120
+    [NeoAITest.Window]::mouse_event(0x40, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 900
+    return $true
+}
+# Opens the menu as a player does, with the OpenSwatCommand button. A player has also clicked
+# into the game window long before that; a mission the stage started never has been, and then a
+# widget can hold the keyboard and take Tab for itself. The first click of all may only do that.
+function Open-ByButton {
+    Close-Menu
+    if ((Get-BoundKey 'OpenSwatCommand') -ne 'MiddleMouseButton' -or -not (Send-GameClick)) { return $false }
+    if (-not (Get-Menu).Open) { [void](Send-GameClick) }
+    return (Get-Menu).Open
+}
+# How many key presses have reached the menu's handler since line `$Mark` of the log.
+function Get-KeysHeard([int]$Mark) {
+    @((Get-SessionLog) | Select-Object -Skip $Mark | Where-Object { $_ -match 'Orders step: menu key' }).Count
+}
+
+# ---- Staging ----------------------------------------------------------------------------
+# Stands the officers on the floor at the player's side of a door, further from it than the
+# player and so out of view. A stack up is only fair to ask of officers who can walk there.
+# Returns how many could be placed.
+function Move-Squad($Door) {
+    $placed = 0; $dist = 280
+    foreach ($officer in $officers) {
+        while ($dist -le 1000) {
+            $reply = Send-Stage "atdoor who=$($officer.id) id=$($Door.Id) side=$($Door.Side) dist=$dist nav=1" -AllowFail
+            $dist += 90
+            if ($reply.Ok) { $placed++; break }
+        }
+    }
+    Start-Sleep -Seconds 2
+    return $placed
+}
+# Every officer's place in a queue, waiting for up to 60 s for all of `$Who` to have one.
+function Wait-Stacked([string[]]$Who) {
+    $until = (Get-Date).AddSeconds(60)
+    do { Start-Sleep -Seconds 2; $squad = @(Get-Squad) }
+    while (@($squad | Where-Object { $Who -contains $_.Codename -and $_.Area -eq 0 }).Count -gt 0 -and
+        (Get-Date) -lt $until)
+    return $squad
+}
+function Format-Queue($Squad) {
+    ($Squad | ForEach-Object { "$($_.Codename) $($_.Area):$($_.Place) $($_.Activity) at $($_.Position)" }) -join ', '
+}
+# The team's Stack Up from the game's own menu, at the same door from the same start: says
+# whether a failed stack up is the mod's doing or the staging's.
+function Test-StockStack($Door) {
+    Set-Feature 0
+    [void](Invoke-Menu 'team' 'team=5')   # off: only picks the team
+    Set-LookingAtNothing
+    $fallIn = Find-Order (Invoke-Menu 'open') $types.FallIn
+    if ($fallIn) { Press-Path $fallIn.Path; Start-Sleep -Seconds 3 }   # out of any queue
+    Close-Menu
+    [void](Move-Squad $Door)
+    [void](Send-Stage "atdoor who=player id=$($Door.Id) side=$($Door.Side) dist=150")
+    Start-Sleep -Seconds 1
+    Write-Host "     control, before: $(Format-Queue @(Get-Squad))"
+    $stack = Find-Order (Invoke-Menu 'open') $types.StackUp
+    if (-not $stack) { Write-Host "     control: the game's own menu offers no Stack Up here" }
+    else {
+        Press-Path $stack.Path
+        Write-Host "     control, the game's own Stack Up: $(Format-Queue @(Wait-Stacked $names))"
+    }
+    Close-Menu
+    Set-Feature 1
+}
 
 $types = @{ MoveTo = 1; FallIn = 2..6; StackUp = 19; SwapWith = 79..90 }
 $out = Join-Path $repo ('out\tests\orders-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -149,8 +239,9 @@ try {
         $menu = Invoke-Menu 'member' "pos=$($positions[$officer.Codename])"
         $equip = @($menu.Lines | Where-Object { $_.Text -eq 'Equip...' })[0]
         $told = @($menu.Lines | Where-Object { $_.Target2 -eq $officer.Name })
-        Assert-That ($menu.Open -and $menu.Member -eq $officer.Codename -and
-            $menu.Title -eq $officer.Codename.ToUpper()) "$($officer.Codename)'s menu opens under their name (title $($menu.Title))"
+        Assert-That ($menu.Open -and $menu.Member -eq $officer.Codename -and $menu.Heading -and
+            $menu.Title -eq $officer.Codename.ToUpper()) `
+            "$($officer.Codename)'s menu opens under their name (title $($menu.Title), shown: $($menu.Heading))"
         Assert-That ((Get-Top $menu).Count -ge 1 -and (Get-Top $menu).Count -le 9 -and
             (Find-Order $menu $types.FallIn) -and $told.Count -ge 1) `
             "it has the team's orders, told to them ($(($menu.Lines | Where-Object { $_.Path -notmatch '\.' } | ForEach-Object { $_.Text }) -join ' | '))"
@@ -163,28 +254,36 @@ try {
         $menu = Invoke-Menu 'team' "team=$team"
         Assert-That ($menu.Open -and $menu.Team -eq $team -and $menu.Member -eq 'none' -and $menu.Lines.Count -ge 1 -and
             $menu.BottomText -notmatch '^TO ') "team $team's key opens its menu"
+        Assert-That (-not ($menu.Heading -and $names -contains $menu.Title)) "with no member's name over it ($($menu.Title))"
         Close-Menu
     }
 
     # ---- TO GENERIC / TO CONTEXTUAL at a door -------------------------------------------
     $doors = @((Send-Stage 'doors near=player range=8000').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) } |
-            Sort-Object { [double]$_.dist } | Select-Object -First 12)
+            Where-Object { $_.open -eq '0' -and $_.locked -eq '0' } | Sort-Object { [double]$_.dist } |
+            Select-Object -First 20)
     $door = $null
     foreach ($candidate in $doors) {
         foreach ($side in 1, -1) {
-            [void](Send-Stage "atdoor who=player id=$($candidate.id) side=$side dist=150")
+            $at = [pscustomobject]@{ Id = $candidate.id; Side = $side }
+            [void](Send-Stage "atdoor who=player id=$($at.Id) side=$side dist=150")
             Start-Sleep -Seconds 1
             $menu = Invoke-Menu 'team' 'team=5'
-            if ($menu.BottomText -eq 'TO GENERIC' -and (Find-Order $menu $types.StackUp)) {
-                $door = [pscustomobject]@{ Id = $candidate.id; Side = $side }
-                break
-            }
+            $offered = $menu.BottomText -eq 'TO GENERIC' -and (Find-Order $menu $types.StackUp)
+            Close-Menu
+            # The officers come too: the mission's start can be floors away, with no way on foot.
+            if (-not $offered -or (Move-Squad $at) -lt $officers.Count) { continue }
+            [void](Send-Stage "atdoor who=player id=$($at.Id) side=$side dist=150")
+            Start-Sleep -Seconds 1
+            $menu = Invoke-Menu 'team' 'team=5'
+            if ($menu.BottomText -eq 'TO GENERIC' -and (Find-Order $menu $types.StackUp)) { $door = $at; break }
             Close-Menu
         }
         if ($door) { break }
     }
-    Assert-That ($null -ne $door) "a door the menu takes as context ($($doors.Count) tried)"
+    Assert-That ($null -ne $door) "a door the menu takes as context, with room for the officers ($($doors.Count) tried)"
     if ($door) {
+        Write-Host "     door $($door.Id), side $($door.Side): $(Format-Queue @(Get-Squad))"
         $contextual = @($menu.Lines | ForEach-Object { $_.Text }) -join '|'
         Assert-That ($menu.Bottom -eq 3 -and $menu.BottomText -eq 'TO GENERIC') "the door's page offers TO GENERIC"
         $generic = Invoke-Menu 'back'
@@ -212,14 +311,12 @@ try {
         if ($stack) {
             $before = @(Get-Squad)
             Press-Path $stack.Path
-            $until = (Get-Date).AddSeconds(45)
-            do { Start-Sleep -Seconds 2; $after = @(Get-Squad) }
-            while ((@($after | Where-Object { $_.Codename -eq $one.Codename })[0].Area -eq 0) -and (Get-Date) -lt $until)
+            [void](Wait-Stacked @($one.Codename))
             Start-Sleep -Seconds 4
             $after = @(Get-Squad)
             $stacked = @($after | Where-Object { $_.Area -ne 0 } | ForEach-Object { $_.Codename })
-            Assert-That ($stacked.Count -eq 1 -and $stacked[0] -eq $one.Codename) `
-                "only $($one.Codename) stacks up (stacked: $($stacked -join ', '); activities $(($after | ForEach-Object { "$($_.Codename)=$($_.Activity)" }) -join ' '))"
+            $alone = $stacked.Count -eq 1 -and $stacked[0] -eq $one.Codename
+            Assert-That $alone "only $($one.Codename) stacks up (stacked: $($stacked -join ', '); $(Format-Queue $after))"
             $others = @($after | Where-Object { $_.Codename -ne $one.Codename } | Where-Object {
                     $name = $_.Codename
                     @($before | Where-Object { $_.Codename -eq $name })[0].Activity -ne $_.Activity
@@ -234,13 +331,11 @@ try {
         $stack = Find-Order $menu $types.StackUp
         if ($stack) {
             Press-Path $stack.Path
-            $until = (Get-Date).AddSeconds(60)
-            do { Start-Sleep -Seconds 2; $after = @(Get-Squad) }
-            while (@($after | Where-Object { $_.Area -eq 0 }).Count -gt 0 -and (Get-Date) -lt $until)
+            [void](Wait-Stacked $names)
         }
         $after = @(Get-Squad)
-        Assert-That (@($after | Where-Object { $_.Area -ne 0 }).Count -eq $after.Count) `
-            "the squad stacks up ($(($after | ForEach-Object { "$($_.Codename) $($_.Area):$($_.Place)" }) -join ', '))"
+        $everyone = @($after | Where-Object { $_.Area -ne 0 }).Count -eq $after.Count
+        Assert-That $everyone "the squad stacks up ($(Format-Queue $after))"
         $seen = 0; $wrong = @()
         foreach ($officer in $after | Where-Object { $_.Area -ne 0 }) {
             [void](Invoke-Menu 'member' "pos=$($positions[$officer.Codename])")
@@ -261,6 +356,9 @@ try {
             Close-Menu
         }
         Assert-That ($seen -ge 1 -and $wrong.Count -eq 0) "places in the queue carry who holds them ($seen lines; $($wrong -join ' / '))"
+
+        # Is a failed stack up the mod's doing? The same from the game's own menu tells.
+        if (-not ($alone -and $everyone)) { Test-StockStack $door }
     }
 
     # ---- Equip --------------------------------------------------------------------------
@@ -314,6 +412,8 @@ try {
         Write-Host 'skip real key presses: the game window is not in front'
     }
     else {
+        Assert-That (Open-ByButton) 'the OpenSwatCommand button opens the menu'
+        Close-Menu
         foreach ($bind in @{ Action = 'SelectElementRed'; Team = 1 }, @{ Action = 'SelectElementBlue'; Team = 2 },
             @{ Action = 'SelectElementGold'; Team = 5 }) {
             $key = Get-BoundKey $bind.Action
@@ -337,22 +437,46 @@ try {
         Assert-That ($now.Right -eq $size.Right -and $now.Bottom -eq $size.Bottom) `
             "F11 leaves the window alone ($($size.Right)x$($size.Bottom) -> $($now.Right)x$($now.Bottom))"
         Close-Menu
+        [void](Send-GameKey (Get-BoundKey 'SelectElementGold'))
+        Assert-That (Get-Menu).Open 'the game still gets its own keys after the member keys'
+        Close-Menu
 
         if ($door) {
+            $back = Get-BoundKey 'SwatInputKeyBack'
+            # The same key in the game's own menu first: whether a real BACK gets there at all.
+            Set-Feature 0
             [void](Send-Stage "atdoor who=player id=$($door.Id) side=$($door.Side) dist=150")
             Start-Sleep -Seconds 1
-            [void](Invoke-Menu 'team' 'team=5')
-            $back = Get-BoundKey 'SwatInputKeyBack'
+            [void](Open-ByButton)
+            $sub = @(Get-Top (Get-Menu) | Where-Object { $_.Subs -gt 0 })[0]
+            $inside = $out = [pscustomobject]@{ Depth = -1 }
+            if ($sub) {
+                [void](Send-GameKey (Get-BoundKey "SwatInputKey$($digits[[int]$sub.Path - 1])"))
+                $inside = Get-Menu
+                [void](Send-GameKey $back)
+                $out = Get-Menu
+            }
+            Assert-That ($inside.Depth -eq 1 -and $out.Depth -eq 0) `
+                "control, the game's own menu: a number key opens $($sub.Text) and $back goes back (depth $($inside.Depth), then $($out.Depth))"
+            Close-Menu
+            Set-Feature 1
+
+            [void](Send-Stage "atdoor who=player id=$($door.Id) side=$($door.Side) dist=150")
+            Start-Sleep -Seconds 1
+            [void](Open-ByButton)
+            $mark = (Get-SessionLog).Count
             [void](Send-GameKey $back)
             $first = (Get-Menu).BottomText
             [void](Send-GameKey $back)
             $second = (Get-Menu).BottomText
-            Assert-That ($first -eq 'TO CONTEXTUAL' -and $second -eq 'TO GENERIC') "$back switches the pages ($first, then $second)"
+            Assert-That ($first -eq 'TO CONTEXTUAL' -and $second -eq 'TO GENERIC') `
+                "$back switches the pages ($first, then $second; $(Get-KeysHeard $mark) of 2 presses reached the menu)"
             Close-Menu
         }
 
         $mark = (Get-SessionLog).Count
         [void](Send-GameKey (Get-BoundKey 'SelectElementRed'))
+        Assert-That (Get-Menu).Open 'and the game still gets its keys after BACK'
         Close-Menu
         $toggled = @((Get-SessionLog) | Select-Object -Skip $mark | Where-Object { $_ -match 'Behaviour changes' })
         Assert-That ($toggled.Count -eq 0) 'the red team key leaves the master switch alone'

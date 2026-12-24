@@ -773,6 +773,17 @@ void __fastcall SetPageDetour(void* widget, Array* list, std::uint8_t context) {
     });
 }
 
+bool g_titled = false;  // a member's name is up where the game shows no heading
+
+// The game collapses the heading over a first page: back to that once it is not a member's.
+void Untitle(Widget* widget) {
+    if (!g_titled) return;
+    if (widget->LastSubCommandPageIndex == 0 && game::IsAlive(widget->CommandDirectoryText)) {
+        widget->CommandDirectoryText->SetVisibility(SDK::ESlateVisibility::Collapsed);
+    }
+    g_titled = false;
+}
+
 // The bottom line of the menu is the game's BACK entry, which it hides on a first page.
 void Dress(Widget* widget) {
     if (g_menu.widget.object != widget) return;
@@ -791,6 +802,12 @@ void Dress(Widget* widget) {
         std::string name = Codename(member);
         for (char& c : name) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
         Show(widget->CommandDirectoryText, Kept(name));
+        if (game::IsAlive(widget->CommandDirectoryText)) {
+            widget->CommandDirectoryText->SetVisibility(SDK::ESlateVisibility::HitTestInvisible);
+            g_titled = true;
+        }
+    } else {
+        Untitle(widget);
     }
 }
 
@@ -1131,6 +1148,7 @@ void Tidy(SDK::UWorld* world) {
         if (!player || !game::IsAlive(player->SwatCommandWidget)) return;
         SDK::USwatCommandEntryWidget* bottom = player->SwatCommandWidget->Back;
         if (labelled && game::IsAlive(bottom)) Show(bottom->CommandText, bottom->SwatCommand.CommandText);
+        Untitle(player->SwatCommandWidget);
         if (player->bIsSwatCommandOpen) AsTheGame(&CloseShielded, player->SwatCommandWidget);
     });
 }
@@ -1357,12 +1375,13 @@ void DescribeMenu(SDK::UWorld* world, std::vector<std::string>& out) {
     Officer* member = g_menu.member.Get<Officer>();
     char line[640];
     // The two texts may hold spaces: last, in this order.
-    snprintf(line, sizeof line, "open=1 team=%d depth=%d member=%s bottom=%d bottomtext=%s title=%s",
+    SDK::UTextWidget* heading = widget->CommandDirectoryText;
+    snprintf(line, sizeof line, "open=1 team=%d depth=%d member=%s bottom=%d heading=%d bottomtext=%s title=%s",
              static_cast<int>(widget->ActiveTeamType), widget->LastSubCommandPageIndex,
              member ? Codename(member) : "none",
              game::IsAlive(back) ? static_cast<int>(back->GetVisibility()) : -1,
-             game::IsAlive(back) ? Shown(back->CommandText).c_str() : "",
-             Shown(widget->CommandDirectoryText).c_str());
+             game::IsAlive(heading) ? static_cast<int>(heading->GetVisibility()) : -1,
+             game::IsAlive(back) ? Shown(back->CommandText).c_str() : "", Shown(heading).c_str());
     out.push_back(line);
     Describe(AsArray(widget->ActiveCommandPage), "", out);
 }
@@ -1400,6 +1419,20 @@ bool PressTeam(SDK::UWorld* world, int team) {
             });
         },
         &call);
+    return true;
+}
+
+bool PressOpen(SDK::UWorld* world) {
+    SDK::APlayerCharacter* player = Player(world);
+    if (!g_ready || !player) return false;
+    AsTheGame(
+        [](void* context) {
+            Shielded([&] {
+                Step("stage: the menu button");
+                g_game.openCommand(context);
+            });
+        },
+        player);
     return true;
 }
 

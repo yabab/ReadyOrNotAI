@@ -1204,7 +1204,9 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         Reply(c, "ok", "%s", report.empty() ? "senses: nothing to report" : report.c_str());
     } else {
         Agent* who = Named(roster, c.Text("who", "player"));
-        if (c.verb == "atdoor") {  // stands them `dist` cm from a door's panel, looking at it
+        // Stands them `dist` cm from a door's panel, looking at it. nav=1: on floor an AI can walk
+        // from, or not at all.
+        if (c.verb == "atdoor") {
             SDK::ADoor* door = nullptr;
             for (SDK::ADoor* one : Doors(world)) {
                 if (one->Index == static_cast<int>(c.Number("id", -1))) door = one;
@@ -1219,6 +1221,18 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 neoai::Vec3 to = middle;
                 if (extent.X < extent.Y) to.x += side * c.Number("dist", 150);
                 else to.y += side * c.Number("dist", 150);
+                if (c.Number("nav", 0) > 0) {
+                    SDK::FVector floor{}, reach{};
+                    reach.X = reach.Y = 75;
+                    reach.Z = 250;
+                    if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(to), &floor,
+                                                                               nullptr, {}, reach)) {
+                        Reply(c, "fail", "no floor there");
+                        return true;
+                    }
+                    to = game::ToCore(floor);
+                    to.z += 96;  // a capsule's half height above it
+                }
                 StopMoving(who->actor);
                 who->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
                 Face(who->actor, middle, c.Number("pitch", -5));
@@ -1555,6 +1569,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         else if (act == "back") done = orders::PressBack(world);
         else if (act == "line") done = orders::PressLine(world, static_cast<int>(c.Number("line", 1)));
         else if (act == "close") done = orders::CloseMenu(world);
+        else if (act == "open") done = orders::PressOpen(world);  // the game's own button
         else if (act == "fault") orders::FaultNext();  // the next member page faults half-way
         else if (act != "show") done = false;
         for (const std::string& line : orders::Menu(world)) Reply(c, "item", "%s", line.c_str());
