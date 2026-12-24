@@ -20,6 +20,14 @@ struct Entry {
 };
 std::unordered_map<const SDK::UObject*, Entry> g_weapons;
 
+// What a tuned weapon had before, to give back.
+struct Original {
+    int index = -1;
+    std::vector<SDK::FRotator> pattern;
+    float firstShot = 1, ads = 1, growthPitch = 0, growthYaw = 0, returnShare = 0, returnSpeed = 0;
+};
+std::unordered_map<SDK::ABaseMagazineWeapon*, Original> g_tuned;
+
 std::string ShortName(const SDK::UObject* weapon) {
     std::string name = game::ClassName(weapon);
     auto drop = [&name](const char* part, bool fromStart) {
@@ -196,7 +204,7 @@ void LogValues(SDK::ABaseMagazineWeapon* w, const Info& info) {
 
     std::string note;
     const neoai::WeaponData filled = Filled(info, &note);
-    if (!note.empty()) Log("  filled in from NeoAI.ini, the game having none: %s", note.c_str());
+    if (!note.empty()) Log("  taken from NeoAI.ini: %s", note.c_str());
     const neoai::WeaponProfile p = neoai::BuildWeaponProfile(filled, neoai::WeaponProfile{});
     Log("  works out as: %.0f rounds a minute, %d round magazine, %d a shot, spread %.2f deg, reach %.0f cm, swing "
         "%.2f s, settle %.2f s, lag %.3f s, hold x%.2f, climb %.2f deg a round, free aim %.2f/%.2f deg, blocked "
@@ -237,8 +245,8 @@ neoai::WeaponData Filled(const Info& info, std::string* note) {
             if (note) *note += text;
         }
     }
-    if (data.recoilPattern.empty()) {
-        if (const Recoil* recoil = RecoilFor(info.name)) {
+    if (const Recoil* recoil = RecoilFor(info.name)) {
+        if (data.recoilPattern.empty() || recoil->replace) {
             data.recoilPattern = recoil->pattern;
             data.recoilYawZeroed = recoil->dropYaw;
             data.firstShotRecoil = recoil->firstShot;
@@ -247,17 +255,104 @@ neoai::WeaponData Filled(const Info& info, std::string* note) {
             data.recoilMultiplierYaw = recoil->growthYaw;
             data.recoilReturnPercentage = recoil->returnShare;
             data.recoilReturnInterpSpeed = recoil->returnSpeed;
-            std::snprintf(text, sizeof text, "recoil (%zu steps, first pitch %.2f yaw %.2f%s)", recoil->pattern.size(),
-                          recoil->pattern.front().pitchDegrees, recoil->pattern.front().yawDegrees,
-                          recoil->dropYaw ? ", yaw dropped" : "");
+            std::snprintf(text, sizeof text, "recoil (%zu steps, first pitch %.2f yaw %.2f%s, first shot x%.2f, ads x%.2f)",
+                          recoil->pattern.size(), recoil->pattern.front().pitchDegrees,
+                          recoil->pattern.front().yawDegrees, recoil->dropYaw ? ", yaw dropped" : "",
+                          recoil->firstShot, recoil->ads);
             if (note) *note += (note->empty() ? "" : ", ") + std::string(text);
         }
     }
     return data;
 }
 
+namespace {
+
+float MeanPitch(SDK::ABaseMagazineWeapon* w) {
+    float sum = 0;
+    for (int i = 0; i < w->RecoilPattern.Num(); ++i) sum += static_cast<float>(w->RecoilPattern[i].Pitch);
+    return w->RecoilPattern.Num() ? sum / static_cast<float>(w->RecoilPattern.Num()) : 0.0f;
+}
+
+void GiveBack(SDK::ABaseMagazineWeapon* w, const Original& was) {
+    for (int i = 0; i < w->RecoilPattern.Num() && i < static_cast<int>(was.pattern.size()); ++i) {
+        w->RecoilPattern[i] = was.pattern[i];
+    }
+    w->FirstShotRecoil = was.firstShot;
+    w->ADSRecoilMultiplier = was.ads;
+    w->RecoilMultiplierPitch = was.growthPitch;
+    w->RecoilMultiplierYaw = was.growthYaw;
+    w->RecoilReturnPercentage = was.returnShare;
+    w->RecoilReturnInterpSpeed = was.returnSpeed;
+}
+
+}  // namespace
+
+void Tune(SDK::ABaseMagazineWeapon* weapon) {
+    const auto found = g_weapons.find(weapon);
+    if (found == g_weapons.end() || found->second.info.index != weapon->Index) return;  // Read comes first
+    const std::string& name = found->second.info.name;
+    auto saved = g_tuned.find(weapon);
+    if (saved != g_tuned.end() && saved->second.index != weapon->Index) {
+        g_tuned.erase(saved);
+        saved = g_tuned.end();
+    }
+    const Recoil* recoil = RecoilFor(name);
+    // The pattern is written over the game's own, step for step: a gun with none, or with a
+    // different number of steps, is left alone.
+    if (!recoil || !recoil->replace || static_cast<int>(recoil->pattern.size()) != weapon->RecoilPattern.Num()) {
+        if (saved != g_tuned.end()) {
+            GiveBack(weapon, saved->second);
+            g_tuned.erase(saved);
+            Log("recoil of %s given back to the game's", name.c_str());
+        }
+        return;
+    }
+    const bool first = saved == g_tuned.end();
+    if (first) {
+        Original was;
+        was.index = weapon->Index;
+        for (int i = 0; i < weapon->RecoilPattern.Num(); ++i) was.pattern.push_back(weapon->RecoilPattern[i]);
+        was.firstShot = weapon->FirstShotRecoil;
+        was.ads = weapon->ADSRecoilMultiplier;
+        was.growthPitch = weapon->RecoilMultiplierPitch;
+        was.growthYaw = weapon->RecoilMultiplierYaw;
+        was.returnShare = weapon->RecoilReturnPercentage;
+        was.returnSpeed = weapon->RecoilReturnInterpSpeed;
+        g_tuned.emplace(weapon, std::move(was));
+    }
+    const float meanBefore = MeanPitch(weapon), firstBefore = weapon->FirstShotRecoil,
+                adsBefore = weapon->ADSRecoilMultiplier;
+    for (int i = 0; i < weapon->RecoilPattern.Num(); ++i) {
+        weapon->RecoilPattern[i].Pitch = recoil->pattern[i].pitchDegrees;
+        weapon->RecoilPattern[i].Yaw = recoil->pattern[i].yawDegrees;
+    }
+    weapon->FirstShotRecoil = recoil->firstShot;
+    weapon->ADSRecoilMultiplier = recoil->ads;
+    weapon->RecoilMultiplierPitch = recoil->growthPitch;
+    weapon->RecoilMultiplierYaw = recoil->growthYaw;
+    weapon->RecoilReturnPercentage = recoil->returnShare;
+    weapon->RecoilReturnInterpSpeed = recoil->returnSpeed;
+    if (first) {
+        Log("recoil of %s written into the weapon: mean pitch %.2f -> %.2f, first shot x%.2f -> x%.2f, "
+            "ads x%.2f -> x%.2f",
+            name.c_str(), meanBefore, MeanPitch(weapon), firstBefore, weapon->FirstShotRecoil, adsBefore,
+            weapon->ADSRecoilMultiplier);
+    }
+}
+
+void RestoreTuned() {
+    for (const auto& [weapon, was] : g_tuned) {
+        if (game::IsAlive(weapon, was.index)) {
+            GiveBack(weapon, was);
+            Log("recoil of %s given back to the game's", ShortName(weapon).c_str());
+        }
+    }
+    g_tuned.clear();
+}
+
 void Clear() {
     g_weapons.clear();
+    g_tuned.clear();
 }
 
 }  // namespace mod::weapons

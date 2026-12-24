@@ -64,6 +64,12 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD the AKM's recoil and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
+* **The AKM kicks realistically** (suspects only): about 2 degrees a round, 2.4 aimed, in place of
+  the game's 0.45. Expect their bursts to climb and hit less. `[WeaponRecoil.AKM]`, `Replace=0`
+  restores the game's figure.
+* **Your two AKs kick differently**: the AK103 2.0 degrees a round (2.4 aimed) for the game's
+  0.8, the AK102 1.5 (1.8) for the game's 2.5. F7 gives the game's values back within half a
+  second. `[WeaponRecoil.AK103]` / `.AK102`, `Replace=0`. In co-op only the host's guns change.
 
 ## How they swing now
 

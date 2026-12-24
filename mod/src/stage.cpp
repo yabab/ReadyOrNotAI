@@ -586,6 +586,45 @@ struct Reaction {
     int shots = 0;
 } g_reaction;
 
+struct Trigger {
+    bool active = false, released = false;
+    double start = 0;
+    float base = 0, peak = 0;  // where the player looked, and the highest the kick took it
+    int rounds = 0;
+} g_trigger;
+
+// The player fires for a moment, hands off the mouse: how far does the view climb?
+bool Pull(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* player = Player(roster);
+    SDK::APlayerController* pc = Controller(world);
+    SDK::ABaseMagazineWeapon* weapon = player ? player->actor->GetEquippedWeapon() : nullptr;
+    if (!player || !pc || !game::IsAlive(weapon) || weapon->MagIndex < 0 || weapon->MagIndex >= weapon->Magazines.Num()) {
+        Reply(c, "fail", "no armed player");
+        g_trigger = {};
+        return true;
+    }
+    auto* who = static_cast<SDK::APlayerCharacter*>(player->actor);
+    const double now = game::Time(world);
+    const float pitch = SDK::UKismetMathLibrary::NormalizeAxis(static_cast<float>(pc->GetControlRotation().Pitch));
+    const int ammo = weapon->Magazines[weapon->MagIndex].Ammo;
+    if (!g_trigger.active) {
+        g_trigger = {true, false, now, pitch, 0, ammo};
+        who->PrimaryUse();
+        return false;
+    }
+    const double since = now - g_trigger.start;
+    if (!g_trigger.released && since >= c.Number("secs", 0.05f)) {
+        who->EndPrimaryUse();
+        g_trigger.released = true;
+    }
+    g_trigger.peak = std::max(g_trigger.peak, pitch - g_trigger.base);
+    if (since < c.Number("secs", 0.05f) + 0.6) return false;
+    Reply(c, "ok", "climb=%.3f rounds=%d weapon=%s", g_trigger.peak, g_trigger.rounds - ammo,
+          game::ClassName(weapon).c_str());
+    g_trigger = {};
+    return true;
+}
+
 // Turns `who` to `target` and times what follows. True when the command is finished.
 bool React(SDK::UWorld* world, Roster& roster, const Command& c) {
     Agent* who = Named(roster, c.Text("who"));
@@ -1093,6 +1132,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Probe(world, *roster, c);
         return true;
     }
+    if (c.verb == "trigger") return Pull(world, *roster, c);
     if (c.verb == "status") {
         Agent* who = Named(*roster, c.Text("who", "player"));
         if (!who) {

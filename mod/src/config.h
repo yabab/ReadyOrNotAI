@@ -80,7 +80,8 @@ struct Recoil {
     float growthPitch = 0, growthYaw = 0;   // RecoilMultiplierPitch / Yaw
     float returnShare = 0, returnSpeed = 0;  // RecoilReturnPercentage / InterpSpeed
     bool dropYaw = true;                    // as the game does for assault rifles
-};
+    bool replace = false;                   // take the place of recoil the game does give,
+};                                          // in the weapon too, so its player feels it
 
 void ConfigInit(const std::wstring& path);
 // Returns true when the file changed and was read again. Game thread only.

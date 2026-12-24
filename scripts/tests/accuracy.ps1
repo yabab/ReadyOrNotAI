@@ -65,6 +65,8 @@ else {
         (New-Scenario 'pistol-14'      'Secondary_G19_V2' 1400),
         (New-Scenario 'pistol-10-part' 'Secondary_G19_V2' 1000 -Cover partly),
         (New-Scenario 'pistol-8-tmove' 'Secondary_G19_V2' 800 -Move target),
+        (New-Scenario 'akm-10'         'Primary_AKM' 1000 -Folder suspect -Rounds 40),
+        (New-Scenario 'akm-18'         'Primary_AKM' 1800 -Folder suspect -Rounds 40),
         (New-Scenario 'lmg-10'         'Primary_M249' 1000 -Folder suspect -Rounds 40),
         (New-Scenario 'lmg-22'         'Primary_M249' 2200 -Folder suspect -Rounds 40),
         (New-Scenario 'br-22-part'     'Primary_G3A3' 2200 -Cover partly),
@@ -173,5 +175,11 @@ Write-Host "$total rounds; log in $saved"
 python $analyzer $saved --assert --min-rounds $MinRounds --json (Join-Path $Out 'records.jsonl') |
     Tee-Object -Variable table
 $code = $LASTEXITCODE
+# The AKM shoots with NeoAI's recoil, not the game's weak one.
+if ($Plan -eq 'full' -and (-not $Only -or 'akm-10' -match $Only)) {
+    $akm = 'taken from NeoAI\.ini: .*first pitch 2\.30.*first shot x1\.00, ads x1\.20'
+    if (Select-String -LiteralPath $saved -Pattern $akm -Quiet) { Write-Host 'ok    the AKM has its replaced recoil' }
+    else { Write-Host 'FAIL  the AKM did not get its replaced recoil'; $code = 1 }
+}
 Set-Content -LiteralPath (Join-Path $Out 'table.txt') -Value $table -Encoding utf8
 exit $code

@@ -143,19 +143,33 @@ void LoadWeights() {
     }
 }
 
-// The machine guns have no recoil in the game's data. The M249 is given the M4A1's block
-// and the RPD the AKM's, which fires the same cartridge.
+// The machine guns have no recoil in the game's data: the M249 is given the M4A1's block and
+// the RPD the AKM's, which fires the same cartridge. The AKM's own is too weak to be real
+// (0.45 degrees a round against the M4A1's 1.5), so it is replaced with the pattern the game
+// gives the AK103 for that cartridge, unscaled. The player's two AKs are corrected the same
+// way: the AK103 loses the x0.4 the game puts on every round (0.8 degrees), and the AK102,
+// which fires the M4A1's cartridge at 2.5 degrees, comes down to the M4A1's 1.5.
 std::map<std::string, Recoil> BuiltInRecoil() {
     Recoil m249;
     m249.pattern = {{-0.4f, 1.5f}, {0.4f, 1.5f}};
     m249.ads = 1.2f;
-    Recoil rpd;
-    rpd.pattern = {{-0.4f, 1.0f}, {0.6f, 1.5f}, {1.0f, 0.5f}};
-    rpd.firstShot = 0.3f;
-    rpd.ads = 0.6f;
-    rpd.returnShare = 0.9f;
-    rpd.returnSpeed = 2.5f;
-    return {{"M249", m249}, {"RPD", rpd}};
+    Recoil akm;
+    akm.pattern = {{-0.4f, 2.3f}, {0.6f, 1.7f}, {1.0f, 2.0f}};
+    akm.ads = 1.2f;  // as the M4A1, so it out-kicks it aimed as well as from the hip
+    akm.returnShare = 0.9f;
+    akm.returnSpeed = 2.5f;
+    Recoil rpd = akm;
+    akm.replace = true;
+    Recoil ak103 = akm;
+    ak103.pattern = {{0.2f, 2.3f}, {-0.5f, 1.7f}, {0.3f, 2.0f}};
+    Recoil ak102;
+    ak102.pattern = {{-0.35f, 1.34f}, {0.35f, 1.4f}, {-0.35f, 1.63f}, {0.35f, 1.63f}};
+    ak102.ads = 1.2f;
+    ak102.growthPitch = -0.03f;
+    ak102.returnShare = 0.7f;
+    ak102.returnSpeed = 1.5f;
+    ak102.replace = true;
+    return {{"AK102", ak102}, {"AK103", ak103}, {"AKM", akm}, {"M249", m249}, {"RPD", rpd}};
 }
 
 // "pitch/yaw, pitch/yaw, ..."; "none" empties it.
@@ -196,6 +210,7 @@ void LoadRecoil() {
         Read(name, L"Return", recoil.returnShare);
         Read(name, L"ReturnSpeed", recoil.returnSpeed);
         Read(name, L"DropYaw", recoil.dropYaw);
+        Read(name, L"Replace", recoil.replace);
     }
 }
 

@@ -481,11 +481,15 @@ void Frame() {
     if (now - g_lastThink >= kThinkEverySeconds) {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
+        if (!g_change) weapons::RestoreTuned();  // F7: the game's own recoil again
         for (Agent* agent : g_roster.All()) {
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // So that every weapon's numbers are read, and logged, as soon as it is held.
             auto* weapon = agent->actor->GetEquippedWeapon();
-            if (game::IsAlive(weapon)) weapons::Read(weapon, now);
+            if (game::IsAlive(weapon)) {
+                weapons::Read(weapon, now);
+                if (g_change) weapons::Tune(weapon);
+            }
         }
     }
 
