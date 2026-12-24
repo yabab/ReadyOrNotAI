@@ -64,6 +64,33 @@ function Send-Gunshot($Id) {
     [void](Send-Stage "noise who=player tag=Gunshot loud=2 pos=$([double]$p[0] + 250),$($p[1]),$($p[2])")
 }
 
+# A shot right beside a suspect, and whether they got it at once. The game sometimes holds a
+# noise back until something else happens to the listener, and one not yet heard alarms
+# nobody. (A real shot reaches NeoAI as it is fired; only a staged one waits on the game.)
+function Send-HeardGunshot($Id) {
+    $name = (Get-State $Id).name
+    $from = (Get-SessionLog).Count
+    Send-Gunshot $Id
+    Start-Sleep -Milliseconds 700
+    $log = Get-SessionLog   # a list handed over whole: piped straight from, it is one object
+    return [bool](@($log | Select-Object -Skip $from) -match "\] heard: $name Gunshot by BasePlayer")
+}
+# The next suspect who hears such a shot at once, after $Quiet seconds of nothing.
+function Get-Alarmed([double]$Quiet = 0, [double]$Dist = 700) {
+    for ($try = 0; $try -lt 4; $try++) {
+        $s = Get-Subject $Dist
+        Start-Sleep -Seconds $Quiet
+        if (Send-HeardGunshot $s.id) { break }
+    }
+    return $s
+}
+# Whether the game has handed them any noise of the player's but a step since line $From:
+# a shot it had held back would pass for a step in heardAge.
+function Test-OtherNoise([string]$Name, [int]$From) {
+    $log = Get-SessionLog
+    return [bool](@($log | Select-Object -Skip $From) -match "\] heard: $Name (?!Footstep |Falling )\S+ by BasePlayer")
+}
+
 $out = Join-Path $repo ('out\tests\behaviour-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     # A short stand-down, so that one staging does not carry into the next.
@@ -116,17 +143,13 @@ try {
     Assert-That ([double]$m.surprise -ge 0.4) "appearing with no warning surprises (surprise $($m.surprise))"
     Assert-That ([double]$m.noticed -ge 0 -and [double]$m.noticed -lt 2.5) "  and starts the reaction clock ($($m.noticed) s ago)"
 
-    $s = Get-Subject
-    Start-Sleep -Seconds 10
-    Send-Gunshot $s.id
+    $s = Get-Alarmed 10
     Show-Player $s                          # at once
     $m = Get-Mind $s.id
     Assert-That ([double]$m.surprise -ge 0.4) "appearing at once after a shot still surprises (surprise $($m.surprise))"
     Assert-That ([double]$m.noticed -lt 2.5) "  and the reaction delay runs from the appearance ($($m.noticed) s ago)"
 
-    $s = Get-Subject
-    Start-Sleep -Seconds 10
-    Send-Gunshot $s.id
+    $s = Get-Alarmed 10
     Start-Sleep -Seconds 5                  # they have mustered
     Show-Player $s
     $m = Get-Mind $s.id
@@ -139,8 +162,7 @@ try {
         # Mustered first, so that NeoAI offers no surrender: one who has given up sees nothing
         # and cannot be stunned.
         for ($try = 0; $try -lt 3; $try++) {
-            $s = Get-Subject
-            Send-Gunshot $s.id
+            $s = Get-Alarmed
             Start-Sleep -Seconds 5
             Show-Player $s
             Start-Sleep -Seconds 1
@@ -195,8 +217,10 @@ try {
     $judged = $false
     for ($try = 0; $try -lt 4 -and -not $judged; $try++) {
         $s = Get-Subject 500
+        $name = (Get-State $s.id).name
         [void](Send-Stage "face who=$($s.id) pos=$($s.at) turn=180")
         Start-Sleep -Seconds 1
+        $from = (Get-SessionLog).Count
         [void](Send-Stage "teleport who=player pos=$($s.at)")
         [void](Send-Stage 'motion who=player mode=strafe period=0.8')
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -212,7 +236,7 @@ try {
             $seen = [double]$b.sightAge -ge 0 -and [double]$b.sightAge -le $since
         }
         [void](Send-Stage 'motion who=player mode=stop')
-        if (-not $walked -or ($seen -and -not $heard)) { continue }
+        if (-not $walked -or ($seen -and -not $heard) -or ($heard -and (Test-OtherNoise $name $from))) { continue }
         $judged = $true
         Assert-That $heard "steps in the open behind them are heard (heard $($b.heardAge) s ago)"
     }
@@ -224,6 +248,9 @@ try {
         $hidden = Send-Stage "hide who=player from=$($s.id) min=500 max=750" -AllowFail
         if (-not $hidden.Ok) { continue }
         Start-Sleep -Seconds 1
+        $name = (Get-State $s.id).name
+        $from = (Get-SessionLog).Count
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
         [void](Send-Stage 'motion who=player mode=strafe period=0.6')
         $walked = $false
         for ($i = 0; $i -lt 6; $i++) {
@@ -232,10 +259,14 @@ try {
             if ([double]$status.speed -gt 150) { $walked = $true }
         }
         $b = Get-Belief $s.id
+        $since = $clock.Elapsed.TotalSeconds + 0.5
         [void](Send-Stage 'motion who=player mode=stop')
-        if (-not $walked -or [double]$b.sightAge -ge 0) { continue }
+        $seen = [double]$b.sightAge -ge 0 -and [double]$b.sightAge -le $since
+        if (-not $walked -or $seen -or (Test-OtherNoise $name $from)) { continue }
         $judged = $true
-        Assert-That ($b.known -eq '0') "steps behind a wall 5 to 7 m off are not heard (known=$($b.known), heard $($b.heardAge) s ago)"
+        # An older sight or sound may still be remembered: only what came in while walking counts.
+        Assert-That ([double]$b.heardAge -lt 0 -or [double]$b.heardAge -gt $since) `
+            "steps behind a wall 5 to 7 m off are not heard (heard $($b.heardAge) s ago)"
     }
     Assert-That $judged 'a place was found to walk unseen behind a wall'
 
@@ -265,8 +296,7 @@ try {
     # ---- a move ordered over placement's own ------------------------------------------------
     $judged = $false
     for ($try = 0; $try -lt 4 -and -not $judged; $try++) {
-        $s = Get-Subject 800
-        Send-Gunshot $s.id
+        $s = Get-Alarmed -Dist 800
         Start-Sleep -Seconds 5                              # mustered: no surrender to offer
         [void](Send-Stage "hold who=$($s.id) on=0")         # a held one's move is stopped every frame
         Show-Player $s
