@@ -42,8 +42,9 @@ function Set-Master([int]$On) {
 $script:pool = [System.Collections.Generic.Queue[int]]::new()
 $script:seed = 20
 function Get-Subject([double]$Dist = 700) {
-    while ($script:pool.Count) {
+    for ($tries = $script:pool.Count; $tries -gt 0; $tries--) {
         $id = $script:pool.Dequeue()
+        $script:pool.Enqueue($id)   # round again once all have had a turn
         $state = Get-State $id
         if ($state.down -ne '0' -or $state.surrendered -ne '0') { continue }
         $script:seed++
@@ -225,6 +226,7 @@ try {
 
     # ---- [Skills] while the level runs ----------------------------------------------------
     $archetype = (Get-Mind $s.id).archetype
+    if (-not $archetype) { $archetype = 'DefaultSuspect' }
     Set-Setting 'Skills' $archetype 'Elite'
     Assert-That ((Get-Mind $s.id).skill -eq '4') "[Skills] $archetype=Elite applies without a restart"
     Set-Setting 'Skills' $archetype 'Untrained'
@@ -232,7 +234,7 @@ try {
 
     # ---- a move ordered over placement's own ------------------------------------------------
     $judged = $false
-    for ($try = 0; $try -lt 4 -and -not $judged -and $script:pool.Count; $try++) {
+    for ($try = 0; $try -lt 4 -and -not $judged; $try++) {
         $s = Get-Subject 800
         Show-Player $s
         [void](Send-Stage 'release')
