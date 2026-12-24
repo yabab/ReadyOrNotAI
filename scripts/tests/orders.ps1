@@ -12,7 +12,7 @@
 #   - the master switch and [Features] Orders=0 give the game its own menus back.
 # Then with real key presses (only while the game window is in front): the bindings of
 # Input.ini and NeoAI.ini, and that F11 does not change the window.
-# Exit 1 on any failure. About six minutes.
+# Exit 1 on any failure.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
