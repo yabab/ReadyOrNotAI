@@ -200,13 +200,14 @@ and with `Trace=1` each step aside, civilian state change and refuge.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\movement-probes.ps1
 
-About 6 minutes (an estimate); answers and screenshots in `out\probes\<time>`. The questions are in
+About 10 minutes (an estimate); answers and screenshots in `out\probes\<time>`. Only characters who walk
+when told are asked about; what could not be answered is listed at the end, and the exit code is 1. The questions are in
 [stock-ai/movement-civilians.md](stock-ai/movement-civilians.md), at the end.
 
 | | question | if the answer is no |
 | --- | --- | --- |
 | P1 | how fast do AI walk as the game has them | adjust the figures under `[movement]` |
-| P2 | does a held crouch stick while walking, and do they move crouched | `crouch_on_move = 0` |
+| P2 | does getting down show: height with no crouch, with the flag NeoAI sets, with the engine's `Crouch()` | if only `Crouch()` lowers them, NeoAI should use it; if only the flag does so while walking, keep it |
 | P3 | does the speed multiplier hold and halve the speed; do feet slide | `Movement=0` until it is done with gaits |
 | P5 | which actions the game weighs for civilians | the veto list in `mod/src/civilian.cpp` |
 
@@ -360,8 +361,8 @@ the number of steps that failed:
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
-| `movement.ps1` | about 5 min (an estimate) | no faster than your sprint, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. **Not yet run** |
-| `civilians.ps1` | about 6 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. **Not yet run** |
+| `movement.ps1` | about 7 min (an estimate) | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. Speeds, the master switch, under fire and the surrendered passed on 2026-12-24 (10 checks) before the script crashed (none of them showed a limit biting: the game's gaits were already under it); its staging has since been rewritten, and the doorway, your path, your line of fire and shooting while running have **not yet run** |
+| `civilians.ps1` | about 8 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. Its first run could not stage most cases (the source of the shots had been parked); rewritten, **not yet run** |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
