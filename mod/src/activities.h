@@ -1,0 +1,34 @@
+// The game's own activities, made and handed to an AI as its own logic does it, and watched
+// so that NeoAI only ever touches one that is still the one it gave. Game thread only.
+#pragma once
+
+#include <neoai/core.h>
+
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+}
+
+namespace mod::activities {
+
+struct Given {
+    const SDK::UObject* activity = nullptr;
+    int index = -1;
+    bool Any() const { return activity != nullptr; }
+};
+
+// Each returns nothing when the game would not make or take it.
+Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point);
+Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from);
+Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
+                   SDK::UClass* itemClass);
+
+// Still the agent's current activity or waiting in its queue.
+bool Ours(const Agent& agent, const Given& given);
+// Gone, or finished.
+bool Done(const Given& given);
+// Ends it if it is still ours.
+void Finish(const Agent& agent, Given& given);
+
+}  // namespace mod::activities

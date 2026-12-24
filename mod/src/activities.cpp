@@ -1,0 +1,98 @@
+#include "activities.h"
+
+#include <algorithm>
+
+#include "agents.h"
+#include "game.h"
+
+namespace mod::activities {
+namespace {
+
+SDK::ACyberneticController* ControllerOf(const Agent& agent) {
+    if (!agent.ai) return nullptr;
+    SDK::AController* controller = agent.actor->Controller;
+    if (!game::IsAlive(controller) || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return nullptr;
+    return static_cast<SDK::ACyberneticController*>(controller);
+}
+
+SDK::UBaseActivity* Create(SDK::UWorld* world, SDK::UClass* type) {
+    // One name for all of them, made once: the engine keeps its own count of references.
+    static const SDK::FText name = SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(L"NeoAI"));
+    if (!type) return nullptr;
+    SDK::UBaseActivity* activity = SDK::UActivityManager::CreateActivity(world, type, name, 0.0f);
+    return game::IsAlive(activity) && activity->IsA(type) ? activity : nullptr;
+}
+
+Given Hand(const Agent& agent, SDK::UBaseActivity* activity) {
+    auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+    if (!SDK::UActivityManager::GiveActivityTo(activity, character, true, false)) return {};
+    return {activity, activity->Index};
+}
+
+void DoorFields(SDK::UDoorInteractionActivity* activity, const Agent& agent, SDK::ADoor* door,
+                const neoai::Vec3& from) {
+    activity->Door = door;
+    activity->CommandLocation = game::ToGame(from);
+    activity->OriginalLocation = game::ToGame(agent.location);
+    // Stay where the job leaves them, and leave the door to the player as well.
+    activity->bReturnToPositionAfterInteraction = false;
+    activity->bDisablePlayerDoorInteraction = false;
+}
+
+}  // namespace
+
+Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point) {
+    if (!ControllerOf(agent)) return {};
+    SDK::UBaseActivity* activity = Create(world, SDK::UMoveToActivity::StaticClass());
+    if (!activity) return {};
+    SDK::FVector extent{};
+    extent.X = 100, extent.Y = 100, extent.Z = 150;
+    activity->SetLocation(game::ToGame(point), true, extent);
+    return Hand(agent, activity);
+}
+
+Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from) {
+    if (!ControllerOf(agent) || !game::IsAlive(door)) return {};
+    SDK::UBaseActivity* activity = Create(world, SDK::UKickDoorActivity::StaticClass());
+    if (!activity) return {};
+    DoorFields(static_cast<SDK::UDoorInteractionActivity*>(activity), agent, door, from);
+    return Hand(agent, activity);
+}
+
+Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
+                   SDK::UClass* itemClass) {
+    if (!ControllerOf(agent) || !game::IsAlive(door) || !itemClass) return {};
+    SDK::UBaseActivity* activity = Create(world, SDK::UThrowGrenadeThroughDoorActivity::StaticClass());
+    if (!activity) return {};
+    auto* thrown = static_cast<SDK::UThrowGrenadeThroughDoorActivity*>(activity);
+    DoorFields(thrown, agent, door, from);
+    thrown->ThrowItemClass = itemClass;
+    return Hand(agent, activity);
+}
+
+bool Ours(const Agent& agent, const Given& given) {
+    if (!given.activity || !game::IsAlive(given.activity, given.index)) return false;
+    const SDK::ACyberneticController* controller = ControllerOf(agent);
+    if (!controller) return false;
+    if (controller->CurrentActivity == given.activity) return true;
+    const int count = std::min(controller->ActivityQueue.Num(), 32);
+    for (int i = 0; i < count; ++i) {
+        if (controller->ActivityQueue[i] == given.activity) return true;
+    }
+    return false;
+}
+
+bool Done(const Given& given) {
+    if (!given.activity || !game::IsAlive(given.activity, given.index)) return true;
+    return static_cast<const SDK::UBaseActivity*>(given.activity)->ActivityStatus == SDK::EActivityStatus::Complete;
+}
+
+void Finish(const Agent& agent, Given& given) {
+    if (Ours(agent, given)) {
+        auto* activity = const_cast<SDK::UBaseActivity*>(static_cast<const SDK::UBaseActivity*>(given.activity));
+        ControllerOf(agent)->FinishActivity(activity, false, true);
+    }
+    given = {};
+}
+
+}  // namespace mod::activities
