@@ -216,10 +216,13 @@ Steps 2 to 5 and 6 to 7 are independent once step 1 is done.
 
 ## Where this touches other work
 
-- **Suspect tactics** (`design-tactics.md`): tactics decides where a suspect goes and why; this decides
-  how fast, at what height and who makes way. Door actions must be declared to the doorway rule, and a
-  rush or charge that should beat the caps needs to say so (it still may not exceed the player's
-  sprint). Suspects scaring or ordering civilians would be a new input to `DecideCivilian`.
+- **Suspect tactics** (`design-tactics.md`, which hands this design `{goal, posture, urgency}`):
+  tactics moves the suspect with its own activities; `movement` takes
+  `Want(agent, urgency, posture)` and applies it until the move ends. Urgency `walk` = stock walking
+  gait, `hurry` = stock jog capped at 320, `run` = `SetMovementGaitByName("sprint", true)`, refreshed
+  inside its 1 s hold, capped at 416. No request: the rules above. Door actions must be declared to
+  the doorway rule. Civilian moves use its `mod/src/activities` if that is merged, else
+  `MoveToLocation`. Suspects scaring or ordering civilians would be a new input to `DecideCivilian`.
 - **Search, targets, placement**: civilian movement moves from `placement` to the civilian module
   (placement keeps the peek). The doorway test and the 90 cm spacing are worth sharing with
   `placement`'s `Claimed`.
