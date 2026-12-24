@@ -287,3 +287,25 @@ omniscient again, so `Tactics` and `CoverFire` should require `Senses=1`.
   design removes only the two borrowed-position moves), or remove all of it?
 * Suspects' rounds through more than token cover do at most 4.5 damage in the stock game. Keep, or
   raise it for realism?
+
+## 11. As built
+
+Decided: throwables and launchers are used by whoever carries one, and nobody is given any;
+sharing stays as it is but for the two borrowed-position moves; the 4.5 cap is lifted
+(`[Suspects] SuspectCoverCap=1` restores it).
+
+Differences from the above:
+
+* Core: `penetration.cpp`, `maneuver.cpp` and `rooms.cpp`; tests `test_penetration.cpp` and
+  `test_maneuver.cpp`.
+* Cover is measured by repeated single traces from both ends, not by multi-traces: a list returned
+  by the engine is memory the mod cannot give back. At most 2 measurements a frame.
+* Cover fire has the mod call the trigger for each round while the scripted fire is set.
+* Rooms come from the level's threat awareness actors and each door's two sides; an opening without
+  a door joins rooms whose points lead straight to each other.
+* Every stock piece has a way round it in `[Suspects]`: a plain move order instead of the move
+  activity, the door's own functions instead of the kick and throw activities, a direct throw
+  instead of the montage.
+* Movement: `tactics::RequestOf` hands out goal, posture and urgency; nothing uses it yet, and gait
+  is the game's.
+* Not built: the cheap additions of section 7, and a tool or launcher ranking before a kick.

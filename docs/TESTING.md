@@ -112,6 +112,57 @@ New, and **not yet run in the game**: only the rules behind it are unit-tested.
   again, they turn towards the noise. SWAT are never moved by this: they go where you send them.
 * **Flanking** works from where they believe you are, not where you are.
 
+## Suspect tactics
+
+New, and **not yet run in the game**: the rules are unit-tested, the mod builds, nothing else.
+All of it goes only by what that suspect has seen or heard, and needs `Senses`.
+
+* **Push, hold or give ground** (`Tactics`). A suspect with a fresh idea of where you are weighs
+  nerve, training, wounds, stress, friends in sight and ammunition. The result is to advance on
+  you, go round by another door, hold and watch the way you would come, fall back to a room
+  further off, or leave it to the game.
+* **Rooms and doors.** On the way they open, peek and then open, kick, or flash and go straight
+  in; a locked door is kicked or held at. Whoever gets to a door first takes it, the others wait
+  behind and follow.
+* **Together or alone.** The practised keep with another of theirs they can see; the green fight
+  alone.
+* **Throwables** (`Throwables`). A suspect who carries a grenade or a launcher uses it on where
+  they believe you are. Nobody is given any: in the game's data only the two Tower MLO rows carry
+  flashbangs, and nobody a launcher.
+* **Fire through cover** (`CoverFire`). Just after losing you (or on hearing you, for the
+  practised) they may put rounds through what is in the way, with real ammunition and the game's
+  penetration figures. The green do not know what stops a bullet.
+* **A change to damage:** the game limits a suspect's round through more than token cover to 4.5
+  damage, while yours and SWAT's are not limited. NeoAI lifts that limit, as AI play by the
+  player's rules. `[Suspects] SuspectCoverCap=1` puts it back.
+
+`[Suspects]` in the ini says how each is carried out; each switches one piece for another way of
+doing it, or off: `UseActivities`, `VetoStockMoves`, `KickActivity`, `FlashActivity`,
+`ThrowMontage`, `Launchers`, `RoomMoves`. Numbers are under `[tactics]` and `[penetration]`.
+The overlay adds a `tactics:` line, and the log `TACTICS` lines and a `tactics:` count.
+
+### Questions only the game can answer (P1 to P8)
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
+
+About 20 minutes; answers in `out\probes\<time>\answers.txt`. The questions are in
+[stock-ai/tactics.md](stock-ai/tactics.md) 8.
+
+| | question | if the answer is no |
+| --- | --- | --- |
+| P1 | which squads breach with a flash, on which maps | nothing to change: informs only |
+| P2 | does the cover figure match a real round | `CoverFire=0` until the traces are fixed |
+| P3 | do alerted AI open doors on a move order | nothing to change: NeoAI opens them itself |
+| P4 | can any suspect run the game's kick and flash activities | `KickActivity=0`, `FlashActivity=0` |
+| P5 | does the throw animation let go, and where does it land | `ThrowMontage=0`, or `Throwables=0` |
+| P6 | whom a suspect's own flashbang stuns | raise `friendBlastCm` under `[tactics]` |
+| P7 | does scripted fire send rounds through cover | `CoverFire=0` |
+| P8 | can AI fire a launcher | `Launchers=0` |
+
+If walks fail (`gives up going` in the log), `UseActivities=0` uses plain move orders; if
+suspects dither between NeoAI's walk and the game's, keep `VetoStockMoves=1`; `RoomMoves=0`
+leaves rooms and doors alone.
+
 ## Leaning and placement
 
 Every suspect, civilian and officer can lean left, right, up, down, down-left and down-right. The
@@ -186,7 +237,7 @@ everyone. Placement pauses while it is set; clear it to resume.
 | **F7** | every behaviour change off / on |
 | **F8** | readout off / on |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `ThreatChoice`, `Search` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables` = 0; `[Placement] BeforeContact=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
@@ -235,6 +286,9 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
+| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. **Not yet run** |
+| `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. **Not yet run** |
+| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. **Not yet run** |
 | `tactics.ps1` | 8 min | common suspects Untrained; the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
@@ -260,6 +314,9 @@ Two `[Debug]` settings serve them, both off by default. `Stage=1` lets a script 
 arm them, make them strafe or crouch and scan a target, through a `stage.cmd` file beside the log.
 `ShotLog=1` writes one `shot-record` line per AI round: predicted chance, conditions, and what
 happened to it.
+
+The checks and probes start the game with `CoverFire`, `Tactics` and `Throwables` off unless they
+ask for them, so that the other checks measure what they did before.
 
 ### How a hit is observed, and what that cannot tell
 
@@ -302,6 +359,13 @@ the budget of 200 is checked before each look, which can run a little over).
 * A suspect whose game orders keep moving them does not search; the game's move comes first.
 * Searching, choice of target, placement before contact and the change to flanking have not been
   run in the game.
+* The suspect tactics leave out: locking a door behind them when falling back, stepping out of a
+  grenade's way for all the practised (the game does it for one type), reloading only out of
+  sight, choosing cover by what stops rifle rounds, and breaching with a tool or launcher (no
+  suspect carries one). Gait and stance while walking are left to the game.
+* NeoAI removes only the two stock moves that send a suspect to a place a squadmate knows of
+  (`AdvanceToEnemyPosition`, `KickDoorToTarget`) when they have nothing of their own; the stock
+  rally and regroup still share.
 * AI do not pass NeoAI's knowledge to each other; the game's own squad sharing still hands out
   targets, which are now held back until seen.
 * An AI far from the player that the game has put to sleep keeps its last state until it wakes.

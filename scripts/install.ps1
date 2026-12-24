@@ -1,14 +1,15 @@
 # Installs the loader, NeoAI.dll and UE4SS into the game. Undo with uninstall.ps1.
 #   -Dump     also load Dumper-7, which writes an SDK to research\sdk on this launch
 #   -NoUe4ss  skip UE4SS
-param([switch]$Dump, [switch]$NoUe4ss)
+#   -Built    folder with the built DLLs, when not build\neoai\bin\Release
+param([switch]$Dump, [switch]$NoUe4ss, [string]$Built)
 
 . "$PSScriptRoot\common.ps1"
 Assert-GameClosed
 
 $bin = Get-GameBinDir
 $mod = Join-Path $bin 'NeoAI'
-$built = Join-Path $RepoRoot 'build\neoai\bin\Release'
+$built = if ($Built) { $Built } else { Join-Path $RepoRoot 'build\neoai\bin\Release' }
 $record = Join-Path $mod 'installed.txt'
 
 # Never overwrite a proxy DLL that some other mod put there.
