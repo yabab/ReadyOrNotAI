@@ -17,8 +17,9 @@ using neoai::Vec3;
 constexpr int kSteps = 14;              // faces met one way before giving up
 constexpr float kPastFace = 1.0f;       // cm on from a face before looking for the next
 constexpr float kOutOfInside = 5.0f;    // ...and on when the trace began inside something
-constexpr float kThinnest = 1.0f;       // cm: a face with no second side is at least this
-constexpr float kOneSided = 2.0f;       // ...and is taken to be this
+constexpr float kThinnest = 1.0f;       // cm: no solid is thinner than this
+constexpr float kOneSided = 2.0f;       // a face with no second one met is taken to be this thick
+constexpr float kSameFace = 0.5f;       // cm: nearer together, both ends saw the same face
 
 struct Face {
     const SDK::UPrimitiveComponent* component = nullptr;
@@ -27,7 +28,6 @@ struct Face {
     int armour = 0;
     bool penetrable = true;
     std::string name;
-    bool used = false;
 };
 
 std::map<int, SDK::FMaterialPenetration> g_materials;  // by physical surface
@@ -117,41 +117,43 @@ Probe Measure(SDK::UWorld* world, const Roster& roster, const Vec3& from, const 
     const int count = static_cast<int>(ignored.size());
     const SDK::TArray<SDK::AActor*> ignore(ignored.data(), count, count);
 
-    std::vector<Face> ins, outs;
-    Walk(world, from, to, from, ignore, ins, probe.traces);
-    Walk(world, to, from, from, ignore, outs, probe.traces);
-    std::sort(outs.begin(), outs.end(), [](const Face& a, const Face& b) { return a.at < b.at; });
+    // Faces seen from each end. Whether a surface shows from behind as well or not, a solid
+    // is what lies between the first and second place its own faces are met, the third and
+    // fourth, and so on.
+    std::vector<Face> faces;
+    Walk(world, from, to, from, ignore, faces, probe.traces);
+    Walk(world, to, from, from, ignore, faces, probe.traces);
+    std::sort(faces.begin(), faces.end(), [](const Face& a, const Face& b) {
+        return a.component != b.component ? a.component < b.component : a.at < b.at;
+    });
+    faces.erase(std::unique(faces.begin(), faces.end(),
+                            [](const Face& a, const Face& b) {
+                                return a.component == b.component && b.at - a.at < kSameFace;
+                            }),
+                faces.end());
 
-    auto add = [&](const Face& in, const Face& out, float thickness) {
+    struct Found {
+        float at;
         neoai::Solid solid;
-        solid.thicknessCm = thickness;
+        std::string name;
+    };
+    std::vector<Found> found;
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+        const Face& in = faces[i];
+        const bool paired = i + 1 < faces.size() && faces[i + 1].component == in.component;
+        const Face& out = paired ? faces[++i] : in;
+        neoai::Solid solid;
+        solid.thicknessCm = paired ? std::max(out.at - in.at, kThinnest) : kOneSided;
         solid.densityIn = in.density;
         solid.densityOut = out.density;
         solid.armourLevel = std::max(in.armour, out.armour);
         solid.penetrable = in.penetrable && out.penetrable;
-        probe.solids.push_back(solid);
-        probe.names.push_back(in.name);
-    };
-    for (const Face& in : ins) {
-        Face* back = nullptr;
-        for (Face& out : outs) {
-            if (!out.used && out.component == in.component && out.at >= in.at - 1) {
-                back = &out;
-                break;
-            }
-        }
-        if (back) {
-            back->used = true;
-            add(in, *back, std::max(back->at - in.at, kThinnest));
-        } else {
-            add(in, in, kOneSided);
-        }
+        found.push_back({in.at, solid, in.name});
     }
-    // Met only from the far side.
-    for (const Face& out : outs) {
-        const bool known = std::any_of(ins.begin(), ins.end(),
-                                       [&](const Face& in) { return in.component == out.component; });
-        if (!out.used && !known) add(out, out, kOneSided);
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.at < b.at; });
+    for (const Found& one : found) {
+        probe.solids.push_back(one.solid);
+        probe.names.push_back(one.name);
     }
     probe.path = neoai::MeasureCover(probe.solids.data(), static_cast<int>(probe.solids.size()), ammoLevel);
     return probe;

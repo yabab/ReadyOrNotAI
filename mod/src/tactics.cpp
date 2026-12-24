@@ -258,9 +258,9 @@ void StopWalk(Agent& agent) {
     if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.walkTo) < 75.0f) controller->StopMovement();
 }
 
-void Order(SDK::UWorld* world, Agent& agent, double now) {
+void Order(SDK::UWorld* world, Agent& agent, bool plain) {
     State& s = agent.tactic;
-    if (Cfg().useActivities) {
+    if (Cfg().useActivities && !plain) {
         s.walk = activities::MoveTo(world, agent, s.walkTo);
         if (s.walk.Any()) return;
     }
@@ -285,7 +285,7 @@ void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
     s.walkStarted = s.movedAt = now;
     s.walkDeadline = now + 8.0 + Flat(agent.location, to) / 120.0;
     s.reissues = 0;
-    Order(world, agent, now);
+    Order(world, agent, false);
 }
 
 enum class Walked { Going, There, Failed };
@@ -302,7 +302,8 @@ Walked Walking(SDK::UWorld* world, Agent& agent, double now) {
     if (!stopped && !taken) return Walked::Going;
     if (s.reissues++ >= 1) return Walked::Failed;
     s.movedAt = s.walkStarted = now;
-    Order(world, agent, now);
+    activities::Finish(agent, s.walk);
+    Order(world, agent, true);  // the game's activity did not get them there
     return Walked::Going;
 }
 
@@ -559,7 +560,8 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.tactic;
     SDK::UInventoryComponent* inventory = InventoryOf(agent);
     if (!inventory || !game::IsAlive(s.item, s.itemIndex)) {
-        if (s.throwStage != ThrowStage::Recover) return EndThrow(agent, now, "it is gone");
+        if (s.throwStage == ThrowStage::Equip) return EndThrow(agent, now, "it is gone");
+        if (s.throwStage == ThrowStage::Release) ++g_tally.thrown;
         return EndThrow(agent, now, nullptr);
     }
     auto* character = CharacterOf(agent);
@@ -598,12 +600,14 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
         case ThrowStage::Release: {
             if (s.launcher) {
                 if (agent.blind.active) return;
+                if (!agent.blind.fired) return EndThrow(agent, now, "the launcher did not fire (P8)");
                 ++g_tally.launches;
                 s.throwStage = ThrowStage::Recover;
                 s.throwAt = now;
                 break;
             }
-            if (static_cast<const SDK::ABaseGrenade*>(s.item)->bUsed) {
+            const auto* grenade = static_cast<const SDK::ABaseGrenade*>(s.item);
+            if (grenade->bUsed || grenade->ThrownBy || inventory->GetEquippedItem() != s.item) {
                 ++g_tally.thrown;
                 Note(agent, "it is away");
                 s.throwStage = ThrowStage::Recover;
@@ -810,7 +814,10 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
 
 void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     State& s = agent.tactic;
-    if (s.step >= s.path.size() || !s.walking) return EndTask(agent);
+    if (s.step >= s.path.size() || !s.walking) {
+        s.path.clear();
+        return EndTask(agent);
+    }
     const Walked walked = Walking(world, agent, now);
     if (walked == Walked::Failed) return GiveUp(agent, "cannot get there");
     const Step& step = s.path[s.step];
