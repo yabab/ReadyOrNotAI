@@ -30,9 +30,11 @@ target_include_directories(neoai_sdk SYSTEM PUBLIC ${found_sdk})
 target_compile_options(neoai_sdk PRIVATE /bigobj /W0 /MP)
 
 add_library(NeoAI SHARED
+    src/activities.cpp
     src/agents.cpp
     src/body.cpp
     src/config.cpp
+    src/cover.cpp
     src/director.cpp
     src/events.cpp
     src/fire.cpp
@@ -47,10 +49,12 @@ add_library(NeoAI SHARED
     src/overlay.cpp
     src/perf.cpp
     src/placement.cpp
+    src/rooms.cpp
     src/search.cpp
     src/senses.cpp
     src/shotlog.cpp
     src/stage.cpp
+    src/tactics.cpp
     src/targeting.cpp
     src/weapons.cpp)
 target_include_directories(NeoAI PRIVATE src)

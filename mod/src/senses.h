@@ -18,6 +18,9 @@ bool Faces(const Agent& self, const neoai::Vec3& at);
 // Sight, and the footsteps of anyone moving nearby, for one character.
 void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now);
 
+// The friends and civilians `self` can see, kept in Agent::others. A trace each.
+void LookAround(SDK::UWorld* world, Roster& roster, Agent& self, double now);
+
 // Whether `self` has not seen `other` in the last few seconds, or not since being flashed.
 // Hearing them coming does not count: that is what the muster time is for.
 bool IsFresh(const Agent& self, const Agent& other, double now);

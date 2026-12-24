@@ -1,0 +1,1282 @@
+#include "tactics.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <map>
+
+#include <neoai/tuning.h>
+
+#include "agents.h"
+#include "config.h"
+#include "cover.h"
+#include "fire.h"
+#include "game.h"
+#include "log.h"
+#include "natives.h"
+#include "perf.h"
+#include "rooms.h"
+
+namespace mod::tactics {
+namespace {
+
+using neoai::Posture;
+using neoai::Vec3;
+
+constexpr double kThinkEvery = 0.5;
+constexpr double kLately = 10.0;          // friends seen and enemies heard of within this count
+constexpr float kClose = 500.0f;          // an enemy newly in view this near ends a commitment
+constexpr float kArrived = 100.0f;
+constexpr float kShortOf = 450.0f;        // an advance stops this far short of where they are thought to be
+constexpr float kDoorSide = 100.0f;       // where to stand to take a door
+constexpr float kWaitBack = 200.0f;       // ...and this much further back while someone else does
+constexpr float kBodyHeight = 90.0f;      // an actor's location above the floor it stands on
+constexpr float kMoved = 300.0f;          // the enemy thought this much elsewhere: plan again
+constexpr float kLeaderMoved = 150.0f;
+constexpr float kFacing = 0.7f;           // cosine: facing the way in, near enough
+constexpr double kDoorWait = 8.0;         // for whoever got to the door first
+constexpr double kPeekSeconds = 1.2;
+constexpr double kEquipSeconds = 2.5, kReleaseSeconds = 2.0, kRecoverSeconds = 0.8, kBangSeconds = 3.0;
+constexpr double kSquadEvery = 1.0;
+constexpr int kProbesPerFrame = 2;        // cover measurements
+constexpr int kLogLines = 80;             // without [Debug] Trace, per level
+
+struct Tally {
+    int advance = 0, flank = 0, fallBack = 0, follow = 0, hold = 0;
+    int doors = 0, open = 0, peek = 0, kick = 0, flash = 0, doorHold = 0;
+    int throws = 0, thrown = 0, lost = 0, launches = 0;
+    int probes = 0, cover = 0, unreachable = 0;
+} g_tally;
+int g_logged = 0, g_probes = 0;
+double g_nextSquad = 0, g_lastUpdate = -1;
+std::map<const SDK::UClass*, Move> g_kinds;
+
+void Note(const Agent& agent, const char* format, ...) {
+    if (!Cfg().trace && g_logged >= kLogLines) return;
+    ++g_logged;
+    char text[300];
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(text, sizeof text, format, arguments);
+    va_end(arguments);
+    Log("TACTICS %s: %s", game::Name(agent.actor).c_str(), text);
+}
+
+Vec3 Up(const Vec3& v, float by) { return {v.x, v.y, v.z + by}; }
+float Flat(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+Vec3 Floor(const Vec3& body) { return Up(body, -kBodyHeight); }
+
+SDK::ACyberneticCharacter* CharacterOf(const Agent& agent) {
+    return static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+}
+
+SDK::ACyberneticController* ControllerOf(const Agent& agent) {
+    SDK::AController* controller = agent.actor->Controller;
+    if (!game::IsAlive(controller) || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return nullptr;
+    return static_cast<SDK::ACyberneticController*>(controller);
+}
+
+SDK::UInventoryComponent* InventoryOf(const Agent& agent) {
+    SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
+    return game::IsAlive(inventory) ? inventory : nullptr;
+}
+
+bool Eligible(const Agent& agent) {
+    if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return false;
+    if (agent.surrenderLatched || agent.Impairment() > 0.5f) return false;
+    const auto* character = CharacterOf(agent);
+    return !character->bIsFleeing && !character->IsPlayingDead() && !character->IsTakingHostage();
+}
+
+bool OnFloor(SDK::UWorld* world, const Vec3& point, Vec3& out) {
+    SDK::FVector projected{};
+    SDK::FVector extent{};
+    extent.X = 150, extent.Y = 150, extent.Z = 200;
+    if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(point), &projected, nullptr, {},
+                                                               extent)) {
+        return false;
+    }
+    out = game::ToCore(projected);
+    return true;
+}
+
+// ---- What they know -----------------------------------------------------------
+
+struct Known {
+    bool any = false;
+    neoai::Contact contact;     // the newest thing known of an enemy still up
+    double age = 0;             // seconds since it was seen or heard
+    bool visible = false;       // one is in view now
+    float nearestVisible = 1e9f;
+    int threats = 0;            // enemies seen or heard of lately
+    bool clustered = false;     // another near that one
+};
+
+Known Recall(Roster& roster, const Agent& agent, double now) {
+    Known known;
+    for (const neoai::Contact& contact : agent.memory.Contacts(now)) {
+        const Agent* other = roster.ById(contact.id);
+        if (!other || other->down || !IsThreat(agent, *other)) continue;
+        const double when = std::max(contact.lastSeen, contact.lastHeard);
+        if (when < 0) continue;
+        if (now - when <= kLately) ++known.threats;
+        if (!known.any) {
+            known.any = true;
+            known.contact = contact;
+            known.age = now - when;
+        } else if (game::Distance(contact.believedLocation, known.contact.believedLocation) <
+                   neoai::GetTuning().maneuver.clusterCm) {
+            known.clustered = true;
+        }
+        const auto sight = agent.sights.find(contact.id);
+        if (sight != agent.sights.end() && sight->second.visible > 0 && now - sight->second.last < 0.5) {
+            known.visible = true;
+            known.nearestVisible = std::min(known.nearestVisible, game::Distance(agent.location, contact.believedLocation));
+        }
+    }
+    return known;
+}
+
+int FriendsSeen(const Agent& agent, double now) {
+    int count = 0;
+    for (const auto& [id, seen] : agent.others) {
+        if (seen.role == neoai::Role::Suspect && seen.armed && seen.active && now - seen.last <= kLately) ++count;
+    }
+    return count;
+}
+
+// Friends and civilians seen lately near `point`.
+bool SomeoneNear(const Agent& agent, const Vec3& point, float within, double now) {
+    return std::any_of(agent.others.begin(), agent.others.end(), [&](const auto& entry) {
+        return now - entry.second.last <= kLately && game::Distance(entry.second.location, point) < within;
+    });
+}
+
+neoai::ActorId Buddy(const Agent& agent, double now, int& number) {
+    std::vector<neoai::BuddyCandidate> friends;
+    for (const auto& [id, seen] : agent.others) {
+        if (seen.role != neoai::Role::Suspect) continue;
+        neoai::BuddyCandidate candidate;
+        candidate.id = id;
+        candidate.lastSeen = seen.last;
+        candidate.distance = game::Distance(agent.location, seen.location);
+        candidate.armed = seen.armed;
+        candidate.active = seen.active;
+        // Who else we saw keeping close to them.
+        for (const auto& [otherId, other] : agent.others) {
+            if (otherId == id || other.role != neoai::Role::Suspect || now - other.last > kLately) continue;
+            if (game::Distance(other.location, seen.location) < 300.0f) ++candidate.followers;
+        }
+        friends.push_back(candidate);
+    }
+    const neoai::ActorId buddy = neoai::PickBuddy(agent.skill, agent.id, friends, now);
+    number = 0;
+    for (const neoai::BuddyCandidate& candidate : friends) {
+        if (candidate.id == buddy) number = candidate.followers;
+    }
+    return buddy;
+}
+
+// ---- What they carry ----------------------------------------------------------
+
+struct Carried {
+    SDK::ABaseItem* grenade = nullptr;
+    SDK::ABaseItem* launcher = nullptr;
+};
+
+Carried Carries(const Agent& agent) {
+    Carried carried;
+    const SDK::UInventoryComponent* inventory = InventoryOf(agent);
+    if (!inventory) return carried;
+    // Read in place: a list returned by the game would be memory we cannot give back.
+    const SDK::TArray<SDK::ABaseItem*>& items = inventory->InventoryItems;
+    const int count = std::min(items.Num(), 32);
+    for (int i = 0; i < count; ++i) {
+        SDK::ABaseItem* item = items[i];
+        if (!game::IsAlive(item)) continue;
+        if (game::IsA(item, SDK::ABaseGrenade::StaticClass())) {
+            const auto* grenade = static_cast<const SDK::ABaseGrenade*>(item);
+            const auto type = grenade->Type;
+            if (!grenade->bUsed && (type == SDK::EGrenadeType::Flashbang || type == SDK::EGrenadeType::NineBang ||
+                                    type == SDK::EGrenadeType::Stinger || type == SDK::EGrenadeType::Gas ||
+                                    type == SDK::EGrenadeType::Frag)) {
+                carried.grenade = item;
+            }
+        } else if (game::IsA(item, SDK::AGrenadeLauncher::StaticClass())) {
+            const auto* weapon = static_cast<const SDK::ABaseMagazineWeapon*>(item);
+            if (weapon->MagIndex >= 0 && weapon->MagIndex < weapon->Magazines.Num() &&
+                weapon->Magazines[weapon->MagIndex].Ammo > 0) {
+                carried.launcher = item;
+            }
+        }
+    }
+    return carried;
+}
+
+// Three straight lines up and over: what a thrown thing would meet.
+bool ArcClear(SDK::UWorld* world, const Agent& agent, const Vec3& to) {
+    const Vec3 from = game::Eyes(agent.actor);
+    const float raise = std::min(120.0f, 0.1f * game::Distance(from, to));
+    auto along = [&](float share) {
+        return Vec3{from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share,
+                    from.z + (to.z + 30.0f - from.z) * share + raise};
+    };
+    const Vec3 first = along(1.0f / 3), second = along(2.0f / 3), end = Up(to, 30);
+    SDK::AActor* held = agent.actor->GetEquippedWeapon();
+    if (!game::IsAlive(held)) held = nullptr;
+    return game::ClearLine(world, from, first, agent.actor, held) &&
+           game::ClearLine(world, first, second, agent.actor, held) &&
+           game::ClearLine(world, second, end, agent.actor, held);
+}
+
+// ---- Walking ------------------------------------------------------------------
+
+void Focus(const Agent& agent, State& s, const Vec3& point) {
+    if (auto* controller = ControllerOf(agent)) {
+        s.focused = true;
+        s.focus = point;
+        controller->K2_SetFocalPoint(game::ToGame(point));
+    }
+}
+
+void Unfocus(const Agent& agent, State& s) {
+    if (!s.focused) return;
+    s.focused = false;
+    auto* controller = ControllerOf(agent);
+    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.focus) < 1) controller->K2_ClearFocus();
+}
+
+void StopWalk(Agent& agent) {
+    State& s = agent.tactic;
+    if (!s.walking) return;
+    s.walking = false;
+    activities::Finish(agent, s.walk);
+    auto* controller = ControllerOf(agent);
+    if (!controller) return;
+    auto* path = controller->GetPathFollowingComponent();
+    if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.walkTo) < 75.0f) controller->StopMovement();
+}
+
+void Order(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.tactic;
+    if (Cfg().useActivities) {
+        s.walk = activities::MoveTo(world, agent, s.walkTo);
+        if (s.walk.Any()) return;
+    }
+    if (auto* controller = ControllerOf(agent)) {
+        controller->MoveToLocation(game::ToGame(s.walkTo), 30.0f, false, true, false, true, {}, false);
+    }
+}
+
+void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
+    State& s = agent.tactic;
+    StopWalk(agent);
+    placement::Cancel(agent, now);
+    search::Cancel(agent);
+    Unfocus(agent, s);
+    // A combat move of the game's under way would pull the other way.
+    if (auto* controller = ControllerOf(agent)) {
+        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
+    }
+    s.walking = true;
+    s.walkTo = to;
+    s.walkStarted = s.movedAt = now;
+    s.walkDeadline = now + 8.0 + Flat(agent.location, to) / 120.0;
+    s.reissues = 0;
+    Order(world, agent, now);
+}
+
+enum class Walked { Going, There, Failed };
+
+Walked Walking(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.tactic;
+    if (Flat(agent.location, s.walkTo) < kArrived && std::fabs(agent.location.z - kBodyHeight - s.walkTo.z) < 150) {
+        return Walked::There;
+    }
+    if (std::hypot(agent.velocity.x, agent.velocity.y) > 20) s.movedAt = now;
+    if (now > s.walkDeadline) return Walked::Failed;
+    const bool stopped = now - s.movedAt > 2.0;
+    const bool taken = s.walk.Any() && now - s.walkStarted > 1.0 && !activities::Ours(agent, s.walk);
+    if (!stopped && !taken) return Walked::Going;
+    if (s.reissues++ >= 1) return Walked::Failed;
+    s.movedAt = s.walkStarted = now;
+    Order(world, agent, now);
+    return Walked::Going;
+}
+
+// ---- Planning -----------------------------------------------------------------
+
+struct Ways {
+    int mine = -1, theirs = -1;
+    neoai::Route direct, round;
+    bool flank = false;         // the way round is another, and not much longer
+    int farther = -1;
+};
+
+Ways Look(SDK::UWorld* world, const Agent& agent, const Vec3& enemy) {
+    Ways ways;
+    if (!Cfg().roomMoves) return ways;
+    const rooms::Building& building = rooms::Get(world);
+    ways.mine = rooms::RoomOf(world, agent.location);
+    ways.theirs = rooms::RoomOf(world, enemy);
+    if (ways.mine < 0 || ways.theirs < 0) return ways;
+    ways.direct = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy);
+    if (ways.direct.found && !ways.direct.portals.empty()) {
+        const int last = ways.direct.portals.back();
+        ways.round = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy, last);
+        ways.flank = ways.round.found && !ways.round.portals.empty() && ways.round.portals.back() != last &&
+                     ways.round.length <= neoai::GetTuning().maneuver.flankPathRatio * ways.direct.length;
+    }
+    ways.farther = neoai::FartherRoom(building.portals, ways.mine, agent.location, ways.theirs);
+    return ways;
+}
+
+// The steps of a route from `room`, then `goal`.
+void Lay(SDK::UWorld* world, State& s, const neoai::Route& route, int room, const Vec3& goal) {
+    const rooms::Building& building = rooms::Get(world);
+    for (int index : route.portals) {
+        const neoai::Portal& portal = building.portals[static_cast<std::size_t>(index)];
+        const rooms::Way& way = building.ways[static_cast<std::size_t>(index)];
+        Step step;
+        step.at = Floor(way.middle);
+        step.fromRoom = room;
+        if (way.door) {
+            step.way = index;
+            step.at = Floor(rooms::SideOf(building, index, room, kDoorSide));
+        }
+        Vec3 floor;
+        if (OnFloor(world, step.at, floor)) step.at = floor;
+        s.path.push_back(step);
+        room = portal.a == room ? portal.b : portal.a;
+    }
+    Step last;
+    last.fromRoom = room;
+    if (!OnFloor(world, goal, last.at)) last.at = goal;
+    s.path.push_back(last);
+}
+
+// `off` cm short of `to`, coming from `from`; `from` itself when that near already.
+Vec3 ShortOf(const Vec3& from, const Vec3& to, float off) {
+    const float distance = Flat(from, to);
+    if (distance <= off) return from;
+    const float share = (distance - off) / distance;
+    return {from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share, from.z + (to.z - from.z) * share};
+}
+
+// Sets out the path for a posture that moves. False when there is nowhere to go.
+bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known, double now) {
+    State& s = agent.tactic;
+    s.path.clear();
+    s.step = 0;
+    s.purpose = posture;
+    s.plannedAt = now;
+    s.unreachable = false;
+    s.enemyAt = known.contact.believedLocation;
+    const Vec3 enemy = known.contact.believedLocation;
+    switch (posture) {
+        case Posture::Advance:
+        case Posture::Flank: {
+            const Ways ways = Look(world, agent, enemy);
+            const bool round = posture == Posture::Flank && ways.flank;
+            const neoai::Route& route = round ? ways.round : ways.direct;
+            if (route.found && !route.portals.empty()) {
+                const rooms::Building& building = rooms::Get(world);
+                const Vec3 in = rooms::SideOf(building, route.portals.back(), ways.theirs, kDoorSide);
+                Lay(world, s, route, ways.mine, Floor(ShortOf(in, enemy, kShortOf)));
+            } else {
+                const Vec3 goal = ShortOf(agent.location, enemy, kShortOf);
+                if (Flat(goal, agent.location) < kArrived) return false;
+                Lay(world, s, {}, -1, Floor(goal));
+            }
+            s.urgency = Urgency::Hurry;
+            break;
+        }
+        case Posture::FallBack: {
+            const Ways ways = Look(world, agent, enemy);
+            if (ways.farther < 0) return false;
+            const rooms::Building& building = rooms::Get(world);
+            const auto& points = building.points[static_cast<std::size_t>(ways.farther)];
+            const Vec3* best = nullptr;
+            for (const Vec3& point : points) {
+                if (!best || game::Distance(point, enemy) > game::Distance(*best, enemy)) best = &point;
+            }
+            if (!best) return false;
+            const neoai::Route route =
+                neoai::FindRoute(building.portals, ways.mine, agent.location, ways.farther, *best);
+            if (!route.found) return false;
+            Lay(world, s, route, ways.mine, Floor(*best));
+            s.urgency = Urgency::Run;
+            break;
+        }
+        case Posture::Follow: {
+            const auto leader = agent.others.find(s.buddy);
+            if (leader == agent.others.end()) return false;
+            const Seen& seen = leader->second;
+            const bool going = std::hypot(seen.moving.x, seen.moving.y) > 50;
+            const Vec3 point = neoai::FollowPoint(seen.location, going ? seen.moving : seen.facing, s.number);
+            s.leaderAt = seen.location;
+            if (Flat(point, agent.location) < kArrived + 60) return false;
+            const int mine = Cfg().roomMoves ? rooms::RoomOf(world, agent.location) : -1;
+            const int theirs = mine >= 0 ? rooms::RoomOf(world, seen.location) : -1;
+            neoai::Route route;
+            if (theirs >= 0) {
+                route = neoai::FindRoute(rooms::Get(world).portals, mine, agent.location, theirs, point);
+            }
+            Lay(world, s, route, mine, Floor(point));
+            s.urgency = std::hypot(seen.moving.x, seen.moving.y) > 250 ? Urgency::Run : Urgency::Walk;
+            break;
+        }
+        default: return false;
+    }
+    return !s.path.empty();
+}
+
+void EndTask(Agent& agent) {
+    State& s = agent.tactic;
+    activities::Finish(agent, s.doorJob);
+    s.task = Task::None;
+}
+
+void GiveUp(Agent& agent, const char* why) {
+    State& s = agent.tactic;
+    StopWalk(agent);
+    EndTask(agent);
+    s.path.clear();
+    s.unreachable = true;
+    ++g_tally.unreachable;
+    Note(agent, "gives up going: %s", why);
+}
+
+// On to the step after the one reached.
+void Onward(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.tactic;
+    EndTask(agent);
+    if (++s.step >= s.path.size()) {
+        StopWalk(agent);
+        s.path.clear();
+        if (s.purpose == Posture::Advance || s.purpose == Posture::Flank) Focus(agent, s, s.enemyAt);
+        return;
+    }
+    s.task = Task::Move;
+    StartWalk(world, agent, s.path[s.step].at, now);
+}
+
+void Begin(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.tactic;
+    s.task = Task::Move;
+    s.step = 0;
+    StartWalk(world, agent, s.path.front().at, now);
+}
+
+// ---- Throwing -----------------------------------------------------------------
+
+neoai::ThrowInput ThrowFacts(const Agent& agent, const Known& known, const Vec3& point, bool launcher, double now) {
+    neoai::ThrowInput input;
+    input.skill = agent.skill;
+    input.seed = neoai::MixSeed(agent.id, static_cast<std::uint64_t>(now * 2));
+    input.now = now;
+    input.lastThrow = agent.tactic.lastThrow;
+    input.contactAge = known.any ? known.age : -1;
+    input.uncertaintyRadius = known.any ? known.contact.uncertaintyRadius : 0;
+    input.distance = game::Distance(agent.location, point);
+    input.launcher = launcher;
+    input.enemyVisible = known.visible;
+    input.clustered = known.clustered;
+    input.friendNear = SomeoneNear(agent, point, neoai::GetTuning().maneuver.friendBlastCm, now);
+    return input;
+}
+
+bool BeginThrow(SDK::UWorld*, Agent& agent, SDK::ABaseItem* item, bool launcher, const Vec3& at, double now,
+                bool resumeDoor) {
+    State& s = agent.tactic;
+    SDK::UInventoryComponent* inventory = InventoryOf(agent);
+    if (!inventory || !game::IsAlive(item)) return false;
+    if (!resumeDoor) {
+        StopWalk(agent);
+        EndTask(agent);
+        s.path.clear();
+    }
+    s.task = Task::Throw;
+    s.throwStage = ThrowStage::Equip;
+    s.item = item;
+    s.itemIndex = item->Index;
+    s.throwPoint = at;
+    s.launcher = launcher;
+    s.montage = false;
+    s.resumeDoor = resumeDoor;
+    s.throwAt = s.lastThrow = now;
+    ++g_tally.throws;
+    Focus(agent, s, Up(at, 60));
+    if (inventory->GetEquippedItem() != item) {
+        // Of several alike, the one the game takes out is the one to watch.
+        SDK::ABaseItem* taken = inventory->EquipItemOfClass(item->Class, false);
+        if (game::IsAlive(taken)) {
+            s.item = taken;
+            s.itemIndex = taken->Index;
+        }
+    }
+    Note(agent, "%s at %.0f %.0f %.0f", launcher ? "fires a launcher" : "throws", at.x, at.y, at.z);
+    return true;
+}
+
+// Puts the gun back and goes on with what was being done.
+void EndThrow(Agent& agent, double now, const char* failed) {
+    State& s = agent.tactic;
+    SDK::UInventoryComponent* inventory = InventoryOf(agent);
+    auto* character = CharacterOf(agent);
+    if (s.item && character->PendingThrownItem == s.item) character->PendingThrownItem = nullptr;
+    if (inventory) inventory->EquipLastEquippedWeapon(false, true);
+    Unfocus(agent, s);
+    if (failed) {
+        ++g_tally.lost;
+        Note(agent, "does not get it away: %s", failed);
+    }
+    s.item = nullptr;
+    if (s.resumeDoor && s.step < s.path.size()) {
+        s.task = Task::Door;
+        s.doorStage = DoorStage::Bang;
+        s.stageAt = now;
+    } else {
+        s.task = Task::None;
+    }
+    s.forced = false;
+}
+
+// Out of the hand by the item's own throw, on a flat-ish lob towards the point.
+void ThrowDirect(Agent& agent, SDK::ABaseGrenade* grenade, const Vec3& at) {
+    const Vec3 eyes = game::Eyes(agent.actor);
+    const float flat = std::max(Flat(eyes, at), 1.0f);
+    const float pitch = std::atan2(at.z - eyes.z, flat) + 0.35f;
+    const Vec3 direction{(at.x - eyes.x) / flat * std::cos(pitch), (at.y - eyes.y) / flat * std::cos(pitch),
+                         std::sin(pitch)};
+    const Vec3 start{eyes.x + direction.x * 40, eyes.y + direction.y * 40, eyes.z};
+    grenade->Throw(false, true, game::ToGame(direction), game::ToGame(start));
+}
+
+void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.tactic;
+    SDK::UInventoryComponent* inventory = InventoryOf(agent);
+    if (!inventory || !game::IsAlive(s.item, s.itemIndex)) {
+        if (s.throwStage != ThrowStage::Recover) return EndThrow(agent, now, "it is gone");
+        return EndThrow(agent, now, nullptr);
+    }
+    auto* character = CharacterOf(agent);
+    switch (s.throwStage) {
+        case ThrowStage::Equip: {
+            const bool inHand = inventory->GetEquippedItem() == s.item && !inventory->IsEquippingItem();
+            if (!inHand) {
+                if (now - s.throwAt > kEquipSeconds) EndThrow(agent, now, "could not get it out");
+                return;
+            }
+            if (now - s.throwAt < 0.3) return;
+            s.throwAt = now;
+            s.throwStage = ThrowStage::Release;
+            if (s.launcher) {
+                const Gun gun = ReadGun(agent, now);
+                neoai::ShooterState shooter = ShooterOf(agent, gun, now);
+                shooter.aimingDownSights = true;
+                shooter.sightsUp = 1;
+                const Vec3 aim = Up(s.throwPoint, 40);
+                if (!fire::StartBlind(agent, aim, 1, neoai::CoverFire::Aimed, shooter, true, now)) {
+                    EndThrow(agent, now, "the launcher will not fire");
+                }
+                return;
+            }
+            character->PendingThrownItem = s.item;
+            character->PendingThrowFocalPoint = game::ToGame(Up(s.throwPoint, 30));
+            static const SDK::FName montage = game::MakeName(L"tp_throw_grenade");
+            s.montage = Cfg().throwMontage &&
+                        character->PlayMontageFromTableWithFocalPoint(montage, game::ToGame(Up(s.throwPoint, 30)));
+            if (!s.montage) {
+                character->PendingThrownItem = nullptr;
+                ThrowDirect(agent, static_cast<SDK::ABaseGrenade*>(s.item), s.throwPoint);
+            }
+            break;
+        }
+        case ThrowStage::Release: {
+            if (s.launcher) {
+                if (agent.blind.active) return;
+                ++g_tally.launches;
+                s.throwStage = ThrowStage::Recover;
+                s.throwAt = now;
+                break;
+            }
+            if (static_cast<const SDK::ABaseGrenade*>(s.item)->bUsed) {
+                ++g_tally.thrown;
+                Note(agent, "it is away");
+                s.throwStage = ThrowStage::Recover;
+                s.throwAt = now;
+            } else if (now - s.throwAt > kReleaseSeconds) {
+                EndThrow(agent, now, s.montage ? "the throw never let go (P5: ThrowMontage=0)" : "it stayed in the hand");
+            }
+            break;
+        }
+        case ThrowStage::Recover:
+            if (now - s.throwAt > kRecoverSeconds) EndThrow(agent, now, nullptr);
+            break;
+    }
+}
+
+// ---- Doors --------------------------------------------------------------------
+
+// Someone else is at this door already, doing something about it.
+bool Claimed(const Roster& roster, const Agent& agent, int way) {
+    for (const Agent* other : roster.All()) {
+        if (other == &agent) continue;
+        const State& s = other->tactic;
+        if ((s.task == Task::Door || (s.task == Task::Throw && s.resumeDoor)) && s.step < s.path.size() &&
+            s.path[s.step].way == way && s.doorStage != DoorStage::Approach && s.doorStage != DoorStage::Wait) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Passable(const SDK::ADoor* door) {
+    return door->IsOpen() || door->IsDoorBroken();
+}
+
+void HoldAtDoor(Agent& agent, const rooms::Way& way, double now) {
+    State& s = agent.tactic;
+    StopWalk(agent);
+    EndTask(agent);
+    s.path.clear();
+    s.posture.posture = Posture::Hold;
+    s.posture.until = now + neoai::GetTuning().maneuver.commitSeconds[static_cast<int>(agent.skill)];
+    s.decision.posture = Posture::Hold;
+    s.decision.reason = "holding the door";
+    Focus(agent, s, Up(way.middle, 40));
+    ++g_tally.doorHold;
+}
+
+void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* door, const rooms::Way& way,
+                 double now) {
+    State& s = agent.tactic;
+    const Config& cfg = Cfg();
+    const Known known = Recall(roster, agent, now);
+    const rooms::Building& building = rooms::Get(world);
+    const Step& step = s.path[s.step];
+    const Vec3 side = Floor(rooms::SideOf(building, step.way, step.fromRoom, kDoorSide));
+
+    // Behind the door: where they are thought to be if that is through it, else just inside.
+    Vec3 behind = Floor(rooms::SideOf(building, step.way, step.fromRoom, -200.0f));
+    if (known.any && rooms::RoomOf(world, known.contact.believedLocation) != step.fromRoom &&
+        game::Distance(known.contact.believedLocation, way.middle) < 1000.0f) {
+        behind = Floor(known.contact.believedLocation);
+    }
+    const bool attacking = s.purpose == Posture::Advance || s.purpose == Posture::Flank;
+    const Carried carried = cfg.throwables ? Carries(agent) : Carried{};
+
+    neoai::EntryInput input;
+    input.skill = agent.skill;
+    input.drive = s.decision.drive;
+    input.locked = door->IsLocked();
+    input.contactAge = known.any ? known.age : -1;
+    if (attacking && carried.grenade) {
+        neoai::ThrowInput facts = ThrowFacts(agent, known, behind, false, now);
+        facts.throughDoor = true;
+        facts.seed = neoai::MixSeed(agent.id, static_cast<std::uint64_t>(way.doorIndex));
+        input.canThrow = neoai::DecideThrow(facts).use;
+    }
+    // Following or giving ground, a door is only something to get through.
+    const neoai::Entry entry = attacking ? neoai::DecideEntry(input)
+                               : input.locked ? neoai::Entry::Hold
+                                              : neoai::Entry::Open;
+    s.entry = entry;
+    s.task = Task::Door;
+    s.stageAt = now;
+    s.doorTries = 0;
+    s.banged = false;
+    ++g_tally.doors;
+    Note(agent, "at a door: %s", neoai::EntryName(entry));
+    StopWalk(agent);
+    Focus(agent, s, Up(way.middle, 40));
+
+    switch (entry) {
+        case neoai::Entry::Hold: return HoldAtDoor(agent, way, now);
+        case neoai::Entry::Peek:
+            ++g_tally.peek;
+            s.doorStage = DoorStage::Peek;
+            door->PeekDoor(agent.actor, 25.0f, true);
+            return;
+        case neoai::Entry::Kick:
+            ++g_tally.kick;
+            s.doorStage = DoorStage::Act;
+            s.doorJob = cfg.kickActivity ? activities::Kick(world, agent, door, side) : activities::Given{};
+            if (!s.doorJob.Any()) door->KickDoor(agent.actor, true, false);
+            return;
+        case neoai::Entry::FlashThenEnter:
+            ++g_tally.flash;
+            s.doorStage = DoorStage::Act;
+            s.lastThrow = now;
+            if (cfg.flashActivity) {
+                s.doorJob = activities::ThrowThrough(world, agent, door, side, carried.grenade->Class);
+            }
+            if (!s.doorJob.Any()) {
+                // Open it and throw from here, then in after the bang.
+                door->OpenDoor(agent.actor, false, true, false);
+                if (!BeginThrow(world, agent, carried.grenade, false, behind, now, true)) s.doorStage = DoorStage::Bang;
+            }
+            return;
+        default:
+            ++g_tally.open;
+            s.doorStage = DoorStage::Act;
+            door->OpenDoor(agent.actor, false, true, false);
+            return;
+    }
+}
+
+void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
+    State& s = agent.tactic;
+    if (s.step >= s.path.size() || s.path[s.step].way < 0) return EndTask(agent);
+    const rooms::Building& building = rooms::Get(world);
+    const Step& step = s.path[s.step];
+    const rooms::Way& way = building.ways[static_cast<std::size_t>(step.way)];
+    if (!game::IsAlive(way.door, way.doorIndex)) return Onward(world, agent, now);
+    SDK::ADoor* door = way.door;
+
+    switch (s.doorStage) {
+        case DoorStage::Approach: {
+            if (s.walking) {
+                const Walked walked = Walking(world, agent, now);
+                if (walked == Walked::Failed) return GiveUp(agent, "cannot get to the door");
+                if (walked == Walked::Going) return;
+                StopWalk(agent);
+            }
+            if (Passable(door)) return Onward(world, agent, now);
+            if (Claimed(roster, agent, step.way)) {
+                // Someone is on it: stand back and go in behind them.
+                s.doorStage = DoorStage::Wait;
+                s.stageAt = now;
+                Vec3 back = Floor(rooms::SideOf(building, step.way, step.fromRoom, kDoorSide + kWaitBack));
+                Vec3 floor;
+                if (OnFloor(world, back, floor)) StartWalk(world, agent, floor, now);
+                return;
+            }
+            return ChooseEntry(world, roster, agent, door, way, now);
+        }
+        case DoorStage::Wait:
+            if (s.walking && Walking(world, agent, now) != Walked::Going) {
+                StopWalk(agent);
+                Focus(agent, s, Up(way.middle, 40));
+            }
+            if (Passable(door)) return Onward(world, agent, now);
+            if (!Claimed(roster, agent, step.way) || now - s.stageAt > kDoorWait) {
+                s.doorStage = DoorStage::Approach;
+                StartWalk(world, agent, step.at, now);
+            }
+            return;
+        case DoorStage::Peek:
+            if (now - s.stageAt < kPeekSeconds) return;
+            door->OpenDoor(agent.actor, false, true, false);
+            s.doorStage = DoorStage::Act;
+            s.stageAt = now;
+            return;
+        case DoorStage::Bang:
+            if (!s.banged && now - s.stageAt < kBangSeconds) return;
+            if (!Passable(door) && !door->IsLocked()) door->OpenDoor(agent.actor, false, true, false);
+            return Onward(world, agent, now);
+        case DoorStage::Act: break;
+    }
+
+    // In after the kick, the bang or the door swinging, at once.
+    if (s.entry == neoai::Entry::FlashThenEnter) {
+        if (s.banged || (!s.doorJob.Any() && now - s.stageAt > kBangSeconds) ||
+            (s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0) || now - s.stageAt > 9.0) {
+            if (!Passable(door)) {
+                if (door->IsLocked()) return HoldAtDoor(agent, way, now);
+                door->OpenDoor(agent.actor, false, true, false);
+            }
+            return Onward(world, agent, now);
+        }
+        return;
+    }
+    if (Passable(door)) return Onward(world, agent, now);
+    const bool kicked = s.entry == neoai::Entry::Kick;
+    const bool over = kicked && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
+    if (!over && now - s.stageAt < (kicked ? 6.0 : 2.5)) return;
+    activities::Finish(agent, s.doorJob);
+    if (!door->IsLocked()) {
+        if (++s.doorTries > 2) return GiveUp(agent, "the door will not open");
+        door->OpenDoor(agent.actor, false, true, false);
+    } else {
+        if (++s.doorTries > 2) return HoldAtDoor(agent, way, now);
+        door->KickDoor(agent.actor, true, false);
+    }
+    s.stageAt = now;
+}
+
+void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
+    State& s = agent.tactic;
+    if (s.step >= s.path.size() || !s.walking) return EndTask(agent);
+    const Walked walked = Walking(world, agent, now);
+    if (walked == Walked::Failed) return GiveUp(agent, "cannot get there");
+    const Step& step = s.path[s.step];
+    if (step.way >= 0 && walked == Walked::There) {
+        const rooms::Way& way = rooms::Get(world).ways[static_cast<std::size_t>(step.way)];
+        if (game::IsAlive(way.door, way.doorIndex) && !Passable(way.door)) {
+            StopWalk(agent);
+            s.task = Task::Door;
+            s.doorStage = DoorStage::Approach;
+            return;
+        }
+    }
+    if (walked == Walked::There) Onward(world, agent, now);
+}
+
+// ---- Deciding -----------------------------------------------------------------
+
+void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Known& known, double now) {
+    State& s = agent.tactic;
+    const Config& cfg = Cfg();
+    if (!cfg.coverFire || !CanString() || agent.blind.active || agent.volley.active || s.walking ||
+        s.task != Task::None || !known.any || known.visible || g_probes >= kProbesPerFrame) {
+        return;
+    }
+    const Gun gun = ReadGun(agent, now);
+    if (!gun.weapon || !gun.profile.lethal || gun.weapon->bReloading ||
+        game::IsA(gun.weapon, SDK::AGrenadeLauncher::StaticClass()) || !game::IsAlive(gun.weapon->BulletSpawn)) {
+        return;
+    }
+    const cover::Ammo ammo = cover::AmmoOf(gun.weapon);
+    neoai::CoverFireInput input;
+    input.shooter = ShooterOf(agent, gun, now);
+    input.shooter.aimingDownSights = true;
+    input.shooter.sightsUp = 1;
+    input.shooter.secondsOnTarget = 1;
+    input.seed = neoai::MixSeed(agent.id, known.contact.id);
+    input.now = now;
+    input.lastSeen = known.contact.lastSeen;
+    input.lastHeard = known.contact.lastHeard;
+    input.uncertaintyRadius = known.contact.uncertaintyRadius;
+    input.lastString = s.lastString;
+    input.ammoPenetrationDistance = ammo.distance;
+    input.ammoLevel = ammo.level;
+    input.damage = ammo.damage;
+    input.suspectCap = SuspectCoverCapped();
+    if (!neoai::CoverFireDue(input) || !perf::HasTraces(40, cfg.traceBudget)) return;
+
+    ++g_probes;
+    ++g_tally.probes;
+    input.muzzle = game::ToCore(gun.weapon->BulletSpawn->K2_GetComponentLocation());
+    input.aim = neoai::CoverAimPoint(Up(known.contact.believedLocation, 20), input.uncertaintyRadius,
+                                     neoai::MixSeed(input.seed, static_cast<std::uint64_t>(now)));
+    const cover::Probe probe = cover::Measure(world, roster, input.muzzle, input.aim, ammo.level);
+    input.path = probe.path;
+    for (const auto& [id, seen] : agent.others) {
+        if (now - seen.last <= kLately) input.friends.push_back(seen.location);
+    }
+    const neoai::CoverFireDecision decision = neoai::DecideCoverFire(input);
+    if (cfg.trace) {
+        Log("through cover %s: %s (%s), factor %.2f chance %.2f; %s", game::Name(agent.actor).c_str(),
+            neoai::CoverFireName(decision.kind), decision.reason, decision.factor, decision.chance,
+            cover::Describe(probe).c_str());
+    }
+    if (decision.kind == neoai::CoverFire::None || decision.rounds <= 0) return;
+    if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now)) {
+        s.lastString = now;
+        ++g_tally.cover;
+        Note(agent, "%s through cover, %d rounds (%s)", neoai::CoverFireName(decision.kind), decision.rounds,
+             decision.reason);
+    }
+}
+
+// A string through cover ends when the enemy shows, or someone of theirs comes near the line.
+void CheckCoverFire(Roster& roster, Agent& agent, double now) {
+    if (!agent.blind.active || agent.tactic.forced || agent.blind.launcher) return;
+    if (Recall(roster, agent, now).visible) return fire::EndBlind(agent, "they show");
+    if (!neoai::Practised(agent.skill)) return;
+    const auto* weapon = agent.actor->GetEquippedWeapon();
+    if (!game::IsAlive(weapon) || !game::IsAlive(weapon->BulletSpawn)) return;
+    const Vec3 muzzle = game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation());
+    const auto& cover = neoai::GetTuning().cover;
+    for (const auto& [id, seen] : agent.others) {
+        if (now - seen.last > 2.0) continue;
+        if (neoai::DistanceToLine(muzzle, agent.blind.aim, cover.pastTargetCm, seen.location) < cover.friendMarginCm) {
+            return fire::EndBlind(agent, "a friend near the line");
+        }
+    }
+}
+
+bool ThinkThrow(SDK::UWorld* world, Agent& agent, const Known& known, double now) {
+    State& s = agent.tactic;
+    const Config& cfg = Cfg();
+    if (!cfg.throwables || agent.blind.active || !known.any || (s.task != Task::None && s.task != Task::Move)) {
+        return false;
+    }
+    if (now - s.lastThrow < neoai::GetTuning().maneuver.throwCooldown) return false;
+    const Carried carried = Carries(agent);
+    SDK::ABaseItem* launcher = cfg.launchers ? carried.launcher : nullptr;
+    if (!carried.grenade && !launcher) return false;
+    Vec3 floor = Floor(known.contact.believedLocation);
+    Vec3 projected;
+    if (OnFloor(world, floor, projected) && Flat(projected, floor) < 100) floor = projected;
+    const Vec3 point = neoai::ThrowPoint(floor, known.contact.uncertaintyRadius,
+                                         neoai::MixSeed(agent.id, static_cast<std::uint64_t>(now / 4)));
+    neoai::ThrowInput input = ThrowFacts(agent, known, point, launcher != nullptr, now);
+    const Gun gun = ReadGun(agent, now);
+    if (gun.weapon && s.mostRounds > 0) input.ammoFraction = static_cast<float>(gun.total) / s.mostRounds;
+    const neoai::ThrowDecision decision = neoai::DecideThrow(input);
+    s.throwWhy = decision.reason;
+    if (!decision.use || !ArcClear(world, agent, point)) return false;
+    return BeginThrow(world, agent, launcher ? launcher : carried.grenade, launcher != nullptr, point, now, false);
+}
+
+bool Moving(Posture posture) {
+    return posture == Posture::Advance || posture == Posture::Flank || posture == Posture::FallBack ||
+           posture == Posture::Follow;
+}
+
+void Calm(Agent& agent) {
+    State& s = agent.tactic;
+    StopWalk(agent);
+    EndTask(agent);
+    s.path.clear();
+    Unfocus(agent, s);
+}
+
+void ThinkPosture(SDK::UWorld* world, Roster& roster, Agent& agent, const Known& known, double now) {
+    State& s = agent.tactic;
+    const Config& cfg = Cfg();
+    // Nobody walks off in the middle of a string through cover.
+    if (!cfg.tactics || s.task == Task::Throw || agent.blind.active) return;
+    const Gun gun = ReadGun(agent, now);
+    s.mostRounds = std::max(s.mostRounds, static_cast<float>(gun.total));
+
+    neoai::PostureInput input;
+    input.skill = agent.skill;
+    input.seed = neoai::MixSeed(agent.id, 0x74616374ull);
+    input.morale = agent.morale;
+    input.stress = agent.stress;
+    input.suppression = agent.suppression;
+    input.health = agent.health;
+    input.friendsSeen = FriendsSeen(agent, now);
+    input.threats = known.threats;
+    input.ammoFraction = gun.weapon && s.mostRounds > 0 ? gun.total / s.mostRounds : 1.0f;
+    input.firearm = gun.weapon != nullptr;
+    if (known.any) {
+        input.contactAge = known.age;
+        input.enemyDistance = game::Distance(agent.location, known.contact.believedLocation);
+    }
+    int number = 0;
+    const neoai::ActorId buddy = Buddy(agent, now, number);
+    // Whoever was chosen is kept while they can be followed.
+    if (buddy != s.buddy) {
+        s.buddy = buddy;
+        s.number = number;
+    }
+    input.buddy = s.buddy != 0;
+
+    const bool close = known.visible && known.nearestVisible < kClose;
+    const bool newlyClose = close && !s.closeSeen;
+    s.closeSeen = close;
+    const bool hit = agent.woundedAt > s.woundedSeen && now - agent.woundedAt < 3.0;
+    if (hit) s.woundedSeen = agent.woundedAt;
+    input.interrupted = newlyClose || hit || s.unreachable;
+    input.shotThroughCover = hit && !known.visible;
+
+    // Where there is to go, worked out only when a choice is about to be made.
+    const bool fresh = known.any && known.age <= neoai::GetTuning().maneuver.contactAge[static_cast<int>(agent.skill)];
+    if (fresh && (now >= s.posture.until || input.interrupted || input.shotThroughCover)) {
+        const Ways ways = Look(world, agent, known.contact.believedLocation);
+        input.flankRoute = ways.flank;
+        input.fartherRoom = ways.farther >= 0;
+        if (ways.flank && !ways.direct.portals.empty()) {
+            const Vec3 door = rooms::Get(world).ways[static_cast<std::size_t>(ways.direct.portals.back())].middle;
+            const auto sight = agent.sights.find(known.contact.id);
+            if (sight != agent.sights.end() && now - sight->second.last <= kLately) {
+                const Vec3 to{door.x - known.contact.believedLocation.x, door.y - known.contact.believedLocation.y, 0};
+                const float length = std::hypot(to.x, to.y);
+                input.enemyWatchingWay = length > 1 && (sight->second.facing.x * to.x + sight->second.facing.y * to.y) /
+                                                               length >
+                                                           kFacing;
+            }
+        }
+    } else {
+        input.flankRoute = s.posture.posture == Posture::Flank;
+        input.fartherRoom = s.posture.posture == Posture::FallBack;
+    }
+
+    // Taking a door is finished unless something happens.
+    if (s.task == Task::Door && !input.interrupted && !input.shotThroughCover) return;
+
+    const neoai::PostureDecision decision = neoai::DecidePosture(input, s.posture, now);
+    s.decision = decision;
+    s.unreachable = false;
+    const Posture posture = decision.posture;
+    if (decision.changed) {
+        Note(agent, "%s (%s, drive %.2f, contact %.1f s)", neoai::PostureName(posture), decision.reason, decision.drive,
+             input.contactAge);
+        Calm(agent);
+        switch (posture) {
+            case Posture::Advance: ++g_tally.advance; break;
+            case Posture::Flank: ++g_tally.flank; break;
+            case Posture::FallBack: ++g_tally.fallBack; break;
+            case Posture::Follow: ++g_tally.follow; break;
+            case Posture::Hold: ++g_tally.hold; break;
+            default: break;
+        }
+    }
+
+    if (posture == Posture::Hold && known.any) {
+        // Cover the way they would come.
+        const Ways ways = Look(world, agent, known.contact.believedLocation);
+        Vec3 watch = known.contact.believedLocation;
+        if (ways.direct.found && !ways.direct.portals.empty()) {
+            watch = Up(rooms::Get(world).ways[static_cast<std::size_t>(ways.direct.portals.front())].middle, 40);
+        }
+        if (!s.focused || game::Distance(watch, s.focus) > 100) Focus(agent, s, watch);
+        return;
+    }
+    if (!Moving(posture) || s.task == Task::Door) return;
+
+    // ...or one was broken off (a throw, a door given up) with the posture still standing.
+    bool plan = decision.changed || (s.task == Task::None && s.path.empty() && now - s.plannedAt > 3.0);
+    if (!plan && posture == Posture::Follow) {
+        const auto leader = agent.others.find(s.buddy);
+        plan = leader != agent.others.end() && game::Distance(leader->second.location, s.leaderAt) > kLeaderMoved &&
+               now - s.plannedAt > 1.0;
+    }
+    if (!plan && (posture == Posture::Advance || posture == Posture::Flank) && known.any) {
+        plan = Flat(known.contact.believedLocation, s.enemyAt) > kMoved && now - s.plannedAt > 1.0;
+    }
+    if (!plan || (posture != Posture::Follow && !known.any)) return;
+    Calm(agent);
+    if (Plan(world, agent, posture, known, now)) Begin(world, agent, now);
+}
+
+// A squad about to breach does not flash on knowledge its leader does not have.
+void TellSquads(Roster& roster, double now) {
+    if (now < g_nextSquad) return;
+    g_nextSquad = now + kSquadEvery;
+    if (!Cfg().tactics) return;
+    // Found through their members: a list asked of the game would be memory not given back.
+    std::vector<const SDK::ASquadManager*> squads;
+    for (const Agent* agent : roster.All()) {
+        if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
+        const SDK::ASquadManager* squad = CharacterOf(*agent)->SquadManager;
+        if (game::IsAlive(squad) && std::find(squads.begin(), squads.end(), squad) == squads.end()) {
+            squads.push_back(squad);
+        }
+    }
+    for (const SDK::ASquadManager* squad : squads) {
+        if (squad->SquadMembers.Num() == 0) continue;
+        const Agent* leader = roster.Find(squad->SquadMembers[0]);
+        if (!leader || Recall(roster, *leader, now).any) continue;
+        const int count = std::min(squad->SquadActivities.Num(), 16);
+        for (int a = 0; a < count; ++a) {
+            SDK::UObject* activity = squad->SquadActivities[a];
+            if (game::IsAlive(activity) && game::IsA(activity, SDK::UBreachAndClearSquadsActivity::StaticClass())) {
+                static_cast<SDK::UBreachAndClearSquadsActivity*>(activity)->SetUseGrenade(false);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+Move KindOf(const SDK::FAIActionData& action) {
+    using A = SDK::EAIAction;
+    switch (action.ActionType) {
+        case A::HardCover:
+        case A::MoveToCover:
+        case A::Hide:
+        case A::Rush:
+        case A::Flank:
+        case A::Duel:
+        case A::Push:
+        case A::Reposition:
+        case A::TraverseHole:
+        case A::Investigate: return Move::Movement;
+        case A::Custom: break;
+        default: return Move::Other;
+    }
+    const SDK::UClass* type = action.CustomActionClass;
+    if (!type) return Move::Other;
+    const auto found = g_kinds.find(type);
+    if (found != g_kinds.end()) return found->second;
+    const std::string name = game::Name(type);
+    auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    Move move = Move::Other;
+    if (has("AdvancetoEnemy") || has("KickDoorToTarget")) move = Move::Borrowed;
+    else if (has("AdvanceToZone") || has("FallbackToZone") || has("MoveToCover") || has("Roam") ||
+             has("ReturnToSpawn") || has("SeekPlayer") || has("MoveToPlayerSpawn") || has("KickDoor") ||
+             has("CheckDoors")) {
+        move = Move::Movement;
+    }
+    g_kinds[type] = move;
+    return move;
+}
+
+bool ActionWanted(const Agent& agent, Move move, double now) {
+    if (!Eligible(agent)) return true;
+    const State& s = agent.tactic;
+    if (Cfg().vetoStockMoves && (s.walking || s.task != Task::None)) return false;
+    if (move != Move::Borrowed) return true;
+    // Going to where a squadmate knows someone to be: only with something of their own.
+    for (const neoai::Contact& contact : agent.memory.Contacts(now)) {
+        if (contact.role != neoai::Role::Swat && contact.role != neoai::Role::Player) continue;
+        if (contact.lastSeen >= 0 || contact.lastHeard >= 0) return true;
+    }
+    return false;
+}
+
+void Release(Agent& agent, const char* why) {
+    State& s = agent.tactic;
+    if (!s.walking && s.task == Task::None && s.posture.posture == Posture::Stock && !agent.blind.active) return;
+    Note(agent, "let be: %s", why);
+    fire::EndBlind(agent, why);
+    if (s.task == Task::Throw && agent.Active()) {
+        s.resumeDoor = false;
+        EndThrow(agent, 0, nullptr);
+    }
+    s.task = s.task == Task::Throw ? Task::None : s.task;
+    Calm(agent);
+    s.posture = {};
+    s.decision = {};
+    s.buddy = 0;
+    s.forced = false;
+}
+
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
+    const Config& cfg = Cfg();
+    const bool on = change && cfg.senses && SensesHooked() && (cfg.tactics || cfg.coverFire || cfg.throwables);
+    g_probes = 0;
+    g_lastUpdate = now;
+    int order = 0;
+    for (Agent* agent : roster.All()) {
+        State& s = agent->tactic;
+        ++order;
+        if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
+        if (!Eligible(*agent) || !change || (!s.forced && !on)) {
+            Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of the fight");
+            continue;
+        }
+        if (s.task == Task::Throw) DriveThrow(world, *agent, now);
+        else if (s.task == Task::Door) DriveDoor(world, roster, *agent, now);
+        else if (s.task == Task::Move) DriveMove(world, roster, *agent, now);
+        CheckCoverFire(roster, *agent, now);
+        if (s.forced) {
+            if (s.task == Task::None && !agent->blind.active) s.forced = false;
+            continue;
+        }
+        if (!cfg.tactics && s.posture.posture != Posture::Stock && s.task != Task::Throw) {
+            Calm(*agent);
+            s.posture = {};
+            s.decision = {};
+        }
+        if (now < s.nextThink) continue;
+        // Spread the thinking over the frames.
+        s.nextThink = now + kThinkEvery + (s.nextThink <= 0 ? (order % 8) * 0.06 : 0);
+        const Known known = Recall(roster, *agent, now);
+        if (ThinkThrow(world, *agent, known, now)) continue;
+        ThinkCoverFire(world, roster, *agent, known, now);
+        ThinkPosture(world, roster, *agent, known, now);
+    }
+    if (on) TellSquads(roster, now);
+}
+
+bool Busy(const Agent& agent) {
+    return agent.tactic.task != Task::None || agent.tactic.walking || agent.blind.active;
+}
+
+void OnDetonation(Agent& thrower, double) {
+    if (thrower.tactic.task == Task::Door || thrower.tactic.task == Task::Throw) thrower.tactic.banged = true;
+}
+
+bool RequestOf(const Agent& agent, Request& out) {
+    const State& s = agent.tactic;
+    if (!s.walking) return false;
+    out.goal = s.walkTo;
+    out.posture = s.purpose;
+    out.urgency = s.urgency;
+    return true;
+}
+
+std::string Describe(const Agent& agent) {
+    const State& s = agent.tactic;
+    if (s.posture.posture == Posture::Stock && s.task == Task::None && !agent.blind.active) return {};
+    static constexpr const char* kTasks[] = {"", "walking", "at a door", "throwing"};
+    char line[200];
+    std::snprintf(line, sizeof line, "tactics: %s (%s), drive %.2f%s%s%s%s", neoai::PostureName(s.posture.posture),
+                  s.decision.reason, s.decision.drive, s.task == Task::None ? "" : ", ",
+                  kTasks[static_cast<int>(s.task)], agent.blind.active ? ", firing through cover" : "",
+                  s.task == Task::Door ? neoai::EntryName(s.entry) : "");
+    return line;
+}
+
+std::string Status(Roster& roster, const Agent& agent, double now) {
+    const State& s = agent.tactic;
+    const Known known = Recall(roster, agent, now);
+    const Carried carried = Carries(agent);
+    static constexpr const char* kTasks[] = {"none", "move", "door", "throw"};
+    char line[500];
+    std::snprintf(line, sizeof line,
+                  "posture=%s reason=\"%s\" drive=%.2f task=%s entry=%s walking=%d goal=%.0f,%.0f,%.0f buddy=%llu "
+                  "contact=%.1f believed=%.0f,%.0f,%.0f visible=%d blind=%d grenade=%d launcher=%d throwWhy=\"%s\" "
+                  "skill=%d eligible=%d",
+                  neoai::PostureName(s.posture.posture), s.decision.reason, s.decision.drive,
+                  kTasks[static_cast<int>(s.task)], neoai::EntryName(s.entry), s.walking ? 1 : 0, s.walkTo.x,
+                  s.walkTo.y, s.walkTo.z, static_cast<unsigned long long>(s.buddy), known.any ? known.age : -1.0,
+                  known.contact.believedLocation.x, known.contact.believedLocation.y, known.contact.believedLocation.z,
+                  known.visible ? 1 : 0, agent.blind.active ? 1 : 0, carried.grenade ? 1 : 0, carried.launcher ? 1 : 0,
+                  s.throwWhy, static_cast<int>(agent.skill), Eligible(agent) ? 1 : 0);
+    // Replies are split at spaces.
+    std::string text = line;
+    bool quoted = false;
+    for (char& c : text) {
+        if (c == '"') quoted = !quoted;
+        else if (c == ' ' && quoted) c = '_';
+    }
+    text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
+    return text;
+}
+
+std::string Report() {
+    const Tally& t = g_tally;
+    if (!t.advance && !t.flank && !t.fallBack && !t.follow && !t.hold && !t.doors && !t.throws && !t.probes) return {};
+    char text[400];
+    std::snprintf(text, sizeof text,
+                  "tactics: %d advanced, %d went round, %d gave ground, %d followed, %d held; %d doors (%d opened, "
+                  "%d peeked, %d kicked, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
+                  "%d cover probes, %d strings; %d times unreachable",
+                  t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.flash,
+                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.unreachable);
+    return text;
+}
+
+void Reset() {
+    g_tally = {};
+    g_logged = 0;
+    g_nextSquad = 0;
+    g_kinds.clear();  // classes belong to the level
+}
+
+bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, double now, std::string& why) {
+    if (!Eligible(agent)) return why = "not someone who can", false;
+    const Carried carried = Carries(agent);
+    SDK::ABaseItem* item = carried.grenade ? carried.grenade : carried.launcher;
+    if (!item) return why = "carries nothing to throw", false;
+    if (!BeginThrow(world, agent, item, item == carried.launcher, at, now, false)) return why = "cannot", false;
+    agent.tactic.forced = true;
+    return true;
+}
+
+bool ForceFire(SDK::UWorld*, Agent& agent, const Vec3& at, int rounds, double now, std::string& why) {
+    const Gun gun = ReadGun(agent, now);
+    if (!gun.weapon) return why = "no gun in hand", false;
+    if (!CanString()) return why = "the trigger cannot be driven", false;
+    neoai::ShooterState shooter = ShooterOf(agent, gun, now);
+    shooter.aimingDownSights = true;
+    shooter.sightsUp = 1;
+    shooter.secondsOnTarget = 1;
+    if (!fire::StartBlind(agent, at, rounds, neoai::CoverFire::Aimed, shooter, false, now)) {
+        return why = "the game would not start it", false;
+    }
+    agent.tactic.forced = true;
+    return true;
+}
+
+}  // namespace mod::tactics

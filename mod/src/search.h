@@ -38,6 +38,8 @@ struct State {
     double startedAt = -100, moveDeadline = -100, slowAt = -100, lookUntil = -100, nextCheck = 0;
 };
 
+// Ends a search under way: something else has a use for them.
+void Cancel(Agent& agent);
 // Once a frame: starts, drives and ends searches.
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // A line for the readout, empty when there is nothing to say.

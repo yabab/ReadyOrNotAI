@@ -16,6 +16,8 @@ struct Pull {
     const SDK::UObject* shooter = nullptr;
     const SDK::UObject* target = nullptr;
 
+    bool blind = false;  // a round of a string at a place, not at someone
+
     // Filled in when NeoAI lets the round go and has to see what became of it.
     bool tracked = false;
     int magazine = 0;  // rounds in the weapon before
@@ -32,8 +34,18 @@ struct Pull {
 // A round of a running string that the game's weapon is ready for.
 struct Due {
     const SDK::UObject* activity;
-    const SDK::UObject* target;
+    const SDK::UObject* target;  // null: a blind round
 };
+
+// Starts a string at `aim`: the game's own scripted fire brings the gun round to it, and
+// each round is pulled from the game's tick. False when the game cannot do it now.
+bool StartBlind(Agent& shooter, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
+                const neoai::ShooterState& state, bool launcher, double now);
+void EndBlind(Agent& shooter, const char* why);
+// Whether `pull`, a call with no target, is a round of the shooter's string.
+bool BlindPull(Agent& shooter, Pull& pull);
+// The trace the game has just worked out, turned onto the string's point. False: no shot.
+bool AimBlind(Agent& shooter);
 
 // An AI is about to shoot `target` along the trace the game has just worked out. Decides
 // whether it should, and if so where the bullet really goes. `change` is false while the

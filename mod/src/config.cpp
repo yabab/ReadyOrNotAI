@@ -260,6 +260,17 @@ void Load() {
     Read(L"Features", L"ThreatChoice", c.threatChoice);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
+    Read(L"Features", L"CoverFire", c.coverFire);
+    Read(L"Features", L"Tactics", c.tactics);
+    Read(L"Features", L"Throwables", c.throwables);
+    Read(L"Suspects", L"SuspectCoverCap", c.suspectCoverCap);
+    Read(L"Suspects", L"UseActivities", c.useActivities);
+    Read(L"Suspects", L"VetoStockMoves", c.vetoStockMoves);
+    Read(L"Suspects", L"KickActivity", c.kickActivity);
+    Read(L"Suspects", L"FlashActivity", c.flashActivity);
+    Read(L"Suspects", L"ThrowMontage", c.throwMontage);
+    Read(L"Suspects", L"Launchers", c.launchers);
+    Read(L"Suspects", L"RoomMoves", c.roomMoves);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);
     Read(L"Lean", L"SideShift", c.leanSideShift);
     Read(L"Lean", L"SideStep", c.leanSideStep);

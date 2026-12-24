@@ -1,0 +1,117 @@
+// Suspects carrying out what the core decides (neoai/tactics.h): firing through cover at
+// where they sensed someone, pushing, going round, giving ground, staying together, taking
+// doors, and throwing what they carry. Everything comes from what that suspect saw and
+// heard. The game's own behaviour runs unless NeoAI has a specific move. Game thread only.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <neoai/tactics.h>
+
+#include "activities.h"
+#include "sdk.h"
+
+namespace mod {
+struct Agent;
+class Roster;
+}  // namespace mod
+
+namespace mod::tactics {
+
+// What a stock action would do with their legs.
+enum class Move { Other, Borrowed, Movement };  // Borrowed: to a squadmate's knowledge
+Move KindOf(const SDK::FAIActionData& action);
+
+enum class Task { None, Move, Door, Throw };
+// Where a door task has got to.
+enum class DoorStage { Approach, Wait, Peek, Act, Bang };
+enum class ThrowStage { Equip, Release, Recover };
+// For whoever picks the gait and stance (docs/design-movement-civilians.md).
+enum class Urgency { Walk, Hurry, Run };
+
+struct Step {
+    neoai::Vec3 at;     // where to walk to
+    int way = -1;       // rooms::Way gone through here, -1: none
+    int fromRoom = -1;  // ...from this side
+};
+
+struct State {
+    neoai::PostureState posture;
+    neoai::PostureDecision decision;
+    float drive = 0;
+
+    Task task = Task::None;
+    bool forced = false;                            // staged by a test: not undone by the switches
+    neoai::Posture purpose = neoai::Posture::Stock;  // what the move serves
+    Urgency urgency = Urgency::Walk;
+    std::vector<Step> path;
+    std::size_t step = 0;
+    neoai::Vec3 enemyAt;                            // where they are believed to be
+
+    // The walk under way.
+    activities::Given walk;
+    bool walking = false;
+    neoai::Vec3 walkTo;
+    double walkStarted = 0, walkDeadline = 0, movedAt = 0;
+    int reissues = 0;
+    bool unreachable = false;
+    bool focused = false;
+    neoai::Vec3 focus;
+
+    // The door in the way.
+    DoorStage doorStage = DoorStage::Approach;
+    neoai::Entry entry = neoai::Entry::Open;
+    double stageAt = 0;
+    activities::Given doorJob;
+    int doorTries = 0;
+    bool banged = false;
+
+    // Throwing.
+    ThrowStage throwStage = ThrowStage::Equip;
+    SDK::ABaseItem* item = nullptr;
+    int itemIndex = -1;
+    neoai::Vec3 throwPoint;
+    double throwAt = 0;
+    bool launcher = false;
+    bool montage = false;
+    bool resumeDoor = false;                        // back to the door once it is thrown
+
+    double lastThrow = -100, lastString = -100;
+    double nextThink = 0, plannedAt = -100;
+    double woundedSeen = -100;
+    bool closeSeen = false;                         // an enemy in view within a few metres
+    neoai::ActorId buddy = 0;
+    int number = 0;                                 // which follower we are
+    neoai::Vec3 leaderAt;                           // where the buddy was when the move was planned
+    const char* throwWhy = "";
+    float mostRounds = 0;                           // the most they have been seen to carry
+};
+
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// NeoAI is moving them or they are throwing: searching and placing leave them alone.
+bool Busy(const Agent& agent);
+void Release(Agent& agent, const char* why);
+// A grenade `thrower` threw has gone off.
+void OnDetonation(Agent& thrower, double now);
+// Whether the stock AI may choose an action of this kind now.
+bool ActionWanted(const Agent& agent, Move move, double now);
+
+// What they were last told to do, for whoever picks gait and stance. False: nothing.
+struct Request {
+    neoai::Vec3 goal;
+    neoai::Posture posture;
+    Urgency urgency;
+};
+bool RequestOf(const Agent& agent, Request& out);
+
+std::string Describe(const Agent& agent);       // a line for the readout, empty when stock
+std::string Status(Roster& roster, const Agent& agent, double now);  // for the test stage
+std::string Report();                           // for the log; empty when nothing was done
+void Reset();
+
+// Test staging: carry these out whatever the decisions say.
+bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, double now, std::string& why);
+bool ForceFire(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, int rounds, double now, std::string& why);
+
+}  // namespace mod::tactics

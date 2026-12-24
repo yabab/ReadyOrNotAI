@@ -56,6 +56,14 @@ constexpr std::uintptr_t kFlankSpotRva = 0x4D0E400;
 constexpr const char* kFlankSpotBytes = "40 55 53 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 40 06 00 00";
 constexpr std::uintptr_t kActivityController = 0x200;
 
+// In the damage calculation, a suspect's round through more than token cover is capped at
+// 4.5: the player's and SWAT's are not. The last of these bytes (`ja`) skips the cap for
+// them; made unconditional, it skips it for everyone.
+constexpr std::uintptr_t kCoverCapRva = 0x49864C6;
+constexpr const char* kCoverCapBytes = "84 C0 74 25 0F 2F 35 ?? ?? ?? ?? ?? 1C F3 0F 10 84 24 80 01 00 00";
+constexpr std::uintptr_t kCoverCapJump = 11;
+constexpr std::uint8_t kCapped = 0x77, kUncapped = 0xEB;  // ja, jmp
+
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
@@ -98,6 +106,14 @@ bool After(void* context) {
     return true;
 }
 
+bool Claim(void* context) {
+    return director::BlindPull(*static_cast<fire::Pull*>(context));
+}
+
+bool AimAtPlace(void* context) {
+    return director::AimBlind(*static_cast<fire::Pull*>(context));
+}
+
 std::uint64_t __fastcall TryFireDetour(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo) {
     fire::Pull pull;
     const auto* bytes = static_cast<const std::uint8_t*>(activity);
@@ -108,9 +124,15 @@ std::uint64_t __fastcall TryFireDetour(void* activity, SDK::AActor* target, std:
         pull.activityIndex = pull.activity->Index;
         pull.shooter = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityCharacter);
         pull.target = target;
+    } else if (activity && !target && !infiniteAmmo && !bytes[kActivityInfiniteAmmo]) {
+        // A round at a place: ours only while that shooter has a string through cover.
+        pull.activity = static_cast<const SDK::UObject*>(activity);
+        pull.activityIndex = pull.activity->Index;
+        pull.shooter = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityCharacter);
+        Guard(&Claim, &pull);
     }
     fire::Pull* const outer = g_pull;
-    g_pull = ours ? &pull : nullptr;
+    g_pull = ours || pull.blind ? &pull : nullptr;
     const std::uint64_t result = g_tryFire(activity, target, infiniteAmmo);
     g_pull = outer;
     pull.RestoreModes();  // whatever happens next, the weapon gets its selector back
@@ -121,6 +143,7 @@ std::uint64_t __fastcall TryFireDetour(void* activity, SDK::AActor* target, std:
 bool __fastcall AimDetour(void* activity, SDK::AActor* target) {
     if (!g_aim(activity, target)) return false;
     const auto* bytes = static_cast<const std::uint8_t*>(activity);
+    if (g_pull && g_pull->blind && g_pull->activity == activity) return Guard(&AimAtPlace, g_pull);
     if (!activity || !target || bytes[kActivityInfiniteAmmo]) return true;
     fire::Pull alone;  // when TryFireWeapon could not be hooked
     alone.shooter = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityCharacter);
@@ -165,6 +188,7 @@ PickFn g_pick = nullptr;
 HeardFn g_heard = nullptr;
 VoiceFn g_voice = nullptr;
 bool g_sensesHooked = false;
+bool g_coverCapped = true;  // as the game has it until patched
 
 struct Moment {
     const SDK::UObject* component;
@@ -277,19 +301,20 @@ GateFn g_gate = nullptr;
 
 struct Choice {
     const SDK::UObject* controller;
+    const SDK::FAIActionData* action;
     bool wanted;
 };
 
 bool Choosing(void* context) {
     auto* choice = static_cast<Choice*>(context);
-    choice->wanted = director::MeleeWanted(choice->controller);
+    choice->wanted = director::ActionWanted(choice->controller, *choice->action);
     return true;
 }
 
 std::uint64_t __fastcall GateDetour(const SDK::UObject* const* who, const SDK::FAIActionData* action) {
     const std::uint64_t open = g_gate(who, action);
-    if (!(open & 0xff) || !who || !action || action->ActionType != SDK::EAIAction::Melee) return open;
-    Choice choice{*who, true};
+    if (!(open & 0xff) || !who || !action) return open;
+    Choice choice{*who, action, true};
     Guard(&Choosing, &choice);
     return choice.wanted ? open : 0;
 }
@@ -424,6 +449,35 @@ void InstallNativeHooks() {
     const bool tick = Hook(kTickRva, kTickBytes, reinterpret_cast<void*>(&TickDetour),
                            reinterpret_cast<void**>(&g_tick), "the game mode's tick");
     if (!trigger || !tick) Log("No bursts or automatic fire: one round at a time, mode chosen by the game");
+}
+
+void SetSuspectCoverCap(bool stock) {
+    static std::uint8_t* at = nullptr;
+    static bool looked = false;
+    if (!looked) {
+        looked = true;
+        auto* code = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)) + kCoverCapRva;
+        if (Matches(code, kCoverCapBytes) && code[kCoverCapJump] == kCapped) at = code + kCoverCapJump;
+        else Log("The damage cap through cover does not match its signature, not touched");
+    }
+    const std::uint8_t want = stock ? kCapped : kUncapped;
+    if (!at || *at == want) return;
+    DWORD old = 0;
+    if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old)) {
+        Log("Could not change the damage cap through cover");
+        at = nullptr;
+        return;
+    }
+    *at = want;
+    g_coverCapped = stock;
+    DWORD ignored = 0;
+    VirtualProtect(at, 1, old, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), at, 1);
+    Log("Suspects' damage through cover: %s", stock ? "capped at 4.5, as the game has it" : "not capped, as the player's");
+}
+
+bool SuspectCoverCapped() {
+    return g_coverCapped;
 }
 
 bool TriggerHooked() {

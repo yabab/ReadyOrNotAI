@@ -16,6 +16,7 @@ constexpr float kQuietFootstepRange = 300.0f;
 constexpr float kWalkingSpeed = 150.0f;
 constexpr double kSamePlaceSeconds = 3.0;
 constexpr float kAlarmRange = 2000.0f;  // a noise further off than this is somebody else's
+constexpr float kAroundRange = 2500.0f;  // friends and civilians further off are not looked for
 
 float FootstepRange(const Agent& walker) {
     return game::Crouched(walker.actor) ? kQuietFootstepRange : kFootstepRange;
@@ -162,6 +163,7 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                 sight.visible = visible;
                 sight.last = now;
                 sight.moving = other->velocity;
+                sight.facing = game::Forward(other->actor);
 
                 neoai::Stimulus stimulus;
                 stimulus.source = other->id;
@@ -192,6 +194,28 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
         }
     }
     self.lookedAt = now;
+}
+
+void LookAround(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
+    if (self.Blinded()) return;
+    const Field field = FieldOf(self);
+    const neoai::Vec3 eyes = game::Eyes(self.actor);
+    const neoai::Vec3 view = game::ViewDirection(self.actor);
+    for (Agent* other : roster.All()) {
+        if (other == &self || IsThreat(self, *other)) continue;
+        const float distance = game::Distance(eyes, other->location);
+        if (distance > kAroundRange) continue;
+        if (distance >= 100.0f && game::BearingDegrees(view, self.location, other->location) > field.halfAngle) continue;
+        if (!game::ClearLine(world, eyes, game::Eyes(other->actor), self.actor, other->actor)) continue;
+        Seen& seen = self.others[other->id];
+        seen.last = now;
+        seen.location = other->location;
+        seen.moving = other->velocity;
+        seen.facing = game::Forward(other->actor);
+        seen.role = other->role;
+        seen.armed = game::IsAlive(other->actor->GetEquippedWeapon());
+        seen.active = other->Active() && !other->surrenderLatched;
+    }
 }
 
 }  // namespace mod::senses

@@ -884,6 +884,7 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     for (Agent* agent : roster.All()) {
         if (!agent->ai || !agent->Active() || agent->place.phase == Phase::Moving) continue;
         if (agent->search.phase != search::Phase::Idle) continue;  // off looking for someone
+        if (tactics::Busy(*agent)) continue;
         State& s = agent->place;
         const bool knows = now - agent->threatAt <= kThreatSeconds;
         if (!knows && !MayAmbush(*agent, now)) continue;
@@ -954,7 +955,7 @@ bool Step(SDK::UWorld* world, Roster& roster, double now) {
     belief.actor = belief.approach ? nullptr : roster.ById(belief.id);
     const bool gone = belief.approach ? !agent || now - agent->threatAt <= kThreatSeconds
                                       : !belief.actor || belief.actor->down;
-    if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle ||
+    if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle || tactics::Busy(*agent) ||
         (agent->place.phase == Phase::Moving)) {
         g_job.active = false;
         return true;
@@ -1026,7 +1027,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (speed > 15) agent->place.stillSince = -1;
         else if (agent->place.stillSince < 0 || agent->place.stillSince > now) agent->place.stillSince = now;
         if (agent->place.phase == Phase::Idle) continue;
-        if (!on) Stop(*agent, now, 0);
+        if (!on || tactics::Busy(*agent)) Stop(*agent, now, 0);
         else Drive(roster, *agent, now);
     }
     if (!on) {

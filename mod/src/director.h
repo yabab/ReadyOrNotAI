@@ -45,8 +45,12 @@ int GameTick(fire::Due* out, int capacity);
 bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target);
 // The game's swing function has returned.
 void SwingStarted(const SDK::UObject* attacker);
-// The AI's decision system is weighing a melee action: false to leave it out.
-bool MeleeWanted(const SDK::UObject* controller);
+// The AI's decision system is weighing an action: false to leave it out.
+bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action);
+// A trigger pull with no target: whether it is a round of the shooter's string through cover.
+bool BlindPull(fire::Pull& pull);
+// The game has worked out that round's line: turn it onto the string's point.
+bool AimBlind(fire::Pull& pull);
 // The master switch (F7), for the test stage.
 void SetMaster(bool on);
 

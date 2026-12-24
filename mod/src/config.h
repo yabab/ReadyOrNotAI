@@ -31,6 +31,21 @@ struct Config {
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance
+    // Suspect tactics (docs/design-tactics.md); all three need Senses.
+    bool coverFire = true;        // fire through cover at where they sensed someone
+    bool tactics = true;          // push, hold, give ground, take doors, stay together
+    bool throwables = true;       // grenades and launchers a suspect carries, used by choice
+
+    // [Suspects]: how the above is carried out, so that each part the game may not allow
+    // (docs/TESTING.md, the P1-P8 probes) can be turned off on its own.
+    bool suspectCoverCap = false;  // the game's 4.5 damage cap through cover, stock when true
+    bool useActivities = true;     // movement by the game's own move activity; false: a plain order
+    bool vetoStockMoves = true;    // no stock combat move is picked while NeoAI is moving them
+    bool kickActivity = true;      // the game's kick-door activity; false: just open
+    bool flashActivity = true;     // the game's throw-through-door activity; false: open, then throw
+    bool throwMontage = true;      // throw with the game's animation; false: straight from the item
+    bool launchers = true;         // fire a launcher a suspect carries
+    bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
 
     // [Mod]
     float overlayRange = 4000.0f;      // cm

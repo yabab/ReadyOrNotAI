@@ -324,11 +324,19 @@ void Drive(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
 
 }  // namespace
 
+void Cancel(Agent& agent) {
+    Stop(agent, nullptr);
+}
+
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const Config& cfg = Cfg();
     const bool on = change && cfg.search && cfg.senses;
     for (Agent* agent : roster.All()) {
         State& s = agent->search;
+        if (tactics::Busy(*agent)) {
+            if (s.phase != Phase::Idle) Stop(*agent, "has other things to do");
+            continue;
+        }
         if (s.phase != Phase::Idle) {
             if (!on) Stop(*agent, nullptr);
             else Drive(world, roster, *agent, now);

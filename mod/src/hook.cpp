@@ -188,7 +188,9 @@ void AsTheGame(void (*body)(void*), void* context) {
 }
 
 void Disable(const char* reason) {
-    if (!g_disabled.exchange(true)) Log("NeoAI disabled for this session: %s. Stock AI continues.", reason);
+    if (g_disabled.exchange(true)) return;
+    Log("NeoAI disabled for this session: %s. Stock AI continues.", reason);
+    SetSuspectCoverCap(true);
 }
 
 bool Disabled() {

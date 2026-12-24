@@ -10,11 +10,13 @@
 #include <vector>
 
 #include <neoai/core.h>
+#include <neoai/tactics.h>
 
 #include "lean.h"
 #include "placement.h"
 #include "sdk.h"
 #include "search.h"
+#include "tactics.h"
 
 namespace mod {
 
@@ -24,6 +26,31 @@ struct Sight {
     double last = -100;    // last look that saw anything
     float offAngle = 0;    // degrees between the gun and them when they came into view
     neoai::Vec3 moving;    // how they were moving at that last look
+    neoai::Vec3 facing;    // ...and which way they faced
+};
+
+// Someone who is no threat, as last seen: who to stay with, and who not to hit.
+struct Seen {
+    double last = -100;
+    neoai::Vec3 location, moving, facing;
+    neoai::Role role = neoai::Role::Civilian;
+    bool armed = false, active = false;
+};
+
+// Rounds sent at a place rather than at someone, a TryFireWeapon call each (fire.cpp).
+struct BlindString {
+    bool active = false;
+    bool launcher = false;             // one projectile, no ballistic error added
+    neoai::CoverFire kind = neoai::CoverFire::None;
+    neoai::Vec3 aim;
+    neoai::ShooterState shooter;
+    std::uint64_t seed = 0;
+    int planned = 0, fired = 0;
+    int magazineBefore = 0;
+    double startedAt = 0, roundAt = 0;
+    const SDK::UObject* activity = nullptr;
+    int activityIndex = -1;
+    const SDK::UObject* weapon = nullptr;
 };
 
 // A burst or a string of automatic fire being carried out, a round per TryFireWeapon call.
@@ -132,6 +159,10 @@ struct Agent {
     lean::State lean;
     placement::State place;
     search::State search;
+    tactics::State tactic;
+    BlindString blind;
+    std::map<neoai::ActorId, Seen> others;  // friends and civilians seen (senses.cpp)
+    double nextAround = 0;                   // ...looked for again then
 
     std::string decision = "-";
     double decisionAt = -100;

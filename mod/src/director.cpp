@@ -9,6 +9,7 @@
 
 #include "agents.h"
 #include "config.h"
+#include "cover.h"
 #include "fire.h"
 #include "game.h"
 #include "lean.h"
@@ -20,9 +21,11 @@
 #include "natives.h"
 #include "overlay.h"
 #include "perf.h"
+#include "rooms.h"
 #include "senses.h"
 #include "shotlog.h"
 #include "stage.h"
+#include "tactics.h"
 #include "targeting.h"
 #include "weapons.h"
 
@@ -41,6 +44,7 @@ constexpr double kOneBangSeconds = 2.0;
 constexpr double kOneScreamSeconds = 4.0;
 constexpr float kDoorHeight = 90.0f;  // a door's noise comes from its floor; a body is this much up
 constexpr double kSenseEverySeconds = 0.2;
+constexpr double kLookAroundSeconds = 1.0;
 constexpr double kThinkEverySeconds = 0.1;
 constexpr int kLookTraces = 28;  // the most one character's look around is likely to cost
 
@@ -115,6 +119,9 @@ void EnterWorld(const SDK::UWorld* world) {
     lean::Reset();
     placement::Reset();
     search::Reset();
+    tactics::Reset();
+    rooms::Reset();
+    cover::Reset();
     shotlog::Reset();
     melee::Reset();
     stage::Reset();
@@ -210,6 +217,7 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         // own side's grenade not even that).
         if (thrower ? IsThreat(*agent, *thrower) : agent->role != neoai::Role::Swat) agent->memory.Startle(now);
     }
+    if (thrower) tactics::OnDetonation(*thrower, now);
 }
 
 void OnDamaged(Agent& victim, void* params, double now) {
@@ -472,6 +480,7 @@ void Frame() {
     if (!game::GameState(world) || !game::HasAuthority(world)) {
         // Menus, or a client in someone else's game: keep out.
         g_live = false;
+        SetSuspectCoverCap(true);
         g_roster.Clear();
         overlay::Hide();
         timed.reset();
@@ -487,6 +496,7 @@ void Frame() {
     timed.reset();  // test commands, navmesh sampling among them, are not the mod's cost
     stage::Frame(world, &g_roster, now);
     timed.emplace();
+    SetSuspectCoverCap(!g_change || Cfg().suspectCoverCap);
     shotlog::Flush(now);
     melee::Flush(now);
 
@@ -507,6 +517,13 @@ void Frame() {
         }
         agent->nextSense = now + kSenseEverySeconds;
         senses::Look(world, g_roster, *agent, now);
+        // Who of their own, and which civilians, a suspect can see: less often.
+        const Config& cfg = Cfg();
+        if (agent->role == neoai::Role::Suspect && now >= agent->nextAround &&
+            (cfg.tactics || cfg.coverFire || cfg.throwables)) {
+            agent->nextAround = now + kLookAroundSeconds;
+            senses::LookAround(world, g_roster, *agent, now);
+        }
     }
 
     if (g_lastThink < 0 || now < g_lastThink) g_lastThink = now;
@@ -526,6 +543,7 @@ void Frame() {
     }
 
     const bool testing = LeanTest(now);
+    tactics::Update(world, g_roster, now, g_change && !testing);
     search::Update(world, g_roster, now, g_change && !testing);
     placement::Update(world, g_roster, now, g_change && !testing);
     for (Agent* agent : g_roster.All()) {
@@ -558,6 +576,8 @@ void Frame() {
         if (!placing.empty()) Log("%s", placing.c_str());
         const std::string searching = search::Report();
         if (!searching.empty()) Log("%s", searching.c_str());
+        const std::string doing = tactics::Report();
+        if (!doing.empty()) Log("%s", doing.c_str());
         const std::string senses = targeting::Report();
         if (!senses.empty()) Log("%s", senses.c_str());
         if (g_noises || g_breaches || g_screams) {
@@ -602,6 +622,8 @@ bool HoldSwing(const SDK::UObject* attacker, const SDK::UObject* target) {
     return melee::HoldSwing(world, *agent, *victim, game::Time(world), g_change);
 }
 
+namespace {
+
 bool MeleeWanted(const SDK::UObject* controller) {
     if (!g_change || !Cfg().melee || !controller) return true;
     SDK::UWorld* world = Live();
@@ -615,6 +637,33 @@ bool MeleeWanted(const SDK::UObject* controller) {
     if (!target) target = brain->TargetingComponent->LastTrackedTarget;
     const Agent* victim = g_roster.Find(target);
     return !victim || melee::Wanted(world, *self, *victim, game::Time(world), g_change);
+}
+
+}  // namespace
+
+bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
+    if (!g_change || !controller || !Cfg().senses || !Cfg().tactics || !SensesHooked()) return true;
+    const tactics::Move move = tactics::KindOf(action);
+    if (move == tactics::Move::Other) return true;
+    SDK::UWorld* world = Live();
+    if (!world) return true;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    return !self || tactics::ActionWanted(*self, move, game::Time(world));
+}
+
+bool BlindPull(fire::Pull& pull) {
+    if (!Live()) return false;
+    Agent* agent = g_roster.Find(pull.shooter);
+    return agent && agent->ai && fire::BlindPull(*agent, pull);
+}
+
+bool AimBlind(fire::Pull& pull) {
+    if (!Live()) return false;
+    Agent* agent = g_roster.Find(pull.shooter);
+    return agent && fire::AimBlind(*agent);
 }
 
 void SetMaster(bool on) {

@@ -11,6 +11,12 @@ namespace mod {
 // Call once, after MinHook is initialised. A function whose bytes do not match is left alone.
 void InstallNativeHooks();
 
+// The game caps a suspect's damage through cover; `stock` false takes the cap off, so that
+// they play by the player's rules. Nothing happens when the code is not what is expected.
+void SetSuspectCoverCap(bool stock);
+// Whether the cap is in force now.
+bool SuspectCoverCapped();
+
 // False when AI fire could not be hooked: fire discipline and the aim model are then off.
 bool TriggerHooked();
 
