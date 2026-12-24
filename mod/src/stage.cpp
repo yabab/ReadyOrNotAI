@@ -1667,6 +1667,13 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
+        // The character's own too: what NeoAI reads of it is read again every frame.
+        if (const float share = c.Number("health", -1.0f); share >= 0 && who->actor->GetMaxHealth() > 0) {
+            const float maximum = who->actor->GetMaxHealth();
+            const float excess = who->actor->GetCurrentHealth() - maximum * std::min(share, 1.0f);
+            if (share < 1 && excess > 0) who->actor->DecreaseHealth(excess);
+            if (share >= 1 && excess < -1) who->actor->ResetHealth();
+        }
         // crouch=1 or 0 holds the stance, crouch=free lets it go.
         if (const std::string crouch = c.Text("crouch"); !crouch.empty()) {
             held.crouchSet = crouch != "free";
