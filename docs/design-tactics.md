@@ -1,0 +1,289 @@
+# Suspect tactics, throwables and fire through cover
+
+Implementation design for the "Added 2026-12-24" requests in `docs/PLAN.md`. Stock facts, offsets
+and probes (**P1**..**P8**) are in `docs/stock-ai/tactics.md`. All numbers below are first values,
+to be kept in the ini and tuned by play.
+
+Not here: speed, posture, crowding in doorways and civilians (`docs/design-movement-civilians.md`),
+SWAT orders, and any sharing of knowledge between AI.
+
+## 0. Rules
+
+* **Own senses only.** Every position a decision uses comes from that AI's `neoai::Memory`
+  (believed location, uncertainty, age) or from what it can see now. Never `target->location`.
+* **Stock first.** NeoAI takes a suspect over only when it has a specific move; "Stock" is a normal
+  answer. A surrendered, compliant, stunned, hostage-taking or playing-dead suspect is left alone.
+* **Core decides, mod acts.** Inputs are plain structs, randomness is a seed, so every rule has a
+  unit test.
+* Switches: `[Features] CoverFire`, `Tactics`, `Throwables`. Off = stock behaviour.
+
+## 1. Experience
+
+`neoai::Skill`, from `[Skills]` as today (MLO `Suspect_Tactical` = Professional).
+
+| | Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|---|
+| base drive | 0.35 | 0.40 | 0.50 | 0.55 | 0.60 |
+| personality jitter (+/-) | 0.25 | 0.20 | 0.12 | 0.08 | 0.05 |
+| oldest contact acted on, s | 3 | 6 | 12 | 20 | 20 |
+| commit to a choice, s | 3 | 4 | 6 | 8 | 8 |
+| flanks | no | no | yes | yes | yes |
+| moves with others | no | no | yes | yes | yes |
+| door | kick | kick or open | open, kick, flash | flash, peek, open | as Pro |
+| fire through cover, s after losing sight | 1 (panic) | 1.5 | 3 | 4 | 4 |
+| reads cover material | no | no | yes | yes | yes |
+| checks friends before a throw | no | no | yes | yes | yes |
+
+## 2. Fire through cover
+
+### Model (`core/src/penetration.cpp`)
+As the game computes it (`tactics.md` 5):
+```
+for each solid on the line:  stopped if not penetrable, or ammoLevel < armourLevel
+                             depth += 0.5 (densityIn + densityOut) x thicknessCm
+capacity = max(0.1 x ammoPenetrationDistance, 1)
+f        = clamp(capacity - depth, 0, capacity) / capacity;  f < 0.1 -> 0
+damage   = (suspect shooter and f <= 0.9 ? min(D, 5) : D) x f
+```
+
+### When (`DecideCoverFire`)
+A suspect with a loaded firearm, a hostile contact, **not** visible now, and:
+* seen within the table's window (all skills); or
+* (Trained+) heard within it, with `uncertaintyRadius <= 150 cm`.
+
+The aim point is the believed location (chest height), moved by a seeded offset inside the
+uncertainty disc, one per string. The mod measures the cover from muzzle to that point.
+
+* **The cover probe ignores every character and what they carry.** A trace that hits the real
+  target would tell the shooter someone is there.
+* Depth 0 and not visible: the believed spot is in the open and empty: no shot.
+* A sensed friend or civilian within 1 m plus the spread of the line: Trained+ hold.
+* Untrained and Amateur do not read materials: they decide as if `f = 1` (and waste rounds on
+  concrete). Untrained fire this way only with stress above 0.6, up to 8 rounds.
+* Trained+ compute `chance` (below) and `e = chance x damage / D`. `e >= 0.02`: **Kill** string of
+  up to 3 rounds. Otherwise, contact at most 2 s old, `f > 0`, two or more magazines:
+  **Suppress**, one string per 4 s. They keep 40 % of the magazine back.
+
+`chance` reuses the aim model: a new `ShooterState::extraErrorDegrees = atan(R / (2 x distance))`
+(R = uncertainty radius), added in quadrature, against a standing silhouette.
+
+Most cover-heavy shots end as suppression, since the game caps a suspect at 4.5 damage a round
+once cover takes more than 10 % of the capacity. Thin walls and doors are lethal.
+
+### Execution
+1. `UBaseCombatActivity::ScriptedFireAtLocation(point, rounds x cycle, true, 1.0, false)`; real
+   ammunition.
+2. `natives.cpp`, `AimDetour` and `TryFireDetour`, new branch while `agent.blind` is active,
+   whatever target the game passes (normally none): write the trace (believed point plus sampled
+   spread) as for aimed shots, count the round. Today both leave a call with no target alone.
+3. `StopScriptedFire` when the string ends, the target shows, or a friend is sensed in the way.
+4. If **P7** shows no round is fired: call `TryFireWeapon(activity, nullptr, false)` once per round
+   from `DueRounds` after step 1.
+
+Stock `AIAction_FireAtDoor` stays as it is.
+
+## 3. Posture: hide, hold, advance, flank, fall back
+
+Run `DecidePosture` per suspect about twice a second, spread over frames.
+
+```
+drive = base + jitter(seed) + 0.3 (morale - 0.5) - 0.3 stress - 0.4 suppression
+        - 0.5 (1 - health) + 0.08 min(friendsSeen, 3)
+        - 0.15 max(0, threats - 1 - friendsSeen)
+        - (ammoFraction < 0.25 ? 0.25 : 0) - (no firearm and target over 4 m ? 0.4 : 0)
+```
+`threats` = hostile contacts no older than 10 s; `friendsSeen` = armed friends seen in 10 s.
+
+| Condition, in order | Result |
+|---|---|
+| no hostile contact, or older than the table's age | Trained+ with a buddy: **Follow**; else **Stock** |
+| drive >= 0.55 | **Flank** if allowed, a second door leads to the enemy's room at no more than 2 x the direct path, and (suppression > 0.3, or an enemy was last seen facing the direct door, or seeded 30 %); else **Advance** |
+| drive >= 0.30 | Trained+: buddy -> **Follow**, else **Hold**; others **Stock** |
+| lower | **FallBack** if a room farther from the enemy exists, else **Stock** |
+
+A choice stands for the commit time. It is dropped at once by: an enemy newly seen within 5 m, a
+hit, a flash or sting, the destination proving unreachable, surrender. Hit through cover with no
+enemy in view (Trained+): replan and leave that spot.
+
+"Advance on SWAT instead of hiding" is drive against the thresholds: confident, fresh and
+numerous suspects come out; hurt, shaken or outnumbered ones stay with the stock hide and cover
+actions or back off.
+
+### Destinations (`mod/src/rooms.cpp`)
+Once per level, from `UThreatAwarenessSubsystem.AllThreatActors`: rooms (`OwningRoom`) with their
+points, joined by doors (`UniqueExits`). Agent room = nearest point; enemy room = nearest point
+to the **believed** location.
+
+* Advance: the room's points on the way; the last leg stops at the door into the enemy room, where
+  entry rules (section 5) take over; same room: a point 3 to 6 m short of the believed spot, then
+  placement.
+* Flank: as Advance, through the other door.
+* FallBack: the reachable room with most doors between it and the enemy, fewest exits preferred.
+* Hold: stay; face the door the enemy would come through. Placement does the rest.
+* No room data (outdoors): straight nav points along the line to the believed spot.
+
+### Execution
+`UActivityManager::CreateActivity(UMoveToActivity)`, `SetLocation`, `GiveActivityTo(.., true,
+false)`; finish it on arrival, interrupt or surrender, and keep a pointer plus object index to
+know it is still ours. While it moves, placement is idle for that agent; on arrival placement
+resumes. The movement design chooses gait and stance; hand it `{goal, posture, urgency}`, and use
+its movement request instead of `UMoveToActivity` if it defines one.
+
+The stock moves that borrow a squadmate's knowledge (`AdvanceToEnemyPosition`,
+`KickDoorToTarget`): when `Tactics` is on and the suspect has no contact of its own, finish them
+(`FinishCombatMove(false)` / `FinishActivity`).
+
+## 4. Grouping
+
+Trained+ only; **no sharing is needed**, because following uses nothing but the sight of a friend.
+
+* Buddy: an armed, active friendly suspect seen within 10 s and 15 m. Of two, the lower actor id
+  leads and the higher follows, so two never chase each other. A leader takes two followers (a
+  follower counts the friends it sees within 3 m of the leader).
+* Follow: a point 1.5 m behind the leader as last seen, offset left or right by follower number;
+  updated only while the leader is seen or from where it was last seen.
+* Ends: leader down, not seen for 10 s, or own contact calls for something else (own drive).
+* Untrained and Amateur never follow: they fight alone.
+
+The follower does not know why the leader moves. That is the intended limit. Stock Rally and
+Regroup do share; they are left alone.
+
+## 5. Doors and entry
+
+`DecideEntry`, when the chosen path goes through a closed door (`DoesPathGoThroughDoor`):
+
+| Condition, in order | Choice |
+|---|---|
+| has a grenade, throw rules (section 6) pass for a point behind the door | **FlashThenEnter** |
+| locked: drive >= 0.5 | **Kick**, else **Hold** at the door |
+| Untrained/Amateur, drive >= 0.6 | **Kick** |
+| Professional+, contact older than 5 s | **Peek**, then open |
+| otherwise | **Open** (stock path following) |
+
+* A breaching tool or launcher, if carried (none in the game's data), ranks before Kick.
+* Entry follows the kick or the bang at once (within 0.3 s of detonation): the surprise is spent
+  after a few seconds, for them as for the player.
+* Kick: `UKickDoorActivity` with `Door`, `CommandLocation` (door mid + 1 m on own side). Flash:
+  `UThrowGrenadeThroughDoorActivity` (`ThrowItemClass`), then the kick or walk in.
+* Two or more together: the one first at the door does the entry, others that see it wait 2 m
+  back and go in on the bang or the open door.
+* The stock squad breach stays for squads that have it (it picks its grenade use from a true SWAT
+  position; with `Tactics` on, set `SetUseGrenade(false)` unless the leader has a contact behind
+  that door).
+
+## 6. Throwables and launchers
+
+Any suspect with one in inventory (`GetInventoryItemsOfType`). In the stock data that is the two
+Tower MLO rows with three flashbangs; nobody else, and no launchers.
+
+`DecideThrow`, on each posture tick:
+* requires: not thrown in 8 s; hostile contact aged at most 2 / 4 / 8 / 8 / 8 s by skill;
+  uncertainty at most 2.5 m; distance to the point 6 to 20 m (Untrained from 3 m); arc clear.
+* reason needed: the enemy is out of sight, or two contacts within 5 m of each other, or own ammo
+  under 25 % (Untrained may also throw at someone in view).
+* Trained+: no friend or civilian sensed within 5 m of the point.
+* seeded chance per evaluation: 0.25 / 0.35 / 0.6 / 0.8 / 0.8.
+* point = believed floor position plus a seeded scatter of half the uncertainty.
+
+Execution: `EquipItemOfClass` -> wait for the equip to end -> write `PendingThrownItem` ->
+`PlayMontageFromTableWithFocalPoint("tp_throw_grenade", point)`; the anim notify releases it.
+Verify the item left within 2 s, else clear the pending item and re-equip the gun. Arc clear:
+three segments, hand -> apex -> point, traced by the mod. If **P5** shows poor accuracy or no
+montage, call `ABaseGrenade::Throw(false, true, direction, start)` with a solved arc.
+
+Launchers: same decision with range 8 to 40 m and a straighter arc; equip, one `TryFireWeapon` at
+the point (**P8**). Never put a launcher through the ballistic aim model. Build only if a carrier
+appears.
+
+## 7. The rest of the package
+
+In this design: reading cover, leaving a spot that is shot through, falling back when hurt,
+holding a door, flashing and entering together.
+
+Cheap additions, in order of worth: (1) lock the door behind when falling back (`LockDoor`,
+Trained+); (2) give `AvoidDanger`-style stepping out of a grenade's way to all Trained+ (today only
+`Suspect_Tactical`); (3) reload only out of the last known enemy's sight; (4) choose cover whose
+material stops rifle rounds (Professional+, one probe per candidate in placement).
+
+## 8. Code
+
+### Core
+`core/include/neoai/tactics.h`, `core/src/tactics.cpp`, `core/src/penetration.cpp`:
+```cpp
+struct Solid { float thicknessCm, densityIn, densityOut; int armourLevel; bool penetrable; };
+struct CoverPath { float depth = 0; bool stopped = false; };
+CoverPath MeasureCover(const Solid*, int count, int ammoLevel);
+float CoverFactor(float ammoPenetrationDistance, const CoverPath&);
+float CoverDamage(float damage, float factor, bool suspectShooter, bool characterTarget);
+
+enum class Posture { Stock, Hold, Advance, Flank, FallBack, Follow };
+enum class Entry { Open, Peek, Kick, FlashThenEnter, Hold };
+CoverFireDecision DecideCoverFire(const CoverFireInput&);
+PostureDecision   DecidePosture(const PostureInput&, PostureState&, double now);
+ThrowDecision     DecideThrow(const ThrowInput&);
+Entry             DecideEntry(const EntryInput&);
+ActorId           PickBuddy(const BuddyInput&);
+```
+Each decision returns a short reason string for the overlay and log. Tuning keys `[tactics]`,
+`[penetration]` in `tuning.cpp`; `ShooterState::extraErrorDegrees` in `accuracy.cpp`.
+
+### Unit tests (`tests/test_penetration.cpp`, `tests/test_tactics.cpp`)
+* 2.5 cm drywall gives 556 about 0.98; 15 cm soft concrete gives 0; armour level blocks (strong
+  concrete, level 3, against 9 mm, level 2); `f < 0.1` is 0; solids add up; the cap of 5 applies to
+  suspects with `f <= 0.9` only.
+* Cover fire: no contact or stale contact never fires; depth 0 never fires; friend near the line
+  holds (Trained); concrete: Trained holds, stressed Untrained sprays; 40 % reserve.
+* Posture: Untrained never flanks or follows; hurt falls back; old contact is Stock; commit stops
+  flip-flopping; a hit breaks it; same seed, same answer.
+* Throw: none carried, too close, friend at the point, visible and far (Trained): no.
+* Entry: the table row by row. Buddy: no cycles.
+
+### Mod
+| File | Change |
+|---|---|
+| `mod/src/tactics.{h,cpp}` (new) | gather inputs, run decisions, carry out, release on surrender or level change |
+| `mod/src/cover.{h,cpp}` (new) | multi-traces both ways, surface -> `FMaterialPenetration` (cached), friends-on-line |
+| `mod/src/rooms.{h,cpp}` (new) | room graph, door queries |
+| `mod/src/activities.{h,cpp}` (new) | create, give, check ours, finish |
+| `agents.h`, `agents.cpp` | `TacticState`, `BlindString`; ammo type values of the weapon; inventory grenades |
+| `senses.cpp` | keep sightings of friends and civilians in memory (buddy, safety) |
+| `natives.cpp`, `fire.cpp` | the no-target aim branch and its rounds |
+| `director.cpp`, `placement.cpp` | tick `tactics::Update` before placement; placement skips moving agents |
+| `config.{h,cpp}`, `NeoAI.ini` | three features, `[tactics]` |
+| `stage.cpp`, `overlay.cpp` | commands below; one readout line |
+
+### Scripted checks
+Stage commands: `cover who= at=` (solids, depth, f, damage), `tactics who=` (posture, reason,
+goal), `give who= item=` (spawn and `AddInventoryItem`), `rooms who=`, `squads`.
+
+* `scripts/tests/coverfire.ps1`: suspect and player either side of a closed door; show the player,
+  hide, expect rounds through it within the window; predicted damage against health lost (**P2**);
+  behind concrete a Trained suspect holds; a friend on the line: holds.
+* `scripts/tests/tactics.ps1`: same noise to an Untrained and a Professional suspect, compare
+  postures; wound one: falls back; two Trained: one follows; after contact, move the player
+  silently: the goal does not move with them.
+* `scripts/tests/throwables.ps1`: give a flashbang, contact behind a door: thrown, bang within
+  3 m of the believed point, then entry; friend beside the point: no throw; no item: nothing.
+
+## 9. Order and risks
+
+| Step | Work | Main risk |
+|---|---|---|
+| 1 | penetration core and tests, `cover` command, **P2** | kismet traces give no physical material, or differ from the Projectile channel -> fall back to calling `LineTraceMultiByChannel` (`2D6CB60`) natively |
+| 2 | cover fire | scripted fire does not shoot or lowers the weapon near the wall (**P7**) |
+| 3 | activities, rooms, Advance / Hold / FallBack | stock decisions override or fight the given activity (**P4**): then also veto combat-move picks for that agent while it runs |
+| 4 | entry: kick, open | missing montages on some skeletons; locked doors; alerted AI not opening (**P3**) |
+| 5 | grenades | equip and notify sequence, arc accuracy (**P5**); flashing themselves (**P6**) |
+| 6 | grouping, flank | crowding in doorways (movement design) |
+| 7 | launchers | no carrier; skip until one exists |
+
+Other risks: cost (cover probes are two multi-traces; at most 4 a frame, counted in the trace
+budget); stock activity pointers going stale (check object index); `Senses=0` makes the stock AI
+omniscient again, so `Tactics` and `CoverFire` should require `Senses=1`.
+
+## 10. For the user to decide
+* Only MLO carry grenades and nobody a launcher. Give them to other suspects (which, how many)?
+* Stock Rally, Regroup and "a squadmate's last known position" share knowledge. Leave them (this
+  design removes only the two borrowed-position moves), or remove all of it?
+* Suspects' rounds through more than token cover do at most 4.5 damage in the stock game. Keep, or
+  raise it for realism?
