@@ -7,6 +7,7 @@
 
 #include "game.h"
 #include "log.h"
+#include "parts.h"
 
 namespace mod::rooms {
 namespace {
@@ -35,8 +36,6 @@ Vec3 Unit(const Vec3& v) {
 }
 
 void Gather(SDK::UWorld* world) {
-    g_gathered = true;
-    g_building = {};
     std::map<std::string, int> numbers;
     std::map<const SDK::UObject*, int> roomOfPoint;
     const auto points = All(world, SDK::AThreatAwarenessActor::StaticClass());
@@ -112,7 +111,12 @@ void Gather(SDK::UWorld* world) {
 }  // namespace
 
 const Building& Get(SDK::UWorld* world) {
-    if (!g_gathered) Gather(world);
+    if (!g_gathered) {
+        g_gathered = true;  // once a level, whether or not it works
+        g_building = {};
+        // A fault leaves no rooms: nobody moves between them, the rest goes on.
+        if (!parts::Run(parts::Part::Rooms, "reading the level's rooms", [&] { Gather(world); })) g_building = {};
+    }
     return g_building;
 }
 

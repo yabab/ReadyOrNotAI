@@ -25,6 +25,7 @@
 #include "movement.h"
 #include "natives.h"
 #include "orders.h"
+#include "parts.h"
 #include "rooms.h"
 #include "tactics.h"
 #include "targeting.h"
@@ -992,6 +993,21 @@ SDK::ADoor* DoorById(SDK::UWorld* world, int id) {
     return nullptr;
 }
 
+// Where a character put at `at` would stand, on the floor an AI walks. False: there is none
+// within a step of it.
+bool SnapToFloor(SDK::UWorld* world, neoai::Vec3& at) {
+    SDK::FVector projected{};
+    SDK::FVector extent{};
+    extent.X = 60, extent.Y = 60, extent.Z = 150;
+    if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(at), &projected, nullptr, {},
+                                                              extent)) {
+        return false;
+    }
+    at = game::ToCore(projected);
+    at.z += kHalfHeight + 2;
+    return true;
+}
+
 // The verbs of the suspect tactics' tests and probes. False: not one.
 bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
     const double now = game::Time(world);
@@ -1018,6 +1034,16 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         }
         Reply(c, "ok", "squads=%d", found.Num());
         return true;
+    }
+    if (c.verb == "part") {  // the part faults when next run: shows that only it goes off
+        const std::string name = c.Text("name", "tactics");
+        for (int i = 0; i < parts::kParts; ++i) {
+            const auto part = static_cast<parts::Part>(i);
+            if (name != parts::Name(part)) continue;
+            if (c.Number("fault", 0) > 0) parts::FaultNext(part);
+            return Reply(c, "ok", "on=%d", parts::On(part) ? 1 : 0), true;
+        }
+        return Reply(c, "fail", "no such part"), true;
     }
     if (c.verb == "rooms") {
         Agent* who = Named(roster, c.Text("who", "player"));
@@ -1250,7 +1276,11 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             }
         } else if (c.verb == "teleport") {
             neoai::Vec3 to;
-            if (!who || !ReadPoint(c, "pos", to)) Reply(c, "fail", "need who= and pos=x,y,z");
+            const bool given = who && ReadPoint(c, "pos", to);
+            // nav=1: only onto floor an AI can walk, so that nobody is dropped off the map.
+            const bool onFloor = c.Number("nav", 0) <= 0 || (given && SnapToFloor(world, to));
+            if (!given) Reply(c, "fail", "need who= and pos=x,y,z");
+            else if (!onFloor) Reply(c, "fail", "no floor there");
             else {
                 StopMoving(who->actor);
                 who->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
@@ -1682,12 +1712,14 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
-        // The character's own too: what NeoAI reads of it is read again every frame.
-        if (const float share = c.Number("health", -1.0f); share >= 0 && who->actor->GetMaxHealth() > 0) {
-            const float maximum = who->actor->GetMaxHealth();
-            const float excess = who->actor->GetCurrentHealth() - maximum * std::min(share, 1.0f);
-            if (share < 1 && excess > 0) who->actor->DecreaseHealth(excess);
-            if (share >= 1 && excess < -1) who->actor->ResetHealth();
+        // The character's own too: what NeoAI reads of it is read again every frame. Written to
+        // the pool itself: the game's DecreaseHealth faults on someone who has never been hit.
+        if (const float share = c.Number("health", -1.0f); share >= 0) {
+            SDK::UCharacterHealthComponent* pool = who->actor->CharacterHealth;
+            if (game::IsAlive(pool) && pool->MaxResource > 0) {
+                if (share >= 1 && pool->Resource < pool->MaxResource) who->actor->ResetHealth();  // what bleeds too
+                pool->Resource = pool->MaxResource * std::clamp(share, 0.05f, 1.0f);
+            }
         }
         // crouch=1 or 0 holds the stance, crouch=free lets it go.
         if (const std::string crouch = c.Text("crouch"); !crouch.empty()) {

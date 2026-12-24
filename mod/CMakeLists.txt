@@ -50,6 +50,7 @@ add_library(NeoAI SHARED
     src/natives.cpp
     src/orders.cpp
     src/overlay.cpp
+    src/parts.cpp
     src/perf.cpp
     src/placement.cpp
     src/rooms.cpp

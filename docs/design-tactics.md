@@ -309,3 +309,7 @@ Differences from the above:
 * Movement: `tactics::RequestOf` hands out goal, posture and urgency; nothing uses it yet, and gait
   is the game's.
 * Not built: the cheap additions of section 7, and a tool or launcher ranking before a kick.
+* A fault stays in its part (`mod/src/parts.{h,cpp}`): tactics, rooms, throwing and cover fire are
+  each run under their own handler, which logs the step it was at, switches that part off and lets
+  the rest of NeoAI go on. What the part had under way is put down as far as the game still
+  allows; anything the game had half done when it faulted stays so.

@@ -144,14 +144,22 @@ doing it, or off: `UseActivities`, `VetoStockMoves`, `KickActivity`, `FlashActiv
 `ThrowMontage`, `Launchers`, `RoomMoves`. Numbers are under `[tactics]` and `[penetration]`.
 The overlay adds a `tactics:` line, and the log `TACTICS` lines and a `tactics:` count.
 
+An error in one of these switches off only that part until the game restarts: the tactics, the
+rooms, the throwing (launchers too) or the fire through cover. The log says
+`FAULT in <part> at step '<step>'`, then that the part is off; send that log. Order menus and
+everything else in NeoAI carry on.
+
 ### Questions only the game can answer (P1 to P8)
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probes\tactics-probes.ps1
 
 About 20 minutes; answers in `out\probes\<time>\answers.txt`; what could not be staged is listed
 there as `NOT STAGED`. Answered so far: P1 (only the Tower mission's squads have breach rules,
-of the two looked at) and the first case of P2 (a wall stopped a round as predicted; through a
-door the player lost health). The questions are in
+of the two looked at), the first case of P2 (a wall stopped a round as predicted; through a
+door the player lost health), P2's cover figures (sensible; its staged rounds are now aimed dead
+on, so damage can be compared) and one case of P3 (they open the door). P3 onwards is otherwise
+unanswered: a run that drops the player off the map ends the mission, after which the game
+refuses every activity; the probes now keep the player on floor. The questions are in
 [stock-ai/tactics.md](stock-ai/tactics.md) 8.
 
 | | question | if the answer is no |
@@ -349,9 +357,9 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
-| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. The first two have passed; the friend case is **not yet run** |
-| `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. **Not yet run** (its first run could not stage anyone) |
-| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
+| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
+| `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
+| `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. Deciding, taking the door and silent movement have passed; the rest is **not yet run** |
 | `movement.ps1` | about 5 min (an estimate) | no faster than your sprint, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; down under fire and up again; an officer leaves a doorway, gets out of your way, does not cross your sights; the surrendered are left alone; nobody shoots running. **Not yet run** |
 | `civilians.ps1` | about 6 min (an estimate) | each temperament to a shot far off and close; a gun on them; nothing from what they have not sensed; your shout; `Civilians=0` leaves them alone. **Not yet run** |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run in full** |

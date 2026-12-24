@@ -13,6 +13,7 @@
 #include "mind.h"
 #include "movement.h"
 #include "natives.h"
+#include "parts.h"
 #include "perf.h"
 #include "senses.h"
 #include "shotlog.h"
@@ -414,6 +415,11 @@ bool ScriptedAt(const SDK::UObject* combat, const neoai::Vec3& aim) {
     return *reinterpret_cast<const float*>(bytes + 0x270) > 0 && game::Distance(game::ToCore(*at), aim) < 1;
 }
 
+// Whose a string is: a launcher's shot is a throw.
+parts::Part PartOf(const BlindString& blind) {
+    return blind.launcher ? parts::Part::Throwing : parts::Part::CoverFire;
+}
+
 }  // namespace
 
 bool StartBlind(Agent& agent, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
@@ -451,55 +457,68 @@ void EndBlind(Agent& agent, const char* why) {
     BlindString& blind = agent.blind;
     if (!blind.active) return;
     blind.active = false;
-    if (!game::IsAlive(agent.actor, agent.index)) return;
-    if (game::IsAlive(blind.activity, blind.activityIndex) && ScriptedAt(blind.activity, blind.aim)) {
-        static_cast<SDK::UBaseCombatActivity*>(const_cast<SDK::UObject*>(blind.activity))->StopScriptedFire();
-    }
-    if (auto* controller = static_cast<SDK::ACyberneticCharacter*>(agent.actor)->GetCyberneticsController();
-        game::IsAlive(controller) && game::Distance(game::ToCore(controller->GetFocalPoint()), blind.aim) < 1) {
-        controller->K2_ClearFocus();
-    }
-    g_tally.blindRounds += blind.fired;
-    if (!blind.fired) ++g_tally.refused;
-    if (Cfg().trace) {
-        Log("through cover %s: %s, %d of %d rounds%s%s", Who(agent), neoai::CoverFireName(blind.kind), blind.fired,
-            blind.planned, why[0] ? ", ended: " : "", why);
-    }
+    // Tried with the part off too: it is what stops the game's scripted fire.
+    parts::Cleanup(PartOf(blind), "ending a string through cover", [&] {
+        if (!game::IsAlive(agent.actor, agent.index)) return;
+        if (game::IsAlive(blind.activity, blind.activityIndex) && ScriptedAt(blind.activity, blind.aim)) {
+            static_cast<SDK::UBaseCombatActivity*>(const_cast<SDK::UObject*>(blind.activity))->StopScriptedFire();
+        }
+        if (auto* controller = static_cast<SDK::ACyberneticCharacter*>(agent.actor)->GetCyberneticsController();
+            game::IsAlive(controller) && game::Distance(game::ToCore(controller->GetFocalPoint()), blind.aim) < 1) {
+            controller->K2_ClearFocus();
+        }
+        g_tally.blindRounds += blind.fired;
+        if (!blind.fired) ++g_tally.refused;
+        if (Cfg().trace) {
+            Log("through cover %s: %s, %d of %d rounds%s%s", Who(agent), neoai::CoverFireName(blind.kind), blind.fired,
+                blind.planned, why[0] ? ", ended: " : "", why);
+        }
+    });
 }
 
 bool BlindPull(Agent& agent, Pull& pull) {
     BlindString& blind = agent.blind;
-    if (!blind.active || blind.activity != pull.activity || !ScriptedAt(blind.activity, blind.aim)) return false;
-    auto* weapon = agent.actor->GetEquippedWeapon();
-    if (!game::IsAlive(weapon) || static_cast<const SDK::UObject*>(weapon) != blind.weapon) return false;
-    pull.blind = true;
-    pull.tracked = true;
-    pull.magazine = Loaded(weapon);
-    pull.shots = agent.fired;
-    return true;
+    if (!blind.active) return false;
+    bool ours = false;
+    parts::Run(PartOf(blind), "claiming a shot through cover", [&] {
+        if (blind.activity != pull.activity || !ScriptedAt(blind.activity, blind.aim)) return;
+        auto* weapon = agent.actor->GetEquippedWeapon();
+        if (!game::IsAlive(weapon) || static_cast<const SDK::UObject*>(weapon) != blind.weapon) return;
+        pull.blind = true;
+        pull.tracked = true;
+        pull.magazine = Loaded(weapon);
+        pull.shots = agent.fired;
+        ours = true;
+    });
+    return ours;
 }
 
 bool AimBlind(Agent& agent) {
     const BlindString& blind = agent.blind;
-    Ray ray{};
-    if (!blind.active || !ReadAimTrace(agent, ray)) return false;
-    const float distance = game::Distance(ray.origin, blind.aim);
-    if (distance < 10) return false;
-    const neoai::Vec3 line = Between(ray.origin, blind.aim);
-    float yaw = Yaw(line), pitch = Pitch(line);
-    if (blind.launcher) {
-        pitch += std::atan(0.02f) / kRadians;  // a little high: the projectile drops
-    } else {
-        neoai::TargetView view;
-        view.distance = distance;
-        const neoai::AimOffset error = neoai::SampleAddedError(blind.shooter, view, blind.fired, blind.seed);
-        yaw += error.yawDegrees;
-        pitch += error.pitchDegrees;
-    }
-    ray.direction = {std::cos(pitch * kRadians) * std::cos(yaw * kRadians),
-                     std::cos(pitch * kRadians) * std::sin(yaw * kRadians), std::sin(pitch * kRadians)};
-    WriteAimTrace(agent, ray);
-    return true;
+    if (!blind.active) return false;
+    bool aimed = false;  // not aimed, the game holds the round
+    parts::Run(PartOf(blind), "aiming a shot through cover", [&] {
+        Ray ray{};
+        if (!ReadAimTrace(agent, ray)) return;
+        const float distance = game::Distance(ray.origin, blind.aim);
+        if (distance < 10) return;
+        const neoai::Vec3 line = Between(ray.origin, blind.aim);
+        float yaw = Yaw(line), pitch = Pitch(line);
+        if (blind.launcher) {
+            pitch += std::atan(0.02f) / kRadians;  // a little high: the projectile drops
+        } else if (!blind.exact) {
+            neoai::TargetView view;
+            view.distance = distance;
+            const neoai::AimOffset error = neoai::SampleAddedError(blind.shooter, view, blind.fired, blind.seed);
+            yaw += error.yawDegrees;
+            pitch += error.pitchDegrees;
+        }
+        ray.direction = {std::cos(pitch * kRadians) * std::cos(yaw * kRadians),
+                         std::cos(pitch * kRadians) * std::sin(yaw * kRadians), std::sin(pitch * kRadians)};
+        WriteAimTrace(agent, ray);
+        aimed = true;
+    });
+    return aimed;
 }
 
 bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target, double now, bool change,
@@ -691,17 +710,20 @@ void AfterPull(Roster& roster, Pull& pull, double now) {
     if (!game::IsAlive(weapon)) return;
     if (pull.blind) {
         BlindString& blind = agent->blind;
-        const int left = Loaded(weapon);
-        if (!blind.active || (agent->fired == pull.shots && left >= pull.magazine)) return;
-        ++blind.fired;
-        blind.roundAt = now;
-        agent->Decide(now, "FIRING THROUGH COVER");
-        if (blind.fired >= blind.planned || left <= 0) {
-            Cooldown(weapon) = std::max(Cooldown(weapon), 0.3f);
-            EndBlind(*agent, "");
-        } else {
-            Cooldown(weapon) = std::max(weapon->FireRate + std::max(weapon->RefireDelay, 0.0f), 0.04f);
-        }
+        if (!blind.active) return;
+        parts::Run(PartOf(blind), "counting a shot through cover", [&] {
+            const int left = Loaded(weapon);
+            if (agent->fired == pull.shots && left >= pull.magazine) return;
+            ++blind.fired;
+            blind.roundAt = now;
+            agent->Decide(now, "FIRING THROUGH COVER");
+            if (blind.fired >= blind.planned || left <= 0) {
+                Cooldown(weapon) = std::max(Cooldown(weapon), 0.3f);
+                EndBlind(*agent, "");
+            } else {
+                Cooldown(weapon) = std::max(weapon->FireRate + std::max(weapon->RefireDelay, 0.0f), 0.04f);
+            }
+        });
         return;
     }
 
@@ -736,21 +758,27 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
                 blind.active = false;
                 continue;
             }
-            auto* weapon = agent->actor->GetEquippedWeapon();
-            if (!change) EndBlind(*agent, "NeoAI switched off");
-            else if (!agent->Active() || agent->surrenderLatched) EndBlind(*agent, "shooter out of the fight");
-            else if (!game::IsAlive(blind.activity, blind.activityIndex) || !ScriptedAt(blind.activity, blind.aim)) {
-                EndBlind(*agent, "the game dropped the attack");
+            if (!parts::On(PartOf(blind))) {
+                EndBlind(*agent, "switched off after a fault");
+                continue;
             }
-            else if (!game::IsAlive(weapon) || static_cast<const SDK::UObject*>(weapon) != blind.weapon) {
-                EndBlind(*agent, "weapon changed");
-            } else if (weapon->bReloading) EndBlind(*agent, "reloading");
-            else if (Loaded(weapon) <= 0) EndBlind(*agent, "magazine empty");
-            else if (!movement::MayFire(*agent, now)) EndBlind(*agent, "running");
-            else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) EndBlind(*agent, "the game would not fire");
-            else if (now >= blind.roundAt && Cooldown(weapon) <= 0.0f && count < capacity) {
-                out[count++] = {blind.activity, nullptr};
-            }
+            parts::Run(PartOf(blind), "keeping up a string through cover", [&] {
+                auto* weapon = agent->actor->GetEquippedWeapon();
+                if (!change) EndBlind(*agent, "NeoAI switched off");
+                else if (!agent->Active() || agent->surrenderLatched) EndBlind(*agent, "shooter out of the fight");
+                else if (!game::IsAlive(blind.activity, blind.activityIndex) || !ScriptedAt(blind.activity, blind.aim)) {
+                    EndBlind(*agent, "the game dropped the attack");
+                }
+                else if (!game::IsAlive(weapon) || static_cast<const SDK::UObject*>(weapon) != blind.weapon) {
+                    EndBlind(*agent, "weapon changed");
+                } else if (weapon->bReloading) EndBlind(*agent, "reloading");
+                else if (Loaded(weapon) <= 0) EndBlind(*agent, "magazine empty");
+                else if (!movement::MayFire(*agent, now)) EndBlind(*agent, "running");
+                else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) EndBlind(*agent, "the game would not fire");
+                else if (now >= blind.roundAt && Cooldown(weapon) <= 0.0f && count < capacity) {
+                    out[count++] = {blind.activity, nullptr};
+                }
+            });
             continue;
         }
         Volley& volley = agent->volley;

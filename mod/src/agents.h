@@ -43,6 +43,7 @@ struct Seen {
 struct BlindString {
     bool active = false;
     bool launcher = false;             // one projectile, no ballistic error added
+    bool exact = false;                // staged by a test: aimed dead on, to measure the round
     neoai::CoverFire kind = neoai::CoverFire::None;
     neoai::Vec3 aim;
     neoai::ShooterState shooter;

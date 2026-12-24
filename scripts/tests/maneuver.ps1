@@ -4,7 +4,8 @@
 #   - after that the player moves without a sound: where they are thought to be stays put;
 #   - a badly hurt one does not advance;
 #   - with Tactics=0 none of it happens;
-#   - two practised suspects side by side with nothing known: one stays with the other.
+#   - two practised suspects side by side with nothing known: one stays with the other;
+#   - a fault staged in the tactics switches off only them.
 # Postures go by each suspect's nerve, so several get the chance. A case that could not be
 # staged fails. Exit 1 on any failure. About six minutes.
 $ErrorActionPreference = 'Stop'
@@ -173,6 +174,18 @@ try {
         ForEach-Object { Write-Host "  $_" }
     $faults = @($log | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
+
+    # ---- a fault stays where it is -------------------------------------------------------
+    # After the count above: this one is meant.
+    [void](Stage 'part name=tactics fault=1')
+    Start-Sleep -Seconds 2
+    $part = Fields 'part name=tactics'
+    $log = Get-SessionLog
+    $contained = @($log | Where-Object { $_ -cmatch 'FAULT in tactics at step' }).Count
+    $disabled = @($log | Where-Object { $_ -cmatch 'NeoAI disabled' }).Count
+    Assert-That ($contained -eq 1 -and $disabled -eq 0 -and $part.on -eq '0') `
+        "a fault in the tactics switches off only them ($contained logged, tactics on=$($part.on))"
+    Assert-That ((Stage 'part name=rooms').Ok) 'the rest of NeoAI still answers'
 }
 catch {
     Assert-That $false "the run stopped: $($_.Exception.Message)"

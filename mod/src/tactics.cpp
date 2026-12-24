@@ -15,6 +15,7 @@
 #include "game.h"
 #include "log.h"
 #include "natives.h"
+#include "parts.h"
 #include "perf.h"
 #include "rooms.h"
 
@@ -23,6 +24,7 @@ namespace {
 
 using neoai::Posture;
 using neoai::Vec3;
+using parts::Part;
 
 constexpr double kThinkEvery = 0.5;
 constexpr double kLately = 10.0;          // friends seen and enemies heard of within this count
@@ -270,6 +272,7 @@ void Order(SDK::UWorld* world, Agent& agent, bool plain) {
 }
 
 void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
+    parts::At("starting to walk");
     State& s = agent.tactic;
     StopWalk(agent);
     placement::Cancel(agent, now);
@@ -291,6 +294,7 @@ void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
 enum class Walked { Going, There, Failed };
 
 Walked Walking(SDK::UWorld* world, Agent& agent, double now) {
+    parts::At("watching them walk");
     State& s = agent.tactic;
     if (Flat(agent.location, s.walkTo) < kArrived && std::fabs(agent.location.z - kBodyHeight - s.walkTo.z) < 150) {
         return Walked::There;
@@ -368,6 +372,7 @@ Vec3 ShortOf(const Vec3& from, const Vec3& to, float off) {
 
 // Sets out the path for a posture that moves. False when there is nowhere to go.
 bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known, double now) {
+    parts::At("planning a move");
     State& s = agent.tactic;
     s.path.clear();
     s.step = 0;
@@ -494,6 +499,7 @@ bool BeginThrow(SDK::UWorld*, Agent& agent, SDK::ABaseItem* item, bool launcher,
     State& s = agent.tactic;
     SDK::UInventoryComponent* inventory = InventoryOf(agent);
     if (!inventory || !game::IsAlive(item)) return false;
+    parts::At("taking it out");
     if (!resumeDoor) {
         StopWalk(agent);
         EndTask(agent);
@@ -524,6 +530,7 @@ bool BeginThrow(SDK::UWorld*, Agent& agent, SDK::ABaseItem* item, bool launcher,
 
 // Puts the gun back and goes on with what was being done.
 void EndThrow(Agent& agent, double now, const char* failed) {
+    parts::At("putting it away");
     State& s = agent.tactic;
     SDK::UInventoryComponent* inventory = InventoryOf(agent);
     auto* character = CharacterOf(agent);
@@ -567,6 +574,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
     auto* character = CharacterOf(agent);
     switch (s.throwStage) {
         case ThrowStage::Equip: {
+            parts::At("getting it in hand");
             const bool inHand = inventory->GetEquippedItem() == s.item && !inventory->IsEquippingItem();
             if (!inHand) {
                 if (now - s.throwAt > kEquipSeconds) EndThrow(agent, now, "could not get it out");
@@ -576,6 +584,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
             s.throwAt = now;
             s.throwStage = ThrowStage::Release;
             if (s.launcher) {
+                parts::At("firing the launcher");
                 const Gun gun = ReadGun(agent, now);
                 neoai::ShooterState shooter = ShooterOf(agent, gun, now);
                 shooter.aimingDownSights = true;
@@ -586,6 +595,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
                 }
                 return;
             }
+            parts::At("throwing");
             character->PendingThrownItem = s.item;
             character->PendingThrowFocalPoint = game::ToGame(Up(s.throwPoint, 30));
             static const SDK::FName montage = game::MakeName(L"tp_throw_grenade");
@@ -598,6 +608,7 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
             break;
         }
         case ThrowStage::Release: {
+            parts::At("seeing it leave the hand");
             if (s.launcher) {
                 if (agent.blind.active) return;
                 if (!agent.blind.fired) return EndThrow(agent, now, "the launcher did not fire (P8)");
@@ -655,6 +666,13 @@ void HoldAtDoor(Agent& agent, const rooms::Way& way, double now) {
     ++g_tally.doorHold;
 }
 
+// The gun back in hand after a throw that went wrong.
+void PutAway(Agent& agent) {
+    parts::Cleanup(Part::Throwing, "putting it away", [&] {
+        if (auto* inventory = InventoryOf(agent)) inventory->EquipLastEquippedWeapon(false, true);
+    });
+}
+
 void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* door, const rooms::Way& way,
                  double now) {
     State& s = agent.tactic;
@@ -671,18 +689,22 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
         behind = Floor(known.contact.believedLocation);
     }
     const bool attacking = s.purpose == Posture::Advance || s.purpose == Posture::Flank;
-    const Carried carried = cfg.throwables ? Carries(agent) : Carried{};
 
     neoai::EntryInput input;
     input.skill = agent.skill;
     input.drive = s.decision.drive;
     input.locked = door->IsLocked();
     input.contactAge = known.any ? known.age : -1;
-    if (attacking && carried.grenade) {
-        neoai::ThrowInput facts = ThrowFacts(agent, known, behind, false, now);
-        facts.throughDoor = true;
-        facts.seed = neoai::MixSeed(agent.id, static_cast<std::uint64_t>(way.doorIndex));
-        input.canThrow = neoai::DecideThrow(facts).use;
+    Carried carried;
+    if (attacking && cfg.throwables) {
+        parts::Run(Part::Throwing, "weighing a flash through a door", [&] {
+            carried = Carries(agent);
+            if (!carried.grenade) return;
+            neoai::ThrowInput facts = ThrowFacts(agent, known, behind, false, now);
+            facts.throughDoor = true;
+            facts.seed = neoai::MixSeed(agent.id, static_cast<std::uint64_t>(way.doorIndex));
+            input.canThrow = neoai::DecideThrow(facts).use;
+        });
     }
     // Following or giving ground, a door is only something to get through.
     const neoai::Entry entry = attacking ? neoai::DecideEntry(input)
@@ -701,11 +723,13 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
     switch (entry) {
         case neoai::Entry::Hold: return HoldAtDoor(agent, way, now);
         case neoai::Entry::Peek:
+            parts::At("peeking at a door");
             ++g_tally.peek;
             s.doorStage = DoorStage::Peek;
             door->PeekDoor(agent.actor, 25.0f, true);
             return;
         case neoai::Entry::Kick:
+            parts::At("kicking a door");
             ++g_tally.kick;
             s.doorStage = DoorStage::Act;
             s.doorJob = cfg.kickActivity ? activities::Kick(world, agent, door, side) : activities::Given{};
@@ -715,16 +739,31 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             ++g_tally.flash;
             s.doorStage = DoorStage::Act;
             s.lastThrow = now;
-            if (cfg.flashActivity) {
-                s.doorJob = activities::ThrowThrough(world, agent, door, side, carried.grenade->Class);
+            if (parts::Run(Part::Throwing, "throwing through a door", [&] {
+                    if (cfg.flashActivity) {
+                        s.doorJob = activities::ThrowThrough(world, agent, door, side, carried.grenade->Class);
+                    }
+                    if (s.doorJob.Any()) return;
+                    // Open it and throw from here, then in after the bang.
+                    door->OpenDoor(agent.actor, false, true, false);
+                    if (!BeginThrow(world, agent, carried.grenade, false, behind, now, true)) {
+                        s.doorStage = DoorStage::Bang;
+                    }
+                })) {
+                return;
             }
-            if (!s.doorJob.Any()) {
-                // Open it and throw from here, then in after the bang.
-                door->OpenDoor(agent.actor, false, true, false);
-                if (!BeginThrow(world, agent, carried.grenade, false, behind, now, true)) s.doorStage = DoorStage::Bang;
-            }
+            // The throw faulted: the gun comes back and the door is only opened.
+            PutAway(agent);
+            s.entry = neoai::Entry::Open;
+            s.task = Task::Door;
+            s.doorStage = DoorStage::Act;
+            s.resumeDoor = false;
+            s.item = nullptr;
+            parts::At("opening a door");
+            door->OpenDoor(agent.actor, false, true, false);
             return;
         default:
+            parts::At("opening a door");
             ++g_tally.open;
             s.doorStage = DoorStage::Act;
             door->OpenDoor(agent.actor, false, true, false);
@@ -734,8 +773,11 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
 
 void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     State& s = agent.tactic;
-    if (s.step >= s.path.size() || s.path[s.step].way < 0) return EndTask(agent);
     const rooms::Building& building = rooms::Get(world);
+    if (s.step >= s.path.size() || s.path[s.step].way < 0 ||
+        static_cast<std::size_t>(s.path[s.step].way) >= building.ways.size()) {
+        return EndTask(agent);
+    }
     const Step& step = s.path[s.step];
     const rooms::Way& way = building.ways[static_cast<std::size_t>(step.way)];
     if (!game::IsAlive(way.door, way.doorIndex)) return Onward(world, agent, now);
@@ -773,17 +815,20 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
             }
             return;
         case DoorStage::Peek:
+            parts::At("opening a peeked door");
             if (now - s.stageAt < kPeekSeconds) return;
             door->OpenDoor(agent.actor, false, true, false);
             s.doorStage = DoorStage::Act;
             s.stageAt = now;
             return;
         case DoorStage::Bang:
+            parts::At("going in after a bang");
             if (!s.banged && now - s.stageAt < kBangSeconds) return;
             if (!Passable(door) && !door->IsLocked()) door->OpenDoor(agent.actor, false, true, false);
             return Onward(world, agent, now);
         case DoorStage::Act: break;
     }
+    parts::At("going through an opened door");
 
     // In after the kick, the bang or the door swinging, at once.
     if (s.entry == neoai::Entry::FlashThenEnter) {
@@ -821,8 +866,10 @@ void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     const Walked walked = Walking(world, agent, now);
     if (walked == Walked::Failed) return GiveUp(agent, "cannot get there");
     const Step& step = s.path[s.step];
-    if (step.way >= 0 && walked == Walked::There) {
-        const rooms::Way& way = rooms::Get(world).ways[static_cast<std::size_t>(step.way)];
+    const rooms::Building& building = rooms::Get(world);
+    if (step.way >= 0 && static_cast<std::size_t>(step.way) < building.ways.size() && walked == Walked::There) {
+        const rooms::Way& way = building.ways[static_cast<std::size_t>(step.way)];
+        parts::At("reaching a door");
         if (game::IsAlive(way.door, way.doorIndex) && !Passable(way.door)) {
             StopWalk(agent);
             s.task = Task::Door;
@@ -865,6 +912,7 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     input.suspectCap = SuspectCoverCapped();
     if (!neoai::CoverFireDue(input) || !perf::HasTraces(40, cfg.traceBudget)) return;
 
+    parts::At("probing the cover");
     ++g_probes;
     ++g_tally.probes;
     input.muzzle = game::ToCore(gun.weapon->BulletSpawn->K2_GetComponentLocation());
@@ -882,6 +930,7 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
             cover::Describe(probe).c_str());
     }
     if (decision.kind == neoai::CoverFire::None || decision.rounds <= 0) return;
+    parts::At("starting the string");
     if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now)) {
         s.lastString = now;
         ++g_tally.cover;
@@ -987,6 +1036,7 @@ void ThinkPosture(SDK::UWorld* world, Roster& roster, Agent& agent, const Known&
     // Where there is to go, worked out only when a choice is about to be made.
     const bool fresh = known.any && known.age <= neoai::GetTuning().maneuver.contactAge[static_cast<int>(agent.skill)];
     if (fresh && (now >= s.posture.until || input.interrupted || input.shotThroughCover)) {
+        parts::At("looking for a way");
         const Ways ways = Look(world, agent, known.contact.believedLocation);
         input.flankRoute = ways.flank;
         input.fartherRoom = ways.farther >= 0;
@@ -1028,6 +1078,7 @@ void ThinkPosture(SDK::UWorld* world, Roster& roster, Agent& agent, const Known&
     }
 
     if (posture == Posture::Hold && known.any) {
+        parts::At("holding and watching");
         // Cover the way they would come.
         const Ways ways = Look(world, agent, known.contact.believedLocation);
         Vec3 watch = known.contact.believedLocation;
@@ -1086,9 +1137,7 @@ void TellSquads(Roster& roster, double now) {
     }
 }
 
-}  // namespace
-
-Move KindOf(const SDK::FAIActionData& action) {
+Move Classify(const SDK::FAIActionData& action) {
     using A = SDK::EAIAction;
     switch (action.ActionType) {
         case A::HardCover:
@@ -1121,7 +1170,7 @@ Move KindOf(const SDK::FAIActionData& action) {
     return move;
 }
 
-bool ActionWanted(const Agent& agent, Move move, double now) {
+bool Vetted(const Agent& agent, Move move, double now) {
     if (!Eligible(agent)) return true;
     const State& s = agent.tactic;
     if (Cfg().vetoStockMoves && (s.walking || s.task != Task::None)) return false;
@@ -1134,17 +1183,74 @@ bool ActionWanted(const Agent& agent, Move move, double now) {
     return false;
 }
 
+// ---- What a faulted part leaves behind ------------------------------------------
+
+// A throw or a launcher shot under way is over; a door it was for is not gone back to.
+void DropThrow(Agent& agent, double now) {
+    State& s = agent.tactic;
+    if (agent.blind.active && agent.blind.launcher) fire::EndBlind(agent, "switched off after a fault");
+    if (s.task != Task::Throw) return;
+    parts::Cleanup(Part::Throwing, "putting it away", [&] {
+        s.resumeDoor = false;
+        EndThrow(agent, now, nullptr);
+    });
+    s.task = Task::None;
+    s.item = nullptr;
+    s.forced = false;
+}
+
+// Stops what they were walking to or doing at a door, and forgets the plan. Also for the
+// tactics switched off in the settings.
+void DropMoves(Agent& agent) {
+    State& s = agent.tactic;
+    if (s.task == Task::Throw) {  // that is finished first
+        s.resumeDoor = false;
+        return;
+    }
+    if (!s.walking && s.task == Task::None && !s.focused && s.path.empty() && s.posture.posture == Posture::Stock) {
+        return;
+    }
+    parts::Cleanup(Part::Tactics, "standing down", [&] { Calm(agent); });
+    s.walking = s.focused = false;
+    s.walk = s.doorJob = {};
+    s.task = Task::None;
+    s.path.clear();
+    s.posture = {};
+    s.decision = {};
+}
+
+}  // namespace
+
+Move KindOf(const SDK::FAIActionData& action) {
+    Move move = Move::Other;  // with the tactics off, nothing of the game's is held back
+    parts::Run(Part::Tactics, "reading a stock action", [&] { move = Classify(action); });
+    return move;
+}
+
+bool ActionWanted(const Agent& agent, Move move, double now) {
+    bool wanted = true;
+    parts::Run(Part::Tactics, "vetting a stock action", [&] { wanted = Vetted(agent, move, now); });
+    return wanted;
+}
+
 void Release(Agent& agent, const char* why) {
     State& s = agent.tactic;
     if (!s.walking && s.task == Task::None && s.posture.posture == Posture::Stock && !agent.blind.active) return;
     Note(agent, "let be: %s", why);
     fire::EndBlind(agent, why);
     if (s.task == Task::Throw && agent.Active()) {
-        s.resumeDoor = false;
-        EndThrow(agent, 0, nullptr);
+        parts::Cleanup(Part::Throwing, "putting it away", [&] {
+            s.resumeDoor = false;
+            EndThrow(agent, 0, nullptr);
+        });
     }
     s.task = s.task == Task::Throw ? Task::None : s.task;
-    Calm(agent);
+    parts::Cleanup(Part::Tactics, "letting them be", [&] { Calm(agent); });
+    // Forgotten whether or not the game could be told.
+    s.walking = s.focused = false;
+    s.walk = s.doorJob = {};
+    s.task = Task::None;
+    s.path.clear();
     s.posture = {};
     s.decision = {};
     s.buddy = 0;
@@ -1165,28 +1271,38 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of the fight");
             continue;
         }
-        if (s.task == Task::Throw) DriveThrow(world, *agent, now);
-        else if (s.task == Task::Door) DriveDoor(world, roster, *agent, now);
-        else if (s.task == Task::Move) DriveMove(world, roster, *agent, now);
-        CheckCoverFire(roster, *agent, now);
+        // A part that has faulted leaves nothing of its own under way.
+        if (!parts::On(Part::Throwing)) DropThrow(*agent, now);
+        if (!parts::On(Part::Tactics)) DropMoves(*agent);
+        if (s.task == Task::Throw) {
+            parts::Run(Part::Throwing, "throwing", [&] { DriveThrow(world, *agent, now); });
+        } else if (s.task == Task::Door) {
+            parts::Run(Part::Tactics, "at a door", [&] { DriveDoor(world, roster, *agent, now); });
+        } else if (s.task == Task::Move) {
+            parts::Run(Part::Tactics, "walking", [&] { DriveMove(world, roster, *agent, now); });
+        }
+        parts::Run(Part::CoverFire, "watching a string through cover", [&] { CheckCoverFire(roster, *agent, now); });
         if (s.forced) {
             if (s.task == Task::None && !agent->blind.active) s.forced = false;
             continue;
         }
-        if (!cfg.tactics && s.posture.posture != Posture::Stock && s.task != Task::Throw) {
-            Calm(*agent);
-            s.posture = {};
-            s.decision = {};
-        }
+        if (!cfg.tactics && s.posture.posture != Posture::Stock && s.task != Task::Throw) DropMoves(*agent);
         if (now < s.nextThink) continue;
         // Spread the thinking over the frames.
         s.nextThink = now + kThinkEvery + (s.nextThink <= 0 ? (order % 8) * 0.06 : 0);
-        const Known known = Recall(roster, *agent, now);
-        if (ThinkThrow(world, *agent, known, now)) continue;
-        ThinkCoverFire(world, roster, *agent, known, now);
-        ThinkPosture(world, roster, *agent, known, now);
+        bool threw = false;
+        parts::Run(Part::Throwing, "weighing a throw", [&] {
+            threw = ThinkThrow(world, *agent, Recall(roster, *agent, now), now);
+        });
+        if (threw) continue;
+        parts::Run(Part::CoverFire, "weighing fire through cover", [&] {
+            ThinkCoverFire(world, roster, *agent, Recall(roster, *agent, now), now);
+        });
+        parts::Run(Part::Tactics, "deciding where to go", [&] {
+            ThinkPosture(world, roster, *agent, Recall(roster, *agent, now), now);
+        });
     }
-    if (on) TellSquads(roster, now);
+    if (on) parts::Run(Part::Tactics, "telling squads", [&] { TellSquads(roster, now); });
 }
 
 bool Busy(const Agent& agent) {
@@ -1270,7 +1386,10 @@ bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, double now, st
     const Carried carried = Carries(agent);
     SDK::ABaseItem* item = carried.grenade ? carried.grenade : carried.launcher;
     if (!item) return why = "carries nothing to throw", false;
-    if (!BeginThrow(world, agent, item, item == carried.launcher, at, now, false)) return why = "cannot", false;
+    bool begun = false;
+    parts::Run(Part::Throwing, "a staged throw",
+               [&] { begun = BeginThrow(world, agent, item, item == carried.launcher, at, now, false); });
+    if (!begun) return why = parts::On(Part::Throwing) ? "cannot" : "throwing is off after a fault", false;
     agent.tactic.forced = true;
     return true;
 }
@@ -1283,9 +1402,13 @@ bool ForceFire(SDK::UWorld*, Agent& agent, const Vec3& at, int rounds, double no
     shooter.aimingDownSights = true;
     shooter.sightsUp = 1;
     shooter.secondsOnTarget = 1;
-    if (!fire::StartBlind(agent, at, rounds, neoai::CoverFire::Aimed, shooter, false, now)) {
-        return why = "the game would not start it", false;
+    bool begun = false;
+    parts::Run(Part::CoverFire, "a staged string",
+               [&] { begun = fire::StartBlind(agent, at, rounds, neoai::CoverFire::Aimed, shooter, false, now); });
+    if (!begun) {
+        return why = parts::On(Part::CoverFire) ? "the game would not start it" : "cover fire is off after a fault", false;
     }
+    agent.blind.exact = true;  // a staged string shows what the cover does, not how they aim
     agent.tactic.forced = true;
     return true;
 }
