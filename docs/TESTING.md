@@ -21,9 +21,10 @@ Top left:
     NeoAI ON  (F7 on/off, F8 hide)
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
-    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on
+    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on
 
-`UNAVAILABLE` after discipline, aim, bursts or senses means a hook did not install; send the log.
+`UNAVAILABLE` after discipline, aim, bursts, senses or melee means a hook did not install; send the
+log.
 
 Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so they spoil the map):
 
@@ -36,6 +37,8 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | `BURST x2  sees head torso L.arm` | the mode and number of rounds chosen for this pull, and which parts of you are visible to both their eyes and their muzzle |
 | `give-up odds 55%  surprise 60%` | shown for a caught-out suspect who has not decided to give up |
 | `gave up earlier, resisting again (stock AI)` | surrendered, then the game's own behaviour had them resume; NeoAI will not offer it again |
+| `swing 90% (believes 72%)  taken 2 held 1` | real chance the swing lands, what this AI thinks it is, swings made and turned down. Shown for 3 s |
+| `WAIT: swing would miss` / `HOLD: swing would miss` | not choosing to swing / a swing it had chosen is not made |
 | `REACTING` | has noticed you, not yet acted |
 | `HOLD: odds too low` / `cannot see them` / `wall too close to raise the gun` / `friendly in the way` | why they are not firing |
 | `AIMING: stop and settle` | stopping to improve the shot |
@@ -61,6 +64,14 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD the AKM's recoil and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
+
+## How they swing now
+
+Suspects and civilians hit with a knife, their gun or their hands only when they believe it will
+land (`Melee`): the game's swing is one narrow sweep a metre and a half ahead, a moment after it
+starts. A knife reaches the middle of you from about 1.4 m, a gun butt or a fist from about 2 m
+because the animation lunges. Back away or slip to the side and a knife swing is often not tried;
+inexperienced ones still flail at what they misjudge. SWAT and your own melee are unchanged.
 
 ## What they know about you
 
@@ -128,7 +139,10 @@ everyone. Placement pauses while it is set; clear it to resume.
 11. **Slip away.** Let a suspect see you, step behind a wall and walk on. Then peek from somewhere else:
     they should still be watching the place you left. In the stock game they follow you through it.
 12. **Kick a door on them.** `stress` should jump on those close to it, once per bang.
-13. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+13. **Keep a knife at arm's length.** Stay two or three metres off a suspect with a knife and watch
+    `swing`: they should close in before swinging. A suspect who just stands there while you are
+    within reach is a fault: send the log (`Trace=1` says why a swing was not chosen).
+14. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
 
 ## Turning it off, and tuning
 
@@ -137,7 +151,7 @@ everyone. Placement pauses while it is set; clear it to resume.
 | **F7** | every behaviour change off / on |
 | **F8** | readout off / on |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses` = 0 |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee` = 0 |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
@@ -180,12 +194,22 @@ the number of steps that failed:
 | `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
 | `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
+| `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
 fails. Logs and tables go to `out\tests\`. A saved log can be judged again without the game:
-`accuracy.ps1 -Analyze <neoai.log>`, `silhouette.ps1 -Analyze <neoai.log>`.
+### Launch safeguards
+A test run on 2026-12-23 crashed the GPU and the PC had to be reset, so `scripts\test-game.ps1`
+now refuses to launch while `backups\game-testing-paused` exists. It writes that file itself after
+a display driver timeout, a desktop compositor crash or a game crash report, and only a person
+should delete it. Runs are capped at 60 frames a second at lowest quality (your settings are put
+back afterwards) and start at least two minutes apart. `scripts\test-guards.ps1` checks this
+without launching anything. The capped settings have not yet been tried in a real run, and the
+safeguards lower the load without being proven to prevent a hang.
+
+`accuracy.ps1 -Analyze <neoai.log>`, `melee.ps1 -Analyze <neoai.log>`, `silhouette.ps1 -Analyze <neoai.log>`.
 
 Two more scripts measure rather than pass or fail, and compare one `[Features]` switch on and off:
 `scripts\measure-reaction.ps1` (how fast AI act on seeing you, and whether they shoot; 8 min) and

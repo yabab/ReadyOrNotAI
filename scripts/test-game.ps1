@@ -1,10 +1,18 @@
 # Launches the game for automated testing without leaving marks on the user's profile.
 #   test-game.ps1 -Start [-GameArgs '-nosound']   back up saves and settings, launch, print the PID
 #   test-game.ps1 -Stop                           close that process and put the files back
+#   test-game.ps1 -Check                          say whether a launch would be allowed; launches nothing
+# A launch is refused while backups\game-testing-paused exists. The pause is written by itself
+# after a GPU or game crash, and only a person should delete it. Runs use low graphics at 60
+# frames a second, and are kept at least two minutes apart.
 param(
     [switch]$Start,
     [switch]$Stop,
-    [string[]]$GameArgs = @()
+    [switch]$Check,
+    [string[]]$GameArgs = @(),
+    # -Check only, for scripts\test-guards.ps1: look here instead of at the real files.
+    [string]$GuardDir,
+    [string]$CrashDir
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -13,14 +21,63 @@ $saved = "$env:LOCALAPPDATA\ReadyOrNot\Saved"
 $folders = 'SaveGames', 'Config'
 $backups = Join-Path $RepoRoot 'backups'
 $stateFile = Join-Path $backups 'test-session.json'
+$cooldownSeconds = 120
 
-if ($Start) {
+$guard = if ($Check -and $GuardDir) { $GuardDir } else { $backups }
+$pause = if ($Check -and $GuardDir) { Join-Path $guard 'game-testing-paused' } else { $PauseFile }
+$runFile = Join-Path $guard 'last-run.json'
+$crashes = if ($Check -and $CrashDir) { $CrashDir } else { "$GameSaved\Crashes" }
+
+function Read-LastRun {
+    if (Test-Path -LiteralPath $runFile) { return Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json }
+    [pscustomobject]@{ checkedUntil = $null; stopped = $null }
+}
+
+# Pauses all further launches if anything went wrong since the last look.
+function Update-Pause {
+    param([switch]$Stopped)
+    $last = Read-LastRun
+    $since = if ($last.checkedUntil) { [datetime]$last.checkedUntil } else {
+        (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+    $now = Get-Date
+    $trouble = @(Get-GpuTrouble -Since $since -CrashDir $crashes)
+    if ($trouble) {
+        New-Item -ItemType Directory -Force $guard | Out-Null
+        Set-Content -LiteralPath $pause -Encoding ascii -Value "Paused $($now.ToString('yyyy-MM-dd HH:mm')): $($trouble -join '; ')."
+    }
+    $last.checkedUntil = $now.ToString('o')
+    if ($Stopped) { $last.stopped = $now.ToString('o') }
+    New-Item -ItemType Directory -Force $guard | Out-Null
+    $last | ConvertTo-Json | Set-Content -LiteralPath $runFile -Encoding ascii
+}
+
+function Assert-LaunchAllowed {
+    Update-Pause
+    if (Test-Path -LiteralPath $pause) {
+        throw "Game testing is paused: $((Get-Content -LiteralPath $pause -Raw).Trim()) Only a person should delete $pause."
+    }
+}
+
+if ($Check) {
+    Assert-LaunchAllowed
+    'a launch would be allowed'
+}
+elseif ($Start) {
+    Assert-LaunchAllowed
     Assert-GameClosed
     if (Test-Path $stateFile) { throw 'A test session is already open. Run test-game.ps1 -Stop first.' }
+    $last = Read-LastRun
+    if ($last.stopped) {
+        $wait = $cooldownSeconds - ((Get-Date) - [datetime]$last.stopped).TotalSeconds
+        if ($wait -gt 0) { "letting the machine rest $([int]$wait) s"; Start-Sleep -Seconds ([int][math]::Ceiling($wait)) }
+    }
     $backup = Join-Path $backups (Get-Date -Format 'yyyyMMdd-HHmmss')
     foreach ($folder in $folders) {
         Copy-Item "$saved\$folder" "$backup\$folder" -Recurse -Force
     }
+    # The backup above holds the real settings; -Stop puts them back.
+    $settings = "$saved\Config\Windows\GameUserSettings.ini"
+    if (Test-Path -LiteralPath $settings) { Set-LowGraphics $settings }
     $bin = Get-GameBinDir
     $arguments = @('-windowed', '-ResX=1280', '-ResY=720') + $GameArgs
     $game = Start-Process "$bin\ReadyOrNotSteam-Win64-Shipping.exe" -WorkingDirectory $bin -ArgumentList $arguments -PassThru
@@ -54,7 +111,9 @@ elseif ($Stop) {
     }
     Remove-Item $stateFile -Confirm:$false
     'saves and settings restored'
+    Update-Pause -Stopped
+    if (Test-Path -LiteralPath $pause) { Get-Content -LiteralPath $pause }
 }
 else {
-    'Use -Start or -Stop.'
+    'Use -Start, -Stop or -Check.'
 }
