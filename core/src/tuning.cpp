@@ -231,8 +231,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("melee", "pistol_lunge_cm", me.pistolLungeCm, 0, 500);
     many("melee", "knife_seconds", me.knifeSeconds, 0.05f, 3);
     one("melee", "gap_cm", me.gapCm, 0, 500);
-    one("melee", "turn_rate", me.turnRate, 0, 100);
-    one("melee", "bare_turn_rate", me.bareTurnRate, 0, 100);
     one("melee", "sigma_along_cm", me.sigmaAlongCm, 0.1f, 200);
     one("melee", "sigma_side_cm", me.sigmaSideCm, 0.1f, 200);
     one("melee", "motion_uncertainty", me.motionUncertainty, 0, 5);

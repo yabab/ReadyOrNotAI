@@ -345,10 +345,13 @@ a facing test (`docs/stock-ai/attacks-and-noises.md`). Stress and injury do not 
    the game takes either, so the chance is the mean of both.
 2. Both are played forward to the notify in 12 steps. The target keeps its velocity. A knife swing
    leaves the legs to the attacker, who keeps their own pace; the others are carried by the
-   animation's lunge. The two bodies collide, and the attacker turns after the target meanwhile.
+   animation's lunge. The two bodies collide. The attacker's eyes stay on the target and its body
+   comes round after them at that character's own rate, read from the game
+   (`ActorRotationInterpStandingSpeed`, 5 /s).
 3. Chance = P(ahead + e <= 150 + `front_cm` x round) x P(|side + e| <= `half_width_cm`), `e`
-   normal: `sigma_along_cm` / `sigma_side_cm`, growing with how far a moving target goes. A body
-   is round: `round = sqrt(1 - (side / half_width_cm)^2)`.
+   normal: `sigma_along_cm` / `sigma_side_cm`, growing with how far a moving target goes
+   (`motion_uncertainty` of it: it may change course). A body is round:
+   `round = sqrt(1 - (side / half_width_cm)^2)`.
 4. 0 when something else is in the way, the target is more than 85 cm up or down, or more than 90°
    off the attacker's facing.
 
@@ -725,11 +728,9 @@ pistol_seconds = 0.458, 0.618
 pistol_lunge_cm = 44, 75
 knife_seconds = 0.379, 0.281
 gap_cm = 75
-turn_rate = 5.2
-bare_turn_rate = 7
 sigma_along_cm = 3
 sigma_side_cm = 5
-motion_uncertainty = 0.25
+motion_uncertainty = 0.15
 min_chance = 0.5
 injury_misjudge = 0.5
 

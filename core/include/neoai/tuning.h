@@ -268,11 +268,9 @@ struct Tuning {
         Pair pistolSeconds{0.458f, 0.618f}, pistolLungeCm{44.0f, 75.0f};
         Pair knifeSeconds{0.379f, 0.281f};      // no lunge: the attacker keeps its own pace
         float gapCm = 75.0f;                    // closer together than this the bodies collide
-        float turnRate = 5.2f;                  // 1/s at which the attacker turns after the target
-        float bareTurnRate = 7.0f;              // bare-handed, and not after its own sidestep
         // What cannot be told in advance: standard deviations of where the target will be.
         float sigmaAlongCm = 3.0f, sigmaSideCm = 5.0f;
-        float motionUncertainty = 0.25f;        // plus this share of how far a moving one goes
+        float motionUncertainty = 0.15f;        // plus this share of how far a moving one goes
         // The decision.
         float minChance = 0.5f;                 // as the AI perceives it, else it waits
         float injuryMisjudge = 0.5f;            // a wound misjudges like this much stress

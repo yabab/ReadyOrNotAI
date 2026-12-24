@@ -31,6 +31,7 @@ struct Swing {
     const SDK::AReadyOrNotCharacter* target = nullptr;
     std::string json;  // the conditions at the start, ready made
     std::string outcome;
+    std::string trace;    // the windup, tick by tick
     std::string montage;  // the swing playing
     std::string cutBy;    // what was playing instead, when it ended before its notify
     double at = 0, sweptAt = -1;
@@ -101,6 +102,26 @@ bool Gated(const Agent& attacker) {
     return !static_cast<SDK::ACyberneticCharacter*>(attacker.actor)->IsWearingExplosiveVest();
 }
 
+// Degrees the attacker's eyes (its control rotation) are off `facing`.
+float Eyes(const SDK::AReadyOrNotCharacter* actor, float facing) {
+    const SDK::AController* mind = actor->Controller;
+    if (!game::IsAlive(mind)) return 0;
+    return Wrapped(static_cast<float>(mind->GetControlRotation().Yaw) - facing);
+}
+
+bool Watching(const SDK::AReadyOrNotCharacter* actor, const SDK::AActor* target) {
+    SDK::AController* mind = actor->Controller;
+    return game::IsAlive(mind) && game::IsA(mind, SDK::AAIController::StaticClass()) &&
+           static_cast<SDK::AAIController*>(mind)->GetFocusActor() == target;
+}
+
+// How fast this character's body comes round after its eyes; the game takes zero or less as
+// at once. (It has a second, quicker rate for walking, which a swing never showed.)
+float TurnRate(const SDK::AReadyOrNotCharacter* actor) {
+    const float rate = static_cast<const SDK::ACyberneticCharacter*>(actor)->ActorRotationInterpStandingSpeed;
+    return rate > 0 ? rate : 1000.0f;
+}
+
 std::string Montage(SDK::AReadyOrNotCharacter* actor, float* rate) {
     auto* mesh = actor->Mesh;
     if (!game::IsAlive(mesh)) return {};
@@ -154,6 +175,7 @@ Judged Judge(SDK::UWorld* world, const Agent& attacker, const Agent& target) {
 
     j.attacker.kind = Kind(attacker.actor);
     Frame(game::Velocity(attacker.actor), facing, j.attacker.speedAhead, j.attacker.speedRight);
+    j.attacker.turnRate = TurnRate(attacker.actor);
     j.attacker.skill = attacker.skill;
     j.attacker.stress = attacker.stress;
     j.attacker.health = attacker.health;
@@ -161,7 +183,7 @@ Judged Judge(SDK::UWorld* world, const Agent& attacker, const Agent& target) {
 
     j.target.distance = std::hypot(line.x, line.y);
     const neoai::Vec3 place = game::Location(target.actor);  // what the capsules collide around
-    j.target.beyond = j.target.distance - std::hypot(place.x - from.x, place.y - from.y);
+    Frame(Minus(to, place), toward, j.target.beyond, j.target.beside);
     j.target.bearing = Wrapped(toward - facing);
     Frame(game::Velocity(target.actor), toward, j.target.speedAway, j.target.speedAcross);
     j.target.blocked = Blocked(world, attacker, target, from, to, j.target.distance);
@@ -178,6 +200,16 @@ void Show(Agent& attacker, const Judged& j, double now) {
     attacker.swingChance = j.chance;
     attacker.swingPerceived = j.perceived;
     attacker.swingAt = now;
+}
+
+void Trace(Swing& s, double now) {
+    if (!game::IsAlive(s.target, s.targetIndex) || s.trace.size() > 3000) return;
+    auto* actor = const_cast<SDK::AReadyOrNotCharacter*>(s.attacker);
+    const neoai::Vec3 from = game::Location(actor), velocity = game::Velocity(actor);
+    Append(s.trace, "%s[%.3f,%.1f,%.1f,%.1f,%.1f,%.0f]", s.trace.empty() ? "" : ",", now - s.at,
+           Wrapped(Yaw(game::Forward(actor)) - s.yaw), Eyes(actor, s.yaw),
+           Wrapped(Yaw(Minus(game::Location(s.target), from)) - s.yaw),
+           Wrapped(Yaw(Minus(Middle(s.target), from)) - s.yaw), std::hypot(velocity.x, velocity.y));
 }
 
 void Write(Swing& s) {
@@ -265,9 +297,14 @@ bool HoldSwing(SDK::UWorld* world, Agent& attacker, const Agent& target, double 
     Append(out, ",\"acrouch\":%d,\"tcrouch\":%d,\"stress\":%.3f,\"health\":%.3f,\"imp\":%.3f,\"skill\":%d",
            game::Crouched(attacker.actor), game::Crouched(target.actor), j.attacker.stress,
            j.attacker.health, j.attacker.impairment, static_cast<int>(j.attacker.skill));
-    Append(out, ",\"beyond\":%.1f", j.target.beyond);
+    Append(out, ",\"beyond\":%.1f,\"beside\":%.1f", j.target.beyond, j.target.beside);
+    Append(out, ",\"cyaw\":%.1f,\"focus\":%d,\"rs\":%.2f", Eyes(attacker.actor, s.yaw),
+           Watching(attacker.actor, target.actor), j.attacker.turnRate);
     Append(out, ",\"blocked\":%d,\"pred\":%.4f,\"perceived\":%.4f,\"min\":%.4f,\"gated\":%d", j.target.blocked,
            j.chance, j.perceived, j.minimum, hold);
+    // The odds for each of the two animations: the game picks one, and only then.
+    Append(out, ",\"pa\":%.4f,\"pb\":%.4f", neoai::MeleeVariantChance(j.attacker, j.target, 0),
+           neoai::MeleeVariantChance(j.attacker, j.target, 1));
     if (hold) {  // nothing will follow
         Log("melee-record %s}", out.c_str());
         return true;
@@ -349,6 +386,11 @@ void Swept(Roster& roster, const SDK::UObject* object, double now) {
     Append(o, ",\"tmaway\":%.1f,\"tmacross\":%.1f,\"dist2\":%.1f,\"bearing2\":%.1f,\"dot\":%.3f", taway, tacross,
            std::hypot(line.x, line.y), Wrapped(Yaw(line) - yaw), dot);
     Append(o, ",\"ahead\":%.1f,\"side\":%.1f", ahead, side);
+    Append(o, ",\"cturn\":%.1f,\"focus2\":%d", Eyes(actor, s.yaw), Watching(actor, s.target));
+    // Tick by tick: seconds; how far the body and the eyes have come round and where the
+    // target's place and the middle of its body are (degrees off the facing at the start);
+    // the attacker's speed.
+    if (!s.trace.empty()) o += ",\"trace\":[" + s.trace + "]";
     Append(o, ",\"struck\":\"%s\",\"hit\":%d,\"sweep\":\"%s\",\"sweepcm\":%.0f", what,
            struck == s.target && dot > -0.1f, blocker.c_str(), blockedCm);
 }
@@ -365,6 +407,7 @@ void Flush(double now) {
     for (auto it = g_swings.begin(); it != g_swings.end();) {
         Swing& s = it->second;
         if (s.started && s.sweptAt < 0 && s.cutAt < 0 && game::IsAlive(s.attacker, s.attackerIndex)) {
+            Trace(s, now);
             const std::string playing = Montage(const_cast<SDK::AReadyOrNotCharacter*>(s.attacker), nullptr);
             if (playing != s.montage) {
                 s.cutAt = now - s.at;

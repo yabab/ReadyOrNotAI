@@ -328,6 +328,10 @@ struct MeleeAttacker {
     SwingKind kind = SwingKind::Bare;
     // cm/s ahead and to the right of where it faces. A swing with a lunge replaces it.
     float speedAhead = 0, speedRight = 0;
+    // Its eyes stay on the target through a swing; its body comes round after them, this
+    // much of the way left each second (the character's own rate; a lunge does not count as
+    // being on the move).
+    float turnRate = 5;
     // Condition: none of these move the sweep; they widen the attacker's misjudgement.
     Skill skill = Skill::Amateur;
     float stress = 0;                   // 0..1
@@ -342,7 +346,10 @@ struct MeleeTarget {
     float bearing = 0;                  // degrees off the attacker's facing, right positive
     float speedAway = 0;                // cm/s along the line from the attacker to it
     float speedAcross = 0;              // cm/s across that line, right positive
-    float beyond = 0;                   // cm that middle lies behind where the bodies collide from
+    // cm that middle lies beyond, and to the right of, the point the game gives as the
+    // character's place (seen from the attacker): bodies collide around that point, and it is
+    // what the attacker's eyes follow.
+    float beyond = 0, beside = 0;
     bool blocked = false;               // something else is in the swing's way
 };
 
@@ -354,7 +361,11 @@ struct SwingPoint {
 };
 SwingPoint PredictSwing(const MeleeAttacker& attacker, const MeleeTarget& target, int variant);
 
-// Probability that a swing started now strikes the target, 0..1.
+// Probability that a swing started now strikes the target, 0..1, should the game play
+// animation `variant`.
+float MeleeVariantChance(const MeleeAttacker& attacker, const MeleeTarget& target, int variant);
+// The same before the game has picked: it takes either of the two. Nobody can know which,
+// so the attacker goes by the mean.
 float TrueMeleeHitChance(const MeleeAttacker& attacker, const MeleeTarget& target);
 // What the attacker believes that is (PerceivedHitChance, with its condition).
 float PerceivedMeleeHitChance(float trueChance, const MeleeAttacker& attacker, std::uint64_t seed);

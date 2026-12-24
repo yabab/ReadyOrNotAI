@@ -847,10 +847,15 @@ bool Swing(SDK::UWorld* world, Roster& roster, const Command& c) {
         const neoai::Vec3 at = game::Location(who->actor);
         Face(who->actor, {at.x + std::cos(yaw) * 100, at.y + std::sin(yaw) * 100, at.z}, 0);
     }
-    // The attacker turns after whom it has its eye on; in play that is whom it swings at.
+    // The attacker turns after whom it has its eye on; in play that is whom it swings at, and
+    // it has been watching them: eyes on the target, wherever the body was left pointing.
     SDK::AController* mind = ControllerOf(who->actor);
     if (game::IsAlive(mind) && game::IsA(mind, SDK::AAIController::StaticClass())) {
         static_cast<SDK::AAIController*>(mind)->K2_SetFocus(target->actor);
+        const neoai::Vec3 eye = game::Location(who->actor), at = game::Location(target->actor);
+        SDK::FRotator view{};
+        view.Yaw = std::atan2(at.y - eye.y, at.x - eye.x) / kRadians;
+        mind->SetControlRotation(view);
     }
     struct Call {
         SDK::AReadyOrNotCharacter* who;

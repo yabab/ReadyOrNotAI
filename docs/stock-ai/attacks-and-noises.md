@@ -73,8 +73,12 @@ zeroes `TimeSinceLastAggressiveForce` (`+0x22E0`). Montage: suspect with vest `t
 
 `scripts/tests/melee.ps1 -Plan measure` re-measures the first four rows. Also seen there:
 
-- The attacker turns after its focus during the windup, roughly as a first-order lag at 5 /s (bare
-  hands faster, and not after their own side step).
+- The attacker's body turns after its eyes during the windup (and not after its own side step).
+  Its tick (`4B565E0`) eases the actor's yaw toward the control yaw at
+  `ActorRotationInterpStandingSpeed` (`+0x2820`), or `...MovingSpeed` (`+0x2824`) while following
+  a path at more than 100 cm/s; the two constructors set 5/7 and 5/6 per second (C), an archetype
+  may override them. In game (tick by tick, 2026-12-24) the eyes sit on the target's place (0.0
+  deg) and the body closes at 5.0-5.4 /s through a swing, lunging or not.
 - Two bodies do not get closer than 75 cm between centres.
 - The player's body (pelvis) stands about 30 cm behind the actor location; an AI's is on it. The
   sweep meets the middle of a body from about 173 cm ahead (150 + 23) and up to 30 cm to the side.

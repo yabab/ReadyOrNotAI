@@ -84,13 +84,16 @@ def measure(records):
     print("\nWhere the target was at the notify, model minus observed (cm), by animation:")
     by = collections.defaultdict(list)
     for r in records:
-        if "dt" in r and "mahead" in r and not r.get("blocked"):
+        # (The script moves the player about during the natural phase: no model sees that coming.)
+        if "dt" in r and "mahead" in r and not r.get("blocked") and r["label"]:
             by[(r.get("w"), r.get("montage", "?"))].append(r)
     for (kind, montage), rows in sorted(by.items()):
         ahead = [r["mahead"] - r["ahead"] for r in rows]
         side = [r["mside"] - r["side"] for r in rows]
         print(f"  {kind:<7}{montage:<34} n {len(rows):>3}  ahead {spread(ahead, 1):<20}"
               f" rms {rms(ahead):5.1f}   side {spread(side, 1):<20} rms {rms(side):5.1f}")
+
+    turning(records)
 
     print("\nReach: cm the body's middle was ahead at the notify, swings near dead ahead:")
     groups = collections.defaultdict(list)
@@ -114,6 +117,41 @@ def measure(records):
                   f"  side {spread([r['adr'] for r in some])}")
 
 
+def eased(before, after, goal, seconds):
+    """Rate (1/s) at which an angle closed on its goal between two ticks, None if it cannot
+    be told: too near the goal already for the change to mean anything."""
+    left = goal - before
+    if seconds <= 0 or abs(left) < 5:
+        return None
+    share = (after - before) / left
+    return -math.log(1 - share) / seconds if 0 <= share < 1 else None
+
+
+def turning(records):
+    """How fast the body comes round, and whether the eyes stay on the target, from the tick
+    by tick record of each windup."""
+    bodies = collections.defaultdict(list)
+    errors = collections.defaultdict(lambda: ([], []))
+    for r in records:
+        trace = r.get("trace", [])
+        for (t0, body0, eyes0, place0, middle0, speed0), (t1, body1, eyes1, place1, middle1, _) in zip(trace, trace[1:]):
+            rate = eased(body0, body1, eyes1, t1 - t0)
+            if rate is not None:
+                of = (r["w"], "over 1 m/s" if speed0 > 100 else "slower")
+                bodies[of + (round(r.get("rs", 0), 1),)].append(rate)
+            errors[r["w"]][0].append(abs(eyes1 - place1))
+            errors[r["w"]][1].append(abs(eyes1 - middle1))
+    if not bodies and not errors:
+        return
+    print("\nTurning during the windup: rate at which the body closes on the eyes (1/s, median)")
+    for (kind, pace, own), rates in sorted(bodies.items()):
+        print(f"  {kind:<7}{pace:<11} the character's rate {own:<5} measured {statistics.median(rates):5.1f}  (n {len(rates)})")
+    print("  and the eyes on the target:")
+    for kind, (place, middle) in sorted(errors.items()):
+        print(f"  {kind:<7}off the character's place {statistics.median(place):4.1f} deg, off the body's middle "
+              f"{statistics.median(middle):4.1f} deg (median)")
+
+
 class Verdict:
     def __init__(self):
         self.failed = 0
@@ -129,6 +167,32 @@ def mean(values):
 
 def swept(records):
     return [r for r in records if "dt" in r]
+
+
+def variant(record):
+    """Which of the two animations the game played: 0 (_a_, _1_) or 1 (_b_, _2_)."""
+    montage = record.get("montage", "")
+    return int("_b_" in montage or "_2_" in montage)
+
+
+def by_animation(done):
+    """What the game's pick between two animations costs any forecast made before it.
+
+    A forecast p of a hit is made before the pick, so even a perfect one (the mean of the
+    two animations' odds pa and pb) is wrong by ((pa - pb) / 2)^2 on average over and above
+    what is left once the animation is known. Returns that cost by the model's own odds, the
+    same from what was observed (hit rates per scenario and animation), and the Brier score
+    of the odds for the animation that was then played."""
+    known = [r for r in done if "pa" in r]
+    if not known:  # a log from before the odds per animation were written: allow nothing for it
+        return 0.0, float("nan"), mean([(r["pred"] - r["hit"]) ** 2 for r in done])
+    cost = mean([((r["pa"] - r["pb"]) / 2) ** 2 for r in known])
+    hindsight = mean([((r["pb"] if variant(r) else r["pa"]) - r["hit"]) ** 2 for r in known])
+    groups = collections.defaultdict(lambda: ([], []))
+    for r in known:
+        groups[r["label"]][variant(r)].append(r["hit"])
+    seen = [((mean(a) - mean(b)) / 2) ** 2 for a, b in groups.values() for _ in a + b if a and b]
+    return cost, mean(seen), hindsight
 
 
 def calibration(records, verdict):
@@ -156,6 +220,17 @@ def calibration(records, verdict):
         line("  " + label, some)
 
     brier = mean([(r["pred"] - r["hit"]) ** 2 for r in done])
+    cost, seen, hindsight = by_animation(done)
+    print("\n  what the game's pick of animation costs (nobody can know it when deciding):")
+    print(f"    by the odds for each animation {cost:.3f}, by the hit rates seen {seen:.3f}")
+    split = collections.OrderedDict()
+    for r in done:
+        split.setdefault(r["label"], ([], []))[variant(r)].append(r)
+    for label, (a, b) in split.items():
+        if a and b and "pa" in a[0] and abs(mean([r["hit"] for r in a]) - mean([r["hit"] for r in b])) >= 0.5:
+            print(f"    {label:<22} animation a {sum(r['hit'] for r in a)}/{len(a)} hit (odds "
+                  f"{mean([r.get('pa', float('nan')) for r in a]):.0%}), b {sum(r['hit'] for r in b)}/{len(b)} "
+                  f"(odds {mean([r.get('pb', float('nan')) for r in b]):.0%})")
     print()
     verdict.check(len(done) >= 300, f"at least 300 swings to compare ({len(done)})")
     verdict.check(len(done) >= 0.85 * len(rows), f"no more than 15% cut short ({len(rows) - len(done)}/{len(rows)})")
@@ -171,7 +246,11 @@ def calibration(records, verdict):
                   f"near certain means hit: {mean([r['hit'] for r in high]):.1%} hit of {len(high)}")
     gap = abs(mean([r["pred"] for r in middle]) - mean([r["hit"] for r in middle])) if middle else 0.0
     verdict.check(len(middle) < 30 or gap <= 0.15, f"in between: {len(middle)} swings, {gap:.1%} apart (15 allowed)")
-    verdict.check(brier <= 0.08, f"the odds tell hits from misses (Brier score {brier:.3f}, 0.08 allowed)")
+    # 0.08 is for what the model can know; the pick of animation comes on top.
+    verdict.check(hindsight <= 0.08,
+                  f"told the animation played, the odds tell hits from misses (Brier {hindsight:.3f}, 0.08 allowed)")
+    verdict.check(brier <= 0.08 + cost,
+                  f"and so do the odds as the AI has them (Brier {brier:.3f}, 0.08 + {cost:.3f} allowed)")
 
 
 def gate(records, verdict):

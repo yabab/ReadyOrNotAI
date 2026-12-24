@@ -73,14 +73,18 @@ SwingPoint PredictSwing(const MeleeAttacker& attacker, const MeleeTarget& target
     const float distance = Clamp(target.distance, 0, 100000);
     const Velocity v = Moving(target);
 
-    // In the frame of the attacker as it faces now: x ahead, y to the right.
+    // In the frame of the attacker as it faces now: x ahead, y to the right. The middle of
+    // the target's body is (x, y); the game has its place (ox, oy) short of that.
     float x = distance * std::cos(bearing), y = distance * std::sin(bearing);
+    const float beyond = Clamp(target.beyond, -200, 200), beside = Clamp(target.beside, -200, 200);
+    const float ox = beyond * std::cos(bearing) - beside * std::sin(bearing);
+    const float oy = beyond * std::sin(bearing) + beside * std::cos(bearing);
     // (slipX, slipY): how far the animation's own sidestep has carried it, which it does not
     // turn after.
     float ax = 0, ay = 0, heading = 0, slipX = 0, slipY = 0;
+    float after = std::atan2(y - oy, x - ox);  // where the target's place is, as seen from here
     const float step = set.seconds[i] / kSteps;
-    const float rate = attacker.kind == SwingKind::Bare ? t.bareTurnRate : t.turnRate;
-    const float turned = 1.0f - std::exp(-Clamp(rate, 0, 100) * step);
+    const float turned = 1.0f - std::exp(-Clamp(attacker.turnRate, 0, 1000) * step);
     for (int n = 0; n < kSteps; ++n) {
         x += v.x * step;
         y += v.y * step;
@@ -96,24 +100,30 @@ SwingPoint PredictSwing(const MeleeAttacker& attacker, const MeleeTarget& target
             slipY += sideY;
         }
         // The two bodies cannot pass through each other.
-        const float closest = t.gapCm + Clamp(target.beyond, -t.gapCm, 200);
-        const float gap = std::hypot(x - ax, y - ay);
-        if (gap < closest && gap > 1.0f) {
-            ax = x - (x - ax) / gap * closest;
-            ay = y - (y - ay) / gap * closest;
+        const float px = x - ox, py = y - oy;
+        const float gap = std::hypot(px - ax, py - ay);
+        if (gap < t.gapCm && gap > 1.0f) {
+            ax = px - (px - ax) / gap * t.gapCm;
+            ay = py - (py - ay) / gap * t.gapCm;
         }
-        heading += Wrapped(std::atan2(y - (ay - slipY), x - (ax - slipX)) - heading) * turned;
+        // Its eyes stay on the target; its body comes round after them. Where they were
+        // halfway through the step: the step's end would have it turning early.
+        const float now = std::atan2(py - (ay - slipY), px - (ax - slipX));
+        heading += Wrapped(after + 0.5f * Wrapped(now - after) - heading) * turned;
+        after = now;
     }
     const float rx = x - ax, ry = y - ay;
     return {set.seconds[i], rx * std::cos(heading) + ry * std::sin(heading),
             -rx * std::sin(heading) + ry * std::cos(heading)};
 }
 
-float TrueMeleeHitChance(const MeleeAttacker& attacker, const MeleeTarget& target) {
+float MeleeVariantChance(const MeleeAttacker& attacker, const MeleeTarget& target, int variant) {
     if (target.blocked || !(std::fabs(target.bearing) <= kBehind)) return 0;
-    // The game picks either animation of the set.
-    return Clamp01(0.5f * SwingChance(target, PredictSwing(attacker, target, 0)) +
-                   0.5f * SwingChance(target, PredictSwing(attacker, target, 1)));
+    return Clamp01(SwingChance(target, PredictSwing(attacker, target, variant)));
+}
+
+float TrueMeleeHitChance(const MeleeAttacker& attacker, const MeleeTarget& target) {
+    return 0.5f * (MeleeVariantChance(attacker, target, 0) + MeleeVariantChance(attacker, target, 1));
 }
 
 float PerceivedMeleeHitChance(float trueChance, const MeleeAttacker& attacker, std::uint64_t seed) {
