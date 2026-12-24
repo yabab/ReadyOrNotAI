@@ -47,6 +47,8 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | `lean down-left` | the lean their body is in now |
 | `placing: walking 130 cm to right` | on their way to a spot, to lean right there |
 | `placing: peeking down (sees 100%, shows 20% / 20%)` | holding a spot: the pose (`hiding` while ducked back), how much of you it shows them, and how much of them it shows you when peeking / hiding |
+| `placing: on a way in, peeking left (...)` | holding a spot before anyone has turned up, watching where they would come from |
+| `searching: walking to a doorway, stop 2 of 4` | gone to look for someone they lost |
 
 ## How they shoot now
 
@@ -58,9 +60,10 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   target in the open they often fire one round because one is enough; a few metres further, or
   against a moving or half-hidden target, expect bursts and short strings. NeoAI's choice of fire
   mode replaces the stock AI's switch to full auto at close range.
-* **Low ready** is obeyed with the game's own figure for each gun. The player version of the G3A3
-  (what a squad member would carry) has a 200 cm extra in the game's data, so its owner will not
-  fire within about 2.7 m of a wall. Suspects' G3A3 has no extra (about 0.7 m).
+* **Low ready** is obeyed with the game's own figure for each gun, but for one: the player version
+  of the G3A3 (what a squad member would carry, and some suspects) has a 200 cm extra in the game's
+  data, which would stop its owner firing within about 2.7 m of a wall. It is left out, giving the
+  G3A3 the suspects' figure (about 0.7 m). `G3A3LowReady=1` under `[Features]` obeys it.
 * **Machine guns** (suspects only) have no recoil and no weight in the game's data. NeoAI gives the
   M249 the M4A1's recoil and 7.5 kg, the RPD its own recoil (see below) and 7.4 kg. Change them in
   `[WeaponRecoil.M249]`, `[WeaponRecoil.RPD]` and `[WeaponWeight]`.
@@ -94,8 +97,20 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
   of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.
   Someone looking the other way who had you handed to them by a friend now has to see you first.
-* The game still decides which threat to take on and how to search. If someone who plainly sees you
-  just stands there, that is a fault: note the level, turn on `SensesLog=1` and send the log.
+* If someone who plainly sees you just stands there, that is a fault: note the level, turn on
+  `SensesLog=1` and send the log.
+
+## Whom they fight, and looking for you
+
+New, and **not yet run in the game**: only the rules behind it are unit-tested.
+
+* **Choice of target** (`ThreatChoice`). Among those they can see they weigh how near each is,
+  whether their weapon is on them (the trained read this; a ganger barely does), who is firing and
+  who has hurt them, and tend to stay on the one they have. The game would simply take the nearest.
+* **Going to look** (`Search`). Some suspects who lose you (the better trained, the calmer and the
+  braver more often) go to where they last saw you, then try doorways and cover around it. Heard
+  again, they turn towards the noise. SWAT are never moved by this: they go where you send them.
+* **Flanking** works from where they believe you are, not where you are.
 
 ## Leaning and placement
 
@@ -103,6 +118,10 @@ Every suspect, civilian and officer can lean left, right, up, down, down-left an
 head, gun and hitboxes go with the body: what they see, where their shots start and where you can
 hit them all change. SWAT use the player character's own lean animation; suspects and civilians
 have no such animation, so NeoAI bends their pose itself (how it looks is under `[Lean]`).
+
+**Before anyone turns up** (`BeforeContact` under `[Placement]`), a suspect who has heard something,
+and some who have merely stood about for a while, take up a spot and a lean on the way they expect
+you: the nearest doorway on the way from the noise. This too is **not yet run in the game**.
 
 Someone who knows of a threat within 35 m picks a pose, and sometimes a spot, that shows the
 threat to them while showing less of themselves:
@@ -152,6 +171,13 @@ everyone. Placement pauses while it is set; clear it to resume.
     `swing`: they should close in before swinging. A suspect who just stands there while you are
     within reach is a fault: send the log (`Trace=1` says why a swing was not chosen).
 14. **Compare with stock.** Press **F7**: `NeoAI OFF (stock AI)`, readout stays, behaviour is the game's.
+15. **Lose a suspect and wait.** Let one see you, get out of sight and watch the place you left. Some
+    should come to it and then check the doorways around; none should walk straight to your new spot.
+    One who turns back and forth, or stands at a wall, is a fault: send the log (`Trace=1`).
+16. **Make a noise and come in slowly.** Expect suspects near the noise to have set themselves up on
+    a door, leaning, rather than standing in the middle of the room.
+17. **Two in view.** Let an officer go in ahead of you and see whom the suspects turn on: usually the
+    nearer, sometimes the one aiming at them.
 
 ## Turning it off, and tuning
 
@@ -160,7 +186,8 @@ everyone. Placement pauses while it is set; clear it to resume.
 | **F7** | every behaviour change off / on |
 | **F8** | readout off / on |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee` = 0 |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `ThreatChoice`, `Search` = 0; `[Placement] BeforeContact=0` |
+| Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
@@ -171,7 +198,9 @@ Saved changes to the settings apply within a second. `[Skills]` sets experience 
 `[WeaponClass]` the few things a gun's own data does not say, and the lower-case sections tune the
 decision model ([design.md](design.md)). `SurrenderSurprise` under `[Mod]` sets how caught out a
 suspect must be. The old `[Weapons]` section is no longer read. Install never overwrites an
-existing settings file; delete it and reinstall to get new defaults.
+existing settings file; delete it and reinstall to get new defaults. **If yours is older than this
+build, it still says `Suspect_Common=Amateur`**: change it to `Untrained` under `[Skills]` (or
+delete the file and reinstall). The other new settings take their defaults without being listed.
 
 ## Log
 
@@ -206,6 +235,7 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
+| `tactics.ps1` | 8 min | common suspects Untrained; the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. **Not yet run** |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
@@ -253,7 +283,8 @@ it took 0.2 to 0.65 ms on average, worst 8 ms; line traces stayed near the 200 a
 
 Targeting by senses adds nothing that shows: in a mission left to the game's own AI, NeoAI took
 0.17 ms a frame on average with `Senses` off and on alike
-(`scripts\measure-cost.ps1` compares any one `[Features]` switch this way). The first seconds of a
+(`scripts\measure-cost.ps1` compares any one `[Features]` switch this way). None of the figures here
+was measured with searching, choice of target or placement before contact. The first seconds of a
 level can have one frame of up to about 65 ms, with it off or on. In the fights `senses.ps1` stages, the busiest 30 s
 took 0.3 to 0.7 ms a frame on average and up to 17 line traces a frame (about 210 in the worst one:
 the budget of 200 is checked before each look, which can run a little over).
@@ -264,8 +295,13 @@ the budget of 200 is checked before each look, which can run a little over).
 * Leaning was checked by engine screenshots and measurement, placement in staged fights on one
   mission; nobody has played a mission through with it.
 * Changing fire mode plays no selector animation or sound.
-* Reloading, which of several threats to take on and how to search are still the stock AI's.
-  Flanking still looks up where you really are when choosing its spot.
+* Reloading is still the stock AI's, and so are its own investigations, charges and flanks (which
+  now go by what the AI believes).
+* Choice of target works by withholding nearer enemies from the game, so an AI may look past
+  someone at arm's length for one further off who is the greater danger.
+* A suspect whose game orders keep moving them does not search; the game's move comes first.
+* Searching, choice of target, placement before contact and the change to flanking have not been
+  run in the game.
 * AI do not pass NeoAI's knowledge to each other; the game's own squad sharing still hands out
   targets, which are now held back until seen.
 * An AI far from the player that the game has put to sleep keeps its last state until it wakes.

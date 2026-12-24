@@ -23,11 +23,15 @@
 - Consider burst or auto-fire at close range, where the weapon has it.
 - AI sharing knowledge: out of scope for now.
 
-## Where it stands (2026-12-23)
-- **Senses:** built. What AI have seen and heard now decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Which threat to take on and how to search are still the stock AI's, and flanking still picks its spot from your true position. Not yet played through a mission.
+## Where it stands (2026-12-24)
+What is marked **not run** was built and, where it is a rule, unit-tested, but has never run in the game.
+
+- **Senses:** built. What AI have seen and heard decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Not yet played through a mission.
+- **Fighting and searching from their own knowledge** (**not run**): which visible enemy to take on (`ThreatChoice`), going to look for one lost from sight, then the doors and cover round there (`Search`, suspects only), and flanking from the believed position. Each AI on its own. `scripts/tests/tactics.ps1` is written for it.
 - **Accuracy:** built for guns; predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled. Melee with hands or a knife too (`Melee`): 340 staged swings, 54% predicted, 57% struck (design.md §7c). That last full `melee.ps1` pass predates the final simplification of the model and is to be re-run on the merged build; not yet played through a mission. Thrown grenades are not covered: suspects and civilians have no throw, and SWAT throw on your orders.
-- **Experience:** built. Common suspects are set to "amateur", who misjudge less than your ganger example.
-- **Placement:** built. Only reacts after contact; finds side edges, cover points and the nearest door.
+- **Experience:** built. Common suspects are Untrained. At a true 63% an untrained one sees 20–48% or 76–92% (never near the truth), a trained one 52–73%, a professional 58–68%: your ganger figures fall inside the first, your soldier's match the last.
+- **Placement:** built. Reacts after contact, and (**not run**) before it: a suspect who has heard something, or some who have stood a while, set up with a lean on the way they expect you (`BeforeContact`).
 - **Problems 1–7:** addressed (the stock game already counted ammo). Door breaches and screams now stress those who hear them, once each (`scripts/tests/stress.ps1`).
-- **Undecided:** G3A3 low-ready distance, posture/stress/injury penalties that only the AI gets.
-- **Next (proposed):** play missions through with it; then let AI search and pick threats from what they know.
+- **G3A3 low ready:** the player version's 200 cm extra is left out; `G3A3LowReady=1` obeys it (**not run**). Which is right is yours to say.
+- **Undecided:** posture/stress/injury penalties that only the AI gets.
+- **Next (proposed):** run `scripts/tests/run-all.ps1`, then play missions through with it.
