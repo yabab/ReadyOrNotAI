@@ -36,6 +36,14 @@ function Test-GameRunning {
     [bool](Get-Process -Name 'ReadyOrNot*' -ErrorAction SilentlyContinue)
 }
 
+# The game reads the file every second; a write that collides with that read is tried again.
+function Write-IniLines([string]$Path, $Lines) {
+    for ($try = 1; ; $try++) {
+        try { Set-Content -LiteralPath $Path -Value $Lines -Encoding ascii -ErrorAction Stop; return }
+        catch [System.IO.IOException] { if ($try -ge 20) { throw } ; Start-Sleep -Milliseconds 100 }
+    }
+}
+
 function Set-IniValue {
     param([string]$Path, [string]$Section, [string]$Key, [string]$Value)
     $lines = [System.Collections.Generic.List[string]](Get-Content -LiteralPath $Path)
@@ -48,7 +56,7 @@ function Set-IniValue {
         }
         elseif ($current -eq $Section -and $lines[$i] -match "^\s*$([regex]::Escape($Key))\s*=") {
             $lines[$i] = "$Key=$Value"
-            Set-Content -LiteralPath $Path -Value $lines -Encoding ascii
+            Write-IniLines $Path $lines
             return
         }
     }
@@ -59,7 +67,7 @@ function Set-IniValue {
     else {
         $lines.Insert($insertAt, "$Key=$Value")
     }
-    Set-Content -LiteralPath $Path -Value $lines -Encoding ascii
+    Write-IniLines $Path $lines
 }
 
 # Installs test settings (the repo's NeoAI.ini plus -Settings, 'Section/Key' = value) and
