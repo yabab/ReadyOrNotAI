@@ -179,6 +179,10 @@ struct Tuning {
         float knownBehind = 0.3f;               // surprise at an expected threat behind you
         float alertSeconds = 20.0f;             // e-folding time of being on edge
         float alertRelief = 0.25f;              // share of surprise removed when on edge
+        // Caught within this long of the first sign of the other side (or of being flashed or
+        // stunned), they are still surprised; after it they are braced for whoever they face.
+        float musterSeconds = 3.0f;
+        float standDownSeconds = 30.0f;         // this long without a sign and they relax again
     } surprise;
 
     struct Stress {

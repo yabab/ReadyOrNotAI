@@ -175,6 +175,7 @@ struct ShooterState {
     float stress = 0;                   // 0..1
     float health = 1;                   // 0..1
     bool aimingDownSights = false;
+    float sightsUp = 1;                 // 0..1: how far up they are while being raised
     float secondsOnTarget = 0;          // time spent aiming at this target
     int recentShots = 0;                // reset once the weapon has had ~0.5 s to recover
     int roundsInMagazine = 30;
@@ -403,7 +404,22 @@ public:
     // 0 = fully expected, 1 = total surprise. `from` is where the threat now is.
     // Judged on what was known a reaction time before `now`, so it is safe to
     // Observe the sighting first and ask afterwards.
+    // While an alarm is running (see Alarm), whoever has not mustered yet is judged as if
+    // they knew nothing, and whoever has is not surprised by anyone they are facing.
     float Surprise(ActorId id, Vec3 self, Vec3 facing, Vec3 from, double now) const;
+
+    // A sign of the other side: they are alarmed, and have surprise.muster_seconds from the
+    // first such sign to gather themselves. `unmistakable` (a bang, a shot, a shout, the
+    // enemy in view) starts that time over if all there had been were quiet signs, such as
+    // footsteps. Ask Surprise about the appearance that brought the alarm before raising it.
+    // It lapses after surprise.stand_down_seconds without another.
+    void Alarm(double now, bool unmistakable);
+    // Flashed or stunned: nothing of the muster time passes; call while it lasts.
+    void Stun(double now);
+    // A blast from nobody in particular: an unmistakable alarm that also puts them on edge.
+    void Startle(double now);
+    // Alarmed, and has had the muster time.
+    bool Mustered(double now) const;
 
     // An ally passes on what they know (their Recall result). The mod decides who is
     // close enough to hear it. Ignored when our own information is newer.
@@ -426,10 +442,16 @@ private:
     std::size_t Find(ActorId id) const;
     void Merge(std::size_t index, const Observation& observation);
     void Prune(double now);
+    bool Alarmed(double now) const;
+    void KeepAlarm(double time);        // for Alertness
 
     std::vector<Contact> contacts_;
     std::vector<Track> tracks_;         // parallel to contacts_
     std::vector<double> alarms_;        // times of loud noises, oldest first
+    double alarmedAt_ = -1;             // the first sign of this alarm, -1 if never alarmed
+    double musterFrom_ = -1;            // when the muster time began
+    double lastSign_ = -1;
+    bool sure_ = false;                 // this alarm has had an unmistakable sign
 };
 
 // ---- Stress ------------------------------------------------------------------

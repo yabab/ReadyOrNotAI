@@ -15,6 +15,7 @@ using detail::Clamp01;
 ShooterState Settled(ShooterState shooter) {
     shooter.speed = 0;
     shooter.aimingDownSights = true;
+    shooter.sightsUp = 1;
     shooter.secondsOnTarget = std::max(shooter.secondsOnTarget, 10.0f);
     shooter.recentShots = 0;
     shooter.turnRate = 0;
