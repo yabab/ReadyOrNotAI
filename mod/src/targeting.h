@@ -25,6 +25,10 @@ void After(Roster& roster, Agent& self, SDK::ACyberneticController* brain, SDK::
 // seen them.
 void Position(Agent& self, const Agent& other, const SDK::ACyberneticController* brain, SDK::FVector& where,
               double now);
+// After the stock hearing handler has run for a noise `other` made at `made`: a suspect's
+// keeps where they are by then as the target's last known position.
+void AfterHearing(const Agent& self, const Agent& other, SDK::ACyberneticController* brain, const SDK::FVector& made,
+                  double now);
 // Whether head tracking may settle on `other`.
 bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now);
 // Whether a search that reads where `other` really is may run with them as its target.

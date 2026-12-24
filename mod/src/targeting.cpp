@@ -324,6 +324,15 @@ void Position(Agent& self, const Agent& other, const SDK::ACyberneticController*
     ++g_stats.moved;
 }
 
+void AfterHearing(const Agent& self, const Agent& other, SDK::ACyberneticController* brain, const SDK::FVector& made,
+                  double now) {
+    SDK::UTargetingComponent* targeting = brain->TargetingComponent;
+    if (!game::IsAlive(targeting) || Sees(self, other, brain, now)) return;
+    SDK::FVector& kept = targeting->LastKnownTargetPosition;
+    if (!IsZero(kept) && neoai::TellsWhereTheyAreNow(game::ToCore(kept), game::ToCore(made), game::Location(other.actor)))
+        kept = made;
+}
+
 bool MayLookAt(const Agent& self, const Agent& other, const SDK::ACyberneticController* brain, double now) {
     if (!Hidden(self, other, brain, now)) return true;
     ++g_stats.looksAway;

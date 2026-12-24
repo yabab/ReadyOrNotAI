@@ -209,7 +209,7 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 | Gunfire, shouts, footsteps | as they happen; a footstep through a wall or floor counts as twice as far, and is then lost beyond its range |
 | Grenades | only alarm and stress: where one burst says nothing of where the thrower is |
 | Being hit | from past arm's reach, placed only as well as the shot's noise would place it |
-| Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone |
+| Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone. The game can hand a noise over seconds late and then report where its maker is by then: NeoAI puts that back to where the noise was made, for itself and for the stock AI |
 
 ### 4b. What the stock AI is allowed to know (`[Features] Senses`)
 The stock AI still chooses targets and drives movement; NeoAI narrows what it chooses from

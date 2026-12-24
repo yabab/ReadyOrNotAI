@@ -384,6 +384,23 @@ SDK::UTargetingComponent* UnseenTarget(const SDK::UObject* controller) {
     return targeting::MayReadTarget(*self, *other, brain, game::Time(world)) ? nullptr : targeting;
 }
 
+void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector& place) {
+    if (!g_change || !Cfg().senses || !maker || !Live()) return;
+    if (neoai::TellsWhereTheyAreNow(game::ToCore(place), game::ToCore(made), game::Location(maker))) place = made;
+}
+
+void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made) {
+    if (!g_change || !Cfg().senses) return;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    const perf::Scope timed;
+    const Agent* other = g_roster.Find(source);
+    if (!other) return;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (self && self != other) targeting::AfterHearing(*self, *other, brain, made, game::Time(world));
+}
+
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator) {
     if ((!Cfg().senses && !Cfg().stress) || !controller) return;

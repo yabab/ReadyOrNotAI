@@ -319,6 +319,11 @@ try {
     Assert-That $judged 'a suspect was caught walking to a spot and sent elsewhere'
 
     $log = Get-SessionLog
+    # Every shot here is staged beside a suspect, away from the player: a report that puts one
+    # where the player stands would be the game telling an AI where they have got to since.
+    $shots = @($log | Where-Object { $_ -match '\] heard: \S+ Gunshot by BasePlayer' })
+    $leaks = @($shots | Where-Object { $_ -match ' cm off, 0 cm from them ' })
+    Assert-That ($shots.Count -ge 1 -and $leaks.Count -eq 0) "a shot handed over is placed where it was made, not where its maker is ($($leaks.Count) of $($shots.Count) reports)"
     $faults = @($log | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
     Write-Host "log: $(Save-SessionLog $out)"
