@@ -3,7 +3,8 @@
 // "stage <seq> ok|fail|item ...". Verbs: open, world, status, list, navsample, park, place,
 // scan, motion, hold, set, arm, refill, god, release; for the senses: beliefs, react,
 // hide, face, teleport, noise, voice, doors, door, surrender, order, state, config, quarry,
-// senses; and for melee: mark, master, arena, swing, probe, holster, disarm.
+// senses; for melee: mark, master, arena, swing, probe, holster, disarm; and for behaviour:
+// mind, aim, stun, bang, walk.
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 

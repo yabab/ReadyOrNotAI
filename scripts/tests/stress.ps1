@@ -128,11 +128,24 @@ try {
     if ($heard -and $heard[0] -match $pattern) {
         Assert-That ([double]$Matches[4] -ge [double]$Matches[3]) "  and does not calm them (stress $($Matches[3]) -> $($Matches[4]), $($Matches[2]) cm)"
     }
-    $lines = Get-LogDuring { [void](Send-Stage "voice who=$($screamer.id) key=[BARK]Pain" -AllowFail) } 1
-    Assert-That (-not ($lines | Where-Object { $_ -match "scream: $screamerName " })) 'crying again at once is the same scream'
+    # "No scream" says something only if the line was spoken: the game may refuse to cut into
+    # one, so another cry is tried until one is heard.
+    function Test-Spoken($Lines, $Key) {
+        [bool]($Lines | Where-Object { $_.Contains("voice: $screamerName $Key") })
+    }
+    $again = $null
+    foreach ($key in '[BARK]Flashed', '[BARK]Gassed', '[BARK]Pain') {
+        $lines = Get-LogDuring { [void](Send-Stage "voice who=$($screamer.id) key=$key" -AllowFail) } 0.5
+        if (Test-Spoken $lines $key) { $again = $lines; break }
+    }
+    Assert-That ($null -ne $again) 'a second cry is spoken at once'
+    if ($null -ne $again) {
+        Assert-That (-not ($again | Where-Object { $_ -match "scream: $screamerName " })) '  and is the same scream'
+    }
     Start-Sleep -Seconds 4
     $lines = Get-LogDuring { [void](Send-Stage "voice who=$($screamer.id) key=[BARK]Hesitating" -AllowFail) } 1.5
-    Assert-That (-not ($lines | Where-Object { $_ -match "scream: $screamerName \(\[BARK\]Hesitating" })) 'hesitating aloud is not a scream'
+    Assert-That (Test-Spoken $lines '[BARK]Hesitating') 'a hesitation is spoken'
+    Assert-That (-not ($lines | Where-Object { $_ -match "scream: $screamerName \(\[BARK\]Hesitating" })) '  and is not a scream'
     Start-Sleep -Seconds 4
     $lines = Get-LogDuring { [void](Send-Stage "noise who=$($screamer.id) tag=DeathScream loud=2") } 1.5
     Assert-That ([bool]($lines | Where-Object { $_ -match "scream: $screamerName \(death\)" })) 'a death scream is heard'
