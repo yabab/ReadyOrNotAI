@@ -23,6 +23,20 @@
 - Consider burst or auto-fire at close range, where the weapon has it.
 - AI sharing knowledge: out of scope for now.
 
+## Added 2026-12-24 (your words, lightly trimmed)
+**Suspects get the full package.** "Some AI archetypes in the game can open doors, breach doors and even flash before breaching a room. If we're rewriting everything, we might as well give them the full package. AI should be able to move between rooms, decide to advance on SWAT instead of hiding, more experienced suspects should be able to group together, inexperienced ones should prefer to fight alone. Etc."
+
+**Shooting through cover.** "The vanilla AI can shoot through cover sometimes, our model should be able to; but instead of doing so on omniscience they should use their senses to do it."
+
+**Throwables and launchers.** "The Mariposa Lily Order soldiers (MLO) can definitely flash before entering a room, but sure; they should be able to use throwables whenever they want to. Launchers too."
+
+**SWAT orders.**
+1. "The game has a generic team order menu and contextual team order menus. You can't switch between them and get stuck on the contextual menu in some situations. The game already has a 'BACK' function for multi level orders in the team command menu. Let's use that to allow the player to switch between the generic command menu and the contextual command menu when a contextual menu is active. There should be a new option TO GENERIC and TO CONTEXTUAL at the bottom of the menus using the BACK button to switch between them."
+2. "You get two generic team order menus: one for teams and one for individuals. Those need to be merged. Teams stays as it is, individuals get the commands from teams plus an EQUIP command that lets you tell the AI teammate what weapon to equip and use."
+3. "There's keybinds for RED team, BLUE team and GOLD (BLUE & RED) team. We need keybinds for ALPHA, BRAVO, CHARLIE & DELTA with the individual command menus."
+4. "The keybinds (new and old) should open the command menu, not just select the team."
+5. "Reference to team members in the menus are generic. First in line is ALPHA, second in line is always BRAVO. Change that, use their actual codenames and add a prefix ("1.", "2.", etc.) to specify their order in any queue."
+
 ## Where it stands (2026-12-23)
 - **Senses:** built. What AI have seen and heard now decides whom they may target, where they aim, look and go, besides surprise and peeking: no tracking through walls, sounds placed roughly (`Senses`, `scripts/tests/senses.ps1`). Which threat to take on and how to search are still the stock AI's, and flanking still picks its spot from your true position. Not yet played through a mission.
 - **Accuracy:** built for guns; predicted odds match hit rates in staged fights (design.md, "Measured in game"); hits through cover are not modelled. Melee with hands or a knife too (`Melee`): 340 staged swings, 54% predicted, 57% struck (design.md §7c). That last full `melee.ps1` pass predates the final simplification of the model and is to be re-run on the merged build; not yet played through a mission. Thrown grenades are not covered: suspects and civilians have no throw, and SWAT throw on your orders.
