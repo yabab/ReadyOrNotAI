@@ -594,4 +594,43 @@ float ScorePeek(const PeekOption& option, const ShooterState& shooter);
 int ChoosePeek(const std::vector<PeekOption>& options, const ShooterState& shooter,
                const PeekOption& current);
 
+// ---- Which enemy, and where to look or wait for one --------------------------
+// All of it from what the actor has seen and heard; nothing here is told more.
+
+// An enemy in view, as far as looking at them tells.
+struct ThreatView {
+    ActorId id = 0;
+    float distance = 0;                 // cm
+    float visible = 1;                  // 0..1 of them in sight
+    float aimDegrees = 180;             // between where their weapon points and the line to us
+    bool armed = true;                  // something to hurt us with in hand
+    bool firing = false;                // shooting just now
+    bool hurtUs = false;                // their shot or blow has just landed on us
+};
+// What `threat` weighs; `current` when it is the one already being taken on.
+float ThreatScore(const ThreatView& threat, Skill skill, float stress, bool current);
+// The index of the one to take on, -1 for none. `current` is that one now (0: nobody).
+int ChooseThreat(const std::vector<ThreatView>& threats, ActorId current, Skill skill, float stress);
+
+// Whether, having lost the other side from sight, they go and look for them rather than wait
+// where they can watch. `seed` is the actor's own, so the answer only changes with its state.
+bool GoesLooking(Skill skill, float stress, float morale, std::uint64_t seed);
+// Whether someone who has heard nothing takes up a position on a way in while waiting.
+bool SetsUpWaiting(Skill skill, std::uint64_t seed);
+
+// A place to look for someone lost from sight: a doorway, a piece of cover.
+struct SearchPlace {
+    Vec3 at;                            // on the floor
+    bool opening = false;               // a way they may have gone through
+};
+// The next place to try, -1 when there is nowhere left. `believed` is where they are thought
+// to be (on the floor), `heading` the way they were last seen moving (zero: unknown), and
+// `tried` the places already looked at.
+int NextSearchPlace(const std::vector<SearchPlace>& places, const std::vector<Vec3>& tried, const Vec3& self,
+                    const Vec3& believed, const Vec3& heading);
+// Which way in to watch, -1 for none: of the doorways within `range` cm, the one on the way
+// from where something was heard (`heard`), else the nearest.
+int ChooseApproach(const Vec3& self, const std::optional<Vec3>& heard, const std::vector<Vec3>& openings,
+                   float range);
+
 }  // namespace neoai

@@ -254,6 +254,27 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("peek", "look_see", k.lookSee, 0, 100);
     one("peek", "look_enough", k.lookEnough, 0.01f, 1);
     one("peek", "look_exposure", k.lookExposure, 0, 100);
+
+    auto& c = t.tactics;
+    one("tactics", "near_cm", c.nearCm, 1, 10000);
+    one("tactics", "near_weight", c.nearWeight, 0, 100);
+    one("tactics", "aim_weight", c.aimWeight, 0, 100);
+    one("tactics", "aim_on_degrees", c.aimOnDegrees, 0, 180);
+    one("tactics", "aim_wide_degrees", c.aimWideDegrees, 0, 180);
+    many("tactics", "reading", c.reading, 0, 10);
+    one("tactics", "armed_weight", c.armedWeight, 0, 100);
+    one("tactics", "firing_weight", c.firingWeight, 0, 100);
+    one("tactics", "hurt_weight", c.hurtWeight, 0, 100);
+    one("tactics", "visible_weight", c.visibleWeight, 0, 100);
+    one("tactics", "keep_weight", c.keepWeight, 0, 100);
+    many("tactics", "search_share", c.searchShare, 0, 1);
+    many("tactics", "wait_share", c.waitShare, 0, 1);
+    one("tactics", "search_radius_cm", c.searchRadius, 1, 10000);
+    one("tactics", "tried_radius_cm", c.triedRadius, 0, 10000);
+    one("tactics", "heading_weight", c.headingWeight, 0, 100);
+    one("tactics", "opening_weight", c.openingWeight, 0, 100);
+    one("tactics", "travel_weight", c.travelWeight, 0, 100);
+    one("tactics", "approach_min_cm", c.approachMin, 0, 10000);
 }
 
 std::string_view Trim(std::string_view text) {
