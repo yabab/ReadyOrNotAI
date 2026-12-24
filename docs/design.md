@@ -350,7 +350,8 @@ a facing test (`docs/stock-ai/attacks-and-noises.md`). Stress and injury do not 
    (`ActorRotationInterpStandingSpeed`, 5 /s).
 3. Chance = P(ahead + e <= 150 + `front_cm` x round) x P(|side + e| <= `half_width_cm`), `e`
    normal: `sigma_along_cm` / `sigma_side_cm`, growing with how far a moving target goes
-   (`motion_uncertainty` of it: it may change course). A body is round:
+   (`motion_uncertainty` of it, 0.15: it may change course; at 0.25, targets crossing close by
+   were called two in three and struck every time). A body is round:
    `round = sqrt(1 - (side / half_width_cm)^2)`.
 4. 0 when something else is in the way, the target is more than 85 cm up or down, or more than 90°
    off the attacker's facing.
@@ -377,14 +378,41 @@ orders, so there is no AI decision to gate. One exception was not ruled out: the
 Terrorist squad-breach presets can ask to use a grenade on a door (`SetUseGrenade`,
 `ShouldThrowGrenade`) and two rows of the Tower table carry a flashbang. Not seen in play.
 
-### Measured, and unfinished
-Last full run of `melee.ps1` (2026-12-23, 340 staged swings): predicted 51.9%, the sweep struck
-53.2% (rifle 53.2/47.9, pistol 45.1/50.0, bare 52.9/59.3, knife 54.3/55.3). 22 of 23 checks
-passed. The one that failed asks the odds to tell hits from misses swing by swing (Brier score
-0.104, 0.08 allowed). Targets moving across disagree most, on 6 swings each: rifle 39% predicted
-and 0% struck, pistol 20% and 100%, bare 41% and 83%. The later shortcut that skips judging
-beyond 6 m builds but has not been run in game, and a run on turning attackers was cut off by a
-GPU crash before it gave results.
+### Measured in game
+`melee.ps1`, full run (2026-12-24): 340 staged swings, predicted 53.8%, the sweep struck 57.4%,
+all 24 checks passed. **That run predates the final simplification of the model** (one turning rate
+where there were two, for standing and walking) and is to be re-run on the merged build. The
+numbers below are its numbers.
+
+| | swings | predicted | struck |
+|---|---|---|---|
+| rifle | 94 | 60% | 59% |
+| pistol | 67 | 49% | 55% |
+| bare hands | 85 | 51% | 57% |
+| knife | 94 | 53% | 59% |
+| called under 10% | 96 | 0.2% | 2% |
+| called over 90% | 121 | 98% | 100% |
+
+Where both will be at the notify is good to a few cm (rms 1.5-6 cm by animation).
+
+**What nobody can know.** The game takes one of two animations after the decision to swing, and at
+the edge of reach they differ: a pistol at 200 cm struck 4 of 4 with one and 0 of 4 with the other.
+Scored swing by swing (Brier: 0 is perfect), odds told which one played get 0.031; the odds as the
+AI has them get 0.077. The model's own odds for the two animations put the price of not knowing at
+0.035, so the check allows 0.08 for the model plus that.
+
+**The judgement** (same run): 30 of 30 good swings taken, 28 of 28 hopeless ones held, nothing held
+with the master switch off. A knife left to itself beside the player swung 52 times and struck 92%;
+told that no swing can land it did not swing or freeze (it walked 8 m after the player), and swung
+again when told otherwise.
+
+**Still off**, on small counts. The edge of reach (173-176 cm to the middle of the body) is sharp,
+and there a few cm decide: a fist at 222 cm was called 29% and struck 7 of 8. A knife at someone
+75 degrees off was called 22% and struck 5 of 6: the model leaves them 4-6 cm further to the side
+than it comes out, right at the edge of the sweep's width. Not modelled: the turn built into the
+first bare-handed animation (it leaves the target a little further to the side point-blank), and an
+AI that looks elsewhere mid-swing.
+
 ## 8. Peeking (`ChoosePeek`)
     score = see × sqrt(targetVisible) × (peek_only if the muzzle is blocked)
           + lean_bonus (leaning, seeing, and selfExposed <= lean_cover)
