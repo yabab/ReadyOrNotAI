@@ -96,8 +96,9 @@ A noise reaches an AI through the interface on the actor the noise names as its 
 (`IReceiveAISenseUpdates::OnAIHearingSense`): for gunfire the **weapon**
 (`ABaseMagazineWeapon`, `499D430`: range from `GunShotHearingRange`, a delay of the listener's
 reaction time plus `GunShotReactionTime`), and there are others on grenades, doors and traps.
-Characters' own adds nothing, so a noise naming a suspect as its maker is heard by no AI. NeoAI's
-hearing hook therefore sees the weapon as the source of a shot until the game names the character.
+A staged noise naming a suspect as its maker reached no AI listener (one naming the player does).
+NeoAI's hearing hook therefore sees the weapon as the source of a shot until the game names the
+character.
 
 ### Turning and weapon
 
