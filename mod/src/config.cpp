@@ -15,21 +15,24 @@
 namespace mod {
 namespace {
 
-constexpr int kKinds = 7;
-const wchar_t* const kKindNames[kKinds] = {L"Pistol", L"Smg",    L"Rifle",     L"Shotgun",
-                                          L"Lmg",    L"Sniper", L"LessLethal"};
+constexpr int kKinds = 9;
+const wchar_t* const kKindNames[kKinds] = {L"Pistol", L"Smg",        L"Rifle", L"Shotgun",    L"Lmg",
+                                          L"Sniper", L"LessLethal", L"Pdw",   L"BattleRifle"};
 
-// What the game's weapon numbers leave open: multiplier at a run, seconds for the sights
-// to settle (for a carbine-sized weapon; size scales it), degrees of spread a round adds
-// where the weapon has no recoil pattern.
+// What the game's weapon numbers leave open: degrees of aim error that moving adds at a full
+// run, seconds for the sights to settle (for a carbine-sized weapon; size scales it),
+// degrees of spread a round adds where the weapon has no recoil pattern. The first figure
+// keeps the order pistol, PDW, SMG, shotgun, rifle, battle rifle, machine gun.
 constexpr std::array<std::array<float, 3>, kKinds> kWeapons{{
-    {2.0f, 0.25f, 0.9f},   // pistol
-    {2.2f, 0.35f, 0.45f},  // submachine gun
-    {3.0f, 0.45f, 0.7f},   // rifle
-    {2.2f, 0.40f, 1.5f},   // shotgun
-    {4.0f, 0.70f, 0.6f},   // machine gun
-    {5.0f, 0.80f, 2.0f},   // marksman rifle
-    {2.0f, 0.30f, 0.9f},   // less lethal
+    {1.2f, 0.25f, 0.9f},   // pistol and revolver
+    {2.4f, 0.35f, 0.45f},  // submachine gun
+    {4.2f, 0.45f, 0.7f},   // assault rifle
+    {3.2f, 0.40f, 1.5f},   // shotgun
+    {7.0f, 0.70f, 0.6f},   // machine gun
+    {7.0f, 0.80f, 2.0f},   // marksman rifle
+    {2.4f, 0.30f, 0.9f},   // less lethal
+    {1.8f, 0.35f, 0.45f},  // personal defence weapon
+    {5.4f, 0.45f, 0.7f},   // battle rifle
 }};
 
 Config g_config;
@@ -258,6 +261,23 @@ void LoadTuning() {
     neoai::SetTuning(tuning);
 }
 
+// [Grenades]. The list of who is longer than the other settings' lines.
+void ReadGrenades(Config& c) {
+    const std::wstring item = Text(L"Grenades", L"Item");
+    if (!item.empty()) c.grenadeItem = Narrow(item);
+    wchar_t buffer[4096];
+    GetPrivateProfileStringW(L"Grenades", L"Who", L"", buffer, 4096, g_path.c_str());
+    const std::wstring who = Trimmed(buffer);
+    if (who.empty()) return;
+    c.grenadeRows.clear();
+    for (std::size_t at = 0; at <= who.size();) {
+        const std::size_t comma = std::min(who.find(L',', at), who.size());
+        const std::wstring entry = Trimmed(who.substr(at, comma - at));
+        if (!entry.empty()) c.grenadeRows.push_back(Narrow(entry));
+        at = comma + 1;
+    }
+}
+
 void Load() {
     Config c;
     Read(L"General", L"Enabled", c.enabled);
@@ -284,6 +304,8 @@ void Load() {
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
     ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
     CheckKeys(c);
+    Read(L"Grenades", L"Chance", c.grenadeChance);
+    ReadGrenades(c);
     Read(L"Features", L"ThreatChoice", c.threatChoice);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
@@ -407,7 +429,7 @@ const Recoil* RecoilFor(const std::string& weapon) {
 neoai::WeaponProfile WeaponDefaults(WeaponKind kind) {
     const auto& v = g_weapons[static_cast<int>(kind)];
     neoai::WeaponProfile profile;
-    profile.movingSpreadMultiplier = v[0];
+    profile.movingDegrees = v[0];
     profile.settleSeconds = v[1];
     profile.recoilDegrees = v[2];
     profile.lethal = kind != WeaponKind::LessLethal;

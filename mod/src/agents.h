@@ -87,6 +87,7 @@ struct Agent {
     neoai::Skill skill = neoai::Skill::Amateur;
     bool ai = false;
     std::string archetype;
+    bool issued = false;  // whether they get a grenade has been decided (kit.h)
 
     // Read from the game on every refresh.
     neoai::Vec3 location, velocity;

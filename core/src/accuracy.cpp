@@ -12,8 +12,6 @@ namespace {
 constexpr float kMinDistance = 30.0f;      // cm, muzzle to chest
 constexpr float kMinSigma = 0.02f;         // degrees
 constexpr float kRootThird = 0.57735027f;  // uniform +-a has standard deviation a / sqrt(3)
-// The game swings the gun off line by the strafe share of (speed - kStrafeStart) / kStrafeSpan.
-constexpr float kStrafeStart = 90.0f, kStrafeSpan = 360.0f;
 // The game adds a fresh +-a to its pending spread with every round; after n of them the
 // pending amount averages about this times a times sqrt(n).
 constexpr float kPendingPerShot = 0.4607f;
@@ -256,22 +254,23 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     const float running =
         Clamp01(shooter.speed / (a.fullSpeed * Clamp(handling.speedScale, 0.25f, 2.0f)));
     const float rate = handling.freeAimRate > 0 ? handling.freeAimRate : a.freeAimRate;
-    const float adrift =
-        std::max({std::exp(-settled * rate), Clamp01(turnRate / a.freeAimTurnRate), running});
+    const float adrift = std::max(std::exp(-settled * rate), Clamp01(turnRate / a.freeAimTurnRate));
     // The game has no free aim for someone aiming while leaning.
     const float aimedLimit = shooter.lean != Lean::None ? 0.0f : handling.freeAimAdsDegrees;
     const float freeLimit = handling.freeAimDegrees + (aimedLimit - handling.freeAimDegrees) * SightsUp(shooter);
     const float floating = Clamp(freeLimit, 0, 45) *
                            a.freeAimShare * (a.freeAimRest + (1.0f - a.freeAimRest) * adrift);
 
-    const float strafing = Clamp01((shooter.speed - kStrafeStart) / kStrafeSpan);
-    const float sway = Clamp(handling.swayDegrees, 0, 45) * running * Sighted(shooter, a.swayAdsMultiplier) +
-                       Clamp(handling.strafeDegrees, 0, 180) * strafing * Clamp01(t.handling.strafeShare);
-
-    // The class's "worse on the move" is about the hands; the weapon's own movement is
-    // added beside it, not multiplied by it as well.
-    hand *= 1.0f + (Clamp(weapon.movingSpreadMultiplier, 1, 20) - 1.0f) * running;
-    float sigma = std::sqrt(hand * hand + floating * floating + sway * sway);
+    // Moving. One figure for each kind of weapon sets how much it spoils the aim, so that the
+    // kinds keep their order (pistol least, machine gun most). The weapon's own heft and drag
+    // move it a little either way, never as far as its neighbour.
+    const float heft = handling.swayDegrees > 0 && handling.strafeDegrees > 0
+                           ? 0.5f * (handling.swayDegrees / std::max(t.handling.swayDegrees, 0.01f) +
+                                     handling.strafeDegrees / std::max(t.handling.strafeDegrees, 0.01f))
+                           : 1.0f;
+    const float moving = Clamp(weapon.movingDegrees, 0, 45) * Clamp(heft, 0.9f, 1.1f) * running *
+                         a.skillAimMultiplier[Index(shooter.skill)] * Sighted(shooter, a.swayAdsMultiplier);
+    float sigma = std::sqrt(hand * hand + floating * floating + moving * moving);
     if (shooter.stance == Stance::Crouched) sigma *= a.crouchMultiplier;
     sigma *= LeanMultiplier(a, shooter.lean);
 
@@ -693,10 +692,12 @@ float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint6
     if (chance <= 0.0f || chance >= 1.0f) return chance;
 
     const std::size_t i = detail::Index(skill);
-    const float direction = detail::Uniform(seed, 1) < p.overconfidence[i] ? 1.0f : -1.0f;
-    const float size = p.misjudgeMin[i] +
-                       (p.misjudgeMax[i] - p.misjudgeMin[i]) * detail::Uniform(seed, 2);
-    const float error = direction * size * (1.0f + p.stressWidening * Clamp01(stress));
+    const bool over = detail::Uniform(seed, 1) < p.overconfidence[i];
+    const float least = over ? p.overMin[i] : p.underMin[i];
+    const float most = over ? p.overMax[i] : p.underMax[i];
+    const float size = least + (most - least) * detail::Uniform(seed, 2);
+    // Stress swells a hopeful guess and leaves a doubtful one as it was.
+    const float error = over ? size * (1.0f + p.stressWidening * Clamp01(stress)) : -size;
 
     // The error is added to the log-odds, so the result stays within 0..1 and still
     // rises with the true chance.

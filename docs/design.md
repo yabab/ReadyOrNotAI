@@ -26,12 +26,11 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
     run      = min(speed / (full_speed × speedScale), 1)
     settled  = max(secondsOnTarget − swingSeconds, 0)
     hand     = hand_error_degrees × skill × hold(weapon) × (ADS: hand_ads_multiplier / zoom^zoom_exponent)
-               × (1 + (movingSpreadMultiplier − 1) × run)
-    adrift   = max(e^(−settled × freeAimRate), turnRate / free_aim_turn_rate, run)
+    adrift   = max(e^(−settled × freeAimRate), turnRate / free_aim_turn_rate)
     floating = FreeAimLimit(or ADS) × free_aim_share × (free_aim_rest + (1 − free_aim_rest) × adrift)
                0 when aiming down the sights from a lean (the game has no free aim then)
-    moving   = weapon sway × run (× sway_ads_multiplier if ADS)
-             + strafe swing × clamp((speed − 90) / 360, 0, 1) × strafe_share
+    heft     = clamp(mean(weapon sway / sway_degrees, strafe swing / strafe_degrees), 0.9, 1.1)
+    moving   = movingDegrees(kind) × heft × run × skill (× sway_ads_multiplier if ADS)
     σ0       = sqrt(hand² + floating² + moving²)
                × crouch × lean × (1 + stress_factor × stress²) × (1 + injury_factor × (1 − health))
                × (1 + suppression_factor × suppression) × (1 + impairment_factor × impairment)
@@ -99,10 +98,8 @@ the head-only row is now higher):
 | | 3 m | 7 m | 15 m | 30 m |
 | --- | --- | --- | --- | --- |
 | SWAT M4A1, aimed, standing | 100% | 100% | 94% | 57% |
-| SWAT M4A1, aimed, walking | 100% | 58% | 21% | 6% |
 | SWAT M4A1, aimed, standing, head only | 100% | 73% | 26% | 7% |
 | Ganger Makarov, hip, stress 0.5 | 100% | 75% | 33% | 11% |
-| Ganger Makarov, running | 55% | 18% | 5% | 1% |
 | Ganger Makarov, flashbanged | 14% | 3% | 1% | 0% |
 | Ganger sawn-off, hip, stress 0.5 | 100% | 84% | 44% | 20% |
 | Ganger M4A1, hip, one round | 100% | 82% | 38% | 14% |
@@ -110,7 +107,25 @@ the head-only row is now higher):
 | Ganger M4A1, hip, 10 rounds (any hit) | 100% | 93% | 63% | 37% |
 | SWAT M4A1, aimed, 10 rounds (any hit) | 100% | 100% | 98% | 81% |
 
-The walking M4A1 is the game's own doing: its velocity spread is ±3° at 150 cm/s.
+### Moving
+One figure per kind of weapon (`[WeaponClass]`, degrees of aim error added at a full run) sets the
+order: pistol 1.2, PDW 1.8, submachine gun 2.4, shotgun 3.2, rifle 4.2, battle rifle 5.4, machine
+gun 7.0. A gun's own heft and drag move its figure by a tenth at most, so no gun crosses into the
+next kind. The game's own spread per cm/s is taken off guns the AI hold (and given back to anyone
+else who picks one up): it ran from 0 on most guns to 1.25 degrees per cm/s on the AK104, which
+could hit nothing on the move, while the machine guns had none.
+
+A trained shooter down the sights at a whole body 12 m away, real weapon data:
+
+| one round | still | walking (150 cm/s) | jogging (300 cm/s) |
+| --- | --- | --- | --- |
+| Pistol, G19 | 98% | 96% | 89% |
+| PDW, P90 | 98% | 93% | 77% |
+| SMG, MP5A3 | 99% | 90% | 64% |
+| Shotgun, 870 (8 pellets) | 99% | 80% | 44% |
+| Rifle, M4A1 | 98% | 58% | 28% |
+| Battle rifle, G3A3 | 99% | 47% | 20% |
+| Machine gun, M249 | 99% | 34% | 13% |
 
 ### What is confirmed and what is estimated
 From static analysis of the game (`docs/stock-ai/weapon-handling.md`): the units and combination of
@@ -120,7 +135,7 @@ they move the bullet is inferred), free aim limits, the low-ready distance, hits
 
 Estimates, all tunable: every human value in `[accuracy]` (hand error, the multipliers, settle,
 tracking lag, free aim share, sway and wall factors), everything from `reference_reach_cm` down in
-`[handling]`, `strafe_share`, all of `[recoil]` and `[firemode]`. They are the mod's own additions to
+`[handling]`, the moving figures in `[WeaponClass]`, all of `[recoil]` and `[firemode]`. They are the mod's own additions to
 the shot (it applies them), so measuring hit rates does not say whether they feel right.
 
 ### Measured in game (2026-12-23, `scripts/tests`)
@@ -176,15 +191,21 @@ only scales what counts as "running".
 ## 3. Perceived chance (`PerceivedHitChance`)
 The misjudgement is added in log-odds, so the result stays in 0..1 and still rises with the truth:
 
-    perceived = logistic( logit(true) ± size × (1 + stress_widening × stress) )
+    perceived = logistic( logit(true) + size_over × (1 + stress_widening × stress) )   guessing high
+    perceived = logistic( logit(true) − size_under )                                    guessing low
 
-`size` is drawn between `misjudge_min` and `misjudge_max`; the sign is positive with probability
-`overconfidence`. Both come from the seed (`MixSeed(shooter, target)`), so they do not jitter.
-0 and 1 are never misjudged. A true 63% is seen as:
+A shooter guesses high with probability `overconfidence`; `size` is drawn between `over_min` and
+`over_max`, or `under_min` and `under_max`. Both come from the seed (`MixSeed(shooter, target)`),
+so they do not jitter. Stress only ever raises a hopeful guess. 0 and 1 are never misjudged. A true
+63% is seen as:
 
 | untrained | amateur | trained | professional | elite |
 | --- | --- | --- | --- | --- |
-| 20–92% (never near 63) | 39–82% | 52–73% | 58–68% | 61–65% |
+| 30–56% or 88–100% | 41–58% or 76–97% | 52–79% | 58–68% | 61–65% |
+
+A poor shot can look like a sure thing to the green. Of untrained shooters facing a true 10%,
+about two in three call it even odds or better and one in three 80% or better; of amateurs, one in
+five call it even odds or better; nobody trained puts it above 20%.
 
 For a burst or string the single-shot misjudgement carries over as the same log-odds bias, and the
 inexperienced also lean toward counting each round as a fresh chance (`naive_belief`).
@@ -361,7 +382,9 @@ Ambushed by skill: 97 / 96 / 92 / 84 / 66%.
    The chance compared is that of the planned pull (`plan.perceivedChance`).
 6. `gain` = how much the true chance would rise if stopped, aimed, settled and recovered.
    Below minimum: ImproveAim if `perceived + gain` would clear it, else Hold.
-   Above it but under `patient_chance`, not under fire, `gain ≥ patient_gain`: ImproveAim.
+   Above it but under `patient_chance × (1 − panic[skill] × stress)`, not under fire,
+   `gain ≥ patient_gain`: ImproveAim. Stress so lowers both bars: the more shaken, the poorer the
+   shot they take.
    Otherwise Fire.
 
 `Ammo` counts magazines like the player's gear: a reload keeps the partial magazine.
@@ -799,7 +822,6 @@ free_aim_to_degrees = 1
 free_aim_interp_to_rate = 1
 drag_to_lag_seconds = 0.022
 strafe_to_degrees = 20
-strafe_share = 0.15
 still_kick_scale = 0.5
 reference_reach_cm = 55
 reference_drag = 1
@@ -854,9 +876,11 @@ risk_weight = 0, 1, 2, 3, 4
 max_risk = 1, 0.2, 0.08, 0.04, 0.02
 
 [perception]
-misjudge_min = 0.6, 0.35, 0.15, 0, 0
-misjudge_max = 1.9, 1, 0.45, 0.2, 0.1
-overconfidence = 0.5, 0.5, 0.5, 0.5, 0.5
+over_min = 1.5, 0.6, 0.15, 0, 0
+over_max = 5, 2.8, 0.8, 0.2, 0.1
+under_min = 0.3, 0.2, 0.1, 0, 0
+under_max = 1.4, 0.9, 0.45, 0.2, 0.1
+overconfidence = 0.8, 0.7, 0.55, 0.5, 0.5
 stress_widening = 0.5
 
 [memory]
@@ -941,7 +965,7 @@ lost_morale = 1.5
 min_chance_lethal = 0.35
 min_chance_less_lethal = 0.45
 discipline = -0.15, -0.07, 0, 0.05, 0.08
-panic = 0.5, 0.35, 0.2, 0.08, 0
+panic = 0.75, 0.6, 0.45, 0.3, 0.2
 scarcity = 0.3
 comfortable_spares = 2
 suppressive_chance = 0.1

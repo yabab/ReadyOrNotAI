@@ -48,7 +48,7 @@ struct Tuning {
         float freeAimRest = 0.2f;               // ...share left once it has come to rest
         float freeAimRate = 5.0f;               // 1/s it comes to rest, if the weapon says nothing
         float freeAimTurnRate = 90.0f;          // deg/s of turning that floats it fully again
-        float swayAdsMultiplier = 0.6f;         // weapon movement felt down the sights
+        float swayAdsMultiplier = 0.6f;         // what moving spoils, felt down the sights
         float zoomExponent = 0.3f;              // hand error / zoom^this, aiming through optics
         float wallFactor = 2.0f;                // x (1 + f * how much the wall crowds the weapon)
         float wallMargin = 50.0f;               // cm the arms and elbows need beyond the muzzle reach
@@ -71,7 +71,6 @@ struct Tuning {
         float freeAimInterpToRate = 1.0f;       // FreeAimInterpSpeed -> 1/s
         float dragToLagSeconds = 0.022f;        // InertiaDragAimRotation -> seconds behind the view
         float strafeToDegrees = 20.0f;          // InertiaDragStrafeRotation -> degrees at full strafe
-        float strafeShare = 0.15f;              // of that swing, what the shooter does not hold off
         float stillKickScale = 0.5f;            // the game kicks this much less when standing
 
         // Heft, which sets swing, settle and wobble. The game has no accuracy code that reads
@@ -142,11 +141,17 @@ struct Tuning {
     } modes;
 
     struct Perception {
-        // Size of the misjudgement in log-odds, drawn between min and max per seed.
-        PerSkill misjudgeMin{0.6f, 0.35f, 0.15f, 0.0f, 0.0f};
-        PerSkill misjudgeMax{1.9f, 1.0f, 0.45f, 0.2f, 0.1f};
-        PerSkill overconfidence{0.5f, 0.5f, 0.5f, 0.5f, 0.5f};  // share that guess too high
-        float stressWidening = 0.5f;            // misjudgement x (1 + f * stress)
+        // Size of the misjudgement in log-odds, drawn between min and max per seed. The
+        // green mostly guess high, and by far more than they ever guess low: a poor shot
+        // can look like a sure thing to them.
+        PerSkill overMin{1.5f, 0.6f, 0.15f, 0.0f, 0.0f};
+        PerSkill overMax{5.0f, 2.8f, 0.8f, 0.2f, 0.1f};
+        PerSkill underMin{0.3f, 0.2f, 0.1f, 0.0f, 0.0f};
+        PerSkill underMax{1.4f, 0.9f, 0.45f, 0.2f, 0.1f};
+        PerSkill overconfidence{0.8f, 0.7f, 0.55f, 0.5f, 0.5f};  // share that guess too high
+        // A guess that is too high is x (1 + f * stress). Stress never makes anyone think
+        // their chances worse.
+        float stressWidening = 0.5f;
     } perception;
 
     struct Memory {
@@ -242,7 +247,9 @@ struct Tuning {
         float minChanceLethal = 0.35f;
         float minChanceLessLethal = 0.45f;
         PerSkill discipline{-0.15f, -0.07f, 0.0f, 0.05f, 0.08f};  // added to the minimum
-        PerSkill panic{0.5f, 0.35f, 0.2f, 0.08f, 0.0f};  // minimum x (1 - panic * stress)
+        // The minimum, and the chance below which they wait for a better shot, x
+        // (1 - panic * stress): the more stressed, the poorer the shot they take.
+        PerSkill panic{0.75f, 0.6f, 0.45f, 0.3f, 0.2f};
         float scarcity = 0.3f;                  // added as ammunition runs out
         float comfortableSpares = 2.0f;         // this many spares = not scarce
         float suppressiveChance = 0.1f;         // minimum while under fire...

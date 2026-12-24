@@ -30,6 +30,7 @@ constexpr double kThinkEvery = 0.5;
 constexpr double kLately = 10.0;          // friends seen and enemies heard of within this count
 constexpr float kClose = 500.0f;          // an enemy newly in view this near ends a commitment
 constexpr float kArrived = 100.0f;
+constexpr float kSameDeadEnd = 250.0f;    // a spot this near a walk that failed is not tried next
 constexpr float kShortOf = 450.0f;        // an advance stops this far short of where they are thought to be
 constexpr float kDoorSide = 100.0f;       // where to stand to take a door
 constexpr float kWaitBack = 200.0f;       // ...and this much further back while someone else does
@@ -87,6 +88,12 @@ SDK::UInventoryComponent* InventoryOf(const Agent& agent) {
 bool Eligible(const Agent& agent) {
     if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return false;
     if (agent.surrenderLatched || agent.Impairment() > 0.5f) return false;
+    // Complying already, even before the game counts them as surrendered: nothing of ours moves them.
+    if (const auto* controller = ControllerOf(agent);
+        controller && game::IsAlive(controller->CurrentActivity) &&
+        game::IsA(controller->CurrentActivity, SDK::UCompliantActivity::StaticClass())) {
+        return false;
+    }
     const auto* character = CharacterOf(agent);
     return !character->bIsFleeing && !character->IsPlayingDead() && !character->IsTakingHostage();
 }
@@ -274,6 +281,7 @@ void Order(SDK::UWorld* world, Agent& agent, bool plain) {
 void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
     parts::At("starting to walk");
     State& s = agent.tactic;
+    activities::Mend(agent);
     StopWalk(agent);
     placement::Cancel(agent, now);
     search::Cancel(agent);
@@ -285,6 +293,7 @@ void StartWalk(SDK::UWorld* world, Agent& agent, const Vec3& to, double now) {
     }
     s.walking = true;
     s.walkTo = to;
+    s.walkFrom = agent.location;
     s.walkStarted = s.movedAt = now;
     s.walkDeadline = now + 8.0 + Flat(agent.location, to) / 120.0;
     s.reissues = 0;
@@ -297,6 +306,7 @@ Walked Walking(SDK::UWorld* world, Agent& agent, double now) {
     parts::At("watching them walk");
     State& s = agent.tactic;
     if (Flat(agent.location, s.walkTo) < kArrived && std::fabs(agent.location.z - kBodyHeight - s.walkTo.z) < 150) {
+        s.walkFails = 0;
         return Walked::There;
     }
     if (std::hypot(agent.velocity.x, agent.velocity.y) > 20) s.movedAt = now;
@@ -406,6 +416,7 @@ bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known,
             const auto& points = building.points[static_cast<std::size_t>(ways.farther)];
             const Vec3* best = nullptr;
             for (const Vec3& point : points) {
+                if (s.walkFails > 0 && Flat(point, s.deadEnd) < kSameDeadEnd) continue;
                 if (!best || game::Distance(point, enemy) > game::Distance(*best, enemy)) best = &point;
             }
             if (!best) return false;
@@ -453,6 +464,32 @@ void GiveUp(Agent& agent, const char* why) {
     s.unreachable = true;
     ++g_tally.unreachable;
     Note(agent, "gives up going: %s", why);
+}
+
+// A walk that did not arrive. A choice made again at once would send them into the same
+// thing, so the next is put off, longer each time in a row, and goes somewhere else.
+void CannotWalk(SDK::UWorld* world, Agent& agent, const char* why, double now) {
+    State& s = agent.tactic;
+    if (!game::Awake(world, agent.actor)) {
+        // Put to sleep by the game for being far off: nothing was wrong with the walk.
+        StopWalk(agent);
+        EndTask(agent);
+        s.path.clear();
+        return;
+    }
+    auto* controller = ControllerOf(agent);
+    const SDK::UObject* doing = controller ? controller->CurrentActivity : nullptr;
+    const float got = Flat(s.walkFrom, agent.location), wanted = Flat(s.walkFrom, s.walkTo);
+    s.deadEnd = s.walkTo;
+    s.noWalkUntil = now + std::min(40.0, 4.0 * static_cast<double>(1 << std::min(s.walkFails, 4)));
+    ++s.walkFails;
+    if (Cfg().trace) {
+        Log("tactics: walk failed %s: moved %.0f of %.0f cm, move status %d, activity %s, next try in %.0f s",
+            game::Name(agent.actor).c_str(), got, wanted,
+            controller ? static_cast<int>(controller->GetMoveStatus()) : -1,
+            game::IsAlive(doing) ? game::ClassName(doing).c_str() : "-", s.noWalkUntil - now);
+    }
+    GiveUp(agent, why);
 }
 
 // On to the step after the one reached.
@@ -709,7 +746,13 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             neoai::ThrowInput facts = ThrowFacts(agent, known, behind, false, now);
             facts.throughDoor = true;
             facts.seed = neoai::MixSeed(agent.id, static_cast<std::uint64_t>(way.doorIndex));
-            input.canThrow = neoai::DecideThrow(facts).use;
+            const neoai::ThrowDecision flash = neoai::DecideThrow(facts);
+            input.canThrow = flash.use;
+            if (cfg.trace) {
+                Log("tactics: flash at a door %s: %s (%s; contact %.1f s old, +-%.0f cm, %.0f cm off, friend near %d)",
+                    game::Name(agent.actor).c_str(), flash.use ? "yes" : "no", flash.reason, facts.contactAge,
+                    facts.uncertaintyRadius, facts.distance, static_cast<int>(facts.friendNear));
+            }
         });
     }
     // Following or giving ground, a door is only something to get through.
@@ -793,7 +836,7 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         case DoorStage::Approach: {
             if (s.walking) {
                 const Walked walked = Walking(world, agent, now);
-                if (walked == Walked::Failed) return GiveUp(agent, "cannot get to the door");
+                if (walked == Walked::Failed) return CannotWalk(world, agent, "cannot get to the door", now);
                 if (walked == Walked::Going) return;
                 StopWalk(agent);
             }
@@ -870,7 +913,7 @@ void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         return EndTask(agent);
     }
     const Walked walked = Walking(world, agent, now);
-    if (walked == Walked::Failed) return GiveUp(agent, "cannot get there");
+    if (walked == Walked::Failed) return CannotWalk(world, agent, "cannot get there", now);
     const Step& step = s.path[s.step];
     const rooms::Building& building = rooms::Get(world);
     if (step.way >= 0 && static_cast<std::size_t>(step.way) < building.ways.size() && walked == Walked::There) {
@@ -1106,7 +1149,8 @@ void ThinkPosture(SDK::UWorld* world, Roster& roster, Agent& agent, const Known&
     if (!plan && (posture == Posture::Advance || posture == Posture::Flank) && known.any) {
         plan = Flat(known.contact.believedLocation, s.enemyAt) > kMoved && now - s.plannedAt > 1.0;
     }
-    if (!plan || (posture != Posture::Follow && !known.any)) return;
+    if (!plan || (posture != Posture::Follow && !known.any) || now < s.noWalkUntil) return;
+    if (!game::Awake(world, agent.actor)) return;  // the game would not walk them
     Calm(agent);
     if (Plan(world, agent, posture, known, now)) {
         Begin(world, agent, now);

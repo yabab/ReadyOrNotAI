@@ -345,16 +345,16 @@ void Enter(Agent& agent) {
 }
 
 // For the trace: what a civilian who is not getting anywhere is doing instead.
-void LogStuck(const Agent& agent) {
+void LogStuck(SDK::UWorld* world, const Agent& agent) {
     auto* controller = agent.actor->Controller;
     if (!controller || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return;
     auto* brain = static_cast<SDK::ACyberneticController*>(controller);
     const SDK::UObject* doing = brain->CurrentActivity;
     static const SDK::FName cower = game::MakeName(L"tp_civ_cower");
-    Log("civilian %s: not moving: cower pose %d, activity %s, move status %d, speed %.0f",
+    Log("civilian %s: not moving: cower pose %d, activity %s, move status %d, speed %.0f, awake %d",
         game::Name(agent.actor).c_str(), static_cast<int>(agent.actor->IsTableMontagePlayingByName(cower)),
         doing ? game::ClassName(doing).c_str() : "-", static_cast<int>(brain->GetMoveStatus()),
-        std::hypot(agent.velocity.x, agent.velocity.y));
+        std::hypot(agent.velocity.x, agent.velocity.y), static_cast<int>(game::Awake(world, agent.actor)));
     if (!game::IsAlive(doing)) return;
     auto* activity = static_cast<const SDK::UBaseActivity*>(doing);
     Log("civilian %s: its activity: ours %d, started %d, paused %d, state %s, pause in combat %d, pause tracking %d",
@@ -409,7 +409,7 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
         } else {
             if (Speed2d(agent.velocity) > 20) s.movedAt = now;
             if (now > s.deadline || now - s.movedAt > 2.0) {
-                if (Cfg().trace || Cfg().stage) LogStuck(agent);
+                if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
                 if (s.reissues++ < 1 && now <= s.deadline) {
                     // Once more, with nothing around the move.
                     activities::Finish(agent, s.walk);

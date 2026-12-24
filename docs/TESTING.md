@@ -9,10 +9,9 @@ Close the game, then from `myMods\NeoAI`:
 
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
-Run `scripts\build.ps1` first only if the code has changed. Install also adds UE4SS, which NeoAI
-does not need. To leave it out: `scripts\uninstall.ps1`, then `scripts\install.ps1 -NoUe4ss`.
-UE4SS switches the game's console on (tilde, F10, F11) and binds keys of its own, Insert among
-them.
+Run `scripts\build.ps1` first only if the code has changed. Install adds no UE4SS (NeoAI does not
+need it; `-Ue4ss` adds it, and it switches the game's console on and binds keys of its own, Insert
+among them).
 
 Start the game as usual and load a mission. It was tested on `RoN_Valley_BarricadedSuspects_Core`.
 
@@ -132,8 +131,11 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
 * **Together or alone.** The practised keep with another of theirs they can see; the green fight
   alone.
 * **Throwables** (`Throwables`). A suspect who carries a grenade or a launcher uses it on where
-  they believe you are. Nobody is given any: in the game's data only the two Tower MLO rows carry
-  flashbangs, and nobody a launcher.
+  they believe you are. The game arms only the Lily Order on A New America (flashbangs).
+* **Grenades for soldiers and terrorists** (`[Grenades]`). Each of these has a 15% chance of one
+  flashbang: the Lily Order and Black Sentinel on A New America; the hired guns, not the pirates,
+  on 3 Letter Triad; the bank professionals (All Gods Burn); the veterans (Ides of March); the
+  terrorists of Neon Tomb and Relapse. `Chance=0` gives nobody any.
 * **Fire through cover** (`CoverFire`). Just after losing you (or on hearing you, for the
   practised) they may put rounds through what is in the way, with real ammunition and the game's
   penetration figures. The green do not know what stops a bullet.

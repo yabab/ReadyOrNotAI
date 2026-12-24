@@ -55,9 +55,9 @@ TEST(perception, guesses_at_63_percent_fall_in_these_ranges) {
         Skill skill;
         float lowFrom, lowTo, highFrom, highTo;
     };
-    const Band bands[] = {{Skill::Untrained, 0.203f, 0.483f, 0.756f, 0.919f},
-                          {Skill::Amateur, 0.385f, 0.545f, 0.707f, 0.822f},
-                          {Skill::Trained, 0.521f, 0.594f, 0.664f, 0.727f},
+    const Band bands[] = {{Skill::Untrained, 0.296f, 0.558f, 0.884f, 0.996f},
+                          {Skill::Amateur, 0.409f, 0.582f, 0.756f, 0.966f},
+                          {Skill::Trained, 0.521f, 0.606f, 0.664f, 0.791f},
                           {Skill::Professional, 0.582f, 0.630f, 0.630f, 0.675f},
                           {Skill::Elite, 0.606f, 0.630f, 0.630f, 0.653f}};
     for (const Band& band : bands) {
@@ -83,9 +83,26 @@ TEST(perception, error_shrinks_with_skill) {
         const Spread s = Guesses(0.63f, skill);
         CHECK_OP(s.meanError, <, previous);
         CHECK_OP(s.above, >, 2000);
-        CHECK_OP(s.below, >, 2000);
+        CHECK_OP(s.below, >, 500);
         previous = s.meanError;
     }
+}
+
+// Green fighters think a poor shot is a good one, many of them a sure thing. The practised
+// are not fooled.
+TEST(perception, the_green_think_a_poor_shot_is_a_good_one) {
+    auto share = [](float truth, Skill skill, float atLeast) {
+        int count = 0;
+        for (int i = 0; i < 5000; ++i)
+            count += PerceivedHitChance(truth, skill, 0, MixSeed(i, 7)) >= atLeast;
+        return count / 5000.0f;
+    };
+    CHECK_OP(share(0.10f, Skill::Untrained, 0.50f), >, 0.5f);   // one in two calls a 10% shot even odds or better
+    CHECK_OP(share(0.10f, Skill::Untrained, 0.80f), >, 0.15f);  // and many a near certainty
+    CHECK_OP(share(0.20f, Skill::Untrained, 0.80f), >, 0.3f);
+    CHECK_OP(share(0.10f, Skill::Amateur, 0.50f), >, 0.1f);
+    CHECK_OP(share(0.10f, Skill::Trained, 0.25f), ==, 0.0f);
+    CHECK_OP(share(0.10f, Skill::Professional, 0.15f), ==, 0.0f);
 }
 
 TEST(perception, stable_for_a_seed_and_rising_with_the_truth) {
@@ -114,4 +131,17 @@ TEST(perception, certainties_are_not_misjudged) {
 TEST(perception, stress_clouds_judgement) {
     CHECK_OP(Guesses(0.5f, Skill::Trained, 1).meanError, >,
              Guesses(0.5f, Skill::Trained, 0).meanError);
+}
+
+TEST(perception, stress_never_makes_a_shot_look_worse) {
+    for (std::uint64_t seed = 0; seed < 500; ++seed) {
+        for (Skill skill : {Skill::Untrained, Skill::Amateur, Skill::Trained, Skill::Professional, Skill::Elite}) {
+            float previous = 0;
+            for (int i = 0; i <= 10; ++i) {
+                const float p = PerceivedHitChance(0.15f, skill, i / 10.0f, seed);
+                CHECK_OP(p, >=, previous);
+                previous = p;
+            }
+        }
+    }
 }

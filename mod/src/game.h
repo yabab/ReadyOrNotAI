@@ -18,6 +18,9 @@ bool IsA(const SDK::UObject* object, const SDK::UClass* type);
 std::string Name(const SDK::UObject* object);
 std::string ClassName(const SDK::UObject* object);
 SDK::FName MakeName(const wchar_t* text);
+// False when the game has put them to sleep for being far from the player: they neither walk
+// nor animate.
+bool Awake(SDK::UWorld* world, const SDK::AActor* actor);
 
 SDK::UWorld* World();
 SDK::AReadyOrNotGameState* GameState(SDK::UWorld* world);

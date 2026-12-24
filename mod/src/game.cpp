@@ -240,4 +240,14 @@ bool Glimpsed(SDK::UWorld* world, const neoai::Vec3& from, SDK::AActor* viewer, 
     return false;
 }
 
+bool Awake(SDK::UWorld* world, const SDK::AActor* actor) {
+    const auto* manager = static_cast<const SDK::UReadyOrNotSignificanceManager*>(
+        SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::UReadyOrNotSignificanceManager::StaticClass()));
+    if (!IsAlive(manager)) return true;
+    for (int i = 0; i < manager->ActorsMadeIrrelevant.Num(); ++i) {
+        if (manager->ActorsMadeIrrelevant[i] == actor) return false;
+    }
+    return true;
+}
+
 }  // namespace mod::game

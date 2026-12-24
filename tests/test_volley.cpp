@@ -74,6 +74,52 @@ TEST(volley, the_formula_matches_sampled_strings) {
                FireStringOdds(head.shooter, head.target, 5).hitChance, 0.015);
 }
 
+// Every round's odds against the share of sampled rounds that cross the body, over still
+// and moving, calm and stressed, near and far, whole and part bodies, three guns. This is
+// the number the mod calls the true chance, against what its own shots then do.
+TEST(volley, every_round_lands_as_often_as_predicted) {
+    const WeaponData guns[] = {Carbine(), Pistol(), MachineGun()};
+    float worst = 0;
+    double predicted = 0, landed = 0;
+    int cases = 0;
+    for (const WeaponData& gun : guns) {
+        for (const float metres : {4.0f, 9.0f, 16.0f, 28.0f}) {
+            for (const float speed : {0.0f, 150.0f, 400.0f}) {
+                for (const float stress : {0.0f, 0.8f}) {
+                    for (int shown = 0; shown < 2; ++shown) {
+                        ShooterState s = Shooter(gun, Skill::Amateur, true, 1.0f);
+                        s.speed = speed;
+                        s.stress = stress;
+                        const TargetView t = shown ? Parts(metres, {BodyPart::Head, BodyPart::Torso, BodyPart::LeftArm})
+                                                   : WholeBody(metres);
+                        const AimSolution aim = SolveAim(s, t);
+                        const std::vector<Box> boxes = Boxes(t);
+                        for (const int round : {0, 1, 4}) {
+                            if (round > 0 && gun.fireModes == kSingleFire) continue;
+                            const float odds = RoundHitChance(s, t, round);
+                            int hits = 0;
+                            constexpr int kShots = 6000;
+                            for (int i = 0; i < kShots; ++i) {
+                                const AimOffset off = SampleStringShot(s, t, round, MixSeed(static_cast<std::uint64_t>(i), 31));
+                                hits += AnyHolds(boxes, aim.yawDegrees + off.yawDegrees, aim.pitchDegrees + off.pitchDegrees);
+                            }
+                            const float rate = static_cast<float>(hits) / kShots;
+                            worst = std::max(worst, std::fabs(rate - odds));
+                            predicted += odds;
+                            landed += rate;
+                            ++cases;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::printf("    %d cases: predicted %.2f%% on average, landed %.2f%%, worst case %.2f points out\n", cases,
+                100 * predicted / cases, 100 * landed / cases, 100 * worst);
+    CHECK_OP(worst, <, 0.03f);
+    CHECK_NEAR(landed / cases, predicted / cases, 0.005);
+}
+
 TEST(volley, the_muzzle_climbs_unless_held_down) {
     const FireInput in = Engaging(10, Skill::Amateur);
     const std::uint64_t seed = 7;

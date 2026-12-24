@@ -6,6 +6,7 @@
 
 #include <neoai/core.h>
 
+#include "config.h"
 #include "sdk.h"
 
 namespace mod::weapons {
@@ -21,6 +22,10 @@ struct Info {
 // logs what was found the first time each weapon is seen.
 const Info& Read(SDK::ABaseMagazineWeapon* weapon, double now);
 
+// Which kind of weapon this is. The game files PDWs with submachine guns and battle rifles
+// with assault rifles; what the gun is chambered for tells them apart.
+WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon);
+
 // The weapon's numbers with NeoAI.ini's fill-ins where the game leaves them unset: a
 // weight, and a recoil block for the machine guns. `note`, when given, says what was filled.
 neoai::WeaponData Filled(const Info& info, std::string* note = nullptr);
@@ -29,7 +34,10 @@ neoai::WeaponData Filled(const Info& info, std::string* note = nullptr);
 // also written into the weapon itself: whoever holds it gets the same. Call every so often
 // for weapons in hand; RestoreTuned gives them all the game's own values back.
 void Tune(SDK::ABaseMagazineWeapon* weapon);
-void RestoreTuned();
+// NeoAI says for itself how moving spoils an AI's aim, so while an AI holds a gun the game's
+// own spread per cm/s is taken off it; anyone else who holds it gets it back.
+void SteadyOnTheMove(SDK::ABaseMagazineWeapon* weapon, bool heldByAi);
+void RestoreTuned();  // gives back both
 
 void Clear();  // on a change of level
 

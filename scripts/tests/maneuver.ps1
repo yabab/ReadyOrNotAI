@@ -28,10 +28,12 @@ function Hear-Beyond($At, [double]$Seconds = 12, [double]$Health = 1, [double]$S
     [void](Stage "set who=$($At.who) health=$Health stress=$Stress")
     [void](Stage "face who=$($At.who) at=player")
     Start-Sleep -Milliseconds 500
+    # What they were set on before hearing anything: a choice made is kept for a while.
+    $held = [string](Fields "tactics who=$($At.who)").posture
     [void](Stage "noise who=player pos=$(Join-Point $At.beyond) tag=Gunshot loud=2.5")
     $result = [pscustomobject]@{ postures = [System.Collections.Generic.List[string]]::new()
         entries = [System.Collections.Generic.List[string]]::new()
-        heard = $false; opened = $false; moved = 0 }
+        heard = $false; opened = $false; moved = 0; held = $held }
     $until = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $until) {
         $t = Fields "tactics who=$($At.who)"
@@ -45,11 +47,19 @@ function Hear-Beyond($At, [double]$Seconds = 12, [double]$Health = 1, [double]$S
     return $result
 }
 function Say-Result($Who, $R) {
-    Write-Host ("  suspect {0}: heard {1}; {2}; entry {3}; door open {4}; {5:0} cm from the start" -f $Who, $R.heard,
+    Write-Host ("  suspect {0}: held {6}; heard {1}; {2}; entry {3}; door open {4}; {5:0} cm from the start" -f $Who, $R.heard,
         (($R.postures | Select-Object -Unique) -join ','), (($R.entries | Select-Object -Unique) -join ','),
-        $R.opened, $R.moved)
+        $R.opened, $R.moved, $R.held)
 }
 function Test-Pushes($R) { @($R.postures | Where-Object { $_ -eq 'advance' -or $_ -eq 'flank' }).Count -gt 0 }
+# The same, but for a push already under way when the noise was made, which may run its course.
+function Test-NewPush($R) {
+    $rest = @($R.postures)
+    if ($R.held -eq 'advance' -or $R.held -eq 'flank') {
+        while ($rest.Count -and $rest[0] -eq $R.held) { $rest = @($rest | Select-Object -Skip 1) }
+    }
+    @($rest | Where-Object { $_ -eq 'advance' -or $_ -eq 'flank' }).Count -gt 0
+}
 
 $out = Join-Path $repo ('out\tests\maneuver-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
@@ -117,7 +127,7 @@ try {
         $state = Fields "state who=$($at.who)"
         if ($r.heard -and $state.down -eq '0' -and [double]$state.health -lt 0.5) {
             $hurt++
-            if (Test-Pushes $r) { $hurtAdvances++ }
+            if (Test-NewPush $r) { $hurtAdvances++ }
         }
         else { Write-Host "  (not counted: health $($state.health), down $($state.down))" }
         Remove-Suspect $at.who

@@ -19,4 +19,5 @@ A rewrite of the AI in Ready or Not (built against v1.6.1).
     powershell -File scripts\install.ps1          # add -Dump to regenerate research\sdk
     powershell -File scripts\uninstall.ps1        # removes everything install added
 
-`tools/` holds the UE4SS dev build (in `tools/ue4ss/extracted`) and repak.
+`tools/` holds the UE4SS dev build (in `tools/ue4ss/extracted`, installed only by
+`scripts\install.ps1 -Ue4ss`) and repak.

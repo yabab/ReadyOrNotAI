@@ -18,6 +18,11 @@ struct Given {
     bool Any() const { return activity != nullptr; }
 };
 
+// The game crashes when it takes up a squad "regroup" job that has nobody left to regroup
+// on (seen after another suspect was removed), and anything done to an agent's jobs can make
+// it take the next one up. Such a job is pointed back at its owner, which completes it.
+void Mend(const Agent& agent);
+
 // Each returns nothing when the game would not make or take it.
 Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point);
 Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from);

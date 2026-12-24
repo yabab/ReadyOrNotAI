@@ -78,6 +78,7 @@ DIMENSIONS = (
     ('mode', lambda r: MODES[r['mode']] + (' round 1' if r['round'] == 0 else
                                            ' rounds 2-3' if r['round'] < 3 else ' rounds 4+')),
     ('stress', stress_band),
+    ('walking', lambda r: weapon(r) if r['speed'] > 50 else '(standing)'),
     ('predicted', odds_band),
 )
 

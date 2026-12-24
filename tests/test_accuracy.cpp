@@ -99,7 +99,7 @@ TEST(accuracy, zero_multipliers_do_not_mean_perfect_aim) {
     s.aimingDownSights = true;
     s.speed = 400;
     s.weapon.adsSpreadMultiplier = 0;
-    s.weapon.movingSpreadMultiplier = 0;
+    s.weapon.movingDegrees = 0;
     ShooterState still = s;
     still.speed = 0;
     CHECK_OP(AimErrorDegrees(s, At(10)), >=, AimErrorDegrees(still, At(10)));
@@ -189,12 +189,40 @@ TEST(accuracy, sights_help_only_as_far_as_they_are_raised) {
 
 TEST(accuracy, moving_penalty_depends_on_the_weapon) {
     ShooterState pistol = Rifleman();
-    pistol.weapon.movingSpreadMultiplier = 1.3f;
+    pistol.weapon.movingDegrees = 1.2f;
     ShooterState machineGun = Rifleman();
-    machineGun.weapon.movingSpreadMultiplier = 4.0f;
+    machineGun.weapon.movingDegrees = 7.0f;
     CHECK_NEAR(TrueHitChance(pistol, At(15)), TrueHitChance(machineGun, At(15)), 1e-6);
     pistol.speed = machineGun.speed = 300;
     CHECK_OP(TrueHitChance(machineGun, At(15)), <, TrueHitChance(pistol, At(15)) - 0.1f);
+}
+
+// Pistols and revolvers suffer least from moving, then PDWs, submachine guns, shotguns,
+// rifles, battle rifles and machine guns, whatever an individual gun's heft.
+TEST(accuracy, moving_spoils_more_the_bigger_the_kind_of_weapon) {
+    const float kinds[] = {1.2f, 1.8f, 2.4f, 3.2f, 4.2f, 5.4f, 7.0f};  // the mod's [WeaponClass]
+    for (const float speed : {120.0f, 240.0f, 400.0f}) {
+        float previousError = 0, previousLoss = 0;
+        for (const float degrees : kinds) {
+            ShooterState light = Rifleman(), heavy = Rifleman();
+            light.weapon.movingDegrees = heavy.weapon.movingDegrees = degrees;
+            // The lightest and the heaviest a gun of one kind can be.
+            light.weapon.handling.swayDegrees = heavy.weapon.handling.swayDegrees = 0.8f;
+            light.weapon.handling.strafeDegrees = heavy.weapon.handling.strafeDegrees = 8.0f;
+            light.weapon.handling.swayDegrees = 0.01f;
+            light.weapon.handling.strafeDegrees = 0.1f;
+            heavy.weapon.handling.swayDegrees = 40.0f;
+            heavy.weapon.handling.strafeDegrees = 170.0f;
+            const float still = TrueHitChance(Rifleman(), At(12));
+            light.speed = heavy.speed = speed;
+            const float least = AimErrorDegrees(light, At(12));
+            CHECK_OP(least, >, previousError);       // even its lightest is worse than the kind before
+            previousError = AimErrorDegrees(heavy, At(12));
+            const float loss = still - TrueHitChance(heavy, At(12));
+            CHECK_OP(loss, >, previousLoss);
+            previousLoss = loss;
+        }
+    }
 }
 
 TEST(accuracy, a_moving_or_crouched_target_is_harder) {

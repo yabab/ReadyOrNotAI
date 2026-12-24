@@ -4,6 +4,7 @@
 
 #include "agents.h"
 #include "game.h"
+#include "log.h"
 
 namespace mod::activities {
 namespace {
@@ -24,6 +25,7 @@ SDK::UBaseActivity* Create(SDK::UWorld* world, SDK::UClass* type) {
 }
 
 Given Hand(const Agent& agent, SDK::UBaseActivity* activity) {
+    Mend(agent);
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (!SDK::UActivityManager::GiveActivityTo(activity, character, true, false)) return {};
     return {activity, activity->Index};
@@ -70,6 +72,20 @@ Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, con
     return Hand(agent, activity);
 }
 
+void Mend(const Agent& agent) {
+    SDK::ACyberneticController* controller = ControllerOf(agent);
+    if (!controller) return;
+    auto mend = [&agent](SDK::UBaseActivity* activity) {
+        if (!game::IsAlive(activity) || !game::IsA(activity, SDK::URegroupActivity::StaticClass())) return;
+        auto* regroup = static_cast<SDK::URegroupActivity*>(activity);
+        if (game::IsAlive(regroup->Target)) return;
+        regroup->Target = agent.actor;
+        Log("%s: a regroup job with nobody to regroup on, pointed back at its owner", game::Name(agent.actor).c_str());
+    };
+    mend(controller->CurrentActivity);
+    for (int i = 0; i < std::min(controller->ActivityQueue.Num(), 32); ++i) mend(controller->ActivityQueue[i]);
+}
+
 bool Ours(const Agent& agent, const Given& given) {
     if (!given.activity || !game::IsAlive(given.activity, given.index)) return false;
     const SDK::ACyberneticController* controller = ControllerOf(agent);
@@ -90,6 +106,7 @@ bool Done(const Given& given) {
 void Finish(const Agent& agent, Given& given) {
     if (Ours(agent, given)) {
         auto* activity = const_cast<SDK::UBaseActivity*>(static_cast<const SDK::UBaseActivity*>(given.activity));
+        Mend(agent);
         ControllerOf(agent)->FinishActivity(activity, false, true);
     }
     given = {};

@@ -41,6 +41,7 @@ add_library(NeoAI SHARED
     src/fire.cpp
     src/game.cpp
     src/hook.cpp
+    src/kit.cpp
     src/lean.cpp
     src/log.cpp
     src/main.cpp
@@ -65,3 +66,6 @@ target_include_directories(NeoAI PRIVATE src)
 target_compile_options(NeoAI PRIVATE /W3 /MP /bigobj)
 target_compile_definitions(NeoAI PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(NeoAI PRIVATE neoai_sdk neoai_core minhook user32)
+# Symbols beside each build (NeoAI.pdb), so a fault's "NeoAI.dll+offset" can be traced to a line.
+target_compile_options(NeoAI PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(NeoAI PRIVATE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)

@@ -24,18 +24,6 @@ void ReadState(Agent& agent) {
     agent.compliant = actor->IsSurrendered() || actor->IsArrested();
 }
 
-WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon) {
-    switch (weapon->ItemClass) {
-        case SDK::EItemClass::IC_Pistol: return WeaponKind::Pistol;
-        case SDK::EItemClass::IC_SMG: return WeaponKind::Smg;
-        case SDK::EItemClass::IC_Shotgun: return WeaponKind::Shotgun;
-        case SDK::EItemClass::IC_LMG: return WeaponKind::Lmg;
-        case SDK::EItemClass::IC_Sniper: return WeaponKind::Sniper;
-        case SDK::EItemClass::IC_LessLethal: return WeaponKind::LessLethal;
-        default: return WeaponKind::Rifle;
-    }
-}
-
 }  // namespace
 
 void Agent::Decide(double now, std::string text) {
@@ -97,7 +85,7 @@ Gun ReadGun(const Agent& agent, double now) {
 
     // The class supplies only what the weapon itself does not say: how long the sights take
     // to settle, how much running adds, and a climb for the few with no recoil pattern.
-    neoai::WeaponProfile fallback = WeaponDefaults(KindOf(weapon));
+    neoai::WeaponProfile fallback = WeaponDefaults(weapons::KindOf(weapon));
     if (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
         weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal) {
         fallback.lethal = false;

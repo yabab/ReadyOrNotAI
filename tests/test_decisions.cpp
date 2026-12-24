@@ -176,6 +176,51 @@ TEST(decisions, panic_lowers_the_bar_for_the_untrained) {
     CHECK(DecideFire(in) != FireDecision::Fire);
 }
 
+// The same poor shot is taken more often the more stressed the shooter is, at every level
+// of experience, and nobody who took it calm holds it back stressed.
+TEST(decisions, stress_makes_poor_shots_likelier) {
+    for (Skill skill : {Skill::Untrained, Skill::Amateur, Skill::Trained, Skill::Professional, Skill::Elite}) {
+        for (const float truth : {0.08f, 0.15f, 0.25f}) {
+            int calm = 0, shaken = 0, panicked = 0;
+            for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+                auto fires = [&](float stress) {
+                    FireInput in = Shot(0, 20);
+                    in.shooter.skill = skill;
+                    in.shooter.stress = stress;
+                    in.shooter.secondsOnTarget = 10;  // nothing left to gain by waiting
+                    in.perceivedChance = PerceivedHitChance(truth, skill, stress, seed);
+                    return DecideFire(in) == FireDecision::Fire;
+                };
+                const bool a = fires(0), b = fires(0.5f), c = fires(1);
+                CHECK(!a || b);
+                CHECK(!b || c);
+                calm += a;
+                shaken += b;
+                panicked += c;
+            }
+            CHECK_OP(panicked, >=, shaken);
+            CHECK_OP(shaken, >=, calm);
+        }
+    }
+    // And over the three together it shows even in the best.
+    for (Skill skill : {Skill::Untrained, Skill::Trained, Skill::Elite}) {
+        int calm = 0, panicked = 0;
+        for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+            for (const float truth : {0.15f, 0.25f, 0.38f}) {  // all poor shots
+                for (const float stress : {0.0f, 1.0f}) {
+                    FireInput in = Shot(0, 20);
+                    in.shooter.skill = skill;
+                    in.shooter.stress = stress;
+                    in.shooter.secondsOnTarget = 10;
+                    in.perceivedChance = PerceivedHitChance(truth, skill, stress, seed);
+                    (stress > 0 ? panicked : calm) += DecideFire(in) == FireDecision::Fire;
+                }
+            }
+        }
+        CHECK_OP(panicked, >, calm);
+    }
+}
+
 TEST(decisions, nothing_to_shoot_means_hold_or_top_up) {
     FireInput in = Shot(0);
     in.target.visibleFraction = 0;

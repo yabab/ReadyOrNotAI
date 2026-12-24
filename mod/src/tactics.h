@@ -56,6 +56,10 @@ struct State {
     double walkStarted = 0, walkDeadline = 0, movedAt = 0;
     int reissues = 0;
     bool unreachable = false;
+    neoai::Vec3 walkFrom;                           // where they were when asked
+    int walkFails = 0;                              // walks in a row that did not arrive
+    double noWalkUntil = 0;
+    neoai::Vec3 deadEnd;                            // where the last of those was going
     bool focused = false;
     neoai::Vec3 focus;
 

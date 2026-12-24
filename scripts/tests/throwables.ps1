@@ -2,6 +2,7 @@
 # only the Tower mission's MLO suspects carry any.
 #   - one who loses sight of the player in the open throws it at where the player was, and it
 #     goes off near there;
+#   - one going after the player through a door flashes the room beyond first;
 #   - none throws with a friend beside that spot (practised), with nothing to throw, or with
 #     Throwables=0.
 # Throws and their reasons are read from the log (Debug Trace) and the stage. A case that could
@@ -74,6 +75,7 @@ try {
     [void](Stage 'navsample count=600 radius=7000' 120)
     $cast = Initialize-Cast
     Assert-That ($cast -ge 8) "characters to stage with ($cast armed suspects)"
+    $doors = Find-Doors    # before anyone is moved
 
     # Set aside for the friend case, before the first case uses them up.
     $practised = @()
@@ -150,6 +152,51 @@ try {
         if ($tried) { Assert-That ($count -eq 0) "$($case.what) nothing is thrown ($tried tried)" }
         else { Assert-That $false "could be staged: $($case.what)" }
     }
+
+    # ---- through a door ------------------------------------------------------------------
+    # The suspect sees the player through an open doorway, which then shuts. Not every one
+    # goes after them, and a flash that is weighed is not always used.
+    Set-Setting 'Features' 'Throwables' 1
+    Set-Setting 'Features' 'Tactics' 1
+    $flashed = 0; $weighed = 0; $bangs = 0; $tried = 0
+    foreach ($attempt in 1..10) {
+        if ($flashed -ge 1 -or $doors -lt 1) { break }
+        $at = Get-AtDoor -Skill 2
+        if (-not $at) { $at = Get-AtDoor }
+        if (-not $at) { break }
+        $who = $at.who
+        $name = Get-Name $who
+        [void](Stage 'release')
+        [void](Stage "give who=$who item=Grenade_Flashbang_V2")
+        [void](Stage "door id=$($at.door) action=open")
+        [void](Stage "teleport who=$who pos=$(Join-Point $at.mine)")
+        [void](Stage "teleport who=player pos=$(Join-Point $at.beyond)")
+        [void](Stage "set who=$who health=1 stress=0")
+        $seen = $false
+        foreach ($i in 1..12) {
+            [void](Stage "face who=$who at=player")
+            Start-Sleep -Milliseconds 200
+            $b = Fields "beliefs who=$who about=player"
+            if ($b.sightAge -and [double]$b.sightAge -ge 0 -and [double]$b.sightAge -lt 0.5) { $seen = $true; break }
+        }
+        if (-not $seen) { Write-Host "  suspect $who at door $($at.door) never saw the player"; Remove-Suspect $who; continue }
+        $tried++
+        $from = Get-LogMark
+        [void](Stage "door id=$($at.door) action=close")
+        Start-Sleep -Seconds 10
+        $asked = @(Get-Lines $from "tactics: flash at a door ${name}:")
+        $entries = @(Get-Lines $from "TACTICS ${name}: at a door:")
+        if ($asked.Count) { $weighed++ }
+        if ($entries -match 'at a door: flash') {
+            $flashed++
+            if (@(Get-Lines $from 'Grenade type \d+ went off at').Count) { $bangs++ }
+        }
+        Write-Host "  suspect $who at door $($at.door): $(($entries + $asked | ForEach-Object { $_ -replace '^.*?(at a door|flash at a door \S+):', '$1:' }) -join '; ')"
+        Remove-Suspect $who
+    }
+    Assert-That ($weighed -ge 1) "could be staged: a suspect with a flashbang at a door they mean to go through ($weighed of $tried)"
+    Assert-That ($flashed -ge 1) "one flashes the room before going in ($flashed)"
+    Assert-That ($bangs -ge 1) 'and the flashbang goes off'
 
     $log = Get-SessionLog
     $log | Where-Object { $_ -match 'TACTICS' } | Select-Object -Last 12 | ForEach-Object { Write-Host "  $_" }

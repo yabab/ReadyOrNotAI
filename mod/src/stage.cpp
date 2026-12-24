@@ -22,6 +22,7 @@
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
+#include "kit.h"
 #include "log.h"
 #include "melee.h"
 #include "movement.h"
@@ -369,40 +370,9 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
     return false;
 }
 
-// An item of the game's by its asset name, spawned on someone; null and `why` otherwise.
-SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
-                       const std::string& name, std::string& why) {
-    const std::wstring asset = Wide(name);
-    const std::wstring path = L"/Game/Blueprints/Items/" +
-                              std::wstring(folder == "suspect" ? L"WeaponsSuspect/" : L"WeaponsRevised/") + asset +
-                              L"." + asset + L"_C";
-    const SDK::FSoftClassPath soft = SDK::UKismetSystemLibrary::MakeSoftClassPath(SDK::FString(path.c_str()));
-    const auto reference = SDK::UKismetSystemLibrary::Conv_SoftClassPathToSoftClassRef(soft);
-    SDK::UClass* type = SDK::UKismetSystemLibrary::LoadClassAsset_Blocking(reference);
-    if (!type) {
-        why = "no such item class";
-        return nullptr;
-    }
-    SDK::FTransform transform{};
-    const SDK::FVector at = who->K2_GetActorLocation();
-    transform.Rotation.W = 1;
-    transform.Translation = at;
-    transform.Scale3D.X = transform.Scale3D.Y = transform.Scale3D.Z = 1;
-    SDK::AActor* actor = SDK::UGameplayStatics::BeginDeferredActorSpawnFromClass(
-        world, type, transform, SDK::ESpawnActorCollisionHandlingMethod::AlwaysSpawn, who,
-        SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
-    if (actor) actor = SDK::UGameplayStatics::FinishSpawningActor(actor, transform, SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
-    if (!game::IsA(actor, SDK::ABaseItem::StaticClass())) {
-        why = "spawn failed";
-        return nullptr;
-    }
-    actor->SetOwner(who);
-    return actor;
-}
-
 SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
                       const std::string& name, std::string& why) {
-    SDK::AActor* actor = SpawnItem(world, who, folder, name, why);
+    SDK::AActor* actor = kit::SpawnItem(world, who, folder, name, why);
     if (!actor) return nullptr;
     if (!game::IsA(actor, SDK::ABaseWeapon::StaticClass())) {
         why = "not a weapon";
@@ -1121,7 +1091,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         // Into their kit without taking it in hand: a grenade or a launcher.
         std::string why;
         const std::string item = c.Text("item", "Grenade_Flashbang_V2");
-        SDK::AActor* actor = SpawnItem(world, who->actor, c.Text("folder", "revised"), item, why);
+        SDK::AActor* actor = kit::SpawnItem(world, who->actor, c.Text("folder", "revised"), item, why);
         if (!actor || !game::IsAlive(who->actor->InventoryComp)) {
             return Reply(c, "fail", "%s", why.empty() ? "no inventory" : why.c_str()), true;
         }
@@ -1561,15 +1531,30 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
     return true;
 }
 
-// The game puts characters far from the player to sleep: they neither walk nor animate.
-bool Relevant(SDK::UWorld* world, const SDK::AActor* actor) {
-    const auto* manager = static_cast<const SDK::UReadyOrNotSignificanceManager*>(
-        SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::UReadyOrNotSignificanceManager::StaticClass()));
-    if (!game::IsAlive(manager)) return true;
-    for (int i = 0; i < manager->ActorsMadeIrrelevant.Num(); ++i) {
-        if (manager->ActorsMadeIrrelevant[i] == actor) return false;
+// The grenades and launchers in somebody's kit, by class, or "-".
+std::string Throwables(const Agent& agent) {
+    std::string out;
+    const SDK::UInventoryComponent* inventory = game::IsAlive(agent.actor) ? agent.actor->InventoryComp : nullptr;
+    if (!game::IsAlive(inventory)) return "-";
+    const int count = std::min(inventory->InventoryItems.Num(), 32);
+    for (int i = 0; i < count; ++i) {
+        SDK::ABaseItem* item = inventory->InventoryItems[i];
+        if (!game::IsAlive(item) || !(game::IsA(item, SDK::ABaseGrenade::StaticClass()) ||
+                                      game::IsA(item, SDK::AGrenadeLauncher::StaticClass()))) {
+            continue;
+        }
+        out += (out.empty() ? "" : ",") + game::ClassName(item);
     }
-    return true;
+    return out.empty() ? "-" : out;
+}
+
+// The mission roster entry an AI came from, or "-".
+std::string RowText(const Agent& agent) {
+    std::string out;
+    if (game::IsAlive(agent.actor)) {
+        for (const std::string& row : kit::RosterRows(agent)) out += (out.empty() ? "" : ",") + row;
+    }
+    return out.empty() ? "-" : out;
 }
 
 // True when the command is finished.
@@ -1599,10 +1584,11 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                                : agent->role == neoai::Role::Swat  ? "swat"
                                : agent->role == neoai::Role::Player ? "player"
                                                                     : "civilian";
-            Reply(c, "item", "id=%d role=%s ai=%d armed=%d weapon=%s archetype=%s down=%d pos=%.0f,%.0f,%.0f",
+            Reply(c, "item",
+                  "id=%d role=%s ai=%d armed=%d weapon=%s archetype=%s down=%d pos=%.0f,%.0f,%.0f carries=%s row=%s",
                   agent->index, role, agent->ai, armed, armed ? game::ClassName(weapon).c_str() : "-",
                   agent->archetype.empty() ? "-" : agent->archetype.c_str(), agent->down, agent->location.x,
-                  agent->location.y, agent->location.z);
+                  agent->location.y, agent->location.z, Throwables(*agent).c_str(), RowText(*agent).c_str());
         }
         Reply(c, "ok", "characters=%zu", roster->All().size());
         return true;
@@ -1669,7 +1655,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                               who->actor->IsTableMontagePlayingByName(game::MakeName(L"tp_civ_cower"));
         Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
-              who->location.x, who->location.y, who->location.z, static_cast<int>(Relevant(world, who->actor)));
+              who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)));
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is

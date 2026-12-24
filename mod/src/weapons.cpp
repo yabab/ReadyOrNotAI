@@ -30,6 +30,23 @@ struct Original {
     float firstShot = 1, ads = 1, growthPitch = 0, growthYaw = 0, returnShare = 0, returnSpeed = 0;
 };
 std::unordered_map<SDK::ABaseMagazineWeapon*, Original> g_tuned;
+// The game's spread per cm/s of guns it has been taken off: object slot and value.
+std::unordered_map<SDK::ABaseMagazineWeapon*, std::pair<int, float>> g_steadied;
+
+bool Chambered(const SDK::ABaseMagazineWeapon* weapon, std::initializer_list<const char*> calibres) {
+    if (weapon->AmmunitionTypes.Num() <= 0) return false;
+    const std::string round = weapon->AmmunitionTypes[0].ToString();  // a row name, "556x45FMJ"
+    for (const char* calibre : calibres) {
+        if (round.rfind(calibre, 0) == 0) return true;
+    }
+    return false;
+}
+
+const char* KindName(WeaponKind kind) {
+    constexpr const char* kNames[] = {"Pistol", "Smg",        "Rifle", "Shotgun",    "Lmg",
+                                      "Sniper", "LessLethal", "Pdw",   "BattleRifle"};
+    return kNames[static_cast<int>(kind)];
+}
 
 std::string ShortName(const SDK::UObject* weapon) {
     std::string name = game::ClassName(weapon);
@@ -195,6 +212,9 @@ void LogValues(SDK::ABaseMagazineWeapon* w, const Info& info) {
         static_cast<int>(w->DefaultFireMode), w->BurstBulletCount, w->AmmoMax, magazines.c_str(), w->MagIndex,
         static_cast<int>(w->bHitScan), static_cast<int>(w->bInfiniteAmmo));
 
+    Log("  counts as %s: moving adds up to %.1f degrees of aim error", KindName(KindOf(w)),
+        WeaponDefaults(KindOf(w)).movingDegrees);
+
     Fitted fitted[8];
     const int count = Attachments(w, fitted);
     for (int i = 0; i < count; ++i) {
@@ -220,6 +240,19 @@ void LogValues(SDK::ABaseMagazineWeapon* w, const Info& info) {
 }
 
 }  // namespace
+
+WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon) {
+    switch (weapon->ItemClass) {
+        case SDK::EItemClass::IC_Pistol: return WeaponKind::Pistol;
+        case SDK::EItemClass::IC_SMG:
+            return Chambered(weapon, {"57x28", "4.6x30"}) ? WeaponKind::Pdw : WeaponKind::Smg;
+        case SDK::EItemClass::IC_Shotgun: return WeaponKind::Shotgun;
+        case SDK::EItemClass::IC_LMG: return WeaponKind::Lmg;
+        case SDK::EItemClass::IC_Sniper: return WeaponKind::Sniper;
+        case SDK::EItemClass::IC_LessLethal: return WeaponKind::LessLethal;
+        default: return Chambered(weapon, {"762x51"}) ? WeaponKind::BattleRifle : WeaponKind::Rifle;
+    }
+}
 
 const Info& Read(SDK::ABaseMagazineWeapon* weapon, double now) {
     Entry& entry = g_weapons[weapon];
@@ -344,7 +377,37 @@ void Tune(SDK::ABaseMagazineWeapon* weapon) {
     }
 }
 
+void SteadyOnTheMove(SDK::ABaseMagazineWeapon* weapon, bool heldByAi) {
+    auto saved = g_steadied.find(weapon);
+    if (saved != g_steadied.end() && saved->second.first != weapon->Index) {
+        g_steadied.erase(saved);
+        saved = g_steadied.end();
+    }
+    if (!heldByAi) {
+        if (saved != g_steadied.end()) {
+            weapon->VelocitySpreadMultiplier = saved->second.second;
+            g_steadied.erase(saved);
+        }
+        return;
+    }
+    if (weapon->VelocitySpreadMultiplier == 0) return;
+    if (saved == g_steadied.end()) {
+        g_steadied.emplace(weapon, std::pair{weapon->Index, weapon->VelocitySpreadMultiplier});
+        Log("%s held by AI: the game's %.4f degrees of spread per cm/s taken off", ShortName(weapon).c_str(),
+            weapon->VelocitySpreadMultiplier);
+    }
+    weapon->VelocitySpreadMultiplier = 0;
+    const auto read = g_weapons.find(weapon);
+    if (read != g_weapons.end() && read->second.info.index == weapon->Index) {
+        read->second.info.data.velocitySpreadMultiplier = 0;
+    }
+}
+
 void RestoreTuned() {
+    for (const auto& [weapon, was] : g_steadied) {
+        if (game::IsAlive(weapon, was.first)) weapon->VelocitySpreadMultiplier = was.second;
+    }
+    g_steadied.clear();
     for (const auto& [weapon, was] : g_tuned) {
         if (game::IsAlive(weapon, was.index)) {
             GiveBack(weapon, was);
@@ -357,6 +420,7 @@ void RestoreTuned() {
 void Clear() {
     g_weapons.clear();
     g_tuned.clear();
+    g_steadied.clear();
 }
 
 }  // namespace mod::weapons

@@ -128,7 +128,7 @@ TEST(handling, spread_comes_from_the_weapon_itself) {
     const harness::DefaultTuningAfter restore;
     Tuning t;
     t.accuracy.handErrorDegrees = 0;  // leaves only what the weapon does
-    t.handling.swayDegrees = t.handling.strafeShare = 0;
+    t.handling.swayDegrees = 0;
     SetTuning(t);
 
     WeaponData d = Carbine();
@@ -158,6 +158,7 @@ TEST(handling, spread_comes_from_the_weapon_itself) {
     s = Shooter(d);
     s.replacesGameSpread = true;
     s.speed = 300;
+    s.weapon.movingDegrees = 0;   // the game's term alone, not what moving does to the aim
     CHECK_NEAR(AimErrorDegrees(s, target), 0.5 * std::sqrt(4.0 + 1 + 9) / root3, 1e-4);
     // Down its sights this shooter is narrowed 0.5x, which the game will not do for an AI.
     CHECK_NEAR(GameSpreadDegrees(s), 2 * AimErrorDegrees(s, target), 1e-4);
@@ -165,12 +166,14 @@ TEST(handling, spread_comes_from_the_weapon_itself) {
     s = Shooter(d);
     s.replacesGameSpread = true;
     s.speed = 300;
+    s.weapon.movingDegrees = 0;
     CHECK_NEAR(AimErrorDegrees(s, target), 0.5 * std::sqrt(4.0 + 9) / root3, 1e-4);
 
     d.spreadMultiplier = 0.5f;  // an attachment, which leaves movement alone
     s = Shooter(d);
     s.replacesGameSpread = true;
     s.speed = 300;
+    s.weapon.movingDegrees = 0;
     CHECK_NEAR(AimErrorDegrees(s, target), 0.5 * std::sqrt(1.0 + 9) / root3, 1e-4);
 
     // Each shot leaves the next one wider; it closes up again at the weapon's own rate.

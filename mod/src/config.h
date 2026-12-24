@@ -55,6 +55,17 @@ struct Config {
     bool launchers = true;         // fire a launcher a suspect carries
     bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
 
+    // [Grenades]: soldiers and terrorists the game arms without one (kit.h).
+    float grenadeChance = 0.15f;  // of each carrying one; 0 gives none
+    std::string grenadeItem = "Grenade_Flashbang_V2";
+    std::vector<std::string> grenadeRows{  // entries of the game's mission rosters
+        "sp_m_mlo", "sp_m_mlo_guard", "sp_blacksentinel", "sp_blacksentinel_guard",             // A New America
+        "sp_m_hired", "sp_m_hired_pro",                                                         // 3 Letter Triad
+        "sp_m_bankrobber_professional",                                                         // All Gods Burn
+        "sp_m_penthouse_rif", "sp_m_penthouse_smg", "sp_m_penthouse_pistol", "sp_m_penthouse_lmg",  // Ides of March
+        "sp_m_club_01", "sp_m_club_02", "sp_m_club_03", "sp_m_club_03_Zahir",                   // Neon Tomb
+        "sp_hospital_attackers", "sp_hospital_sneaky", "sp_hospital_elites"};                  // Relapse
+
     // [Mod]
     float overlayRange = 4000.0f;      // cm
     int overlayMaxAgents = 8;
@@ -97,7 +108,7 @@ struct Config {
     std::string leanTestRole;          // suspect, civilian, swat; empty = all
 };
 
-enum class WeaponKind { Pistol, Smg, Rifle, Shotgun, Lmg, Sniper, LessLethal };
+enum class WeaponKind { Pistol, Smg, Rifle, Shotgun, Lmg, Sniper, LessLethal, Pdw, BattleRifle };
 
 // A recoil block for a weapon the game gives none, in the same terms as the game's own.
 struct Recoil {

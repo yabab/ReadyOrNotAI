@@ -66,7 +66,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("handling", "free_aim_interp_to_rate", h.freeAimInterpToRate, 0, kBig);
     one("handling", "drag_to_lag_seconds", h.dragToLagSeconds, 0, 1);
     one("handling", "strafe_to_degrees", h.strafeToDegrees, 0, 180);
-    one("handling", "strafe_share", h.strafeShare, 0, 1);
     one("handling", "still_kick_scale", h.stillKickScale, 0, 1);
     one("handling", "reference_reach_cm", h.referenceReachCm, 5, 500);
     one("handling", "reference_drag", h.referenceDrag, 0.000001f, kBig);
@@ -121,8 +120,10 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("firemode", "max_risk", v.maxRisk, 0, 1);
 
     auto& p = t.perception;
-    many("perception", "misjudge_min", p.misjudgeMin, 0, 20);
-    many("perception", "misjudge_max", p.misjudgeMax, 0, 20);
+    many("perception", "over_min", p.overMin, 0, 20);
+    many("perception", "over_max", p.overMax, 0, 20);
+    many("perception", "under_min", p.underMin, 0, 20);
+    many("perception", "under_max", p.underMax, 0, 20);
     many("perception", "overconfidence", p.overconfidence, 0, 1);
     one("perception", "stress_widening", p.stressWidening, 0, 10);
 

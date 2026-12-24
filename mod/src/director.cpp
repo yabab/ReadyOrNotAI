@@ -9,12 +9,14 @@
 
 #include <neoai/orders.h>
 
+#include "activities.h"
 #include "agents.h"
 #include "civilian.h"
 #include "config.h"
 #include "cover.h"
 #include "fire.h"
 #include "game.h"
+#include "kit.h"
 #include "lean.h"
 #include "placement.h"
 #include "search.h"
@@ -25,6 +27,7 @@
 #include "natives.h"
 #include "orders.h"
 #include "overlay.h"
+#include "parts.h"
 #include "perf.h"
 #include "rooms.h"
 #include "senses.h"
@@ -558,12 +561,19 @@ void Frame() {
         g_lastThink = now;
         if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
         for (Agent* agent : g_roster.All()) {
+            if (g_change && agent->ai) activities::Mend(*agent);
+            if (g_change && Cfg().throwables && parts::On(parts::Part::Throwing)) {
+                parts::Run(parts::Part::Throwing, "arming a suspect", [&] { kit::Issue(world, *agent); });
+            }
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // So that every weapon's numbers are read, and logged, as soon as it is held.
             auto* weapon = agent->actor->GetEquippedWeapon();
             if (game::IsAlive(weapon)) {
                 weapons::Read(weapon, now);
-                if (g_change) weapons::Tune(weapon);
+                if (g_change) {
+                    weapons::Tune(weapon);
+                    weapons::SteadyOnTheMove(weapon, agent->ai && Cfg().aimModel);
+                }
             }
         }
     }

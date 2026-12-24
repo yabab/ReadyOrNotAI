@@ -90,7 +90,7 @@ struct WeaponHandling {
 struct WeaponProfile {
     float baseSpreadDegrees = 1.0f;     // first shot, hip, stationary (cone half-angle)
     float adsSpreadMultiplier = 0.5f;
-    float movingSpreadMultiplier = 2.0f; // at full running speed
+    float movingDegrees = 4.2f;         // aim error that moving adds, at a full run from the hip
     float recoilDegrees = 0.5f;         // added spread per recent shot
     float roundsPerMinute = 600.0f;
     int magazineCapacity = 30;

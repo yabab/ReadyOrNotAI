@@ -2,13 +2,14 @@
 #
 #   accuracy.ps1                     stage fights in game, then compare (exit 1 on disagreement)
 #   accuracy.ps1 -Plan smoke         two short scenarios: does the machinery work
+#   accuracy.ps1 -Plan moving        one walking shooter for each kind of weapon at 10 m
 #   accuracy.ps1 -Analyze a.log,b.log   compare saved logs again, without the game
 #
 # Each scenario puts one armed suspect and the player (god mode) at a chosen range with a
 # chosen share of the player in view, with either of them strafing or crouched and the
 # shooter's stress fixed, and records every round ([Debug] ShotLog).
 param(
-    [ValidateSet('full', 'smoke')]
+    [ValidateSet('full', 'smoke', 'moving')]
     [string]$Plan = 'full',
     [string[]]$Analyze,
     [string]$Out,
@@ -38,7 +39,19 @@ function New-Scenario {
        crouch = $Crouch; stress = $Stress; rounds = $Rounds; seconds = $Seconds }
 }
 
-$scenarios = if ($Plan -eq 'smoke') {
+$scenarios = if ($Plan -eq 'moving') {
+    # Pistol, PDW, submachine gun, shotgun, rifle, battle rifle, machine gun, on the move.
+    @(
+        (New-Scenario 'move-pistol'  'Secondary_G19_V2' 1000 -Move shooter -Rounds 90 -Seconds 150),
+        (New-Scenario 'move-pdw'     'Primary_P90' 1000 -Move shooter -Rounds 90 -Seconds 150),
+        (New-Scenario 'move-smg'     'Primary_MP5A3' 1000 -Move shooter -Rounds 90 -Seconds 150),
+        (New-Scenario 'move-shotgun' 'Primary_870mcs' 1000 -Move shooter -Rounds 40 -Seconds 150),
+        (New-Scenario 'move-rifle'   'Primary_M4A1' 1000 -Move shooter -Rounds 90 -Seconds 150),
+        (New-Scenario 'move-br'      'Primary_G3A3' 1000 -Move shooter -Rounds 90 -Seconds 150),
+        (New-Scenario 'move-lmg'     'Primary_M249' 1000 -Folder suspect -Move shooter -Rounds 90 -Seconds 150)
+    )
+}
+elseif ($Plan -eq 'smoke') {
     @(
         (New-Scenario 'rifle-8' 'Primary_M4A1' 800 -Rounds 20),
         (New-Scenario 'pistol-14' 'Secondary_G19_V2' 1400 -Rounds 20)

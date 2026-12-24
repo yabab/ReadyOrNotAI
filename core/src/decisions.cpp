@@ -143,7 +143,8 @@ Engagement DecideEngagement(const FireInput& input) {
         const bool worthIt = gain >= f.minGain && perceived + gain >= minimum;
         return verdict(worthIt ? FireDecision::ImproveAim : FireDecision::Hold);
     }
-    if (!input.underFire && perceived < f.patientChance && gain >= f.patientGain)
+    const float patience = f.patientChance * (1.0f - f.panic[skill] * Clamp01(shooter.stress));
+    if (!input.underFire && perceived < patience && gain >= f.patientGain)
         return verdict(FireDecision::ImproveAim);
     return verdict(FireDecision::Fire);
 }

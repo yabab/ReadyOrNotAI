@@ -1,8 +1,9 @@
-# Installs the loader, NeoAI.dll and UE4SS into the game. Undo with uninstall.ps1.
+# Installs the loader and NeoAI.dll into the game. Undo with uninstall.ps1.
 #   -Dump     also load Dumper-7, which writes an SDK to research\sdk on this launch
-#   -NoUe4ss  skip UE4SS
+#   -Ue4ss    also add the UE4SS developer tools. NeoAI does not need them; they switch the game's
+#             console on and bind keys of their own, Insert (NeoAI's on/off) among them
 #   -Built    folder with the built DLLs, when not build\neoai\bin\Release
-param([switch]$Dump, [switch]$NoUe4ss, [string]$Built)
+param([switch]$Dump, [switch]$Ue4ss, [string]$Built)
 
 . "$PSScriptRoot\common.ps1"
 Assert-GameClosed
@@ -53,10 +54,10 @@ if (-not $Dump) { Remove-Item "$mod\Dumper-7.dll", "$mod\Dumper-7.ini" -ErrorAct
 $load | Set-Content "$mod\load.txt" -Encoding ascii
 $installed.Add('NeoAI')
 
-if (-not $NoUe4ss) {
-    $ue4ss = Join-Path $RepoRoot 'tools\ue4ss\extracted'
-    Copy-Item "$ue4ss\dwmapi.dll" $bin -Force
-    Copy-Item "$ue4ss\ue4ss" $bin -Recurse -Force
+if ($Ue4ss) {
+    $tools = Join-Path $RepoRoot 'tools\ue4ss\extracted'
+    Copy-Item "$tools\dwmapi.dll" $bin -Force
+    Copy-Item "$tools\ue4ss" $bin -Recurse -Force
     $settings = Join-Path $bin 'ue4ss\UE4SS-settings.ini'
     (Get-Content $settings) `
         -replace '^MajorVersion =.*', 'MajorVersion = 5' `

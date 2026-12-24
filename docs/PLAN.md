@@ -49,21 +49,26 @@ has been played through a mission**: the checks place characters and ask one thi
   for one lost from sight, and suspects setting up on the way in before anyone turns up.
 - **Accuracy:** guns, and melee with hands or a knife. Predicted odds match hit rates in staged
   fights (design.md, "Measured in game"). Hits the game lets through cover are not modelled.
-- **Experience:** common suspects are Untrained. At a true 63% an untrained one sees 20-48% or
-  76-92% (never near the truth), a trained one 52-73%, a professional 58-68%.
+- **Experience:** common suspects are Untrained. At a true 63% an untrained one sees 30-56% or
+  88-100% (never near the truth), a trained one 52-79%, a professional 58-68%. The green mostly
+  overrate: two in three call a 10% shot even odds or better. Stress only ever makes a shot look
+  better, and lowers the odds they will settle for.
+- **Moving:** spoils aim by kind of weapon: pistol least, then PDW, submachine gun, shotgun,
+  rifle, battle rifle, machine gun.
 - **Placement and leaning:** all six directions, after contact and before it.
 - **Problems 1-7:** addressed (the stock game already counted ammo). Door breaches and screams
   stress those who hear them, once each.
 - **Suspects' full package:** push, hold or give ground; open and kick doors and throw a flash
   before going in; move from room to room; the practised pair up, the rest fight alone.
 - **Shooting through cover:** only at where they last saw or heard you.
-- **Throwables and launchers:** used when the suspect carries one. Most carry none.
+- **Throwables and launchers:** used when the suspect carries one. Soldier factions and the
+  terrorists of Neon Tomb and Relapse now and then carry a flashbang (15%).
 - **SWAT orders 1-5:** all five. Member keys are F8 to F11.
 - **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
   your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.
 
 **Cannot be done with what the game has:** suspects do not crouch (no animation for it).
 
-**Yours to decide:** whether more suspects should carry grenades or launchers; whether the G3A3
+**Yours to decide:** whether any suspect should carry a launcher; whether the G3A3
 obeys its long low ready (`G3A3LowReady=1`); whether posture, stress and injury should weigh on the
 AI alone.
