@@ -126,6 +126,8 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
 - After an officer has been told to equip a weapon, even back to the one they started with, they
   cannot deploy the shield: they take it out when asked and put it away at once. The equip order
   probably lingers, and may be blocking other equipment too; check the rest.
+- "Move To" further than some distance is not carried out: the officer tries to "Move To" a spot
+  in the room they are already in. This behaviour probably needs overriding or rewriting.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
