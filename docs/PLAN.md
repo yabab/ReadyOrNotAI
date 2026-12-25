@@ -130,6 +130,17 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
   try to "Move To" in the same room they're already in. This is probably behavior we'll need to
   override/rewrite. (A threshold is the boundary between logical AI zones in the map, like doors
   and passageways.)
+- The player character still says the team name instead of the codename when addressing an
+  individual through their keybind menu. The game has player character audio lines for the
+  codenames, we need to use those.
+- Revise the logic behind incapacitation as opposed to death. If incapacitation is consistently
+  achievable through the employment of the right ammo type and shot placement, treat
+  incapacitation as a clean arrest for ranking purposes. If it isn't, we need to make it so.
+  - JHP rounds cause massive damage to flesh, so those kill easier; though are ineffective
+    against armor.
+  - AP rounds defeat armor, but usually pass clean through flesh and deal less damage; thus more
+    easily incapacitate rather than kill, something that should be even easier to achieve when
+    placing AP shots in limbs as opposed to the torso.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
