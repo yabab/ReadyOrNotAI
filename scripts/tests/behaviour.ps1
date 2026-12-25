@@ -74,7 +74,7 @@ function Send-HeardGunshot($Id) {
     $from = (Get-SessionLog).Count
     Send-Gunshot $Id
     Start-Sleep -Milliseconds 700
-    $log = Get-SessionLog   # a list handed over whole: piped straight from, it is one object
+    $log = Get-SessionLog
     return [bool](@($log | Select-Object -Skip $from) -match "\] heard: $name Gunshot by BasePlayer")
 }
 # The next suspect who hears such a shot at once, after $Quiet seconds of nothing.
@@ -217,7 +217,7 @@ try {
     Assert-That $bang.Ok "a flashbang can be set off ($($bang.Message))"
     if ($bang.Ok) {
         Start-Sleep -Seconds 2
-        $log = Get-SessionLog   # a list handed over whole: piped straight from, it is one object
+        $log = Get-SessionLog
         $lines = @($log | Select-Object -Skip $from)
         Assert-That ([bool]($lines -match '\] Grenade type ')) 'the mod is told it went off'
         $m = Get-Mind $s.id

@@ -281,7 +281,7 @@ try {
             if (-not $made.Ok) { Note-Unanswered "P5: no shot could be made near $id ($($made.Message))" }
         }
         Start-Sleep -Seconds 10
-        $log = Get-SessionLog   # handed over whole: piped straight from the call it is one object
+        $log = Get-SessionLog
         $seen = @($log | ForEach-Object {
                 if ($_ -match 'civilian (\S+): the game weighs action (\d+) (\S*)') { "$($Matches[2]) $($Matches[3])" }
             } | Sort-Object -Unique)

@@ -120,7 +120,7 @@ try {
         $line = $null
         foreach ($i in 1..20) {
             Start-Sleep -Milliseconds 500
-            $log = Get-SessionLog   # (piped straight from the call, the log would be a single object)
+            $log = Get-SessionLog
             $line = $log | Select-Object -Skip $from | Where-Object { $_ -match $pattern } | Select-Object -First 1
             if ($line) { break }
         }

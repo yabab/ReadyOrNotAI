@@ -63,9 +63,19 @@ try {
         Assert-That $armed.Ok "arm $weapon ($($armed.Message))"
     }
 
+    # Placed afresh: the strafing above leaves both wherever it took them, a wall between
+    # them included.
+    [void](Send-Stage "place shooter=$shooter target=player dist=900 covermin=0.9 seed=4")
+    Start-Sleep -Seconds 2
     $scan = Send-Stage "scan shooter=$shooter target=player step=3"
     $struck = @($scan.Items | Where-Object { $_ -match '^row \d+ (\S+)' -and $Matches[1] -match '[HTPaAlL]' }).Count
     Assert-That ($struck -ge 20) "a scan strikes the player in $struck rows"
+    if ($struck -lt 20) {
+        # Enough to tell a blocked line from a broken scan.
+        $behind = @($scan.Items | Where-Object { $_ -match '^row \d+ \S*#' }).Count
+        Write-Host "info rows with something nearer in the way: $behind"
+        Write-Host "info $(@($scan.Items | Where-Object { $_ -match '^view ' })[0])"
+    }
 }
 finally {
     Stop-GameTest

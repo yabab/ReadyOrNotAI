@@ -170,9 +170,11 @@ function Read-NewLog {
 }
 
 # Every line read so far in this session.
+# Every line of the game's log so far, one by one: handed over whole, a list is a single
+# object to @() and the pipeline, and a search of it finds nothing (no faults, ever).
 function Get-SessionLog {
     [void](Read-NewLog)
-    return , $script:Session.Lines
+    return $script:Session.Lines
 }
 
 function Test-GameAlive {
