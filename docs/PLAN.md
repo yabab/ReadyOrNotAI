@@ -39,9 +39,10 @@
 
 **Movement and civilians.** "Make a pass on Movement and Civilian routines and rewrite as you see fit."
 
-## Where it stands (2026-12-24)
-Everything below is built and passes its staged checks in the game (`scripts/tests`). **None of it
-has been played through a mission**: the checks place characters and ask one thing at a time.
+## Where it stands (2026-12-25)
+Everything below is built. **Most of it has not been re-checked in the game since the last changes**
+(see "What is left"), and **none of it has been played through a mission**: the staged checks
+(`scripts/tests`) place characters and ask one thing at a time.
 
 - **Senses:** what AI have seen and heard decides whom they may target and where they aim, look and
   go, as well as surprise and peeking. No tracking through walls; sounds are placed roughly.
@@ -70,11 +71,42 @@ has been played through a mission**: the checks place characters and ask one thi
 - **Codenames:** red team is Alpha and Bravo, blue Charlie and Delta. Each stands beside the
   officer's name at the bottom right, and the list reads Alpha to Delta from the top.
 - **Lowering your weapon near a wall:** by how far it sticks out as fitted, not by the margins
-  typed into the game's data (`LowReadyByLength=1`).
+  typed into the game's data (`LowReadyByLength=1`). AI leave out the G3A3's extra 2 m too
+  (`G3A3LowReady=0`).
 - **Posture, stress and injury on your own rounds:** built, off (`PlayerPenalties=0`).
 - **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
   your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.
 
 **Cannot be done with what the game has:** suspects do not crouch (no animation for it).
 
-**Yours to decide:** whether the G3A3 obeys its long low ready (`G3A3LowReady=1`; off).
+## What is left (2026-12-25)
+
+**Your four points about hit chance**
+
+| point | where it stands |
+| --- | --- |
+| The true chance is honoured | Walking shooters: 23% predicted, 26% hit, over 622 rounds. One spot, peeking past a corner, was predicted wrongly; fixed. The full `accuracy.ps1` run is still to do |
+| Moving spoils aim by kind of weapon | Met: a unit test holds the order, and the game matched the walking odds within sampling error |
+| The inexperienced take poor shots for sure ones | Met: at 25 m the untrained believed 79% of shots that were 16% true; the trained 48% of 41% |
+| Stress brings more poor shots | **Not shown.** At 25 m calm and stressed both fire. `judgement.ps1` now asks at 36 m; if the stressed fire no more there, the rule needs changing |
+
+**To run in the game, on the current build:** `judgement`, `accuracy`, `accuracy -Plan moving`,
+`lowready`, `launchers`, `penalties`, `grenades`, `ui`, `stage`, `orders`, `throwables`,
+`civilians`, `maneuver`, `melee`, `soak`, `tactics`, `coverfire`, `behaviour`, `movement`,
+`senses`, `stress`, `silhouette`, `recoil`.
+
+**Fixed and waiting for those runs to confirm**
+- A shooter peeking past a corner was taken to have a blocked gun, and held fire.
+- The checks' log reader handed the whole log over as one item. In `ui`, `lowready`, `launchers`,
+  `penalties`, `grenades` and `judgement` a "no faults" line could not fail, and `judgement` and
+  `penalties` read no rounds at all. `ui`'s earlier pass says nothing about faults.
+- `stage.ps1` scanned after both characters had strafed, sometimes into a wall.
+- Flashing a room before going in crashed on a regroup (`throwables.ps1`).
+
+**Open**
+- In one staged case on the Valley's upper floor, fleeing and hiding civilians found nowhere to
+  go. The log now says why each spot was passed over (`civilians.ps1`).
+
+**Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
+
+**Yours:** play a mission through. The order menus have only been tried with keyboard and mouse.
