@@ -151,6 +151,9 @@ are under "Found in live play".
   cleared properly. Only the first SWAT AI in the queue actually moves into the final room, the
   other three stand waiting in the passageway. (Unchecked: may share a cause with the "Move To"
   item, as both involve a threshold.)
+- Numbers should lower stress and increase morale. AI's that come together and/or are aware of
+  each other when in contact with SWAT should have their stress lowered and their morale
+  increased. Check what the code does now and improve it.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
