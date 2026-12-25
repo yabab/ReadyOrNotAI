@@ -147,6 +147,10 @@ are under "Found in live play".
   door to swing towards the person. Close is still close, no change and the secondary action is
   only available when the normal open or peek command is available. Place the action with its own
   help line in the UI.
+- "Move -> Clear" command for certain rooms that have a passageway between rooms isn't being
+  cleared properly. Only the first SWAT AI in the queue actually moves into the final room, the
+  other three stand waiting in the passageway. (Unchecked: may share a cause with the "Move To"
+  item, as both involve a threshold.)
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
