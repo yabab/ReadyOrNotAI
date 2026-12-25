@@ -120,6 +120,8 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
 - "Swap With" names the officers wrongly: "1. (Alpha)" when Alpha is not first in the queue, and
   "2. (Open)", "3. (Open)", "4. (Open)" for the rest. Each entry should give the queue position
   and that officer's codename, with no parentheses.
+- "Fall In" makes officers restrain people and collect evidence. Take that behaviour out of the
+  order.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
