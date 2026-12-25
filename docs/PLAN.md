@@ -107,6 +107,12 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
 - In one staged case on the Valley's upper floor, fleeing and hiding civilians found nowhere to
   go. The log now says why each spot was passed over (`civilians.ps1`).
 
+**Found in live play (2026-12-25)**
+- Focus and Cover orders work the same. Check whether their code does anything different; if it
+  does not, take one of the two off the individual command menu.
+- Civilians' "Move to Exit" behaviour does not seem to work any more. The log of that session is
+  kept in `out/tests/live-20261225-0522/neoai.log` (this PC only).
+
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
 **Yours:** play a mission through. The order menus have only been tried with keyboard and mouse.
