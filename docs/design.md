@@ -588,7 +588,7 @@ the `movementSpread` field and its subtraction in `fire.cpp`.
 | `turnRate` | how fast the aim direction is turning now, deg/s |
 | `recentShots` | rounds fired in this spell of firing. Reset after about 2 s quiet, **not 0.5 s**: the core fades their effect itself |
 | `secondsSinceShot` | time since the last round, −1 if none yet |
-| `clearanceCm` | line trace from the eyes along the aim against world geometry only (not characters); 0 if nothing within 3 m |
+| `clearanceCm` | line trace from the eyes along the aim against world geometry only (not characters); 0 if nothing within 3 m. If the line to the chest would count the gun as blocked, the parts in view are tried instead, head first: peeking past a corner is not being up against a wall |
 | `replacesGameSpread` | false (see E) |
 
 ### C. Target view

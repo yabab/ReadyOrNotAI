@@ -212,6 +212,31 @@ bool LookAt(SDK::UWorld* world, Agent& agent, const Agent& target, const Ray& ra
     return true;
 }
 
+// Free space ahead of the gun, cm, toward what it would be pointed at. Peeking past a corner,
+// the corner is a hand's width ahead on the line to a chest that cannot be seen, and nothing
+// is ahead on the line to the head that can.
+float Ahead(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& eyes, const neoai::Vec3& chest,
+            const neoai::BodyView& body, float blockedCm) {
+    const auto toward = [&](const neoai::Vec3& point) {
+        const neoai::Vec3 line = Between(eyes, point);
+        const float length = std::max(game::Distance(eyes, point), 1.0f);
+        const float wall = body::Clearance(world, agent.actor, eyes,
+                                           {line.x / length, line.y / length, line.z / length}, blockedCm);
+        // Whoever is standing there to be shot is not a wall.
+        return wall < length - 50.0f ? wall : 0.0f;
+    };
+    const float ahead = toward(chest);
+    if (!(ahead > 0 && ahead < blockedCm) || !body.measured) return ahead;
+    const float yaw = std::atan2(chest.y - eyes.y, chest.x - eyes.x);
+    const float acrossX = -std::sin(yaw), acrossY = std::cos(yaw);  // the shooter's right
+    for (const neoai::PartView& part : body.parts) {  // the head first
+        if (!part.placed || !(part.visible > 0)) continue;
+        const float other = toward({chest.x + acrossX * part.right, chest.y + acrossY * part.right, chest.z + part.up});
+        if (!(other > 0) || other >= blockedCm) return other;
+    }
+    return ahead;
+}
+
 // Where the model pointed a round, and what it threw it off by.
 struct Laid {
     neoai::AimSolution point;
@@ -562,15 +587,7 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
 
     neoai::ShooterState shooter = ShooterOf(agent, gun, now);
     shooter.secondsOnTarget = static_cast<float>(now - agent.targetSince);
-    {
-        const neoai::Vec3 line = Between(eyes, chest);
-        const float length = std::max(game::Distance(eyes, chest), 1.0f);
-        const float wall = body::Clearance(world, agent.actor, eyes,
-                                           {line.x / length, line.y / length, line.z / length},
-                                           gun.profile.handling.blockedCm);
-        // Whoever is standing there to be shot is not a wall.
-        shooter.clearanceCm = wall < length - 50.0f ? wall : 0.0f;
-    }
+    shooter.clearanceCm = Ahead(world, agent, eyes, chest, view.body, gun.profile.handling.blockedCm);
     const float trueChance = neoai::TrueHitChance(shooter, view);
     const float perceived = neoai::PerceivedHitChance(trueChance, agent.skill, agent.stress,
                                                       neoai::MixSeed(agent.id, target.id));
