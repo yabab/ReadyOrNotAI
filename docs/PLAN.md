@@ -159,6 +159,11 @@ are under "Found in live play".
   pulls the other member of the team; it shouldn't, it should be performed by the individual
   clearing the room. There's probably more instances of this in the code, I've experienced it
   several times but only pinpointed the reason for this particular example I've given you.
+- 'Search and Secure', the command that unlocks at the end of levels and lets the SWAT AI roam
+  the level and restrain civilians, incapacitated or dead suspects and collect evidence isn't
+  working. I suspect 'Search Room' and 'Search Area' might be suffering in the same way.
+  (The log as it stood when this was reported: `out/tests/live-20261225-1908/neoai.log`, this
+  PC only.)
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
