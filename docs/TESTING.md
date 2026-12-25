@@ -384,6 +384,14 @@ the number of steps that failed:
 | `movement.ps1` | about 7 min | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, waits rather than cross your sights; the surrendered are left alone; nobody shoots running. All passed. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
 | `civilians.ps1` | about 4 min | each temperament to a shot far off and close; runners and hiders set off and keep clear of the shot; a gun on them; nothing from what they have not sensed; your shout; a round you really fire is heard; `Civilians=0` leaves them alone. All passed. It goes near them first: the game puts those far from you to sleep |
 | `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
+| `ui.ps1` | 3 min | the member keys are listed on the game's controls screen, a changed key works and holds after a restart; red is Alpha and Bravo, and the squad list reads Alpha to Delta. All passed. It puts `Input.ini` back |
+| `lowready.ps1` | not timed | the player's weapons are lowered near a wall by their length as fitted: the G3A3, a silencer, a short barrel, a pistol, two shotguns with no muzzle point; off with the mod |
+| `launchers.ps1` | not timed | one soldier in a mission gets a launcher and a pistol, loses their long guns, and can fire it |
+| `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
+| `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
+| `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
+| `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
+| `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it
