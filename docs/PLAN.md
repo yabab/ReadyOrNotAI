@@ -165,6 +165,11 @@ are under "Found in live play".
   working. I suspect 'Search Room' and 'Search Area' might be suffering in the same way.
   (The log as it stood when this was reported: `out/tests/live-20261225-1908/neoai.log`, this
   PC only.)
+- Check if there's already coded behavior that lets AI suspects place themselves for an ambush.
+  The idea is that once shooting, explosions, yelling and screaming start happening the suspect
+  AI's from other areas of a level have a random chance of pre-placing themselves in protected
+  positions and already have their sights trained on doors, passageways and other chokepoints
+  throughout the level to ambush incoming SWAT. If there isn't, create it.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
