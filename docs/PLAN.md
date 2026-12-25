@@ -123,6 +123,9 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
   with no parentheses. During a stack up it is correct.
 - "Fall In" makes officers restrain people and collect evidence. Take that behaviour out of the
   order.
+- After an officer has been told to equip a weapon, even back to the one they started with, they
+  cannot deploy the shield: they take it out when asked and put it away at once. The equip order
+  probably lingers, and may be blocking other equipment too; check the rest.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
