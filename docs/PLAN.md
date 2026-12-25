@@ -117,9 +117,10 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
   should read `<Codename>: <Name>`.
 - An individual order flashes on screen in that officer's team colour. It should use the special
   yellow of individual orders (not the Gold team's colour).
-- "Swap With" names the officers wrongly: "1. (Alpha)" when Alpha is not first in the queue, and
-  "2. (Open)", "3. (Open)", "4. (Open)" for the rest. Each entry should give the queue position
-  and that officer's codename, with no parentheses.
+- "Swap With" names the officers wrongly when ordered while the squad is standing around in
+  "Fall In": "1. (Alpha)" when Alpha is not first in the queue, and "2. (Open)", "3. (Open)",
+  "4. (Open)" for the rest. Each entry should give the queue position and that officer's codename,
+  with no parentheses. During a stack up it is correct.
 - "Fall In" makes officers restrain people and collect evidence. Take that behaviour out of the
   order.
 
