@@ -153,7 +153,8 @@ are under "Found in live play".
   item, as both involve a threshold.)
 - Numbers should lower stress and increase morale. AI's that come together and/or are aware of
   each other when in contact with SWAT should have their stress lowered and their morale
-  increased. Check what the code does now and improve it.
+  increased. Check what the code does now. The code should only be improved if it doesn't already
+  behave the way I described.
 - When I send an individual to move and clear a room alone and that room has an adjacent room the
   AI automatically wants to move and clear itself to do a thorough job, that secondary command
   pulls the other member of the team; it shouldn't, it should be performed by the individual
