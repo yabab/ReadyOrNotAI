@@ -41,8 +41,9 @@
 
 ## Where it stands (2026-12-25)
 Everything below is built. **Most of it has not been re-checked in the game since the last changes**
-(see "What is left"), and **none of it has been played through a mission**: the staged checks
-(`scripts/tests`) place characters and ask one thing at a time.
+(see "What is left"): the staged checks (`scripts/tests`) place characters and ask one thing at a
+time. On 2026-12-25 you played a couple of levels and the AI was not broken. The faults you found
+are under "Found in live play".
 
 - **Senses:** what AI have seen and heard decides whom they may target and where they aim, look and
   go, as well as surprise and peeking. No tracking through walls; sounds are placed roughly.
@@ -144,4 +145,4 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
-**Yours:** play a mission through. The order menus have only been tried with keyboard and mouse.
+**Untried:** the order menus have only been tried with keyboard and mouse.
