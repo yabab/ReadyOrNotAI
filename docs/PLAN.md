@@ -112,6 +112,11 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
   does not, take one of the two off the individual command menu.
 - Civilians' "Move to Exit" behaviour does not seem to work any more. The log of that session is
   kept in `out/tests/live-20261225-0522/neoai.log` (this PC only).
+- Titles of the individual command menus do not match: the generic one shows the officer's name
+  ("Tan"), the contextual one shows none, and the member-key one only the codename. All three
+  should read `<Codename>: <Name>`.
+- An individual order flashes on screen in that officer's team colour. It should use the special
+  yellow of individual orders (not the Gold team's colour).
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
