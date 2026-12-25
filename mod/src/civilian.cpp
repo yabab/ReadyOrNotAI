@@ -243,6 +243,7 @@ void Seek(Agent& agent) {
     s.soughtFrom = s.danger;
     s.soughtAt = -100;
     s.tries = 0;
+    s.unreachable = s.taken = s.unsuited = 0;
     s.best = -1;
 }
 
@@ -253,6 +254,7 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
     const float half = Half(agent);
     const Vec3 start{agent.location.x, agent.location.y, agent.location.z - half};
     ++s.tries;
+    bool walked = false;
     SDK::FVector out{};
     if (SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(start), &out, limits.maxWalk,
                                                                       nullptr, {})) {
@@ -282,6 +284,9 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
             }
             const Vec3 danger{s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z - half};
             const float score = neoai::RefugeScore(points, hidden, taken, danger, limits);
+            walked = true;
+            s.taken += taken;
+            s.unsuited += !taken && score < 0;
             if (score > s.best) {
                 s.best = score;
                 s.bestSpot = end;
@@ -289,6 +294,7 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
             }
         }
     }
+    s.unreachable += !walked;
     if (s.tries < static_cast<int>(neoai::GetTuning().civilians.refugeTries)) return;
     if (s.best >= 0) {
         s.spot = s.bestSpot;
@@ -303,7 +309,12 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
         s.retryAt = now + kRetrySeconds;
         ++g_tally.nowhere;
         StopMoving(agent);
-        if (Cfg().trace || Cfg().stage) Log("civilian %s: nowhere to go", game::Name(agent.actor).c_str());
+        if (Cfg().trace || Cfg().stage) {
+            Log("civilian %s: nowhere to go (from %.0f,%.0f,%.0f, of %d spots: %d with no way there, %d taken, %d too "
+                "near, too far, in sight or toward the danger)",
+                game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, agent.location.z, s.tries,
+                s.unreachable, s.taken, s.unsuited);
+        }
     }
 }
 

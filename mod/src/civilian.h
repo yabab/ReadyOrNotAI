@@ -46,6 +46,7 @@ struct State {
     neoai::Vec3 spot, soughtFrom;     // the refuge, and the danger it was chosen against
     double soughtAt = -100;
     int tries = 0;
+    int unreachable = 0, taken = 0, unsuited = 0;  // why spots were passed over, for the log
     float best = -1;
     neoai::Vec3 bestSpot;
     float bestWalk = 0;
