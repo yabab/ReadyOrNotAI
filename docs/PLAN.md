@@ -117,6 +117,9 @@ Everything below is built. **Most of it has not been re-checked in the game sinc
   should read `<Codename>: <Name>`.
 - An individual order flashes on screen in that officer's team colour. It should use the special
   yellow of individual orders (not the Gold team's colour).
+- "Swap With" names the officers wrongly: "1. (Alpha)" when Alpha is not first in the queue, and
+  "2. (Open)", "3. (Open)", "4. (Open)" for the rest. Each entry should give the queue position
+  and that officer's codename, with no parentheses.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
