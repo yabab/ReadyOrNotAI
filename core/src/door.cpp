@@ -1,0 +1,134 @@
+#include "neoai/door.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "math.h"
+
+namespace neoai::door {
+namespace {
+
+using detail::kDegreesPerRadian;
+
+// A leaf's own view of a point: along the closed leaf, and out towards the player's side.
+struct Flat {
+    float u, v;
+    float Reach() const { return std::hypot(u, v); }
+    float Degrees() const { return std::atan2(v, u) * kDegreesPerRadian; }
+};
+
+Flat Seen(const Leaf& leaf, const Vec3& at) {
+    const float x = at.x - leaf.hinge.x, y = at.y - leaf.hinge.y;
+    return {x * leaf.along.x + y * leaf.along.y, x * leaf.toward.x + y * leaf.toward.y};
+}
+
+// To the leaf standing open at `degrees`.
+float FromPanel(const Flat& p, float width, float degrees) {
+    const float c = std::cos(degrees / kDegreesPerRadian), s = std::sin(degrees / kDegreesPerRadian);
+    const float reach = detail::Clamp(p.u * c + p.v * s, 0.0f, width);
+    return std::hypot(p.u - reach * c, p.v - reach * s);
+}
+
+bool Within(const Flat& p, float degrees) {
+    const float at = p.Degrees();
+    return at >= 0 && at <= degrees;
+}
+
+float FromSweep(const Leaf& leaf, const Vec3& at, float degrees) {
+    const Flat p = Seen(leaf, at);
+    if (Within(p, degrees)) return std::max(0.0f, p.Reach() - leaf.width);
+    return std::min(FromPanel(p, leaf.width, 0), FromPanel(p, leaf.width, degrees));
+}
+
+// Whether the step ends on the other side of where a leaf will stand open, and not well past
+// its reach: behind the door, which is a place to be shut in.
+bool Crosses(const std::vector<Leaf>& leaves, const Vec3& from, const Vec3& to, float degrees, float room) {
+    for (const Leaf& leaf : leaves) {
+        const Flat a = Seen(leaf, from), b = Seen(leaf, to);
+        if (b.Reach() < leaf.width + room && (a.Degrees() <= degrees) != (b.Degrees() <= degrees)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool Offered(const Offering& o) {
+    return o.enabled && o.pressOpens && !o.oneWay && !o.bandageDue && (!o.lockCheck || o.overLockCheck);
+}
+
+Use HoldStep(bool keyDown, bool stillThere, float heldSeconds, float holdSeconds) {
+    // A press is done wherever the player has looked since: the game acts on the way down.
+    if (!keyDown) return Use::Press;
+    if (!stillThere) return Use::Dropped;
+    return heldSeconds >= holdSeconds ? Use::Hold : Use::Waiting;
+}
+
+float Towards(float before, float after) {
+    return after == before || after == 0 ? after : -after;
+}
+
+Leaf MakeLeaf(const Vec3& hinge, const Vec3& middle, const Vec3& player) {
+    Leaf leaf;
+    leaf.hinge = hinge;
+    const float x = middle.x - hinge.x, y = middle.y - hinge.y;
+    const float half = std::hypot(x, y);
+    if (!(half > 1.0f)) return leaf;  // no width: sweeps nothing
+    leaf.width = 2 * half;
+    leaf.along = {x / half, y / half, 0};
+    leaf.toward = {-leaf.along.y, leaf.along.x, 0};
+    if ((player.x - hinge.x) * leaf.toward.x + (player.y - hinge.y) * leaf.toward.y < 0) {
+        leaf.toward = {-leaf.toward.x, -leaf.toward.y, 0};
+    }
+    return leaf;
+}
+
+float Clearance(const std::vector<Leaf>& leaves, const Vec3& at, float degrees) {
+    float least = 1e9f;
+    for (const Leaf& leaf : leaves) {
+        if (leaf.width > 0) least = std::min(least, FromSweep(leaf, at, degrees));
+    }
+    return least;
+}
+
+Vec3 StepClear(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, float room, float most) {
+    if (Clearance(leaves, at, degrees) >= room || leaves.empty()) return {};
+    constexpr float kStep = 2.0f, kFan = 15.0f;
+    const Leaf& leaf = leaves.front();
+    Vec3 best{}, furthest{};
+    float shortest = most + 1, clearest = Clearance(leaves, at, degrees);
+    // A fan round the player's side, straight back first so that it wins a tie.
+    for (int i = 0; i <= static_cast<int>(180 / kFan); ++i) {
+        const float degreesOff = (i % 2 ? 1 : -1) * ((i + 1) / 2) * kFan;
+        const float angle = (90 + degreesOff) / kDegreesPerRadian;
+        const Vec3 way{std::cos(angle) * leaf.along.x + std::sin(angle) * leaf.toward.x,
+                       std::cos(angle) * leaf.along.y + std::sin(angle) * leaf.toward.y, 0};
+        for (float far = kStep; far <= most && far < shortest; far += kStep) {
+            const Vec3 to{at.x + way.x * far, at.y + way.y * far, at.z};
+            if (Crosses(leaves, at, to, degrees, room)) continue;
+            const float clear = Clearance(leaves, to, degrees);
+            const Vec3 step{way.x * far, way.y * far, 0};
+            if (clear > clearest) {
+                clearest = clear;
+                furthest = step;
+            }
+            if (clear >= room) {
+                shortest = far;
+                best = step;
+            }
+        }
+    }
+    return shortest <= most ? best : furthest;
+}
+
+float RoomToSwing(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, float room) {
+    if (Clearance(leaves, at, degrees) >= room) return degrees;
+    // The sweep only grows with the angle, so what keeps clear is all below one figure.
+    float low = 0, high = degrees;
+    for (int i = 0; i < 16; ++i) {
+        const float middle = (low + high) / 2;
+        (Clearance(leaves, at, middle) >= room ? low : high) = middle;
+    }
+    return low;
+}
+
+}  // namespace neoai::door

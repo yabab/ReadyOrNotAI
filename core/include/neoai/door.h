@@ -1,0 +1,65 @@
+// Pulling a door towards oneself (docs/design-doors.md): what a press and a hold of the use
+// key mean, when the hold is on offer, and keeping the player clear of the leaf as it comes.
+// Engine-free: the mod reads the door and the player and carries out what comes back. cm,
+// degrees and seconds; only the level plane counts.
+#pragma once
+
+#include <vector>
+
+#include "neoai/core.h"
+
+namespace neoai::door {
+
+// ---- The key -------------------------------------------------------------------------------
+
+// What is known of the door the player looks at, and of the key.
+struct Offering {
+    bool enabled = false;       // the feature and the master switch
+    bool pressOpens = false;    // the game's own prompt is to open or peek, not to close
+    bool oneWay = false;        // the frame lets it swing one way only
+    bool lockCheck = false;     // a hold of the key already checks the lock
+    bool bandageDue = false;    // a hold of the key already dresses a wound
+    bool overLockCheck = false;  // setting: the pull takes the hold from the lock check
+};
+// Whether the hold that pulls is on offer.
+bool Offered(const Offering& offering);
+
+// Where one press of the key stands while the hold is on offer: a press shorter than the hold
+// is the game's own press, done when the key comes up.
+enum class Use {
+    Waiting,  // still down, not long enough
+    Press,    // came up in time: do what the press does
+    Hold,     // down long enough: pull
+    Dropped,  // the player turned to something else before either: nothing
+};
+Use HoldStep(bool keyDown, bool stillThere, float heldSeconds, float holdSeconds);
+
+// The game picks the target angle of an opening door away from the player: the same opening
+// towards them. `before` and `after` are the target around the game's own call; a target it
+// left alone, or a closing one, is left as it is.
+float Towards(float before, float after);
+
+// ---- The leaf ------------------------------------------------------------------------------
+
+// One leaf of a door as it stands closed.
+struct Leaf {
+    Vec3 hinge;
+    Vec3 along;   // unit, from the hinge to the free edge
+    Vec3 toward;  // unit, square to the leaf, to the player's side
+    float width = 0;
+};
+// From the hinge, the middle of the closed panel and where the player stands.
+Leaf MakeLeaf(const Vec3& hinge, const Vec3& middle, const Vec3& player);
+
+// How far `at` is from what the leaves sweep in opening `degrees` towards the player's side.
+float Clearance(const std::vector<Leaf>& leaves, const Vec3& at, float degrees);
+
+// The shortest level step from `at` that leaves `room` cm to the sweep, never across where a
+// leaf ends up. Nothing when already clear; when no step up to `most` is enough, the one
+// that gets furthest from the sweep.
+Vec3 StepClear(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, float room, float most);
+
+// The widest the leaves can open, up to `degrees`, and keep `room` cm from `at`.
+float RoomToSwing(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, float room);
+
+}  // namespace neoai::door
