@@ -62,6 +62,7 @@ struct Config {
     // [Officers] (docs/design.md, "SWAT officers").
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
     bool followUps = true;         // what follows from an order stays with whoever got it
+    bool moveThroughDoorways = true;  // Move To looked through an open doorway goes beyond it
 
     // [Grenades]: soldiers and terrorists the game arms without one (kit.h).
     float grenadeChance = 0.15f;  // of each carrying one; 0 gives none

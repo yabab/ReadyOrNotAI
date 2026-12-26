@@ -3,7 +3,9 @@
 //   - it looks for people to restrain and evidence to collect, and hands them to whoever is
 //     falling in;
 //   - what follows from an order (the search after a clear, the next room, a trap found) goes to
-//     the whole team, whoever the order reached.
+//     the whole team, whoever the order reached;
+//   - a look through a doorway meets the doorway itself, so a Move To ordered there goes to the
+//     near side of it.
 #pragma once
 
 #include <string>
@@ -20,6 +22,11 @@ void InstallHooks();
 // `team`. `marked`: it is one of the team's orders, told to reach `one` alone. `type` is the
 // command's.
 void Ordered(SDK::USWATManager* manager, SDK::ASWATCharacter* one, bool marked, SDK::ETeamType team, int type);
+
+// What the game is to take an order of type `type` as looking at: `looked` is its FHitResult.
+// For a Move To through an open doorway, `beyond` is filled with what lies behind the doorway
+// and returned in its place.
+void* LookThrough(int type, void* looked, SDK::FHitResult& beyond);
 
 // For the test stage: what each officer is at, what there is to secure, and the openings
 // between rooms that have no door.

@@ -1033,6 +1033,8 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
             return 0;
         }
     }
+    SDK::FHitResult beyond;  // a Move To through a doorway (officers.h)
+    if (widget && command) context = officers::LookThrough(static_cast<int>(command->CommandType), context, beyond);
     if (!order.officer) return g_doCommand(widget, command, fromQueue, team, context);
     std::uint64_t result = 0;
     Shielded([&] {

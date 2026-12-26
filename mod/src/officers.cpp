@@ -2,6 +2,7 @@
 
 #include <Windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -40,7 +41,7 @@ struct Array {
 };
 
 bool g_off = false;             // a fault: the game's own ways until it restarts
-bool g_declining = false;       // inside the game's look for things to secure
+bool g_securing = false;        // inside the game's look for things to secure
 Officer* g_trapFor = nullptr;   // inside what follows from this one finding a trap
 Following g_orders;             // who was last told something of their own
 
@@ -107,15 +108,35 @@ bool Declined(SDK::UBaseActivity* activity, Officer* officer) {
 }
 
 void __fastcall SecureDetour(void* manager, void* a, void* b, void* c) {
-    const bool before = g_declining;
-    g_declining = Active() && !Cfg().fallInSecures;
+    const bool before = g_securing;
+    g_securing = true;
     g_secure(manager, a, b, c);
-    g_declining = before;
+    g_securing = before;
+}
+
+// The log of a job offered by that look: who was offered what, and what they were at.
+void WriteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
+    SDK::ASWATController* controller = Controller(officer);
+    const SDK::UObject* doing = controller ? controller->CurrentActivity : nullptr;
+    Log("Officers: %s %s %s while on %s", game::Name(officer).c_str(), declined ? "is kept from" : "takes",
+        game::ClassName(activity).c_str(), game::IsAlive(doing) ? game::ClassName(doing).c_str() : "nothing");
+}
+
+void NoteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
+    __try {
+        if (game::IsAlive(activity) && game::IsAlive(officer)) WriteJob(activity, officer, declined);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
 }
 
 std::uint64_t __fastcall GiveDetour(SDK::UBaseActivity* activity, Officer* officer, std::uint64_t queue,
                                     std::uint64_t extra) {
-    if (g_declining && Declined(activity, officer)) return 0;
+    if (g_securing) {
+        const bool declined = Active() && !Cfg().fallInSecures && Declined(activity, officer);
+        if (Cfg().trace) NoteJob(activity, officer, declined);
+        if (declined) return 0;
+    }
     return g_give(activity, officer, queue, extra);
 }
 
@@ -275,6 +296,53 @@ std::uint64_t __fastcall DisarmDetour(SDK::USWATManager* manager, void* door, st
 }
 
 // ---------------------------------------------------------------------------------------
+// Move To beyond a doorway
+//
+// Looking through a doorway, the command menu's trace meets the doorway's own box, and Move To
+// puts them half a metre short of what it met: on the near side, where they already are.
+
+constexpr int kDoorwaysDeep = 4;
+constexpr float kPastDoorway = 5.0f, kLookFar = 5000.0f;  // cm
+
+// The doorway whose box `hit` is, when it can be walked through.
+SDK::AActor* OpenDoorway(const SDK::FHitResult& hit) {
+    auto* box = hit.Component.Get();
+    if (!game::IsAlive(box) || !game::IsA(box, SDK::UDoorwayComponent::StaticClass())) return nullptr;
+    SDK::AActor* owner = box->GetOwner();
+    if (!game::IsAlive(owner) || !game::IsA(owner, SDK::ADoorwayWithoutDoor::StaticClass())) return nullptr;
+    if (game::IsA(owner, SDK::ADoor::StaticClass())) {
+        auto* door = static_cast<SDK::ADoor*>(owner);
+        if (!door->IsOpen() && !door->IsDoorBroken() && !door->IsDoorwayOnly()) return nullptr;
+    }
+    return owner;
+}
+
+// `hit` carried on through the doorways it stopped at.
+bool Beyond(SDK::UWorld* world, SDK::FHitResult& hit) {
+    SDK::AActor* passed = nullptr;
+    bool through = false;
+    for (int i = 0; i < kDoorwaysDeep; ++i) {
+        SDK::AActor* doorway = OpenDoorway(hit);
+        if (!doorway) break;
+        const neoai::Vec3 at = game::ToCore(hit.Location);
+        const neoai::Vec3 from = game::ToCore(hit.TraceStart), to = game::ToCore(hit.TraceEnd);
+        const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
+        const float length = std::sqrt(x * x + y * y + z * z);
+        if (length < 1.0f) break;
+        auto along = [&](float cm) {
+            return neoai::Vec3{at.x + x / length * cm, at.y + y / length * cm, at.z + z / length * cm};
+        };
+        SDK::FHitResult next{};
+        if (!game::LineHit(world, along(kPastDoorway), along(kLookFar), doorway, passed, next)) break;
+        next.TraceStart = hit.TraceStart;
+        hit = next;
+        passed = doorway;
+        through = true;
+    }
+    return through;
+}
+
+// ---------------------------------------------------------------------------------------
 // Where a Move To went, for the log
 
 using MoveFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t team, const SDK::FVector* at);
@@ -371,6 +439,24 @@ void InstallHooks() {
 
 // ---------------------------------------------------------------------------------------
 // The test stage
+
+void* LookThrough(int type, void* looked, SDK::FHitResult& beyond) {
+    const bool moves = type == static_cast<int>(SDK::ESwatCommand::SC_MoveTo) ||
+                       type == static_cast<int>(SDK::ESwatCommand::SC_MoveTo_Individual) ||
+                       type == static_cast<int>(SDK::ESwatCommand::SC_MoveToAndBack_Individual);
+    if (!moves || !looked || !Active() || !Cfg().moveThroughDoorways) return looked;
+    bool through = false;
+    __try {
+        SDK::UWorld* world = SDK::UWorld::GetWorld();
+        std::memcpy(&beyond, looked, sizeof beyond);
+        through = world && Beyond(world, beyond);
+        if (through && Cfg().trace) Log("Officers: Move To looks through the doorway");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+        through = false;
+    }
+    return through ? &beyond : looked;
+}
 
 std::vector<std::string> Report(SDK::UWorld* world) {
     std::vector<std::string> out;
