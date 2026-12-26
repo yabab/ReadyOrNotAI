@@ -38,7 +38,8 @@ $casual = 'Difficulty.Standard.Casual'; $standard = 'Difficulty.Standard'; $hard
 # A fresh level on a difficulty, with its armed suspects kept and everyone else gone.
 function Open-On([string]$Tag) {
     [void](Send-Stage "difficulty set=$Tag")
-    Open-Mission $Map
+    # Asked for by name: some levels (Hospital) otherwise open as free play, with nobody there.
+    Open-Mission "${Map}?game=coop"
     [void](Stage 'god on=1')
     [void](Stage 'navsample count=600 radius=7000' 120)
     $count = Initialize-Cast
