@@ -1251,6 +1251,8 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 [](void* context) {
                     auto* b = static_cast<Breaking*>(context);
                     if (*b->action == "lock") b->door->SetLocked(true);
+                    else if (*b->action == "forcelock") b->door->DebugForceLockedState(true);
+                    else if (*b->action == "netlock") b->door->Multicast_SetLocked(true);
                     else if (*b->action == "unlock") b->door->SetLocked(false);
                     else if (*b->action == "open") b->door->OpenDoor(b->by, true, false, false);
                     else if (*b->action == "close") b->door->CloseDoor(b->by, true, false);
@@ -1259,10 +1261,24 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);
-            Reply(c, "ok", "%s door %d", action.c_str(), id);
+            Reply(c, "ok", "%s door %d locked=%d", action.c_str(), id, static_cast<int>(door->IsLocked()));
             return true;
         }
         Reply(c, "fail", "no such door or character");
+    } else if (c.verb == "montage") {
+        // Plays one of the game's animations on them, for the probes. path= is the asset's.
+        Agent* who = Named(roster, c.Text("who", "player"));
+        const std::string path = c.Text("path");
+        const std::wstring wide(path.begin(), path.end());
+        const auto soft = SDK::UKismetSystemLibrary::MakeSoftObjectPath(SDK::FString(wide.c_str()));
+        SDK::UObject* asset = SDK::UKismetSystemLibrary::LoadAsset_Blocking(
+            SDK::UKismetSystemLibrary::Conv_SoftObjPathToSoftObjRef(soft));
+        if (!who || !game::IsA(asset, SDK::UAnimMontage::StaticClass())) Reply(c, "fail", "no such character or montage");
+        else {
+            const float seconds =
+                who->actor->PlayAnimMontage(static_cast<SDK::UAnimMontage*>(asset), 1.0f, SDK::FName{});
+            Reply(c, "ok", "seconds=%.2f", seconds);
+        }
     } else if (c.verb == "ambush") {
         Agent* who = Named(roster, c.Text("who", "player"));
         if (!who) Reply(c, "fail", "no such character");
