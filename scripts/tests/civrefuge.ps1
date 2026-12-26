@@ -1,5 +1,6 @@
 # Hiding and fleeing find somewhere to go (docs/design-movement-civilians.md), on any mission:
-#   civrefuge.ps1 -Map RoN_Tower_BarricadedSuspects_Core
+#   civrefuge.ps1 -Map RoN_Tower_BarricadedSuspects_Core?game=coop
+# (Some missions, Hospital among them, have nobody in them unless opened for co-op.)
 # One civilian after another, hider and runner by turns: you near them but out of their sight,
 # a shot 12 m off, heard. Each one it moves to hide or flee must set off for a refuge and
 # walk. "Nowhere to go" passes only where the game, asked for 150 spots round them, has next
