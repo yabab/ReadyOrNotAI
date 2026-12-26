@@ -2,6 +2,7 @@
 // (docs/design.md, "SWAT orders").
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -48,6 +49,9 @@ bool PlaceOfCommand(int type, Place& place);
 std::string NameThePlace(const std::string& text, int position, int occupant);
 // The heading over a menu about one officer: "Alpha: Tan".
 std::string MemberTitle(int member, const std::string& name);
+// A colour as NeoAI.ini writes it, "FFF455" or "#FFF455" (as a colour picker shows it), as
+// the linear red, green and blue the game's widgets take. False for anything else.
+bool ParseColour(const std::string& hex, std::array<float, 3>& linear);
 
 // --- The codenames out loud -----------------------------------------------------------
 // The player has no line that is only a codename: each is the last word of the "Swap with

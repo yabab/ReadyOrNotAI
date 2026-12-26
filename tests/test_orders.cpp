@@ -110,6 +110,19 @@ TEST(orders, queue_places_lose_the_games_parentheses) {
     CHECK(orders::NameThePlace("Alpha (Other Side)", 0, 1) == "1. Bravo (Other Side)");
 }
 
+TEST(orders, an_ini_colour_is_read_as_the_games_linear_one) {
+    std::array<float, 3> colour{};
+    CHECK(orders::ParseColour("#FFF455", colour));
+    CHECK(colour[0] == 1.0f);
+    CHECK(colour[1] > 0.89f && colour[1] < 0.92f);
+    CHECK(colour[2] > 0.085f && colour[2] < 0.095f);
+    CHECK(orders::ParseColour("000000", colour));
+    CHECK(colour[0] == 0.0f && colour[2] == 0.0f);
+    CHECK(!orders::ParseColour("0", colour));
+    CHECK(!orders::ParseColour("FFF45", colour));
+    CHECK(!orders::ParseColour("yellow", colour));
+}
+
 TEST(orders, a_member_menu_is_headed_with_codename_and_name) {
     CHECK(orders::MemberTitle(2, "Tan") == "Charlie: Tan");
     CHECK(orders::MemberTitle(0, "") == "Alpha");

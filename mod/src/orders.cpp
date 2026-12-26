@@ -503,6 +503,8 @@ struct Restriction {
     std::uint8_t* data;  // SwatAI's, to see that it is still the same list
     int swapped, count;
     SDK::ETeamType team;
+    std::array<SDK::FLinearColor, 3> colours;  // the widget's red, blue and gold
+    bool painted;
     bool slots, counted;
     std::array<std::array<std::uint8_t, kSlotSize>, 3> before;
 };
@@ -550,6 +552,14 @@ void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, W
         held.team = widget->ActiveTeamType;
         held.widget = widget;
         widget->ActiveTeamType = officer->GetTeam();
+        // The order's flash takes its team colours from the menu: it is given the colour of
+        // an order to one officer in all three.
+        if (const auto& colour = Cfg().individualColour) {
+            held.colours = {widget->RedTeamColor, widget->BlueTeamColor, widget->GoldTeamColor};
+            held.painted = true;
+            const SDK::FLinearColor paint{(*colour)[0], (*colour)[1], (*colour)[2], 1.0f};
+            widget->RedTeamColor = widget->BlueTeamColor = widget->GoldTeamColor = paint;
+        }
     }
     if (*reinterpret_cast<const std::int32_t*>(held.manager + kSlotCount) == 3) {
         for (int i = 0; i < 3; ++i) std::memcpy(held.before[i].data(), Slot(held.manager, i), kSlotSize);
@@ -573,6 +583,11 @@ void Restore(const Restriction& held) {
         }
     }
     if (held.widget) held.widget->ActiveTeamType = held.team;
+    if (held.painted) {
+        held.widget->RedTeamColor = held.colours[0];
+        held.widget->BlueTeamColor = held.colours[1];
+        held.widget->GoldTeamColor = held.colours[2];
+    }
     for (int i = 0; held.slots && i < 3; ++i) {
         std::uint8_t* slot = Slot(held.manager, i);
         if (std::memcmp(held.before[i].data(), slot, kSlotSize) == 0) continue;

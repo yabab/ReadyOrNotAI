@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <set>
 
@@ -277,6 +278,18 @@ std::vector<std::uint8_t> WavFrom(const std::uint8_t* pcm, std::size_t size, int
         at[1] = static_cast<std::uint8_t>(faded >> 8);
     }
     return out;
+}
+
+bool ParseColour(const std::string& hex, std::array<float, 3>& linear) {
+    const std::size_t from = !hex.empty() && hex[0] == '#' ? 1 : 0;
+    if (hex.size() - from != 6 || hex.find_first_not_of("0123456789abcdefABCDEF", from) != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float shown = static_cast<float>(std::stoi(hex.substr(from + 2 * i, 2), nullptr, 16)) / 255.0f;
+        linear[i] = shown <= 0.04045f ? shown / 12.92f : std::pow((shown + 0.055f) / 1.055f, 2.4f);
+    }
+    return true;
 }
 
 std::vector<Entry> MemberMenu(const std::vector<Entry>& team, const std::vector<Entry>& own, const Entry* equip) {
