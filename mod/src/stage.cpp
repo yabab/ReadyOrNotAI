@@ -1260,12 +1260,12 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
                     else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
-                    else if (*b->action == "lock") b->door->SetLocked(true);
-                    else if (*b->action == "unlock") b->door->SetLocked(false);
+                    else if (*b->action == "lock") b->door->LockDoor(false);
+                    else if (*b->action == "unlock") b->door->UnlockDoor(false);
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);
-            Reply(c, "ok", "%s door %d", action.c_str(), id);
+            Reply(c, "ok", "%s door %d locked=%d", action.c_str(), id, static_cast<int>(door->IsLocked()));
             return true;
         }
         Reply(c, "fail", "no such door or character");
@@ -1306,7 +1306,20 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         // The way an AI would walk from= one point to= another, on the game's own navmesh;
         // who= names the one whose size picks that navmesh.
         neoai::Vec3 from, to;
+        // Both put on the floor first: a character's own position is well above it.
+        const auto ground = [world](neoai::Vec3& at) {
+            SDK::FVector floor{}, reach{};
+            reach.X = reach.Y = 75;
+            reach.Z = 250;
+            if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(at), &floor, nullptr, {},
+                                                                       reach)) {
+                return false;
+            }
+            at = game::ToCore(floor);
+            return true;
+        };
         if (!ReadPoint(c, "from", from) || !ReadPoint(c, "to", to)) Reply(c, "fail", "need from= and to=");
+        else if (!ground(from) || !ground(to)) Reply(c, "ok", "found=0 partial=0 length=0 points=0 floor=0");
         else {
             Agent* walker = Named(roster, c.Text("who", "player"));
             SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
@@ -1517,6 +1530,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 const SDK::FVector at = game::ToGame(target->location);
                 if (kind == "restrain") manager->GiveRestrainCommand(target->actor, SDK::ETeamType::TT_SQUAD, at);
                 else if (kind == "move") manager->GiveMoveCommand(SDK::ETeamType::TT_SQUAD, at);
+                else if (kind == "hold") manager->GiveHoldCommand(SDK::ETeamType::TT_SQUAD);
                 else manager->GiveSearchAndSecureCommand(SDK::ETeamType::TT_SQUAD, at, false);
                 Reply(c, "ok", "ordered %s", kind.c_str());
             }

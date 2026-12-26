@@ -131,10 +131,15 @@ function Stand([int]$Id, [int]$Side, [int]$Dist, [string]$Part) {
     $there = Send-Stage "atdoor who=player id=$Id side=$Side dist=$Dist nav=1" -AllowFail
     if (-not $there.Ok) { return $null }
     Start-Sleep -Milliseconds 400
-    $look = Send-Stage "lookat id=$Id part=$Part" -AllowFail
-    if (-not $look.Ok) { return $null }
-    Start-Sleep -Milliseconds 600
-    return Get-Door $Id
+    # Straight after a move across the level the game may not have the spot in view yet.
+    foreach ($try in 1..3) {
+        $look = Send-Stage "lookat id=$Id part=$Part" -AllowFail
+        if (-not $look.Ok) { return $null }
+        Start-Sleep -Milliseconds (600 * $try)
+        $seen = Get-Door $Id
+        if ($seen.spot -ne 'none') { break }
+    }
+    return $seen
 }
 # Looks at the spot again from where the player stands.
 function Look([int]$Id, [string]$Part) {
@@ -348,6 +353,8 @@ try {
             Say "      officer at $($state.pos), door at $($now.hinge) to $($now.mid)"
         }
         Assert-That ((Get-Swung $now) -eq 0) 'an officer can close the pulled door'
+        # The order to move would have them open the door again whenever they are put near it.
+        [void](Send-Stage 'order kind=hold target=player')
         Send-OfficerHome
         Reset-Door $a.Id
     }
@@ -602,7 +609,7 @@ try {
         $axes = Get-Axes $now
         $placed = Set-Officer ($axes.Me[0] + 80 * $axes.Nx) ($axes.Me[1] + 80 * $axes.Ny) $axes.Me[2]
         $now = Look $a.Id 'open'
-        if ($placed -and $now.offered -eq '1') {
+        if ($placed -and $now.offered -eq '1' -and (Get-Swung $now) -eq 0) {
             $stood = Point $now.pos
             Send-Hold $key
             $now = Get-Door $a.Id; Show-Door 'after a hold with somebody behind' $now
@@ -611,7 +618,7 @@ try {
             Assert-That ((Get-Swung $now) -eq 0 -or ((Get-Swung $now) -eq 1 -and [double]$now.clear -ge (Get-Radius $now) - 1)) `
                 'with somebody behind, the leaf does not catch the player or go the other way'
         }
-        else { Say "      NOT STAGED: officer placed=$placed offered=$($now.offered)" }
+        else { Say "      NOT STAGED: officer placed=$placed offered=$($now.offered) door yaw=$($now.yaw)" }
         Send-OfficerHome
         Reset-Door $a.Id
     }
