@@ -179,6 +179,8 @@ are under "Found in live play".
   just giving up or outright open fire more frequently in STANDARD and a lot more in HARD.
 - Battle Rifle rounds need to damage limbs more, we should take inspiration from the damage
   profile from shotguns; which seemingly deal a great deal of damage to limbs.
+- Some soldier archetypes can kick and breach locked doors, this should be possible for more
+  suspect AI archetypes, maybe even some civilian archetypes.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
