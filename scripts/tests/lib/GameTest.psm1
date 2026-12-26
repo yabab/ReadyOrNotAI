@@ -19,6 +19,10 @@ $script:Session = $null
 
 $script:DefaultMission = 'RoN_Valley_BarricadedSuspects_Core'
 
+$script:InputIni = Join-Path $env:LOCALAPPDATA 'ReadyOrNot\Saved\Config\Windows\Input.ini'
+# The name an interrupted run is restored from.
+$script:SavedInput = Join-Path $script:Repo 'backups\Input.ini.before-ui-test'
+
 function Get-TestPaths {
     $mod = Join-Path (Get-GameBinDir) 'NeoAI'
     [pscustomobject]@{
@@ -140,6 +144,29 @@ function Stop-GameTest {
         Write-Host 'NeoAI.ini restored'
         $script:Session = $null
     }
+}
+
+# The player may have bound the member menus to other keys than NeoAI.ini's. A check that
+# means those takes the NeoAI_Menu* mappings out of Input.ini for its run, and the mod then
+# binds NeoAI.ini's. The file is saved first. Call before launching, and Restore-InputIni in
+# a finally block.
+function Hide-MemberKeys {
+    if (Test-GameRunning) { throw 'Ready or Not is already running (the user is playing). Not launching.' }
+    if (Test-Path -LiteralPath $script:SavedInput) {
+        throw "$script:SavedInput is left from an earlier run: check Input.ini first."
+    }
+    New-Item -ItemType Directory -Force (Split-Path $script:SavedInput) | Out-Null
+    Copy-Item -LiteralPath $script:InputIni $script:SavedInput
+    Write-IniLines $script:InputIni @(Get-Content -LiteralPath $script:InputIni |
+            Where-Object { $_ -notmatch 'ActionName="NeoAI_Menu' })
+}
+
+# The player's Input.ini as it was. Only with the game closed: it writes the file on exit.
+function Restore-InputIni {
+    if (-not (Test-Path -LiteralPath $script:SavedInput)) { return }
+    Copy-Item -LiteralPath $script:SavedInput $script:InputIni -Force
+    Remove-Item -LiteralPath $script:SavedInput -Force
+    Write-Host 'Input.ini put back'
 }
 
 # The log lines written since the last call. The game keeps the file open for writing.
@@ -272,5 +299,6 @@ function Save-SessionLog {
 }
 
 Export-ModuleMember -Function Get-TestPaths, Test-GameRunning, Set-IniValue, Start-GameTest, Stop-GameTest,
+    Hide-MemberKeys, Restore-InputIni,
     Read-NewLog, Get-SessionLog, Test-GameAlive, Wait-Log, Send-Stage, ConvertFrom-StageText, Open-Mission,
     Get-Characters, Save-SessionLog
