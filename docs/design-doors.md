@@ -1,8 +1,9 @@
 # Design: pulling a door towards you
 
 A **press** of the use key is the game's own: it opens or peeks a door away from you, or closes it.
-A **hold** opens or peeks it **towards** you. The hold has its own line in the game's prompt, "Pull
-Open" at the handle and "Pull Peek" at the panel, with whatever key you have bound.
+A **hold** opens or peeks it **towards** you. The hold has its own line in the game's prompt, worded
+as the game words its own holds: "Hold <key> to Pull Door Open" at the handle and "Hold <key> to
+Pull Door Ajar" at the panel, with whatever key you have bound.
 
 `[Features] DoorPull=0` turns it off, and so does the master switch (Insert).
 
@@ -13,6 +14,11 @@ Open" at the handle and "Pull Peek" at the panel, with whatever key you have bou
   (`DoorPushInteractableComp`: Peek, and a hold that checks the lock). Double doors have their own
   pair, which moves both leaves.
 * Each spot's prompt has four lines; the game fills up to three. NeoAI uses the fourth.
+* The prompt that floats on the door (the game's **World Space Action Prompts** setting, on unless
+  you turn it off) cannot draw a fourth line: the two functions that set and show its lines look
+  for it under number 4 where the rest of the game passes 3. NeoAI passes 4 for the door it wrote
+  a line on. It checks the two comparisons first, so a game update that fixes them is left alone.
+  With the setting off, prompts are on the screen and the game draws four lines itself.
 * A door swings either way. Opening or peeking, the game picks the angle away from whoever acts. A
   frame that lets it swing one way only (`bOneWay`) picks that way whatever side you are on.
 * A door that hits someone as it opens springs shut and shoves them. A closing one opens again.

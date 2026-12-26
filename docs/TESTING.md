@@ -320,10 +320,10 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 What should happen is in [design-doors.md](design-doors.md). `scripts\tests\doorpull.ps1` checks most
 of it, posting your bound keys to the game's window only; to look for yourself:
 
-1. Look at the handle of a shut door: under `Open` a second line, `Pull Open`, to be held. Tap the
+1. Look at the handle of a shut door: under `Open` a second line, `Hold <key> to Pull Door Open`. Tap the
    key: it swings away from you as ever, when the key comes up. Close it. Hold the key: you step
    back if you have to, and it comes towards you.
-2. Look at the panel: `Peek` and `Pull Peek`. On a locked-looking door you have not checked yet
+2. Look at the panel: `Peek` and `Pull Door Ajar`. On a locked-looking door you have not checked yet
    there is only `Check Lock` under `Peek`; after the check the pull peek is there.
 3. Listen and watch: does the step back feel right, and do the handle and your hands look right
    as the door comes? (The game's own animation is for pushing.)
