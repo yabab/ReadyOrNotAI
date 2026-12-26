@@ -39,6 +39,14 @@ struct Config {
     bool company = true;          // others of their side about calm them and lift their morale
     bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
+    bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
+
+    // [Doors] (docs/design-doors.md)
+    float doorHoldSeconds = 0.45f;   // how long a hold is; the game's own for Check Lock
+    bool doorStepBack = true;        // you step out of the leaf's way; false: it opens as far
+                                     // as there is room for
+    bool doorOverLockCheck = false;  // on a door whose lock is unknown the hold pulls a peek,
+                                     // and Check Lock is lost there
 
     // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
     std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};

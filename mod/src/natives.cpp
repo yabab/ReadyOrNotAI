@@ -111,6 +111,22 @@ constexpr std::uintptr_t kVoiceRva = 0x4EA9DD0;
 constexpr const char* kVoiceBytes =
     "48 89 5C 24 08 44 88 4C 24 20 4C 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC B0 00 00 00";
 
+// void ADoor::Interact(AReadyOrNotCharacter*, UInteractableComponent*), a press of the use
+// key on a door, taken through the door's usability interface (docs/design-doors.md).
+constexpr std::uintptr_t kInteractRva = 0x49CBBB0;
+constexpr const char* kInteractBytes =
+    "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 40 49 8B E8 48 8B FA 48 8B F1";
+
+// The player's handlers for the use key, down and up (UseKey).
+constexpr std::uintptr_t kUseDownRva[] = {0x4B84C30, 0x4B84CB0};
+constexpr const char* kUseDownBytes[] = {
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 75 5A 80 B9 28 1C 00 00 00 75 51 80 B9 29 1C 00 00 00",
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 75 47 80 B9 28 1C 00 00 00 75 3E 80 B9 29 1C 00 00 00"};
+constexpr std::uintptr_t kUseUpRva[] = {0x4B49520, 0x4B49590};
+constexpr const char* kUseUpBytes[] = {
+    "40 53 48 83 EC 20 80 B9 28 1C 00 00 00 48 8B D9 75 54 C6 81 10 21 00 00 00",
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 C6 81 10 21 00 00 00 75 4F"};
+
 using TryFireFn = std::uint64_t(__fastcall*)(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo);
 using AimFn = bool(__fastcall*)(void* activity, SDK::AActor* target);
 using TickFn = void(__fastcall*)(void* gameMode, float seconds);
@@ -574,6 +590,28 @@ void __fastcall FlankStartDetour(void* activity, void* a, void* b, void* c) {
 void __fastcall FlankSpotDetour(void* activity, void* a, void* b, void* c) {
     Flank(g_flankSpot, activity, a, b, c);
 }
+using InteractFn = void(__fastcall*)(void* useable, SDK::AActor* who, SDK::UObject* component);
+InteractFn g_interact = nullptr;
+bool g_doorsHooked = false;
+
+struct Press {
+    void* useable;
+    SDK::AActor* who;
+    SDK::UObject* component;
+    bool ours;
+};
+
+bool Pressing(void* context) {
+    auto* press = static_cast<Press*>(context);
+    press->ours = director::Deferred(press->useable, press->who, press->component);
+    return true;
+}
+
+void __fastcall InteractDetour(void* useable, SDK::AActor* who, SDK::UObject* component) {
+    Press press{useable, who, component, false};
+    if (useable && who && component) Guard(&Pressing, &press);
+    if (!press.ours) g_interact(useable, who, component);
+}
 }  // namespace
 
 namespace {
@@ -643,6 +681,9 @@ void InstallNativeHooks() {
              "the damage of a round");
     }
 
+    g_doorsHooked = Hook(kInteractRva, kInteractBytes, reinterpret_cast<void*>(&InteractDetour),
+                         reinterpret_cast<void**>(&g_interact), "a door's use");
+
     Hook(kSpawnRva, kSpawnBytes, reinterpret_cast<void*>(&SpawnDetour), reinterpret_cast<void**>(&g_spawn),
          "the spawning of a round");
 
@@ -698,6 +739,22 @@ bool CanString() {
 
 bool SensesHooked() {
     return g_sensesHooked;
+}
+
+void Interact(void* useable, SDK::AActor* who, SDK::UObject* component) {
+    if (g_interact) g_interact(useable, who, component);
+}
+
+bool DoorsHooked() {
+    return g_doorsHooked;
+}
+
+bool UseKey(SDK::APlayerCharacter* player, int which, bool down) {
+    const int i = which == 2 ? 1 : 0;
+    void* code = Code(down ? kUseDownRva[i] : kUseUpRva[i], down ? kUseDownBytes[i] : kUseUpBytes[i], "the use key");
+    if (!code) return false;
+    reinterpret_cast<void(__fastcall*)(void*)>(code)(player);
+    return true;
 }
 
 bool MeleeHooked() {

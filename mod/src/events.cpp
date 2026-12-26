@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "director.h"
+#include "doors.h"
 #include "game.h"
 #include "log.h"
 #include "orders.h"
@@ -69,6 +70,8 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
         g_world = world;
         g_functions.clear();
     }
+
+    doors::Fill();
 
     auto [entry, added] = g_functions.try_emplace(function);
     if (added) {

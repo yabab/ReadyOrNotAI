@@ -20,6 +20,7 @@
 #include "config.h"
 #include "cover.h"
 #include "director.h"
+#include "doors.h"
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
@@ -86,6 +87,32 @@ std::deque<Command> g_commands;
 std::map<int, Held> g_held;        // by object index; -1 is the player
 std::vector<neoai::Vec3> g_points;
 Search g_search;
+
+// A use key put down by the `use` command for a set time: which handler, and when it comes up.
+struct UseDown {
+    int which = 0;
+    double until = 0;
+};
+UseDown g_useDown;
+
+// The player's use key, as the game's own handler takes it: see the `use` command.
+bool PressUse(SDK::UWorld* world, int which, bool down) {
+    SDK::APawn* pawn = SDK::UGameplayStatics::GetPlayerPawn(world, 0);
+    if (!game::IsAlive(pawn) || !game::IsA(pawn, SDK::APlayerCharacter::StaticClass())) return false;
+    struct Call {
+        SDK::APlayerCharacter* player;
+        int which;
+        bool down, done;
+    } call{static_cast<SDK::APlayerCharacter*>(pawn), which, down, false};
+    // As the game: the press on a door that follows is one NeoAI sees.
+    AsTheGame(
+        [](void* context) {
+            auto* k = static_cast<Call*>(context);
+            k->done = UseKey(k->player, k->which, k->down);
+        },
+        &call);
+    return call.done;
+}
 
 // An open, level patch of floor for staged swings, and the direction the swings face.
 struct Arena {
@@ -1336,6 +1363,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "close") b->door->CloseDoor(b->by, true, false);
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
+                    else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);
@@ -1359,6 +1387,44 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             }
             Reply(c, "ok", "%s off=%.0f room=%d", ambush::Status(*who).c_str(), off,
                   rooms::RoomOf(world, who->location));
+        }
+    } else if (c.verb == "doorinfo" || c.verb == "lookat") {
+        // The door pull (doors.h): what the prompt and the door are doing; or turns the player
+        // to look at a door's handle (part=open), panel (peek) or double-door (both) spot.
+        SDK::ADoor* door = DoorById(world, static_cast<int>(c.Number("id", -1)));
+        Agent* who = Named(roster, "player");
+        neoai::Vec3 at;
+        if (!door || !who) Reply(c, "fail", "no such door");
+        else if (c.verb == "doorinfo") Reply(c, "ok", "%s", doors::Status(world, door, director::Changing()).c_str());
+        else if (!doors::SpotAt(door, c.Text("part", "open"), at)) Reply(c, "fail", "no such spot");
+        else {
+            const neoai::Vec3 eyes = game::Eyes(who->actor);
+            const float pitch = std::atan2(at.z - eyes.z, std::hypot(at.x - eyes.x, at.y - eyes.y)) / kRadians;
+            Face(who->actor, at, pitch);
+            Reply(c, "ok", "at=%.0f,%.0f,%.0f pitch=%.0f far=%.0f", at.x, at.y, at.z, pitch,
+                  std::hypot(at.x - eyes.x, at.y - eyes.y));
+        }
+    } else if (c.verb == "use") {
+        // The player's use key where the game window has no focus: down=1 or 0, or for=seconds
+        // for a press that comes up by itself.
+        const int which = c.Number("which", 1) > 1.5f ? 2 : 1;
+        const float seconds = c.Number("for", 0);
+        const bool down = seconds > 0 || c.Number("down", 1) > 0;
+        if (!PressUse(world, which, down)) Reply(c, "fail", "no use key");
+        else {
+            if (seconds > 0) g_useDown = {which, game::Time(world) + seconds};
+            Reply(c, "ok", "which=%d down=%d", which, static_cast<int>(down));
+        }
+    } else if (c.verb == "path") {
+        // The way an AI would walk from= one point to= another, on the game's own navmesh.
+        neoai::Vec3 from, to;
+        if (!ReadPoint(c, "from", from) || !ReadPoint(c, "to", to)) Reply(c, "fail", "need from= and to=");
+        else {
+            SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+                world, game::ToGame(from), game::ToGame(to), nullptr, {});
+            const bool found = game::IsAlive(path) && path->IsValid();
+            Reply(c, "ok", "found=%d partial=%d length=%.0f", static_cast<int>(found),
+                  static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0);
         }
     } else if (c.verb == "senses") {
         const std::string report = targeting::Report();
@@ -2280,8 +2346,11 @@ bool OfficerVerb(SDK::UWorld* world, const Command& c) {
 }  // namespace
 
 void Frame(SDK::UWorld* world, Roster* roster, double now) {
-    (void)now;
     if (!Cfg().stage || !world) return;
+    if (g_useDown.which && now >= g_useDown.until) {
+        PressUse(world, g_useDown.which, false);
+        g_useDown = {};
+    }
     const ULONGLONG ticks = GetTickCount64();
     // Say once, when the game has been up with a player for a while, that commands are taken.
     if (!g_announced) {

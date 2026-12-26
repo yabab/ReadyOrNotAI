@@ -332,6 +332,10 @@ void Load() {
     ReadRows(L"Breach", c.kickers, L"Kick");
     ReadRows(L"Breach", c.shooters, L"Shotgun");
     ReadRows(L"Breach", c.civilianKickers, L"Civilians");
+    Read(L"Features", L"DoorPull", c.doorPull);
+    Read(L"Doors", L"HoldSeconds", c.doorHoldSeconds);
+    Read(L"Doors", L"StepBack", c.doorStepBack);
+    Read(L"Doors", L"PullPeekOverLockCheck", c.doorOverLockCheck);
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);

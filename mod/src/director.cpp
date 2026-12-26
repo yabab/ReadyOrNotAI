@@ -16,6 +16,7 @@
 #include "ambush.h"
 #include "civilian.h"
 #include "config.h"
+#include "doors.h"
 #include "cover.h"
 #include "fire.h"
 #include "game.h"
@@ -103,7 +104,7 @@ std::string Status() {
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
              "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
-             "movement:%s yield:%s crouch:%s civilians:%s company:%s defiance:%s%s",
+             "movement:%s yield:%s crouch:%s civilians:%s company:%s defiance:%s%s doors:%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
@@ -118,7 +119,8 @@ std::string Status() {
              cfg.crouchUnderFire ? "on" : "off", !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off",
              cfg.company ? "on" : "off",
              !parts::On(parts::Part::Defiance) ? "OFF (fault)" : !cfg.defiance ? "off" : "on ",
-             parts::On(parts::Part::Defiance) && cfg.defiance ? resolve::LevelName() : "");
+             parts::On(parts::Part::Defiance) && cfg.defiance ? resolve::LevelName() : "",
+             !DoorsHooked() ? "UNAVAILABLE" : !parts::On(parts::Part::Doors) ? "OFF (fault)" : cfg.doorPull ? "on" : "off");
     return text;
 }
 
@@ -551,6 +553,7 @@ void Frame() {
     g_roster.Refresh(world, now);
     g_live = true;
     orders::Frame(world, true);
+    parts::Run(parts::Part::Doors, "the door prompt and press", [&] { doors::Frame(world, g_change); });
     const bool acting = g_change && Cfg().senses;
     if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again
     g_acting = acting;
@@ -735,6 +738,14 @@ bool MeleeWanted(const SDK::UObject* controller) {
 
 bool Changing() {
     return g_change;
+}
+
+bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component) {
+    // Only where Frame runs to answer the press: not as a client in someone else's game.
+    if (!g_live) return false;
+    bool ours = false;
+    parts::Run(parts::Part::Doors, "a press on a door", [&] { ours = doors::Deferred(useable, who, component, g_change); });
+    return ours;
 }
 
 bool KeyPressed(int key, bool& wasDown) {
