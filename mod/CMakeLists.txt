@@ -37,6 +37,7 @@ add_library(NeoAI SHARED
     src/config.cpp
     src/cover.cpp
     src/director.cpp
+    src/doors.cpp
     src/events.cpp
     src/fire.cpp
     src/game.cpp

@@ -6,6 +6,7 @@
 
 namespace SDK {
 class AActor;
+class UObject;
 }
 
 namespace mod {
@@ -35,6 +36,12 @@ bool CanString();
 // False when the targeting component's tick could not be hooked: the stock AI then targets
 // and moves as it always did, whatever Features Senses says.
 bool SensesHooked();
+
+// The game's own answer to a press of the use key on a door (ADoor::Interact).
+void Interact(void* useable, SDK::AActor* who, SDK::UObject* component);
+
+// False when the door's use could not be hooked: a hold then does what the game has it do.
+bool DoorsHooked();
 
 // False when AI_DoMelee could not be hooked: melee then stays as the game has it.
 bool MeleeHooked();

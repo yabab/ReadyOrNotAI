@@ -314,6 +314,10 @@ void Load() {
     Read(L"Features", L"Yield", c.yield);
     Read(L"Features", L"CrouchUnderFire", c.crouchUnderFire);
     Read(L"Features", L"Civilians", c.civilians);
+    Read(L"Features", L"DoorPull", c.doorPull);
+    Read(L"Doors", L"HoldSeconds", c.doorHoldSeconds);
+    Read(L"Doors", L"StepBack", c.doorStepBack);
+    Read(L"Doors", L"PullPeekOverLockCheck", c.doorOverLockCheck);
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
