@@ -716,6 +716,8 @@ bool Changing() {
 }
 
 bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component) {
+    // Only where Frame runs to answer the press: not as a client in someone else's game.
+    if (!g_live) return false;
     bool ours = false;
     parts::Run(parts::Part::Doors, "a press on a door", [&] { ours = doors::Deferred(useable, who, component, g_change); });
     return ours;
