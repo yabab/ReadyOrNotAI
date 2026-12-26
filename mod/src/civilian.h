@@ -5,7 +5,9 @@
 // game's. [Features] Civilians; needs Senses. Game thread only.
 #pragma once
 
+#include <array>
 #include <string>
+#include <vector>
 
 #include <neoai/civilian.h>
 #include <neoai/movement.h>
@@ -46,7 +48,7 @@ struct State {
     neoai::Vec3 spot, soughtFrom;     // the refuge, and the danger it was chosen against
     double soughtAt = -100;
     int tries = 0;
-    int unreachable = 0, taken = 0, unsuited = 0;  // why spots were passed over, for the log
+    std::array<int, neoai::kRefugeRefusals> refused{};  // why spots were passed over, for the log
     float best = -1;
     neoai::Vec3 bestSpot;
     float bestWalk = 0;
@@ -66,6 +68,11 @@ bool MayPlace(const Agent& agent);
 // Gives their legs back to the game.
 void Release(Agent& agent, const char* why);
 void Reset();  // a new level
+
+// For the test stage: `samples` spots weighed as for one in `state` who sensed the danger at
+// `danger`, a line each and a count at the end.
+std::vector<std::string> Survey(SDK::UWorld* world, const Roster& roster, const Agent& agent,
+                                neoai::CivilianState state, const neoai::Vec3& danger, int samples);
 
 std::string Describe(const Agent& agent);  // a line for the readout, may be empty
 std::string Status(const Agent& agent);    // for the test stage

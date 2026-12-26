@@ -160,6 +160,7 @@ CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDeci
 
 RefugeLimits RefugeFor(const CivilianDecision& decision) {
     RefugeLimits limits;
+    limits.keepOff = GetTuning().civilians.refugeKeepOffCm;
     if (decision.state == CivilianState::Hide) {
         limits.mustHide = true;
         limits.minWalk = decision.nearRefuge ? 150.0f : 300.0f;
@@ -172,26 +173,49 @@ RefugeLimits RefugeFor(const CivilianDecision& decision) {
     return limits;
 }
 
+const char* RefugeRefusalName(RefugeRefusal refusal) {
+    static constexpr const char* kNames[] = {"allowed",   "no way there", "taken",      "in sight",
+                                             "too near",  "too far",      "no farther", "past the danger"};
+    const int index = static_cast<int>(refusal);
+    return index >= 0 && index < kRefugeRefusals ? kNames[index] : "?";
+}
+
 float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const Vec3& danger,
-                  const RefugeLimits& limits) {
-    if (path.size() < 2 || taken || (limits.mustHide && !hidden)) return -1;
+                  const RefugeLimits& limits, RefugeRefusal* why) {
+    RefugeRefusal unused;
+    RefugeRefusal& refused = why ? *why : unused;
+    const auto refuse = [&refused](RefugeRefusal reason) {
+        refused = reason;
+        return -1.0f;
+    };
+    refused = RefugeRefusal::None;
+    if (path.size() < 2) return refuse(RefugeRefusal::NoWay);
+    if (taken) return refuse(RefugeRefusal::Taken);
+    if (limits.mustHide && !hidden) return refuse(RefugeRefusal::InSight);
     float walk = 0;
     for (std::size_t i = 1; i < path.size(); ++i) walk += Distance(path[i - 1], path[i]);
-    if (walk < limits.minWalk || walk > limits.maxWalk) return -1;
+    if (walk < limits.minWalk) return refuse(RefugeRefusal::TooNear);
+    if (walk > limits.maxWalk) return refuse(RefugeRefusal::TooFar);
 
     const float before = Distance(path.front(), danger);
     const float after = Distance(path.back(), danger);
     // Out of sight a step or two away will do; running has to end farther off.
     const float gain = after - before;
-    if (gain <= (limits.mustHide ? -50.0f : 0.0f)) return -1;
-    // Never past the danger: not within 3 m of it, nor more than 1 m nearer than the start.
-    float least = before - 100.0f;
+    if (gain <= (limits.mustHide ? -50.0f : 0.0f)) return refuse(RefugeRefusal::NoFarther);
+    // Never past the danger: the way keeps keep-off from it, or, starting nearer than
+    // that, comes no more than 1 m nearer; and in neither case within 3 m.
+    float least = std::min(before - 100.0f, limits.keepOff);
     if (before >= 300.0f) least = std::max(least, 300.0f);
-    for (std::size_t i = 1; i < path.size(); ++i) {
-        if (ToSegment(danger, path[i - 1], path[i]) < least - 0.5f) return -1;
-    }
+    float closest = before;
+    for (std::size_t i = 1; i < path.size(); ++i) closest = std::min(closest, ToSegment(danger, path[i - 1], path[i]));
+    if (closest < least - 0.5f) return refuse(RefugeRefusal::PastDanger);
+    // A way that does not go towards it wins over one that does.
     return std::max(0.0f, 2.0f + std::clamp(gain, -100.0f, 2500.0f) / 1000.0f + (hidden ? 1.5f : 0.0f) -
-                              walk / 4000.0f);
+                              walk / 4000.0f - (before - closest) / 1000.0f);
+}
+
+bool RefugeSearchDone(int tried, int tries, bool found) {
+    return tried >= tries * (found ? 1 : 3);
 }
 
 }  // namespace neoai

@@ -6,9 +6,9 @@
 // senses; for melee: mark, master, arena, swing, probe, holster, disarm; and for behaviour:
 // mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
 // doing, throwat, firethrough, activity; and for
-// movement and civilians: pace, civ, yell (walk takes to=, set takes crouch= and aim=, motion
-// takes mode=walk); and for wounds: bodyparts, aimat, ammo, sheet, cuff, zipcuffs, use, totals (set takes
-// max=).
+// movement and civilians: pace, civ, refuge, yell (walk takes to=, set takes crouch= and aim=,
+// motion takes mode=walk; order also gives the player's own to one AI); and for wounds:
+// bodyparts, aimat, ammo, sheet, cuff, zipcuffs, use, totals (set takes max=).
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 

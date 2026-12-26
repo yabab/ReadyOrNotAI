@@ -114,9 +114,16 @@ much); a shout at them; stress; health; whether any refuge exists.
 8. Nothing for 30 s: **Shaken** (stays or walks; no carefree roaming for 60 s more), then stock.
 
 **A refuge** is a navmesh point 6 to 25 m of walking away that: is farther from the danger than here;
-is reached by a path that never comes within 3 m of the danger or more than 1 m nearer to it than the
-start; cannot be seen from where the danger was (preferred, required for Hide); is 90 cm from others
-and not in a doorway. "The danger" is where they last sensed it, not where it is. No refuge: cower.
+is reached by a path that keeps `refuge_keep_off_cm` (5 m) from the danger, or, starting nearer than
+that, comes no more than 1 m nearer, and never within 3 m; cannot be seen from where the danger was
+(preferred, required for Hide); is 90 cm from others and not in a doorway. "The danger" is where
+they last sensed it, not where it is. `refuge_tries` spots are weighed, one a frame, and three times
+as many while none will do. No refuge: cower.
+
+The way may go towards the danger because the way out of a room often starts that way. The rule used
+to allow no more than 1 m of that however far off the danger was, which left nowhere to go from a
+room on the Valley's upper floor (of 150 spots: 0 or 1 to run to). A way that goes towards the danger
+still scores lower than one that does not.
 
 **Carrying it out** (NeoAI decides, the game animates):
 

@@ -65,13 +65,24 @@ CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDeci
 struct RefugeLimits {
     float minWalk = 600.0f, maxWalk = 2500.0f;
     bool mustHide = false;
+    // The way there may go towards the danger (the only way out of a room often starts
+    // that way), but not nearer to it than this.
+    float keepOff = 500.0f;
 };
 RefugeLimits RefugeFor(const CivilianDecision& decision);
+// Whether enough spots have been weighed: `tries` of them once one will do, three times
+// that while none will.
+bool RefugeSearchDone(int tried, int tries, bool found);
+
+// Why a spot was passed over.
+enum class RefugeRefusal { None, NoWay, Taken, InSight, TooNear, TooFar, NoFarther, PastDanger };
+constexpr int kRefugeRefusals = 8;
+const char* RefugeRefusalName(RefugeRefusal refusal);
 
 // A spot on the floor to make for, with the walk to it from where they are (path.front()).
 // `hidden`: out of sight from where the danger was. `taken`: somebody there, or a doorway.
-// Negative: not allowed; otherwise the higher the better.
+// Negative: not allowed; otherwise the higher the better. `why` is told which rule it broke.
 float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const Vec3& danger,
-                  const RefugeLimits& limits);
+                  const RefugeLimits& limits, RefugeRefusal* why = nullptr);
 
 }  // namespace neoai

@@ -466,6 +466,7 @@ struct Tuning {
         float shakenSeconds = 60.0f;    // and then no strolling for this long
         float thinkSeconds = 0.2f;
         float refugeTries = 16.0f;      // spots weighed before one is chosen
+        float refugeKeepOffCm = 500.0f;  // the way to a refuge stays this far from the danger
     } civilians;
 };
 

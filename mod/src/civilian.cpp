@@ -4,6 +4,7 @@
 #include "civilian.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -243,59 +244,84 @@ void Seek(Agent& agent) {
     s.soughtFrom = s.danger;
     s.soughtAt = -100;
     s.tries = 0;
-    s.unreachable = s.taken = s.unsuited = 0;
+    s.refused = {};
     s.best = -1;
 }
 
-// Weighs one spot for one civilian: a random place they can walk to, and the way there.
-void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
-    State& s = agent.civ;
-    const neoai::RefugeLimits limits = neoai::RefugeFor(s.decision);
+// One spot for one civilian: a random place they can walk to, the way there, and whether it
+// will do as a refuge from a danger sensed at `from`.
+struct Spot {
+    Vec3 end;
+    float walk = 0, score = -1;
+    bool hidden = false;
+    neoai::RefugeRefusal refused = neoai::RefugeRefusal::NoWay;
+    std::vector<Vec3> path;
+};
+
+Spot Weigh(SDK::UWorld* world, const Roster& roster, const Agent& agent, const Vec3& from,
+           const neoai::RefugeLimits& limits) {
+    Spot spot;
     const float half = Half(agent);
     const Vec3 start{agent.location.x, agent.location.y, agent.location.z - half};
-    ++s.tries;
-    bool walked = false;
     SDK::FVector out{};
-    if (SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(start), &out, limits.maxWalk,
-                                                                      nullptr, {})) {
-        const Vec3 end = game::ToCore(out);
-        SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
-            world, game::ToGame(start), out, agent.actor, {});
-        if (game::IsAlive(path) && !path->IsPartial() && path->PathPoints.Num() >= 2 && path->PathPoints.Num() <= 64) {
-            std::vector<Vec3> points;
-            float walk = 0;
-            for (int i = 0; i < path->PathPoints.Num(); ++i) {
-                points.push_back(game::ToCore(path->PathPoints[i]));
-                if (i) walk += game::Distance(points[i - 1], points[i]);
-            }
-            const Vec3 eye{s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z + kEyeAbove};
-            const bool hidden =
-                !game::ClearLine(world, eye, {end.x, end.y, end.z + kSeenAt}, agent.actor, nullptr);
-            const float spacing = neoai::GetTuning().movement.spacing;
-            bool taken = false;
-            for (const Agent* other : roster.All()) {
-                if (other == &agent || other->down) continue;
-                taken = taken || (Flat(other->location, end) < spacing && std::fabs(other->location.z - half - end.z) < 150);
-                taken = taken || (other->civ.refuge == Refuge::Going && Flat(other->civ.spot, end) < spacing);
-            }
-            const Vec3 body{end.x, end.y, end.z + half};
-            for (const placement::Doorway& door : placement::Doorways(world)) {
-                taken = taken || neoai::InDoorway(body, door.middle, door.across, door.width);
-            }
-            const Vec3 danger{s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z - half};
-            const float score = neoai::RefugeScore(points, hidden, taken, danger, limits);
-            walked = true;
-            s.taken += taken;
-            s.unsuited += !taken && score < 0;
-            if (score > s.best) {
-                s.best = score;
-                s.bestSpot = end;
-                s.bestWalk = walk;
-            }
-        }
+    if (!SDK::UNavigationSystemV1::K2_GetRandomReachablePointInRadius(world, game::ToGame(start), &out,
+                                                                      limits.maxWalk, nullptr, {})) {
+        return spot;
     }
-    s.unreachable += !walked;
-    if (s.tries < static_cast<int>(neoai::GetTuning().civilians.refugeTries)) return;
+    spot.end = game::ToCore(out);
+    SDK::UNavigationPath* path =
+        SDK::UNavigationSystemV1::FindPathToLocationSynchronously(world, game::ToGame(start), out, agent.actor, {});
+    if (!game::IsAlive(path) || path->IsPartial() || path->PathPoints.Num() < 2 || path->PathPoints.Num() > 64) {
+        return spot;
+    }
+    for (int i = 0; i < path->PathPoints.Num(); ++i) {
+        spot.path.push_back(game::ToCore(path->PathPoints[i]));
+        if (i) spot.walk += game::Distance(spot.path[i - 1], spot.path[i]);
+    }
+    const Vec3 end = spot.end;
+    const Vec3 eye{from.x, from.y, from.z + kEyeAbove};
+    spot.hidden = !game::ClearLine(world, eye, {end.x, end.y, end.z + kSeenAt}, agent.actor, nullptr);
+    const float spacing = neoai::GetTuning().movement.spacing;
+    bool taken = false;
+    for (const Agent* other : roster.All()) {
+        if (other == &agent || other->down) continue;
+        taken = taken || (Flat(other->location, end) < spacing && std::fabs(other->location.z - half - end.z) < 150);
+        taken = taken || (other->civ.refuge == Refuge::Going && Flat(other->civ.spot, end) < spacing);
+    }
+    const Vec3 body{end.x, end.y, end.z + half};
+    for (const placement::Doorway& door : placement::Doorways(world)) {
+        taken = taken || neoai::InDoorway(body, door.middle, door.across, door.width);
+    }
+    const Vec3 danger{from.x, from.y, from.z - half};
+    spot.score = neoai::RefugeScore(spot.path, spot.hidden, taken, danger, limits, &spot.refused);
+    return spot;
+}
+
+// How many spots were passed over for each reason, in words.
+std::string Tally(const std::array<int, neoai::kRefugeRefusals>& refused) {
+    std::string text;
+    for (int i = 1; i < neoai::kRefugeRefusals; ++i) {
+        if (!refused[static_cast<std::size_t>(i)]) continue;
+        if (!text.empty()) text += ", ";
+        text += std::to_string(refused[static_cast<std::size_t>(i)]) + " " +
+                neoai::RefugeRefusalName(static_cast<neoai::RefugeRefusal>(i));
+    }
+    return text;
+}
+
+// Weighs one spot a call; after enough of them the best is walked to.
+void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    State& s = agent.civ;
+    ++s.tries;
+    const Spot spot = Weigh(world, roster, agent, s.soughtFrom, neoai::RefugeFor(s.decision));
+    ++s.refused[static_cast<std::size_t>(spot.refused)];
+    if (spot.score > s.best) {
+        s.best = spot.score;
+        s.bestSpot = spot.end;
+        s.bestWalk = spot.walk;
+    }
+    const int tries = static_cast<int>(neoai::GetTuning().civilians.refugeTries);
+    if (!neoai::RefugeSearchDone(s.tries, tries, s.best >= 0)) return;
     if (s.best >= 0) {
         s.spot = s.bestSpot;
         s.refuge = Refuge::Going;
@@ -310,10 +336,9 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
         ++g_tally.nowhere;
         StopMoving(agent);
         if (Cfg().trace || Cfg().stage) {
-            Log("civilian %s: nowhere to go (from %.0f,%.0f,%.0f, of %d spots: %d with no way there, %d taken, %d too "
-                "near, too far, in sight or toward the danger)",
-                game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, agent.location.z, s.tries,
-                s.unreachable, s.taken, s.unsuited);
+            Log("civilian %s: nowhere to go (from %.0f,%.0f,%.0f, danger %.0f,%.0f,%.0f, of %d spots: %s)",
+                game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, agent.location.z,
+                s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z, s.tries, Tally(s.refused).c_str());
         }
     }
 }
@@ -611,6 +636,33 @@ std::string Describe(const Agent& agent) {
                       kRefuges[static_cast<int>(s.refuge)]);
     }
     return line;
+}
+
+std::vector<std::string> Survey(SDK::UWorld* world, const Roster& roster, const Agent& agent,
+                                neoai::CivilianState state, const neoai::Vec3& danger, int samples) {
+    neoai::CivilianDecision decision;
+    decision.state = state;
+    const neoai::RefugeLimits limits = neoai::RefugeFor(decision);
+    std::array<int, neoai::kRefugeRefusals> refused{};
+    std::vector<std::string> out;
+    for (int i = 0; i < samples; ++i) {
+        const Spot spot = Weigh(world, roster, agent, danger, limits);
+        ++refused[static_cast<std::size_t>(spot.refused)];
+        // The way there, point by point.
+        std::string way;
+        for (const Vec3& point : spot.path) {
+            char at[64];
+            std::snprintf(at, sizeof at, "%s%.0f,%.0f,%.0f", way.empty() ? "" : ";", point.x, point.y, point.z);
+            way += at;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "why=%d end=%.0f,%.0f,%.0f walk=%.0f hidden=%d score=%.2f path=",
+                      static_cast<int>(spot.refused), spot.end.x, spot.end.y, spot.end.z, spot.walk,
+                      static_cast<int>(spot.hidden), spot.score);
+        out.push_back(line + way);
+    }
+    out.push_back("allowed " + std::to_string(refused[0]) + " of " + std::to_string(samples) + "; " + Tally(refused));
+    return out;
 }
 
 std::string Status(const Agent& agent) {
