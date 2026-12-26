@@ -400,11 +400,12 @@ try {
             if ($menu.BottomText -eq 'TO GENERIC') { $menu = Invoke-Menu 'back' }   # their own orders
             foreach ($line in $menu.Lines | Where-Object { $types.SwapWith -contains $_.Type -and $_.Subs -eq 0 }) {
                 $seen++
-                $named = $line.Text -match '[1-4]\. (Alpha|Bravo|Charlie|Delta|\(open\))'
+                # "N. Codename" or "N. Open"; the game's "(Other Side)" may follow.
+                $named = $line.Text -match '[1-4]\. (Alpha|Bravo|Charlie|Delta|Open)'
                 if ($named -and $line.Type -le 82) {   # the same side of the door
                     $place = $line.Type - 79
                     $holder = @($after | Where-Object { $_.Area -eq $officer.Area -and $_.Place -eq $place })[0]
-                    $want = "$($place + 1). $(if ($holder) { $holder.Codename } else { '(open)' })"
+                    $want = "$($place + 1). $(if ($holder) { $holder.Codename } else { 'Open' })"
                     $named = $line.Text.Contains($want)
                 }
                 if (-not $named) { $wrong += "$($officer.Codename): $($line.Text)" }
