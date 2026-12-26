@@ -23,10 +23,10 @@ Top left:
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
     stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on orders:on
-    movement:on yield:on crouch:on civilians:on
+    movement:on yield:on crouch:on civilians:on doors:on
 
-`UNAVAILABLE` after discipline, aim, bursts, senses, melee or orders means a hook did not install; send the
-log.
+`UNAVAILABLE` after discipline, aim, bursts, senses, melee, orders or doors means a hook did not
+install; send the log.
 
 Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so they spoil the map):
 
@@ -315,6 +315,22 @@ If the added lines vanish and the readout says `orders:OFF (fault)`, the menu co
 and handed the menus back to the game: send the log (`Trace=1` lists the steps before it).
 `orders.ps1` ends by causing one on purpose.
 
+## Pulling a door
+
+What should happen is in [design-doors.md](design-doors.md). `scripts\tests\doorpull.ps1` checks most
+of it, posting your bound keys to the game's window only; to look for yourself:
+
+1. Look at the handle of a shut door: under `Open` a second line, `Pull Open`, to be held. Tap the
+   key: it swings away from you as ever, when the key comes up. Close it. Hold the key: you step
+   back if you have to, and it comes towards you.
+2. Look at the panel: `Peek` and `Pull Peek`. On a locked-looking door you have not checked yet
+   there is only `Check Lock` under `Peek`; after the check the pull peek is there.
+3. Listen and watch: does the step back feel right, and do the handle and your hands look right
+   as the door comes? (The game's own animation is for pushing.)
+
+If the line vanishes and the log says `The doors part of NeoAI is off`, the mod hit an error and
+handed the key back to the game: send the log.
+
 ## Turning it off, and tuning
 
 | | |
@@ -324,7 +340,7 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
@@ -389,6 +405,7 @@ the number of steps that failed:
 | `launchers.ps1` | not timed | one soldier in a mission gets a launcher and a pistol, loses their long guns, and can fire it |
 | `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
+| `doorpull.ps1` | about 3 min | your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear; no pull line on Close, a one-way door, an unchecked lock or with the mod off; an officer walks through a pulled door and closes it |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
