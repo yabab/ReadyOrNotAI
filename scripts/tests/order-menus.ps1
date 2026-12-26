@@ -51,12 +51,14 @@ function Invoke-Menu([string]$Do, [string]$With = '') {
     return Get-Menu
 }
 function Close-Menu { [void](Invoke-Menu 'close') }
-# Presses the keys that lead to the first order of this type; false when there is none.
+# Presses the keys that lead to the first order of this type; false when there is none, or
+# when the menu stays up, as it does for an order the game has greyed out.
 function Press-Order($Menu, [int]$Type) {
     $line = @($Menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -eq $Type })[0]
     if (-not $line) { return $false }
-    foreach ($part in ($line.Path -split '\.')) { [void](Invoke-Menu 'line' "line=$part") }
-    return $true
+    $after = $Menu
+    foreach ($part in ($line.Path -split '\.')) { $after = Invoke-Menu 'line' "line=$part" }
+    return -not $after.Open
 }
 # A member's own page: at a door or a suspect their key shows that page first.
 function Open-Member([int]$Position) {
@@ -295,7 +297,7 @@ try {
         Assert-That ($generic.Heading -and $generic.Title -eq $found.Title) "TO GENERIC keeps the heading ('$($generic.Title)')"
         # An order of their own from this menu, which the game itself flashes white.
         $again = Invoke-Menu 'back'
-        Assert-That (Press-Order $again 98) 'their own order: unfocus'
+        Assert-That (Press-Order $again 97) 'their own order: focus on my position'
         $flash = Get-Flash
         Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
         Close-Menu
