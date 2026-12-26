@@ -212,11 +212,11 @@ try {
         Set-Setting 'resolve' 'hard_choice' '0, 1, 0'
         $backed = $false
         foreach ($try in 1..5) {
+            $from = Get-LogMark   # facing you, they may make up their mind before a word
             $id = Get-Facing 350
             if ($null -eq $id) { break }
             $before = Point (Fields "state who=$id").pos
             $you = Point (Fields 'state who=player').pos
-            $from = Get-LogMark
             [void](Stage 'yell who=player')
             Start-Sleep -Seconds 1
             if (-not @(Get-Lines $from 'DEFIES .*: retreat ').Count) { Remove-Suspect $id; continue }   # nowhere to go
@@ -236,10 +236,10 @@ try {
         Set-Setting 'resolve' 'hard_choice' '0, 0, 1'
         $turned = $false
         foreach ($try in 1..5) {
+            $from = Get-LogMark
             $id = Get-Facing 400
             if ($null -eq $id) { break }
             [void](Stage "face who=$id at=player turn=90")   # side on: turning to you is theirs
-            $from = Get-LogMark
             $fired = [int](Fields "state who=$id").fired
             [void](Stage 'yell who=player')
             Start-Sleep -Seconds 1
