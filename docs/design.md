@@ -795,6 +795,40 @@ danger was sensed (required to hide), farther from it than here, on a way that n
 state holds, the game's own move actions for them are vetoed (`GateDetour`), except that
 surrender and arrest never are.
 
+## Wounds
+
+Rules in `core/src/wounds.cpp`, the game side in `mod/src/wounds.cpp`; numbers under `[Wounds]` in
+`NeoAI.ini`. They change the player's rounds as they change everyone's, and Insert gives the game's
+back.
+
+**How the game decides.** By health alone: a suspect or civilian at or under half of full (80 of
+160) is incapacitated, at none dead, wherever and with what they were hit. A round's damage comes
+off its curve over range, then armour (stopped unless the round's penetration reaches the armour's
+level, which is why hollow points do poorly against it), then the ammunition's multiplier for the
+part hit: head 6, torso 1; arms and legs 0.3 for AP and 0.7 for JHP with rifles and pistols, 1.0
+for buckshot; hands and feet 0.1. So an AP round in a limb takes several hits to put anyone down,
+and a battle rifle's in the torso (160) kills outright.
+
+**What NeoAI changes** (`Wounds`), for suspects and civilians (and officers the game can leave
+incapacitated), never the player:
+
+* An AP round in an arm, leg, hand or foot never kills: where it would, they are left incapacitated
+  with `SparedHealth` of full.
+* An AP round in the torso does not kill somebody still on their feet, and for `ApFollowThrough`
+  seconds after they go down (the rest of the burst) still does not. A later one does.
+* A JHP round in the torso that would leave them with `HollowPointKillShare` of full or less kills.
+* The head, buckshot, slugs, blasts and everything else are the game's.
+
+**Battle rifles** (`BattleRifleLimbs`: 7.62x51 rifles the game files as assault rifles): arms and
+legs take the whole round, as buckshot's do, hands and feet a fifth (the game's 0.1 is one pellet's
+share; a blast lands several).
+
+**Arrest** (`IncapArrest`). The game never pays the "Arrest" score for a body restrained off the
+floor, and counts the incapacitated as killed. NeoAI pays it once they are restrained
+(`ArrestNeedsCuffs=0`: as soon as they are down) and moves them from killed to arrested in the
+mission's counts; killed afterwards, it is taken back. Penalties for unjustified force are the
+game's.
+
 ## Default ini
 ```ini
 [accuracy]

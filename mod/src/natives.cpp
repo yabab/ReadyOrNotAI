@@ -17,6 +17,7 @@
 #include "hook.h"
 #include "log.h"
 #include "sdk.h"
+#include "wounds.h"
 
 namespace mod {
 namespace {
@@ -604,6 +605,7 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
 }
 
 void InstallNativeHooks() {
+    wounds::Install();
     g_sensesHooked = Hook(kTargetTickRva, kTargetTickBytes, reinterpret_cast<void*>(&TargetTickDetour),
                           reinterpret_cast<void**>(&g_targetTick), "the targeting component's tick");
     if (g_sensesHooked) {

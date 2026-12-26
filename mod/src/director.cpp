@@ -37,6 +37,7 @@
 #include "tactics.h"
 #include "targeting.h"
 #include "weapons.h"
+#include "wounds.h"
 
 namespace mod::director {
 namespace {
@@ -132,6 +133,7 @@ void EnterWorld(const SDK::UWorld* world) {
     cover::Reset();
     shotlog::Reset();
     melee::Reset();
+    wounds::Reset();
     stage::Reset();
     targeting::Reset();  // nothing of the old level's to give back
     g_acting = false;
@@ -577,6 +579,7 @@ void Frame() {
         const float seconds = static_cast<float>(std::min(now - g_lastThink, 0.5));
         g_lastThink = now;
         if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
+        wounds::Tick(g_roster, now);
         const bool fitting = g_change && Cfg().lowReadyByLength;
         if (!fitting) lowready::Restore();
         for (Agent* agent : g_roster.All()) {
