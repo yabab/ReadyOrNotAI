@@ -178,6 +178,28 @@ TEST(maneuver, doors_by_the_table) {
     CHECK(DecideEntry(in) == Entry::Open);
 }
 
+TEST(maneuver, locked_doors_go_by_their_kind) {
+    EntryInput in;
+    in.skill = Skill::Trained;
+    in.locked = true;
+    in.drive = 0.6f;
+    in.kicker = false;  // not of a kind that kicks: they stay this side of it
+    CHECK(DecideEntry(in) == Entry::Hold);
+    in.shooter = true;  // one with a shotgun shoots the lock out
+    CHECK(DecideEntry(in) == Entry::Shoot);
+    in.kicker = true;
+    CHECK(DecideEntry(in) == Entry::Shoot);
+    in.drive = 0.2f;    // and not without the drive for it
+    CHECK(DecideEntry(in) == Entry::Hold);
+    in.locked = false;  // nobody shoots, or wrongly kicks, a door that opens
+    in.drive = 0.7f;
+    in.skill = Skill::Untrained;
+    in.kicker = false;
+    CHECK(DecideEntry(in) == Entry::Open);
+    in.kicker = true;
+    CHECK(DecideEntry(in) == Entry::Kick);
+}
+
 TEST(maneuver, throws_only_with_reason_and_range) {
     CHECK_NEAR(ThrowShare(ReadyToThrow(Skill::Elite)), 0.8, 0.03);
     CHECK_NEAR(ThrowShare(ReadyToThrow(Skill::Untrained)), 0.25, 0.03);

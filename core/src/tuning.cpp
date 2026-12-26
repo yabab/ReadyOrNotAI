@@ -374,6 +374,29 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("civilians", "shaken_seconds", people.shakenSeconds, 0, 3600);
     one("civilians", "think_seconds", people.thinkSeconds, 0.05f, 2);
     one("civilians", "refuge_tries", people.refugeTries, 1, 64);
+
+    auto& trap = t.ambush;
+    many("ambush", "join_chance", trap.joinChance, 0, 1);
+    one("ambush", "delay_min_seconds", trap.delayMin, 0, 600);
+    one("ambush", "delay_max_seconds", trap.delayMax, 0, 600);
+    one("ambush", "quiet_seconds", trap.quietSeconds, 1, 3600);
+    one("ambush", "gunshot_cm", trap.gunshotCm, 0, 100000);
+    one("ambush", "suppressed_cm", trap.suppressedCm, 0, 100000);
+    one("ambush", "explosion_cm", trap.explosionCm, 0, 100000);
+    one("ambush", "breach_cm", trap.breachCm, 0, 100000);
+    one("ambush", "shout_cm", trap.shoutCm, 0, 100000);
+    one("ambush", "scream_cm", trap.screamCm, 0, 100000);
+    one("ambush", "wall_divisor", trap.wallDivisor, 1, 10);
+    one("ambush", "away_cm", trap.awayCm, 0, 100000);
+    one("ambush", "fight_seconds", trap.fightSeconds, 0, 600);
+    one("ambush", "walk_max_cm", trap.walkMaxCm, 0, 100000);
+    one("ambush", "choke_from_noise_cm", trap.chokeFromNoiseCm, 0, 100000);
+    one("ambush", "spot_min_cm", trap.spotMinCm, 50, 10000);
+    one("ambush", "spot_ideal_cm", trap.spotIdealCm, 50, 10000);
+    one("ambush", "spot_max_cm", trap.spotMaxCm, 50, 10000);
+    one("ambush", "spot_max_shown", trap.spotMaxShown, 0, 1);
+    one("ambush", "give_up_seconds", trap.giveUpSeconds, 0, 3600);
+    one("ambush", "sprung_seconds", trap.sprungSeconds, 0, 600);
 }
 
 std::string_view Trim(std::string_view text) {

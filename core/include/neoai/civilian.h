@@ -19,6 +19,14 @@ const char* TemperamentName(Temperament temperament);
 // One fixed for life, drawn from the weights of an ordinary or a hostile civilian.
 Temperament PickTemperament(bool hostile, std::uint64_t seed);
 
+// Whether someone of this temper would put a boot to a locked door to get away: those who
+// run and those who fight, not those who do as told, freeze or hide.
+bool BreaksOut(Temperament temperament);
+
+// Of the locked doors of the room they are in, the one to get out by: the nearest that does
+// not take them toward the danger. -1: none.
+int ChooseExit(const Vec3& from, const Vec3& danger, const std::vector<Vec3>& doors);
+
 enum class CivilianState {
     Stock,      // the game's own, untouched
     Addressed,  // the police have their eye on them: the game's surrender and argument

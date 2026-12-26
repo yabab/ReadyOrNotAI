@@ -145,6 +145,7 @@ enum class Entry {
     Kick,
     FlashThenEnter,     // throw something through, and follow the bang in
     Hold,               // stay this side of it
+    Shoot,              // shoot the lock out with a shotgun
 };
 const char* EntryName(Entry entry);
 
@@ -153,6 +154,8 @@ struct EntryInput {
     float drive = 0;
     bool locked = false;
     bool canThrow = false;          // carries one, and the throw rules pass for behind the door
+    bool kicker = true;             // their kind kicks doors
+    bool shooter = false;           // ...or shoots the lock out, and holds a shotgun now
     double contactAge = -1;         // of the contact behind it
 };
 Entry DecideEntry(const EntryInput& input);
