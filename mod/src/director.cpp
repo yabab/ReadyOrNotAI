@@ -96,7 +96,7 @@ std::string Status() {
         else ++swat;
     }
     const Config& cfg = Cfg();
-    char text[480];
+    char text[640];
     snprintf(text, sizeof text,
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"

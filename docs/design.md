@@ -394,8 +394,9 @@ The game's difficulty tag picks the level: `Difficulty.Standard.Casual` (menu CA
 `Difficulty.Standard` (STANDARD), `Difficulty.Standard.Hard` (HARD); any other counts as STANDARD
 and the log says so. CASUAL is left as it was. STANDARD and HARD (the pairs below):
 
-* NeoAI's surprise surrender loses `surprise_penalty` (0.5, 1.4) in log-odds: amateur ambushed from
-  the front 79% / 70% / 49% on CASUAL / STANDARD / HARD, from behind 93 / 88 / 76%.
+* NeoAI's surprise surrender loses `surprise_penalty` (0.5, 1.4) in log-odds: an amateur caught out
+  by one officer not yet aiming gives up 79% / 70% / 49% of the time on CASUAL / STANDARD / HARD
+  from the front, 93 / 88 / 76% from behind.
 * When the game is about to make a suspect give up (after your shout, or unasked for one with no
   weapon), they first make up their mind: with chance `stand_firm` (0.45, 0.8) they do not, for
   `hold_seconds` (5, 8). Less when caught out (`surprise_loss`), with you at their back, hurt,
