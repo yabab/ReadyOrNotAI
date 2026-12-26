@@ -1222,14 +1222,17 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
     } else if (c.verb == "doors") {
         Agent* who = Named(roster, c.Text("near", "player"));
         const float range = c.Number("range", 3000.0f);
+        const int only = static_cast<int>(c.Number("id", -1));
         int count = 0;
         for (SDK::ADoor* door : Doors(world)) {
             const neoai::Vec3 at = game::Location(door);
             const float distance = who ? game::Distance(at, who->location) : 0.0f;
-            if (distance > range) continue;
-            Reply(c, "item", "id=%d dist=%.0f open=%d locked=%d broken=%d pos=%.0f,%.0f,%.0f", door->Index, distance,
-                  static_cast<int>(door->IsOpen()), static_cast<int>(door->IsLocked()),
-                  static_cast<int>(door->IsDoorBroken()), at.x, at.y, at.z);
+            if (distance > range || (only >= 0 && door->Index != only)) continue;
+            // pair: the other leaf of a double door.
+            const SDK::ADoor* other = door->DriveSubDoor;
+            Reply(c, "item", "id=%d dist=%.0f open=%d locked=%d broken=%d pair=%d pos=%.0f,%.0f,%.0f", door->Index,
+                  distance, static_cast<int>(door->IsOpen()), static_cast<int>(door->IsLocked()),
+                  static_cast<int>(door->IsDoorBroken()), game::IsAlive(other) ? other->Index : -1, at.x, at.y, at.z);
             ++count;
         }
         Reply(c, "ok", "doors=%d", count);
@@ -1274,8 +1277,16 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 const float between = std::atan2(ahead.y, ahead.x) - std::atan2(watch.y - from.y, watch.x - from.x);
                 off = std::fabs(std::remainder(between, 6.2831853f)) * 57.29578f;
             }
-            Reply(c, "ok", "%s off=%.0f room=%d", ambush::Status(*who).c_str(), off,
-                  rooms::RoomOf(world, who->location));
+            // What they watch: its door (-1: an open passageway) and where its middle is.
+            const rooms::Building& building = rooms::Get(world);
+            const int index = who->ambush.way;
+            const rooms::Way* way = index >= 0 && static_cast<std::size_t>(index) < building.ways.size()
+                                        ? &building.ways[static_cast<std::size_t>(index)]
+                                        : nullptr;
+            const neoai::Vec3 middle = way ? way->middle : neoai::Vec3{};
+            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f", ambush::Status(*who).c_str(), off,
+                  rooms::RoomOf(world, who->location), way && way->door ? way->doorIndex : -1, middle.x, middle.y,
+                  middle.z);
         }
     } else if (c.verb == "senses") {
         const std::string report = targeting::Report();
