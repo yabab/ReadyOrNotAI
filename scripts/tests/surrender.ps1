@@ -268,24 +268,26 @@ try {
         Open-On $standard
         Set-Setting 'Features' 'Defiance' 0
         Set-Setting 'Features' 'SurpriseSurrender' 0
+        # Contact lasts though you step out of sight, so that nobody is shooting: gunfire beside
+        # them frightens them far more than company calms.
+        Set-Setting 'company' 'contact_seconds' 120
         $lead = Get-Suspect; $a = Get-Suspect; $b = Get-Suspect
         Assert-That ($null -ne $b) 'three suspects to gather'
         [void](Stage "place shooter=$lead target=player dist=700 covermin=0.95 seed=7" 120)
         Remove-Suspect @($script:castInPlay | Where-Object { $_ -ne $lead -and $_ -ne $a -and $_ -ne $b })
-        # In contact: they see you and have been told to give up. Their stress is set high
-        # and let go; what is left some seconds on says how fast it wore off.
+        Start-Sleep -Seconds 2
+        Assert-That (Stage "hide who=player from=$lead min=600 max=2500").Ok 'you get out of their sight'
+        # Stress set high and morale low, then let go: what is left some seconds on says how
+        # fast they came back.
         function Measure-Calm {
-            [void](Stage "face who=$lead at=player")
-            [void](Stage 'yell who=player')
-            Start-Sleep -Seconds 1
-            [void](Stage "set who=$lead stress=0.9")
+            [void](Stage "set who=$lead stress=0.9 morale=0.4")
             Start-Sleep -Milliseconds 600
-            [void](Stage "set who=$lead stress=-1")
+            [void](Stage "set who=$lead stress=-1 morale=-1")
             Start-Sleep -Seconds 8
             return Fields "mind who=$lead"
         }
         $alone = Measure-Calm
-        Assert-That ($alone.company -eq '0') "alone to begin with (company $($alone.company))"
+        Assert-That ($alone.company -eq '0' -and [double]$alone.contact -ge 0) "in contact and alone (company $($alone.company), contact $($alone.contact) s ago)"
         $at = Point (Fields "state who=$lead").pos
         $you = Point (Fields 'state who=player').pos
         $dx = $you[0] - $at[0]; $dy = $you[1] - $at[1]; $len = [math]::Sqrt($dx * $dx + $dy * $dy)
@@ -293,10 +295,9 @@ try {
         $before = Fields "mind who=$lead"
         foreach ($pair in @(@($a, 160), @($b, -160))) {
             $p = @(($at[0] - $dy / $len * $pair[1]), ($at[1] + $dx / $len * $pair[1]), $at[2])
-            # Their backs to you, so that their shooting does not frighten the one watched.
             [void](Stage "hold who=$($pair[0])")
             [void](Stage "teleport who=$($pair[0]) pos=$(Join-Point $p) nav=1")
-            [void](Stage "face who=$($pair[0]) at=player turn=180")
+            [void](Stage "face who=$($pair[0]) at=$lead")
         }
         Start-Sleep -Seconds 1
         $after = Fields "mind who=$lead"
@@ -308,11 +309,14 @@ try {
         Assert-That ([double]$after.gamemorale - [double]$before.gamemorale -ge 0.07 -or [double]$before.gamemorale -ge 0.9) `
             "the game's morale goes up as they arrive ($($before.gamemorale) -> $($after.gamemorale))"
         $together = Measure-Calm
-        Note "     8 s after stress 0.9: alone $($alone.stress), with company $($together.company): $($together.stress)"
+        Note "     8 s after stress 0.9, morale 0.4. Alone: $($alone.stress), $($alone.morale). With company $($together.company): $($together.stress), $($together.morale)"
         Assert-That ([double]$together.stress -lt [double]$alone.stress - 0.08) "stress wears off faster with company ($($together.stress) against $($alone.stress))"
+        Assert-That ([double]$together.morale -gt [double]$alone.morale + 0.08) "morale comes back faster with company ($($together.morale) against $($alone.morale))"
         Set-Setting 'Features' 'Company' 0
         $off = Measure-Calm
-        Assert-That ($off.company -eq '0' -and [double]$off.stress -gt [double]$together.stress + 0.08) "Company=0, as before this: no help from them (stress $($off.stress))"
+        Note "     Company=0, the same two beside them: $($off.stress), $($off.morale)"
+        Assert-That ($off.company -eq '0' -and [double]$off.stress -gt [double]$together.stress + 0.08 -and
+            [double]$off.morale -lt [double]$together.morale - 0.08) 'with Company=0, as before this, they are no help'
     }
 
     $unread = @((Get-SessionLog) | Where-Object { $_ -match '\] NeoAI\.ini \[' })

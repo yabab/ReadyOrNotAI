@@ -61,7 +61,7 @@ constexpr int kNoFocus = -2;
 struct Held {
     bool hold = false;              // stand where put
     bool crouch = false, crouchSet = false;
-    float stress = -1, suppression = -1, health = -1;
+    float stress = -1, suppression = -1, health = -1, morale = -1;
     bool walk = false;              // at a steady velocity (cm/s), for the swing tests
     float walkX = 0, walkY = 0;
     bool strafe = false;
@@ -1841,6 +1841,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
+        held.morale = c.Number("morale", held.morale);
         // The character's own too: what NeoAI reads of it is read again every frame. Written to
         // the pool itself: the game's DecreaseHealth faults on someone who has never been hit.
         // Never on the dead: bringing the player back would hide that the mission has ended.
@@ -1966,6 +1967,7 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         if (held.stress >= 0) agent->stress = held.stress;
         if (held.suppression >= 0) agent->suppression = held.suppression;
         if (held.health >= 0) agent->health = held.health;
+        if (held.morale >= 0) agent->morale = held.morale;
         if (held.walk) {
             if (game::IsAlive(actor->CharacterMovement)) {
                 actor->CharacterMovement->Velocity.X = held.walkX;
