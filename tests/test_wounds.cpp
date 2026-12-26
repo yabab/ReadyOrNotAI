@@ -43,6 +43,37 @@ TEST(wounds, ap_in_a_limb_never_kills) {
     CHECK_NEAR(Left(On(Round::ArmourPiercing, Area::Leg, 100)), 60, 0.01);
 }
 
+TEST(wounds, ap_rounds_in_the_limbs_add_up_to_down) {
+    Hit hit = On(Round::ArmourPiercing, Area::Leg, 36);
+    hit.limbHits = 1;
+    CHECK_NEAR(Left(hit), 124, 0.01);  // one: the game's own
+    hit = On(Round::ArmourPiercing, Area::Arm, 36, 124);
+    hit.limbHits = 2;
+    CHECK_NEAR(Left(hit), 40, 0.01);  // two: down
+    Rules damageAlone;
+    damageAlone.apLimbHitsToDown = 0;
+    CHECK_NEAR(Left(hit, damageAlone), 88, 0.01);
+    // Somebody already down, the torso and other rounds are not counted this way.
+    hit.down = true;
+    CHECK_NEAR(Left(hit), 88, 0.01);
+    hit = On(Round::HollowPoint, Area::Leg, 36, 124);
+    hit.limbHits = 2;
+    CHECK_NEAR(Left(hit), 88, 0.01);
+}
+
+TEST(wounds, ap_never_takes_a_limbs_last_ticket) {
+    const Rules rules;
+    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 4, 1), ==, 1);
+    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 2, 1), ==, 1);
+    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 1, 1), ==, 0);
+    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 0, 1), ==, 0);
+    CHECK_OP(TicketsTaken(rules, Round::HollowPoint, 1, 1), ==, 1);
+    CHECK_OP(TicketsTaken(rules, Round::Other, 1, 1), ==, 1);
+    Rules off;
+    off.apLimbSpares = false;
+    CHECK_OP(TicketsTaken(off, Round::ArmourPiercing, 1, 1), ==, 1);
+}
+
 TEST(wounds, ap_in_the_torso_downs_before_it_kills) {
     CHECK_NEAR(Left(On(Round::ArmourPiercing, Area::Torso, 160)), 40, 0.01);
     // Still up and hurt: the same.

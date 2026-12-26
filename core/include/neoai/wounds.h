@@ -17,6 +17,8 @@ Round RoundOfRow(const char* row);
 
 struct Rules {
     bool apLimbSpares = true;       // an AP round in a limb never kills
+    int apLimbHitsToDown = 2;       // that many AP rounds in the limbs put somebody down;
+                                    // 0: only as the damage adds up
     bool apTorsoSpares = true;      // an AP round in the torso does not kill somebody still up
     float apFollowThrough = 1.0f;   // seconds after going down in which torso AP cannot kill
     float hpKillShare = 0.25f;      // a hollow point in the torso leaving no more than this
@@ -32,11 +34,17 @@ struct Hit {
     float damage = 0;       // what the game would take off
     bool down = false;      // incapacitated already
     float downFor = 1e9f;   // seconds since they went down
+    int limbHits = 0;       // AP rounds their limbs have taken, this one counted
 };
 
 // How much of `hit.damage` to take off: less when the round spares, all of what is left when
 // a hollow point is to kill, and otherwise what the game would.
 float Damage(const Rules& rules, const Hit& hit);
+
+// The game also gives each arm and leg a few "tickets", one of which every round in it uses
+// up, and kills whoever runs out, whatever their health. How many of `amount` to take from a
+// limb that has `tickets`: an armour-piercing round that spares never takes the last.
+int TicketsTaken(const Rules& rules, Round round, int tickets, int amount);
 
 // The share of a battle rifle's round each limb takes; the torso takes all of it.
 struct Limbs {

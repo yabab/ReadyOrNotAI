@@ -23,13 +23,20 @@ float Damage(const Rules& rules, const Hit& hit) {
         if (!spares) return hit.damage;
         // Somebody already under the floor keeps what they have.
         const float floor = std::min(hit.health, hit.full * std::clamp(rules.sparedShare, 0.01f, 0.5f));
-        return left < floor ? hit.health - floor : hit.damage;
+        const bool enough = IsLimb(hit.area) && !hit.down && rules.apLimbHitsToDown > 0 &&
+                            hit.limbHits >= rules.apLimbHitsToDown;
+        return enough || left < floor ? hit.health - floor : hit.damage;
     }
     if (hit.round == Round::HollowPoint && hit.area == Area::Torso && rules.hpKillShare > 0 &&
         left <= hit.full * rules.hpKillShare) {
         return std::max(hit.damage, hit.health);
     }
     return hit.damage;
+}
+
+int TicketsTaken(const Rules& rules, Round round, int tickets, int amount) {
+    if (round != Round::ArmourPiercing || !rules.apLimbSpares || amount <= 0) return amount;
+    return std::min(amount, std::max(tickets - 1, 0));
 }
 
 float BattleRifleDamage(const Limbs& limbs, Area area, float games, float damage) {
