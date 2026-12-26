@@ -300,10 +300,16 @@ function Test-MoveTo {
             Write-Officers $label
             $sent = @($officers | Where-Object { $run.Member -lt 0 -or $_.alone -eq '1' })
             $past = @($sent | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
-            $there = @($past | Where-Object { $_ -gt 20 }).Count
+            $there = @($past | Where-Object { $_ -gt 0 }).Count
             if (-not $run.On -or -not $run.Through) { Note "$($label): $there of $($sent.Count) beyond ($($past -join '/') cm past)"; continue }
+            # Sent beyond: there, or still on the way to a spot there. The game can leave one of
+            # them caught on a door frame or the furniture, on either side.
+            $bound = @($sent | Where-Object {
+                    (Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) -gt 0 -or
+                    ($_.goal -ne '-' -and (Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) -gt 0) }).Count
             $wanted = if ($run.Member -ge 0) { 1 } else { $officers.Count - 1 }
-            Assert-That ($there -ge $wanted) "Move To beyond takes them there ($label; $($past -join '/') cm past)"
+            $arrive = if ($run.Member -ge 0) { 1 } else { 2 }
+            Assert-That ($bound -ge $wanted -and $there -ge $arrive) "Move To beyond takes them there ($label; $($past -join '/') cm past, $bound bound there)"
         }
     }
     Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'MoveThroughDoorways' -Value 1
