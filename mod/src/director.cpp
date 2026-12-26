@@ -11,6 +11,7 @@
 
 #include "activities.h"
 #include "agents.h"
+#include "ambush.h"
 #include "civilian.h"
 #include "config.h"
 #include "cover.h"
@@ -126,6 +127,7 @@ void EnterWorld(const SDK::UWorld* world) {
     placement::Reset();
     search::Reset();
     tactics::Reset();
+    ambush::Reset();
     movement::Reset();
     civilian::Reset();
     rooms::Reset();
@@ -168,6 +170,9 @@ void Scream(Agent& screamer, double now, const char* what) {
     if (now - screamer.screamedAt < kOneScreamSeconds) return;
     screamer.screamedAt = now;
     ++g_screams;
+    if (SDK::UWorld* world = game::World()) {
+        ambush::Heard(world, g_roster, neoai::Commotion::Scream, screamer.location, &screamer, now);
+    }
     for (Agent* agent : g_roster.All()) {
         if (agent == &screamer) continue;
         const float before = agent->stress;
@@ -182,6 +187,9 @@ void Scream(Agent& screamer, double now, const char* what) {
 
 void OnShout(SDK::UWorld* world, Agent& source, double now) {
     const neoai::Vec3 mouth = game::Eyes(source.actor);
+    if (source.role == neoai::Role::Swat || source.role == neoai::Role::Player) {
+        ambush::Heard(world, g_roster, neoai::Commotion::Shout, source.location, &source, now);
+    }
     for (Agent* agent : g_roster.All()) {
         if (agent == &source || !agent->Feels() || agent->down) continue;
         const float distance = game::Distance(source.location, agent->location);
@@ -211,6 +219,7 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
     Agent* thrower = g_roster.Find(grenade->ThrownBy);
     Log("Grenade type %d went off at %.0f %.0f %.0f (thrown by %s)", static_cast<int>(grenade->Type), at.x, at.y,
         at.z, thrower ? game::Name(thrower->actor).c_str() : "unknown");
+    ambush::Heard(world, g_roster, neoai::Commotion::Explosion, at, thrower, now);
     for (Agent* agent : g_roster.All()) {
         if (!agent->Feels() || agent->down || game::Distance(at, agent->location) > kGrenadeHearRange) continue;
         const float felt = Muffled(world, at, *agent, grenade);
@@ -604,6 +613,7 @@ void Frame() {
     }
 
     const bool testing = LeanTest(now);
+    ambush::Update(world, g_roster, now, g_change && !testing);  // before the tactics, which leave theirs be
     tactics::Update(world, g_roster, now, g_change && !testing);
     civilian::Update(world, g_roster, now, g_change && !testing);
     search::Update(world, g_roster, now, g_change && !testing);
@@ -641,6 +651,8 @@ void Frame() {
         if (!searching.empty()) Log("%s", searching.c_str());
         const std::string doing = tactics::Report();
         if (!doing.empty()) Log("%s", doing.c_str());
+        const std::string lying = ambush::Report();
+        if (!lying.empty()) Log("%s", lying.c_str());
         const std::string walking = movement::Report();
         if (!walking.empty()) Log("%s", walking.c_str());
         const std::string people = civilian::Report();
@@ -727,7 +739,8 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
     const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;
-    if (!suspects && !Cfg().civilians) return true;
+    const bool lying = Cfg().ambush && Cfg().vetoStockMoves && SensesHooked() && move != tactics::Move::Other;
+    if (!suspects && !lying && !Cfg().civilians) return true;
     SDK::UWorld* world = Live();
     if (!world) return true;
     const perf::Scope timed;
@@ -735,6 +748,13 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     const Agent* self = ByBrain(controller, nullptr, &brain);
     if (!self) return true;
     if (self->role == neoai::Role::Civilian) return civilian::ActionWanted(*self, action);
+    // The stock kick is only for those who may (Suspect_Tactical has one of its own).
+    if (move != tactics::Move::Other && action.ActionType == SDK::EAIAction::Custom &&
+        !Listed(Cfg().kickers, self->archetype)) {
+        const SDK::UClass* type = action.CustomActionClass;
+        if (type && game::Name(type).find("KickDoor") != std::string::npos) return false;
+    }
+    if (lying && !ambush::ActionWanted(*self, move)) return false;
     return !suspects || tactics::ActionWanted(*self, move, game::Time(world));
 }
 
@@ -801,6 +821,11 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             if (owner && owner->ai) ++g_shotsAllowed;
             fire::OnShot(g_roster, weapon, params, now);
             shotlog::Fired(weapon, params, now);
+            if (owner) {
+                ambush::Heard(world, g_roster,
+                              weapon->bSupressed ? neoai::Commotion::Suppressed : neoai::Commotion::Gunshot,
+                              owner->location, owner, now);
+            }
             break;
         }
         case Event::WeaponEcho:
@@ -856,6 +881,11 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             if (!game::IsA(object, SDK::AActor::StaticClass())) break;
             const neoai::Vec3 at = game::Location(static_cast<const SDK::AActor*>(object));
             if (Cfg().sensesLog) Log("door bang: %s", game::Name(object).c_str());
+            const bool charge = game::IsA(object, SDK::ADoor::StaticClass()) &&
+                                static_cast<const SDK::ADoor*>(object)->LastDoorDamage ==
+                                    SDK::EDoorDamageType::DDT_Blasting;
+            ambush::Heard(world, g_roster, charge ? neoai::Commotion::Explosion : neoai::Commotion::Breach, at, nullptr,
+                          now);
             for (Agent* agent : g_roster.All()) {
                 const float distance = game::Distance(at, agent->location);
                 if (distance >= kBreachRange) continue;

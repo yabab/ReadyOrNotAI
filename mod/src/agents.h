@@ -12,6 +12,7 @@
 #include <neoai/core.h>
 #include <neoai/tactics.h>
 
+#include "ambush.h"
 #include "civilian.h"
 #include "lean.h"
 #include "movement.h"
@@ -166,6 +167,7 @@ struct Agent {
     tactics::State tactic;
     movement::State move;
     civilian::State civ;
+    ambush::State ambush;
     // The last shot or blast heard, and where hearing put it (senses.cpp).
     double bangAt = -1000;
     neoai::Vec3 bangPlace;

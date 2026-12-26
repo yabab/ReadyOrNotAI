@@ -238,18 +238,21 @@ std::optional<Vec3> Heard(Roster& roster, const Agent& self, double now) {
 // Where someone not yet upon them would come from, for one who has heard something or is
 // waiting: the point to watch. From nothing but what they heard and the doorways around.
 bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now, Belief& out) {
+    // Lying in ambush: the opening they chose, whatever has been heard since.
+    Vec3 watched;
+    const bool lying = ambush::Watching(self, watched);
     const std::optional<Vec3> heard = Heard(roster, self, now);
-    if (!heard && self.memory.Alertness(now) < kAlert) {
+    if (!lying && !heard && self.memory.Alertness(now) < kAlert) {
         // Nothing to go on: some set up anyway, once they have stood about a while.
         if (!neoai::SetsUpWaiting(self.skill, neoai::MixSeed(self.id, 0x7761697400ull))) return false;
         const bool waiting = self.place.phase == Phase::Holding && self.place.approach;
         if (!waiting && now - self.place.stillSince < kWaitSeconds) return false;
     }
 
-    Vec3 at;
-    bool found = false;
+    Vec3 at = watched;
+    bool found = lying;
     // Heard in this very room: that is where to look.
-    if (heard && game::Distance(self.location, *heard) <= Cfg().peekRange &&
+    if (!found && heard && game::Distance(self.location, *heard) <= Cfg().peekRange &&
         Flat(self.location, *heard) >= kTooClose &&
         game::ClearLine(world, game::Eyes(self.actor), *heard + Up(30), self.actor, nullptr)) {
         at = *heard;
@@ -815,7 +818,9 @@ void Drive(Roster& roster, Agent& agent, double now) {
     const Gun gun = ReadGun(agent, now);
     const Agent* threat = s.approach ? nullptr : roster.ById(s.threat);
     // A real threat ends the waiting: the ordinary rules then take over.
-    const bool over = s.approach ? !Cfg().beforeContact || now - agent.threatAt <= kThreatSeconds
+    Vec3 watched;
+    const bool over = s.approach ? (!Cfg().beforeContact && !ambush::Watching(agent, watched)) ||
+                                       now - agent.threatAt <= kThreatSeconds
                                  : !threat || threat->down || now - agent.threatAt > kThreatSeconds;
     if (!Able(agent, gun, now) || over) {
         Stop(agent, now, s.approach ? 0 : kSearchEvery);
@@ -897,9 +902,13 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
         if (!agent->ai || !agent->Active() || agent->place.phase == Phase::Moving) continue;
         if (agent->search.phase != search::Phase::Idle) continue;  // off looking for someone
         if (tactics::Busy(*agent)) continue;
+        // Setting up an ambush: nothing until they are where they mean to wait.
+        Vec3 watched;
+        const bool lying = ambush::Watching(*agent, watched);
+        if (ambush::Owns(*agent) && !lying && agent->ambush.phase != ambush::Phase::Sprung) continue;
         State& s = agent->place;
         const bool knows = now - agent->threatAt <= kThreatSeconds;
-        if (!knows && !MayAmbush(*agent, now)) continue;
+        if (!knows && !lying && !MayAmbush(*agent, now)) continue;
         // A holding character is looked at again early when what it rests on has moved.
         const bool due = now >= s.nextSearch || (s.phase == Phase::Holding && now - s.decidedAt > 0.5 &&
                                                  s.nextSearch - now > 0.2 && Flat(s.spot, agent->location) > kMoved);
@@ -968,6 +977,7 @@ bool Step(SDK::UWorld* world, Roster& roster, double now) {
     const bool gone = belief.approach ? !agent || now - agent->threatAt <= kThreatSeconds
                                       : !belief.actor || belief.actor->down;
     if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle || tactics::Busy(*agent) ||
+        ambush::Going(*agent) ||
         !civilian::MayPlace(*agent) || (agent->place.phase == Phase::Moving)) {
         g_job.active = false;
         return true;
@@ -1039,7 +1049,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (speed > 15) agent->place.stillSince = -1;
         else if (agent->place.stillSince < 0 || agent->place.stillSince > now) agent->place.stillSince = now;
         if (agent->place.phase == Phase::Idle) continue;
-        if (!on || tactics::Busy(*agent) || !civilian::MayPlace(*agent)) Stop(*agent, now, 0);
+        if (!on || tactics::Busy(*agent) || ambush::Going(*agent) || !civilian::MayPlace(*agent)) Stop(*agent, now, 0);
         else Drive(roster, *agent, now);
     }
     if (!on) {

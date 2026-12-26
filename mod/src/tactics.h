@@ -94,6 +94,8 @@ struct State {
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // NeoAI is moving them or they are throwing: searching and placing leave them alone.
 bool Busy(const Agent& agent);
+// A suspect NeoAI may direct: up, not giving up, running, shamming or holding a hostage.
+bool Eligible(const Agent& agent);
 void Release(Agent& agent, const char* why);
 // A grenade `thrower` threw has gone off.
 void OnDetonation(Agent& thrower, double now);

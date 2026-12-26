@@ -333,7 +333,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const bool on = change && cfg.search && cfg.senses;
     for (Agent* agent : roster.All()) {
         State& s = agent->search;
-        if (tactics::Busy(*agent)) {
+        if (tactics::Busy(*agent) || ambush::Owns(*agent)) {
             if (s.phase != Phase::Idle) Stop(*agent, "has other things to do");
             continue;
         }

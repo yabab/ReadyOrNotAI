@@ -85,19 +85,6 @@ SDK::UInventoryComponent* InventoryOf(const Agent& agent) {
     return game::IsAlive(inventory) ? inventory : nullptr;
 }
 
-bool Eligible(const Agent& agent) {
-    if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return false;
-    if (agent.surrenderLatched || agent.Impairment() > 0.5f) return false;
-    // Complying already, even before the game counts them as surrendered: nothing of ours moves them.
-    if (const auto* controller = ControllerOf(agent);
-        controller && game::IsAlive(controller->CurrentActivity) &&
-        game::IsA(controller->CurrentActivity, SDK::UCompliantActivity::StaticClass())) {
-        return false;
-    }
-    const auto* character = CharacterOf(agent);
-    return !character->bIsFleeing && !character->IsPlayingDead() && !character->IsTakingHostage();
-}
-
 bool OnFloor(SDK::UWorld* world, const Vec3& point, Vec3& out) {
     SDK::FVector projected{};
     SDK::FVector extent{};
@@ -1272,6 +1259,19 @@ void DropMoves(Agent& agent) {
 
 }  // namespace
 
+bool Eligible(const Agent& agent) {
+    if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return false;
+    if (agent.surrenderLatched || agent.Impairment() > 0.5f) return false;
+    // Complying already, even before the game counts them as surrendered: nothing of ours moves them.
+    if (const auto* controller = ControllerOf(agent);
+        controller && game::IsAlive(controller->CurrentActivity) &&
+        game::IsA(controller->CurrentActivity, SDK::UCompliantActivity::StaticClass())) {
+        return false;
+    }
+    const auto* character = CharacterOf(agent);
+    return !character->bIsFleeing && !character->IsPlayingDead() && !character->IsTakingHostage();
+}
+
 Move KindOf(const SDK::FAIActionData& action) {
     Move move = Move::Other;  // with the tactics off, nothing of the game's is held back
     parts::Run(Part::Tactics, "reading a stock action", [&] { move = Classify(action); });
@@ -1320,6 +1320,11 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
         if (!Eligible(*agent) || !change || (!s.forced && !on)) {
             Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of the fight");
+            continue;
+        }
+        // Setting up an ambush, or lying in one: that has their feet.
+        if (!s.forced && s.task != Task::Throw && ambush::Owns(*agent)) {
+            Release(*agent, "setting an ambush");
             continue;
         }
         // A part that has faulted leaves nothing of its own under way.

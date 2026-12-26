@@ -32,6 +32,7 @@ target_compile_options(neoai_sdk PRIVATE /bigobj /W0 /MP)
 add_library(NeoAI SHARED
     src/activities.cpp
     src/agents.cpp
+    src/ambush.cpp
     src/body.cpp
     src/civilian.cpp
     src/config.cpp

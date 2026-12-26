@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "activities.h"
+#include "ambush.h"
 #include "body.h"
 #include "civilian.h"
 #include "config.h"
@@ -1239,6 +1240,23 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             return true;
         }
         Reply(c, "fail", "no such door or character");
+    } else if (c.verb == "ambush") {
+        Agent* who = Named(roster, c.Text("who", "player"));
+        if (!who) Reply(c, "fail", "no such character");
+        else {
+            // off: how many degrees their muzzle is from what they are lying in wait for.
+            float off = -1;
+            neoai::Vec3 watch;
+            auto* weapon = who->actor->GetEquippedWeapon();
+            if (ambush::Watching(*who, watch) && game::IsAlive(weapon) && game::IsAlive(weapon->BulletSpawn)) {
+                const neoai::Vec3 from = game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation());
+                const neoai::Vec3 ahead = game::ToCore(weapon->BulletSpawn->GetForwardVector());
+                const float between = std::atan2(ahead.y, ahead.x) - std::atan2(watch.y - from.y, watch.x - from.x);
+                off = std::fabs(std::remainder(between, 6.2831853f)) * 57.29578f;
+            }
+            Reply(c, "ok", "%s off=%.0f room=%d", ambush::Status(*who).c_str(), off,
+                  rooms::RoomOf(world, who->location));
+        }
     } else if (c.verb == "senses") {
         const std::string report = targeting::Report();
         Reply(c, "ok", "%s", report.empty() ? "senses: nothing to report" : report.c_str());
