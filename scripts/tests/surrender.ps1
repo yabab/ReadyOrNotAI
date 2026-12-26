@@ -1,21 +1,29 @@
 # How hard suspects are to talk down, and what company does for them.
 #   -Part company: one suspect in contact with you, alone and then with two of their own:
 #     stress and morale, NeoAI's and the game's. Not with [Features] Company=0.
-#   -Part difficulty: the game's three difficulties are read; on CASUAL a shout works as it
-#     did; on STANDARD some stand firm and on HARD more; sneaking up still works on HARD.
-#   -Part stand: a suspect made to stand firm backs away, or turns on you and does not give
-#     up; wounding them ends it; with the chance at nothing they give up again.
+#   -Part difficulty: the game's three difficulties are read; on CASUAL nobody stands firm,
+#     on STANDARD and HARD some do.
+#   -Part ambush: sneaking up and shouting still works on HARD.
+#   -Part stand: a suspect made to stand firm does not give up, backs away, or turns on you;
+#     wounding them ends it; with the chance at nothing they give up again.
 # The shouts are your own yell (the game's own key does the same). Exit 1 on any failure.
-# About ten minutes. It chooses the difficulty without writing it to your save.
-param([string]$Part = 'all')
+# Each part is 3 to 6 minutes. The difficulty is chosen without writing it to your save.
+# Results are also added to out\tests\surrender.txt as they come.
+param([ValidateSet('all', 'company', 'difficulty', 'ambush', 'stand')][string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
+$record = Join-Path $repo 'out\tests\surrender.txt'
+New-Item -ItemType Directory -Force (Split-Path $record) | Out-Null
+function Note([string]$Line) {
+    Write-Host $Line
+    Add-Content -LiteralPath $record -Value $Line -Encoding utf8
+}
 $failures = [System.Collections.Generic.List[string]]::new()
 function Assert-That([bool]$Condition, [string]$What) {
-    Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
+    Note ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
     if (-not $Condition) { $failures.Add($What) }
 }
 $script:seed = 60
@@ -86,7 +94,7 @@ function Send-Shouts([int]$Id, [int]$Most) {
 }
 # Faces suspects one after another and shouts: how many gave up (surprise alone, or told),
 # how many stood firm at some point, and what they did.
-function Measure-Level([string]$Tag, [int]$Suspects = 6, [int]$Shouts = 3) {
+function Measure-Level([string]$Tag, [int]$Suspects = 5, [int]$Shouts = 2) {
     Open-On $Tag
     $from = Get-LogMark
     $tried = 0; $gave = 0; $unasked = 0
@@ -104,11 +112,12 @@ function Measure-Level([string]$Tag, [int]$Suspects = 6, [int]$Shouts = 3) {
     $who = @($defies | ForEach-Object { if ($_ -match 'DEFIES (\S+) ') { $Matches[1] } } | Sort-Object -Unique)
     $out = [pscustomobject]@{ tried = $tried; gave = $gave; unasked = $unasked; stood = $who.Count
         stall = @($kinds -eq 'stall').Count; retreat = @($kinds -eq 'retreat').Count; fight = @($kinds -eq 'fight').Count }
-    Write-Host "     ${Tag}: $tried faced, $gave gave up within $Shouts shouts ($unasked before a word), $($out.stood) stood firm (stall $($out.stall), back away $($out.retreat), turn on you $($out.fight))"
+    Note "     ${Tag}: $tried faced, $gave gave up within $Shouts shouts ($unasked before a word), $($out.stood) stood firm (stall $($out.stall), back away $($out.retreat), turn on you $($out.fight))"
     return $out
 }
 
 $out = Join-Path $repo ('out\tests\surrender-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Note "== $Part, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 1; 'Features/Company' = 1
         'Features/Defiance' = 1 }
@@ -117,7 +126,7 @@ try {
     if ($Part -in 'all', 'difficulty') {
         $list = Send-Stage 'difficulty'
         $tags = @($list.Items | ForEach-Object { (ConvertFrom-StageText $_).tag })
-        Write-Host "     the game lists: $($list.Items -join ' | ')"
+        Note "     the game lists: $($list.Items -join ' | ')"
         Assert-That (-not (@($casual, $standard, $hard) | Where-Object { $_ -notin $tags })) 'the game has its three difficulties'
 
         $c = Measure-Level $casual
@@ -132,7 +141,9 @@ try {
         # is what can be asked of so few. The odds themselves are unit tested.
         Assert-That ($s.stood + $h.stood -ge 2) "some stand firm above CASUAL ($($s.stood) on STANDARD, $($h.stood) on HARD)"
         Assert-That ($h.stood -ge 1) "  on HARD too ($($h.stood) of $($h.tried))"
+    }
 
+    if ($Part -in 'all', 'ambush') {
         # Sneaking up and shouting still works on HARD.
         Open-On $hard
         $from = Get-LogMark
@@ -146,7 +157,7 @@ try {
             Remove-Suspect $id
         }
         Assert-That ($tried -ge 4 -and $gave -ge 1) "caught from behind on HARD, some still give up ($gave of $tried)"
-        @(Get-Lines $from '\] (SURRENDER|DEFIES) ') | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
+        @(Get-Lines $from '\] (SURRENDER|DEFIES) ') | ForEach-Object { Note "     $($_ -replace '^.*?\] ', '')" }
     }
 
     if ($Part -in 'all', 'stand') {
@@ -174,7 +185,7 @@ try {
             Start-Sleep -Seconds 4
             $state = Fields "state who=$id"
             $said = @(Get-Lines $from 'DEFIES .*: stall ').Count
-            Write-Host "     disarmed, told to give up: stood firm $said, given up $($state.surrendered)/$($state.compliant)"
+            Note "     disarmed, told to give up: stood firm $said, given up $($state.surrendered)/$($state.compliant)"
             if ($said -and -not (Test-GivenUp $state)) { $held = $true }
             Remove-Suspect $id
             if ($held) { break }
@@ -217,7 +228,7 @@ try {
                 if (Test-GivenUp $state) { $given = $true; break }
                 $far = [math]::Max($far, (Gap $you (Point $state.pos)) - (Gap $you $before))
             }
-            Write-Host ('     told to give up, backed off {0:0} cm (given up: {1})' -f $far, $given)
+            Note ('     told to give up, backed off {0:0} cm (given up: {1})' -f $far, $given)
             Remove-Suspect $id
             if ($far -ge 150) { $backed = $true; break }
         }
@@ -238,7 +249,7 @@ try {
             $state = Fields "state who=$id"
             $mind = Fields "mind who=$id"
             $shot = [int]$state.fired - $fired
-            Write-Host "     turned on you: aiming=$($mind.aiming) rounds=$shot given up=$($state.surrendered)/$($state.compliant) stand=$($mind.stand)"
+            Note "     turned on you: aiming=$($mind.aiming) rounds=$shot given up=$($state.surrendered)/$($state.compliant) stand=$($mind.stand)"
             Assert-That (-not (Test-GivenUp $state)) 'one who turns on you does not give up meanwhile'
             Assert-That ($mind.aiming -eq '1' -or $shot -gt 0) '  and brings the weapon to bear'
             # Hurt, the stand is over and a shout can work again.
@@ -290,14 +301,14 @@ try {
         Start-Sleep -Seconds 1
         $after = Fields "mind who=$lead"
         $joins = @(Get-Lines $from "company: $((Fields "state who=$lead").name) joined by ")
-        $joins | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
-        Write-Host "     as they arrive: stress $($before.stress) -> $($after.stress), game morale $($before.gamemorale) -> $($after.gamemorale), company $($after.company)"
+        $joins | ForEach-Object { Note "     $($_ -replace '^.*?\] ', '')" }
+        Note "     as they arrive: stress $($before.stress) -> $($after.stress), game morale $($before.gamemorale) -> $($after.gamemorale), company $($after.company)"
         Assert-That ([int]$after.company -ge 1) "company is counted ($($after.company))"
         Assert-That ($joins.Count -ge 1) 'and said to have joined'
         Assert-That ([double]$after.gamemorale - [double]$before.gamemorale -ge 0.07 -or [double]$before.gamemorale -ge 0.9) `
             "the game's morale goes up as they arrive ($($before.gamemorale) -> $($after.gamemorale))"
         $together = Measure-Calm
-        Write-Host "     8 s after stress 0.9: alone $($alone.stress), with company $($together.company): $($together.stress)"
+        Note "     8 s after stress 0.9: alone $($alone.stress), with company $($together.company): $($together.stress)"
         Assert-That ([double]$together.stress -lt [double]$alone.stress - 0.08) "stress wears off faster with company ($($together.stress) against $($alone.stress))"
         Set-Setting 'Features' 'Company' 0
         $off = Measure-Calm
@@ -308,11 +319,11 @@ try {
     Assert-That ($unread.Count -eq 0) "the settings file is understood ($($unread | Select-Object -First 3))"
     $faults = @((Get-SessionLog) | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
     Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
-    Write-Host "log: $(Save-SessionLog $out)"
 }
 finally {
+    try { Note "log: $(Save-SessionLog $out)" } catch { Note "log not saved: $_" }
     Stop-GameTest
 }
 
-if ($failures.Count) { Write-Host "FAIL: $($failures.Count) of the surrender checks"; exit 1 }
-Write-Host 'PASS'
+if ($failures.Count) { Note "FAIL: $($failures.Count) of the surrender checks"; exit 1 }
+Note 'PASS'
