@@ -124,6 +124,14 @@ void WriteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
 }
 
 void NoteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
+    // The game offers a job it was refused again at once: said when it changes.
+    static const void* lastJob = nullptr;
+    static const void* lastOfficer = nullptr;
+    static bool lastDeclined = false;
+    if (lastJob == activity && lastOfficer == officer && lastDeclined == declined) return;
+    lastJob = activity;
+    lastOfficer = officer;
+    lastDeclined = declined;
     __try {
         if (game::IsAlive(activity) && game::IsAlive(officer)) WriteJob(activity, officer, declined);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -524,6 +532,16 @@ std::vector<std::string> Report(SDK::UWorld* world) {
     return out;
 }
 
+// Whether the game would have `actor` secured, and whether it has been, if it is a T.
+template <class T>
+bool Securable(SDK::AActor* actor, int& can, int& done) {
+    if (!game::IsA(actor, T::StaticClass())) return false;
+    const auto* object = static_cast<T*>(actor);
+    can = object->CanBeSecured();
+    done = object->IsSecured();
+    return true;
+}
+
 std::vector<std::string> Securables(SDK::UWorld* world) {
     std::vector<std::string> out;
     SDK::AReadyOrNotGameState* state = game::GameState(world);
@@ -537,9 +555,15 @@ std::vector<std::string> Securables(SDK::UWorld* world) {
             arrested = character->IsArrested();
             down = character->IsDeadOrUnconscious() ? 2 : character->IsIncapacitated() ? 1 : 0;
         }
+        int can = -1, done = -1;
+        Securable<SDK::ABaseItem>(actor, can, done) || Securable<SDK::ACyberneticCharacter>(actor, can, done) ||
+            Securable<SDK::AThrownEvidenceActor>(actor, can, done) ||
+            Securable<SDK::ACollectedEvidenceActor>(actor, can, done) ||
+            Securable<SDK::ACoverLandmark>(actor, can, done);
         char line[320];
-        snprintf(line, sizeof line, "name=%s class=%s arrested=%d down=%d room=%d pos=%s", game::Name(actor).c_str(),
-                 game::ClassName(actor).c_str(), arrested, down, rooms::RoomOf(world, at), Where(at).c_str());
+        snprintf(line, sizeof line, "name=%s class=%s arrested=%d down=%d can=%d done=%d room=%d pos=%s",
+                 game::Name(actor).c_str(), game::ClassName(actor).c_str(), arrested, down, can, done,
+                 rooms::RoomOf(world, at), Where(at).c_str());
         out.push_back(line);
     }
     return out;
