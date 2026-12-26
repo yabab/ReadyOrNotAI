@@ -85,14 +85,14 @@ std::map<int, Held> g_held;        // by object index; -1 is the player
 std::vector<neoai::Vec3> g_points;
 Search g_search;
 
-// A use key put down by the `use` command for a set time: which handler, and when it comes up.
+// A use key put down by the `usekey` command for a set time: which handler, and when it comes up.
 struct UseDown {
     int which = 0;
     double until = 0;
 };
 UseDown g_useDown;
 
-// The player's use key, as the game's own handler takes it: see the `use` command.
+// The player's use key, as the game's own handler takes it: see the `usekey` command.
 bool PressUse(SDK::UWorld* world, int which, bool down) {
     SDK::APawn* pawn = SDK::UGameplayStatics::GetPlayerPawn(world, 0);
     if (!game::IsAlive(pawn) || !game::IsA(pawn, SDK::APlayerCharacter::StaticClass())) return false;
@@ -1283,7 +1283,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Reply(c, "ok", "at=%.0f,%.0f,%.0f pitch=%.0f far=%.0f", at.x, at.y, at.z, pitch,
                   std::hypot(at.x - eyes.x, at.y - eyes.y));
         }
-    } else if (c.verb == "use") {
+    } else if (c.verb == "usekey") {
         // The player's use key where the game window has no focus: down=1 or 0, or for=seconds
         // for a press that comes up by itself.
         const int which = c.Number("which", 1) > 1.5f ? 2 : 1;

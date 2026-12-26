@@ -6,7 +6,7 @@
 #
 # The keys are posted to the game's window and to nothing else, so it need not be in front and
 # what you are typing elsewhere is left alone. Should the game not take them there, its own
-# use-key handlers are called instead (the stage's `use`); the report says which it was.
+# use-key handlers are called instead (the stage's `usekey`); the report says which it was.
 param([string]$Parts = '')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -58,7 +58,7 @@ $script:how = 'posted'   # or 'handler'
 function Get-Which([string]$Letter) { if ($Letter -eq $key) { 1 } else { 2 } }
 function Set-Key([string]$Letter, [bool]$Down) {
     if ($script:how -eq 'handler') {
-        [void](Send-Stage "use which=$(Get-Which $Letter) down=$([int]$Down)")
+        [void](Send-Stage "usekey which=$(Get-Which $Letter) down=$([int]$Down)")
         return
     }
     $code = [int][char]$Letter
@@ -69,7 +69,7 @@ function Set-Key([string]$Letter, [bool]$Down) {
 }
 function Send-Press([string]$Letter) {
     # A handler call takes too long there and back to time a press from here.
-    if ($script:how -eq 'handler') { [void](Send-Stage "use which=$(Get-Which $Letter) for=0.12") }
+    if ($script:how -eq 'handler') { [void](Send-Stage "usekey which=$(Get-Which $Letter) for=0.12") }
     else { Set-Key $Letter $true; Start-Sleep -Milliseconds 120; Set-Key $Letter $false }
     Start-Sleep -Milliseconds 2200
 }

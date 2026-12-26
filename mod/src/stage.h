@@ -7,7 +7,7 @@
 // mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
 // doing, throwat, firethrough, activity; and for
 // movement and civilians: pace, civ, yell (walk takes to=, set takes crouch= and aim=, motion
-// takes mode=walk); and for the door pull: doorinfo, lookat, path (door takes action=oneway).
+// takes mode=walk); and for the door pull: doorinfo, lookat, path, usekey (door takes action=oneway).
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 
