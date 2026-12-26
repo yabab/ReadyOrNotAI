@@ -59,17 +59,19 @@ function Get-Facing([double]$Dist = 500) {
     }
     return $null
 }
-# As a player sneaks up: the suspect watches the other way while you are out of sight, then
-# you are behind them.
-function Get-Unaware([double]$Dist = 350) {
-    for ($try = 0; $try -lt 6; $try++) {
+# As a player sneaks up: they watch the other way while you are out of sight, long enough to
+# lose track of where you were, and then you are behind them.
+function Get-Unaware {
+    for ($try = 0; $try -lt 4; $try++) {
         $id = Get-Suspect
         if ($null -eq $id) { return $null }
-        $r = Stage "place shooter=$id target=player dist=$Dist covermin=0.95 seed=$(++$script:seed) apart=1" 120
+        $seed = ++$script:seed
+        $r = Stage "place shooter=$id target=player dist=$(300 + 25 * ($seed % 5)) covermin=0.95 seed=$seed apart=1" 120
         if (-not $r.Ok) { continue }
         $at = (ConvertFrom-StageText $r.Message).at
         [void](Stage "face who=$id pos=$at turn=180")
-        Start-Sleep -Seconds 4
+        Start-Sleep -Seconds 12
+        if (Test-GivenUp (Fields "state who=$id")) { continue }
         [void](Stage "teleport who=player pos=$at")
         [void](Stage "face who=player at=$id")
         return $id
@@ -147,12 +149,15 @@ try {
         Open-On $hard
         $from = Get-LogMark
         $tried = 0; $gave = 0
-        foreach ($n in 1..6) {
+        foreach ($n in 1..8) {
             $id = Get-Unaware
             if ($null -eq $id) { break }
             $tried++
             Start-Sleep -Milliseconds 300
-            if ((Send-Shouts $id 2).shouts -gt 0 -or (Test-GivenUp (Fields "state who=$id"))) { $gave++ }
+            $first = Send-Shouts $id 1
+            $mind = Fields "mind who=$id"
+            Note "     behind them: surprise $($mind.surprise), give-up odds $($mind.odds)"
+            if ($first.shouts -gt 0 -or (Send-Shouts $id 1).shouts -gt 0) { $gave++ }
             Remove-Suspect $id
         }
         Assert-That ($tried -ge 4 -and $gave -ge 1) "caught from behind on HARD, some still give up ($gave of $tried)"
