@@ -468,6 +468,33 @@ struct Tuning {
         float refugeTries = 16.0f;      // spots weighed before one is chosen
         float refugeKeepOffCm = 500.0f;  // the way to a refuge stays this far from the danger
     } civilians;
+
+    // Suspects setting up for a fight they have heard (neoai/ambush.h), under [ambush].
+    struct Ambush {
+        // Each episode of trouble, a suspect who hears it and is not in it goes with this
+        // chance, after a delay between the two below.
+        PerSkill joinChance{0.3f, 0.4f, 0.55f, 0.65f, 0.7f};
+        float delayMin = 1.0f, delayMax = 8.0f;
+        float quietSeconds = 120.0f;    // of nothing, and the next noise is a new episode
+        // How far each noise carries in the open, cm, and what a wall in the way does to it.
+        float gunshotCm = 6000.0f;
+        float suppressedCm = 1500.0f;
+        float explosionCm = 8000.0f;
+        float breachCm = 3000.0f;
+        float shoutCm = 2500.0f;
+        float screamCm = 3000.0f;
+        float wallDivisor = 1.5f;
+        float awayCm = 800.0f;          // nearer the noise than this they are in it
+        float fightSeconds = 20.0f;     // seen an enemy or shot at within this: in it too
+        float walkMaxCm = 1800.0f;      // how far they will go to set up
+        float chokeFromNoiseCm = 300.0f;  // a doorway this near the noise is already lost
+        float spotMinCm = 200.0f;       // from the doorway to where they wait
+        float spotIdealCm = 500.0f;
+        float spotMaxCm = 1200.0f;
+        float spotMaxShown = 0.75f;     // at most this share of them seen from the doorway
+        float giveUpSeconds = 240.0f;   // of nothing heard, and they stop waiting
+        float sprungSeconds = 8.0f;     // they keep their place this long once it starts
+    } ambush;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a

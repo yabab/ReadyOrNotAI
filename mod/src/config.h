@@ -38,6 +38,7 @@ struct Config {
     bool civilians = true;        // civilians act on what they have seen and heard (needs senses)
     bool company = true;          // others of their side about calm them and lift their morale
     bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
+    bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
 
     // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
     std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
@@ -78,6 +79,16 @@ struct Config {
     // [Officers] (docs/design.md, "SWAT officers").
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
     bool followUps = true;         // what follows from an order stays with whoever got it
+    // [Breach]: who may get through a locked door, by archetype.
+    std::vector<std::string> kickers{       // kicks it
+        "Suspect_Tactical",     "Suspect_Terrorist",       "Suspect_Professional", "Suspect_ActiveShooter",
+        "Suspect_RoamingShooter", "Suspect_Sentry",        "Suspect_Common",       "Suspect_Irrational",
+        "Suspect_Twitchy",      "Suspect_Noncompliant",    "Suspect_Sneaky",       "Suspect_Disguised",
+        "Ridgeline_Suspect_Gerard", "Club_Suspect_Bomber", "Gas_Suspect_ActiveShooter",
+        "Default_Suspect_ActiveShooter"};
+    std::vector<std::string> shooters{      // shoots the lock out, when they carry a shotgun
+        "Suspect_Tactical", "Suspect_Terrorist", "Suspect_Professional", "Suspect_Common", "Suspect_Irrational"};
+    std::vector<std::string> civilianKickers{"Civilian_Noncompliant"};  // ...kicks it to get away
 
     // [Grenades]: soldiers and terrorists the game arms without one (kit.h).
     float grenadeChance = 0.15f;  // of each carrying one; 0 gives none
@@ -164,6 +175,9 @@ bool ConfigPoll();
 const Config& Cfg();
 // The folder NeoAI.ini is in, with a trailing backslash.
 const std::wstring& ConfigFolder();
+
+// Whether the archetype is on one of the [Breach] lists.
+bool Listed(const std::vector<std::string>& list, const std::string& archetype);
 
 // From [Skills]: the archetype's own entry, else the role's default.
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role);

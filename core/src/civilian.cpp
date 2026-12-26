@@ -146,6 +146,26 @@ Temperament PickTemperament(bool hostile, std::uint64_t seed) {
     return Temperament::Defiant;
 }
 
+bool BreaksOut(Temperament temperament) {
+    return temperament == Temperament::Runner || temperament == Temperament::Defiant;
+}
+
+int ChooseExit(const Vec3& from, const Vec3& danger, const std::vector<Vec3>& doors) {
+    // Nearer the danger than they stand now by more than this is no way out.
+    constexpr float kTowards = 100.0f;
+    int best = -1;
+    float nearest = 0;
+    for (std::size_t i = 0; i < doors.size(); ++i) {
+        if (Distance(doors[i], danger) < Distance(from, danger) - kTowards) continue;
+        const float walk = Distance(from, doors[i]);
+        if (best < 0 || walk < nearest) {
+            best = static_cast<int>(i);
+            nearest = walk;
+        }
+    }
+    return best;
+}
+
 CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDecision& current,
                                 float secondsInState) {
     const CivilianDecision wanted = Wanted(inputs, current);

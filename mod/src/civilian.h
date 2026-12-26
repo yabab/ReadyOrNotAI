@@ -57,6 +57,12 @@ struct State {
     double deadline = 0, movedAt = 0;
     int reissues = 0;
     double retryAt = 0;
+
+    // Breaking out through a locked door ([Breach] Civilians): that way of rooms.h, or -1.
+    int exit = -1;
+    bool kicking = false;
+    double exitAt = 0;            // when the kicking began
+    double exitTriedAt = -1000;
 };
 
 // Once a frame: thinks, walks, and weighs one refuge spot.

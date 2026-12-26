@@ -1,0 +1,672 @@
+#include "ambush.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include <neoai/movement.h>
+#include <neoai/tactics.h>
+
+#include "agents.h"
+#include "config.h"
+#include "game.h"
+#include "log.h"
+#include "natives.h"
+#include "parts.h"
+#include "perf.h"
+#include "placement.h"
+#include "rooms.h"
+#include "search.h"
+#include "senses.h"
+
+namespace mod::ambush {
+namespace {
+
+using neoai::Vec3;
+using parts::Part;
+
+constexpr double kLookAgain = 1.0;    // s between looks at what the walls let through
+constexpr float kBodyHeight = 90.0f;  // an actor's location above the floor it stands on
+constexpr float kEye = 160.0f;        // cm above the floor: standing eyes
+constexpr float kChest = 100.0f;      // ...and the height they watch
+constexpr float kStepIn = 40.0f;      // cm into the room from an opening: who steps through it
+constexpr float kArrived = 60.0f;
+constexpr float kAdrift = 250.0f;     // taken this far from their place while waiting
+constexpr float kClose = 300.0f;      // an enemy this near, from whatever side, ends the waiting
+constexpr float kOpening = 120.0f;    // cm: the width taken for a passageway with no door
+constexpr int kPerFrame = 3;          // places weighed in a frame, all told
+constexpr float kAngles[] = {25, -25, 45, -45, 65, -65, 80, -80};  // off straight out of a doorway
+constexpr float kReach[] = {250, 400, 600, 850};
+constexpr std::size_t kCoverPoints = 16;
+constexpr int kLogLines = 300;
+
+struct Tally {
+    int heard = 0, joined = 0, declined = 0, nowhere = 0, set = 0, sprung = 0, left = 0;
+};
+Tally g_tally;
+int g_logged = 0;
+std::size_t g_turn = 0;  // whose places are weighed first this frame
+
+float Flat(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+Vec3 Up(const Vec3& v, float by) { return {v.x, v.y, v.z + by}; }
+Vec3 Feet(const Agent& agent) { return Up(agent.location, -kBodyHeight); }
+
+Vec3 Unit(const Vec3& v) {
+    const float length = std::hypot(v.x, v.y);
+    return length > 0.001f ? Vec3{v.x / length, v.y / length, 0} : Vec3{1, 0, 0};
+}
+
+template <class... Args>
+void Note(const Agent& agent, const char* format, Args... args) {
+    if (!Cfg().trace && !Cfg().stage && g_logged >= kLogLines) return;
+    ++g_logged;
+    char what[256];
+    snprintf(what, sizeof what, format, args...);
+    Log("ambush %s: %s", game::Name(agent.actor).c_str(), what);
+}
+
+SDK::ACyberneticController* ControllerOf(const Agent& agent) {
+    if (!agent.ai) return nullptr;
+    SDK::AController* controller = agent.actor->Controller;
+    if (!game::IsAlive(controller) || !game::IsA(controller, SDK::ACyberneticController::StaticClass())) return nullptr;
+    return static_cast<SDK::ACyberneticController*>(controller);
+}
+
+bool Suspect(const Agent& agent) { return agent.ai && agent.role == neoai::Role::Suspect; }
+
+// Still theirs to direct: standing, not giving up, not reeling.
+bool Free(const Agent& agent) { return tactics::Eligible(agent) && agent.Impairment() <= 0.5f; }
+
+// An enemy in view just now: how near the nearest is, or -1.
+float Sighted(const Roster& roster, const Agent& agent, double now) {
+    float nearest = -1;
+    for (const auto& [id, sight] : agent.sights) {
+        if (sight.visible <= 0 || now - sight.last > 0.6) continue;
+        const Agent* other = roster.ById(id);
+        if (!other || other->down || !IsThreat(agent, *other)) continue;
+        const float distance = game::Distance(agent.location, other->location);
+        if (nearest < 0 || distance < nearest) nearest = distance;
+    }
+    return nearest;
+}
+
+neoai::Noise NoiseOf(neoai::Commotion what) {
+    switch (what) {
+        case neoai::Commotion::Explosion: return neoai::Noise::Explosion;
+        case neoai::Commotion::Breach: return neoai::Noise::Door;
+        case neoai::Commotion::Shout: return neoai::Noise::Shout;
+        case neoai::Commotion::Scream: return neoai::Noise::Voice;
+        default: return neoai::Noise::Gunshot;
+    }
+}
+
+void Unfocus(Agent& agent) {
+    State& s = agent.ambush;
+    if (!s.focused) return;
+    s.focused = false;
+    auto* controller = ControllerOf(agent);
+    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) < 1) {
+        controller->K2_ClearFocus();
+    }
+}
+
+void StopWalk(Agent& agent) {
+    State& s = agent.ambush;
+    activities::Finish(agent, s.walk);
+    auto* controller = ControllerOf(agent);
+    if (!controller) return;
+    auto* path = controller->GetPathFollowingComponent();
+    if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.spot) < 75.0f) controller->StopMovement();
+}
+
+// Back to their own devices. What they heard stays, and this episode is done with.
+void End(Agent& agent) {
+    State& s = agent.ambush;
+    if (s.phase == Phase::Going) StopWalk(agent);
+    Unfocus(agent);
+    s.phase = Phase::Idle;
+    s.walk = {};
+    s.candidates.clear();
+    s.tried.clear();
+    s.way = -1;
+}
+
+void Leave(Agent& agent, const char* why) {
+    if (agent.ambush.phase == Phase::Idle) return;
+    Note(agent, "leaves it (%s): %s", PhaseName(agent.ambush.phase), why);
+    ++g_tally.left;
+    End(agent);
+}
+
+void Enter(Agent& agent, Phase phase, double now) {
+    agent.ambush.phase = phase;
+    agent.ambush.since = now;
+}
+
+// ---- Hearing ------------------------------------------------------------------
+
+void Listen(SDK::UWorld* world, Agent& agent, neoai::Commotion what, const Vec3& at, const Agent* maker, double now) {
+    State& s = agent.ambush;
+    const float open = neoai::CommotionRange(what);
+    const float distance = game::Distance(at, agent.location);
+    if (distance > open) return;
+    // Automatic fire is a dozen noises a second: one look a second is plenty.
+    if (now - s.triedAt < kLookAgain && now >= s.triedAt) return;
+    bool clear = distance <= open / std::max(neoai::GetTuning().ambush.wallDivisor, 1.0f);  // heard either way
+    if (!clear) {
+        if (!perf::HasTraces(1, Cfg().traceBudget)) return;
+        clear = game::ClearLine(world, Up(at, 60), game::Eyes(agent.actor), maker ? maker->actor : nullptr,
+                                agent.actor);
+    }
+    s.triedAt = now;
+    if (!neoai::HearsCommotion(what, distance, clear)) return;
+    s.noise = what;
+    // Where it sounded to be: hearing is no better than that.
+    const Vec3 where = senses::Placed(agent, maker ? *maker : agent, NoiseOf(what), at, distance, now);
+    if (neoai::NoteTrouble(s.trouble, where, now)) ++g_tally.heard;
+}
+
+// ---- Making up their mind -----------------------------------------------------
+
+void Decide(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.ambush;
+    s.decided = s.trouble.episode;
+    const float fight = neoai::GetTuning().ambush.fightSeconds;
+    neoai::AmbushInput input;
+    input.skill = agent.skill;
+    input.seed = agent.id;
+    input.episode = s.trouble.episode;
+    input.distance = game::Distance(agent.location, s.trouble.where);
+    const int mine = rooms::RoomOf(world, agent.location);
+    input.sameRoom = mine >= 0 && mine == rooms::RoomOf(world, s.trouble.where);
+    input.armed = ReadGun(agent, now).weapon != nullptr;
+    input.fighting = now - agent.seenAt < fight || now - agent.shotAtAt < fight || now - agent.woundedAt < fight;
+    const neoai::AmbushPlan plan = neoai::DecideAmbush(input);
+    Note(agent, "hears %s about %.0f cm off: %s", neoai::CommotionName(s.noise), input.distance, plan.why);
+    if (!plan.join) {
+        ++g_tally.declined;
+        return;
+    }
+    ++g_tally.joined;
+    Enter(agent, Phase::Waiting, now);
+    s.joinedAt = now;
+    s.goAt = now + plan.delay;
+    agent.memory.Alarm(now, true);  // braced: whoever comes round that door is no surprise
+}
+
+// ---- What to watch ------------------------------------------------------------
+
+struct Way {
+    int index;
+    int room;  // the side it would be watched from
+};
+
+// The openings they might watch: those the trouble has to come through to reach them, then
+// those of the rooms round them.
+std::vector<Way> Openings(SDK::UWorld* world, const Agent& agent, std::size_t& onWay) {
+    const rooms::Building& building = rooms::Get(world);
+    std::vector<Way> out;
+    onWay = 0;
+    const State& s = agent.ambush;
+    const int mine = rooms::RoomOf(world, agent.location);
+    const int theirs = rooms::RoomOf(world, s.trouble.where);
+    if (mine < 0) return out;
+    auto other = [&](int way, int room) {
+        const neoai::Portal& portal = building.portals[static_cast<std::size_t>(way)];
+        return portal.a == room ? portal.b : portal.a;
+    };
+    auto add = [&](int way, int room) {
+        for (const Way& w : out) {
+            if (w.index == way) return;
+        }
+        out.push_back({way, room});
+    };
+    if (theirs >= 0 && theirs != mine) {
+        const neoai::Route route =
+            neoai::FindRoute(building.portals, theirs, s.trouble.where, mine, agent.location);
+        if (route.found) {
+            int room = theirs;
+            for (const int way : route.portals) {
+                room = other(way, room);
+                add(way, room);
+            }
+        }
+    }
+    onWay = out.size();
+    std::vector<int> around{mine};
+    for (std::size_t i = 0; i < building.portals.size(); ++i) {
+        const int way = static_cast<int>(i);
+        const neoai::Portal& portal = building.portals[i];
+        if (portal.a != mine && portal.b != mine) continue;
+        add(way, mine);
+        around.push_back(other(way, mine));
+    }
+    for (std::size_t n = 1; n < around.size(); ++n) {
+        for (std::size_t i = 0; i < building.portals.size(); ++i) {
+            const neoai::Portal& portal = building.portals[i];
+            if (portal.a == around[n] || portal.b == around[n]) add(static_cast<int>(i), around[n]);
+        }
+    }
+    return out;
+}
+
+bool OnFloor(SDK::UWorld* world, const Vec3& point, Vec3& out) {
+    SDK::FVector projected{};
+    SDK::FVector extent{};
+    extent.X = 40, extent.Y = 40, extent.Z = 150;
+    if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(point), &projected, nullptr, {},
+                                                               extent)) {
+        return false;
+    }
+    out = game::ToCore(projected);
+    return true;
+}
+
+// Picks an opening and lays out the places it might be watched from. False: none left.
+bool Choose(SDK::UWorld* world, Roster& roster, Agent& agent) {
+    State& s = agent.ambush;
+    const rooms::Building& building = rooms::Get(world);
+    const auto& a = neoai::GetTuning().ambush;
+    std::size_t onWay = 0;
+    const std::vector<Way> openings = Openings(world, agent, onWay);
+    const int mine = rooms::RoomOf(world, agent.location);
+    std::vector<neoai::Choke> chokes;
+    std::vector<Way> offered;
+    for (std::size_t i = 0; i < openings.size(); ++i) {
+        const Way& w = openings[i];
+        if (std::find(s.tried.begin(), s.tried.end(), w.index) != s.tried.end()) continue;
+        const Vec3 before = rooms::SideOf(building, w.index, w.room, 100);  // on the side watched from
+        neoai::Choke choke;
+        choke.walk = Flat(agent.location, before);
+        if (choke.walk > a.walkMaxCm) continue;  // farther even as the crow flies
+        if (w.room != mine) {
+            const neoai::Route route =
+                neoai::FindRoute(building.portals, mine, agent.location, w.room, before);
+            if (!route.found) continue;
+            choke.walk = route.length;
+        }
+        choke.fromTrouble = game::Distance(building.ways[static_cast<std::size_t>(w.index)].middle, s.trouble.where);
+        choke.onWay = i < onWay;
+        for (const Agent* friendly : roster.All()) {
+            if (friendly != &agent && friendly->ambush.phase != Phase::Idle && friendly->ambush.way == w.index) {
+                ++choke.claimed;
+            }
+        }
+        chokes.push_back(choke);
+        offered.push_back(w);
+    }
+    const int chosen = neoai::ChooseChoke(chokes, neoai::MixSeed(agent.id, static_cast<std::uint64_t>(s.decided)));
+    if (chosen < 0) return false;
+
+    const Way& w = offered[static_cast<std::size_t>(chosen)];
+    const rooms::Way& way = building.ways[static_cast<std::size_t>(w.index)];
+    s.way = w.index;
+    s.tried.push_back(w.index);
+    const Vec3 middle = way.middle;
+    const Vec3 into = Unit({rooms::SideOf(building, w.index, w.room, 100).x - middle.x,
+                            rooms::SideOf(building, w.index, w.room, 100).y - middle.y, 0});
+    Vec3 step;
+    const float floor = OnFloor(world, rooms::SideOf(building, w.index, w.room, 60), step) ? step.z : Feet(agent).z;
+    s.watch = {middle.x + into.x * 20, middle.y + into.y * 20, floor + kChest};
+
+    s.candidates.clear();
+    s.next = 0;
+    s.best = -1;
+    auto consider = [&](const Vec3& point) {
+        const float out = Flat(point, middle);
+        if (out < a.spotMinCm || out > a.spotMaxCm || std::fabs(point.z - floor) > 100) return;
+        if ((point.x - middle.x) * into.x + (point.y - middle.y) * into.y <= 0) return;  // the far side
+        s.candidates.push_back(point);
+    };
+    consider(Feet(agent));
+    for (const float degrees : kAngles) {
+        const float turn = degrees / 57.29578f;
+        const Vec3 dir{into.x * std::cos(turn) - into.y * std::sin(turn),
+                       into.x * std::sin(turn) + into.y * std::cos(turn), 0};
+        for (const float reach : kReach) {
+            Vec3 point;
+            if (OnFloor(world, {middle.x + dir.x * reach, middle.y + dir.y * reach, floor}, point)) consider(point);
+        }
+    }
+    std::size_t cover = 0;
+    for (const Vec3& point : placement::CoverPoints(world)) {
+        if (cover >= kCoverPoints) break;
+        const std::size_t before = s.candidates.size();
+        consider(point);
+        cover += s.candidates.size() - before;
+    }
+    const bool door = way.door && game::IsAlive(way.door, way.doorIndex);
+    Note(agent, "weighs %zu places to watch %s %d from (room %s, %.0f cm on foot, %s the way in)", s.candidates.size(),
+         door ? "door" : "opening", door ? way.doorIndex : w.index,
+         building.names[static_cast<std::size_t>(w.room)].c_str(), chokes[static_cast<std::size_t>(chosen)].walk,
+         chokes[static_cast<std::size_t>(chosen)].onWay ? "on" : "off");
+    return true;
+}
+
+// ---- Where from ---------------------------------------------------------------
+
+// What someone stepping in through the opening would see of one standing on `point`.
+float Shown(SDK::UWorld* world, const Agent& agent, const Vec3& view, const Vec3& point) {
+    struct Spot {
+        float side, up, weight;
+    };
+    static constexpr Spot kBody[] = {{0, 168, 0.15f}, {0, 130, 0.15f}, {-18, 130, 0.15f}, {18, 130, 0.15f},
+                                      {0, 95, 0.15f},  {-12, 50, 0.125f}, {12, 50, 0.125f}};
+    const Vec3 line = Unit({point.x - view.x, point.y - view.y, 0});
+    float shown = 0;
+    for (const Spot& part : kBody) {
+        const Vec3 at{point.x - line.y * part.side, point.y + line.x * part.side, point.z + part.up};
+        if (game::ClearLine(world, view, at, agent.actor, nullptr)) shown += part.weight;
+    }
+    return shown;
+}
+
+void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& point) {
+    State& s = agent.ambush;
+    const rooms::Building& building = rooms::Get(world);
+    if (s.way < 0 || static_cast<std::size_t>(s.way) >= building.ways.size()) return;
+    const rooms::Way& way = building.ways[static_cast<std::size_t>(s.way)];
+    const Vec3 into = Unit({s.watch.x - way.middle.x, s.watch.y - way.middle.y, 0});
+    const Vec3 across{-into.y, into.x, 0};
+
+    neoai::AmbushSpot spot;
+    spot.distance = Flat(point, way.middle);
+    const Vec3 out = Unit({point.x - way.middle.x, point.y - way.middle.y, 0});
+    spot.offAxis = std::acos(std::clamp(out.x * into.x + out.y * into.y, -1.0f, 1.0f)) * 57.29578f;
+    float width = kOpening;
+    for (const placement::Doorway& door : placement::Doorways(world)) {
+        if (Flat(door.middle, way.middle) < 80 && std::fabs(door.middle.z - way.middle.z) < 200) width = door.width;
+    }
+    spot.inDoorway = neoai::InDoorway(Up(point, kBodyHeight), {way.middle.x, way.middle.y, point.z}, across, width);
+    const float spacing = neoai::GetTuning().movement.spacing;
+    for (const Agent* other : roster.All()) {
+        if (other == &agent || other->down) continue;
+        spot.taken = spot.taken || game::Distance(Feet(*other), point) < spacing ||
+                     (other->ambush.phase == Phase::Going && Flat(other->ambush.spot, point) < spacing);
+    }
+    if (spot.inDoorway || spot.taken) return;
+    spot.sees = game::ClearLine(world, Up(point, kEye), s.watch, agent.actor, nullptr);
+    if (!spot.sees) return;
+    const Vec3 view{way.middle.x + into.x * kStepIn, way.middle.y + into.y * kStepIn, s.watch.z - kChest + kEye};
+    spot.shown = Shown(world, agent, view, point);
+    spot.walk = Flat(agent.location, point);
+    if (neoai::AmbushSpotScore(spot) <= s.best) return;
+    // The way there is the dear part, so only for one that would beat what is in hand.
+    if (spot.walk > kArrived) {
+        SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+            world, game::ToGame(Feet(agent)), game::ToGame(point), agent.actor, {});
+        if (!game::IsAlive(path) || path->IsPartial() || path->PathPoints.Num() < 2 || path->PathPoints.Num() > 64) return;
+        float walk = 0;
+        for (int i = 1; i < path->PathPoints.Num(); ++i) {
+            walk += game::Distance(game::ToCore(path->PathPoints[i - 1]), game::ToCore(path->PathPoints[i]));
+        }
+        spot.walk = walk;
+    }
+    const float score = neoai::AmbushSpotScore(spot);
+    if (score <= s.best) return;
+    s.best = score;
+    s.bestSpot = point;
+    s.bestShown = spot.shown;
+    s.bestWalk = spot.walk;
+}
+
+// ---- Getting there and waiting ------------------------------------------------
+
+void Order(SDK::UWorld* world, Agent& agent, bool plain) {
+    State& s = agent.ambush;
+    if (Cfg().useActivities && !plain) {
+        s.walk = activities::MoveTo(world, agent, s.spot);
+        if (s.walk.Any()) return;
+    }
+    if (auto* controller = ControllerOf(agent)) {
+        controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, false);
+    }
+}
+
+void Arrive(Agent& agent, double now) {
+    State& s = agent.ambush;
+    if (s.phase == Phase::Going) activities::Finish(agent, s.walk);
+    Enter(agent, Phase::Holding, now);
+    ++g_tally.set;
+    Note(agent, "in place %.0f cm from it, %.0f%% of them seen from there", Flat(s.spot, s.watch), s.shown * 100);
+}
+
+void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.ambush;
+    parts::At("walking to an ambush");
+    s.spot = s.bestSpot;
+    s.shown = s.bestShown;
+    s.candidates.clear();
+    if (Flat(agent.location, s.spot) < kArrived) return Arrive(agent, now);
+    activities::Mend(agent);
+    placement::Cancel(agent, now);
+    search::Cancel(agent);
+    // A combat move of the game's under way would pull the other way.
+    if (auto* controller = ControllerOf(agent)) {
+        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
+    }
+    Enter(agent, Phase::Going, now);
+    s.deadline = now + 8.0 + s.bestWalk / 120.0;
+    s.movedAt = now;
+    s.reissues = 0;
+    Note(agent, "going to set up, %.0f cm on foot", s.bestWalk);
+    Order(world, agent, false);
+}
+
+bool SeesWatch(SDK::UWorld* world, const Agent& agent) {
+    return game::ClearLine(world, game::Eyes(agent.actor), agent.ambush.watch, agent.actor, nullptr);
+}
+
+void Walking(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.ambush;
+    parts::At("watching them walk to an ambush");
+    if (Flat(agent.location, s.spot) < kArrived && std::fabs(Feet(agent).z - s.spot.z) < 150) return Arrive(agent, now);
+    if (std::hypot(agent.velocity.x, agent.velocity.y) > 20) s.movedAt = now;
+    const bool stopped = now - s.movedAt > 2.0;
+    const bool taken = s.walk.Any() && now - s.since > 1.0 && !activities::Ours(agent, s.walk);
+    if (now <= s.deadline && !stopped && !taken) return;
+    if (now <= s.deadline && s.reissues++ < 1) {
+        s.movedAt = now;
+        activities::Finish(agent, s.walk);
+        Order(world, agent, true);  // the game's activity did not get them there
+        return;
+    }
+    // Stopped short: here will do if the opening is in view from it.
+    if (SeesWatch(world, agent)) {
+        StopWalk(agent);
+        s.spot = Feet(agent);
+        return Arrive(agent, now);
+    }
+    Leave(agent, "cannot get there");
+}
+
+void Hold(Agent& agent, double now) {
+    State& s = agent.ambush;
+    parts::At("waiting in ambush");
+    if (neoai::AmbushStale(s.trouble, s.since, now)) return Leave(agent, "nothing heard for a long while");
+    // Placement may work them a little way round their cover; anything else has taken them.
+    if (agent.place.phase == placement::Phase::Idle && Flat(agent.location, s.spot) > kAdrift) {
+        return Leave(agent, "taken elsewhere");
+    }
+    agent.aimUntil = std::max(agent.aimUntil, now + 0.6);  // the gun stays up
+    if (agent.place.phase != placement::Phase::Holding) {
+        if (auto* controller = ControllerOf(agent)) {
+            if (!s.focused || game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) > 1) {
+                s.focused = true;
+                controller->K2_SetFocalPoint(game::ToGame(s.watch));
+            }
+        }
+    }
+}
+
+void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weighed) {
+    State& s = agent.ambush;
+    if (s.phase == Phase::Idle) {
+        if (s.trouble.episode != 0 && s.trouble.episode != s.decided) Decide(world, agent, now);
+        return;
+    }
+    // Found by the trouble, or in it: what they do about it is no longer this.
+    const float sighted = Sighted(roster, agent, now);
+    if (s.phase == Phase::Sprung) {
+        const bool behind = sighted >= 0 && sighted < kClose &&
+                            game::BearingDegrees(game::Forward(agent.actor), agent.location, s.watch) > 90;
+        if (behind) return Leave(agent, "someone is upon them");
+        if (now - s.since > neoai::GetTuning().ambush.sprungSeconds) return Leave(agent, "it has started");
+        agent.aimUntil = std::max(agent.aimUntil, now + 0.6);
+        return;
+    }
+    if (s.phase == Phase::Holding) {
+        if (sighted >= 0) {
+            Note(agent, "sprung: enemy in view %.0f cm off after %.1f s waiting", sighted, now - s.since);
+            ++g_tally.sprung;
+            Enter(agent, Phase::Sprung, now);
+            return;
+        }
+        if (agent.woundedAt > s.since) return Leave(agent, "hit");
+        return Hold(agent, now);
+    }
+    if (sighted >= 0) return Leave(agent, "found them first");
+    if (agent.woundedAt > s.joinedAt || agent.shotAtAt > s.joinedAt) return Leave(agent, "under fire");
+
+    switch (s.phase) {
+        case Phase::Waiting: {
+            if (neoai::AmbushStale(s.trouble, s.since, now)) return Leave(agent, "all quiet again");
+            if (now < s.goAt || !game::Awake(world, agent.actor)) return;  // the game would not walk them
+            s.tried.clear();
+            Enter(agent, Phase::Choosing, now);
+            if (!Choose(world, roster, agent)) {
+                ++g_tally.nowhere;
+                Leave(agent, "nowhere to watch from here");
+            }
+            return;
+        }
+        case Phase::Choosing: {
+            parts::At("weighing places for an ambush");
+            while (weighed < kPerFrame && s.next < s.candidates.size() && perf::HasTraces(12, Cfg().traceBudget)) {
+                const Vec3 point = s.candidates[s.next++];
+                Weigh(world, roster, agent, point);
+                ++weighed;
+            }
+            if (s.next < s.candidates.size()) return;
+            if (s.best >= 0) return StartWalk(world, agent, now);
+            if (s.tried.size() < 3 && Choose(world, roster, agent)) return;  // the next best opening
+            ++g_tally.nowhere;
+            Leave(agent, "nowhere to watch from");
+            return;
+        }
+        case Phase::Going: return Walking(world, agent, now);
+        default: return;
+    }
+}
+
+}  // namespace
+
+const char* PhaseName(Phase phase) {
+    switch (phase) {
+        case Phase::Waiting: return "waiting to move";
+        case Phase::Choosing: return "choosing";
+        case Phase::Going: return "going";
+        case Phase::Holding: return "holding";
+        case Phase::Sprung: return "sprung";
+        default: return "idle";
+    }
+}
+
+void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const Vec3& at, const Agent* maker, double now) {
+    if (!Cfg().ambush || !Cfg().senses) return;
+    parts::Run(Part::Ambush, "hearing a commotion", [&] {
+        for (Agent* agent : roster.All()) {
+            if (agent != maker && Suspect(*agent) && agent->Active()) Listen(world, *agent, what, at, maker, now);
+        }
+    });
+}
+
+void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
+    const bool on = change && Cfg().ambush && Cfg().senses && SensesHooked() && parts::On(Part::Ambush);
+    const std::vector<Agent*>& all = roster.All();
+    int weighed = 0;
+    ++g_turn;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        Agent& agent = *all[(i + g_turn) % all.size()];
+        if (!Suspect(agent)) continue;
+        State& s = agent.ambush;
+        if (!on) {
+            if (s.phase != Phase::Idle) {
+                parts::Cleanup(Part::Ambush, "standing down", [&] { End(agent); });
+                s.phase = Phase::Idle;
+            }
+            s.decided = s.trouble.episode;  // nothing saved up for when it is on again
+            continue;
+        }
+        if (s.phase == Phase::Idle && (s.trouble.episode == 0 || s.trouble.episode == s.decided)) continue;
+        parts::Run(Part::Ambush, "setting an ambush", [&] {
+            if (!Free(agent)) {
+                s.decided = s.trouble.episode;
+                Leave(agent, "out of the fight");
+                return;
+            }
+            Run(world, roster, agent, now, weighed);
+        });
+    }
+}
+
+bool Going(const Agent& agent) { return agent.ambush.phase == Phase::Going; }
+
+bool Owns(const Agent& agent) { return agent.ambush.phase != Phase::Idle; }
+
+bool Watching(const Agent& agent, Vec3& at) {
+    if (agent.ambush.phase != Phase::Holding) return false;
+    at = agent.ambush.watch;
+    return true;
+}
+
+bool ActionWanted(const Agent& agent, tactics::Move move) {
+    return move == tactics::Move::Other || !Owns(agent);
+}
+
+void Release(Agent& agent, const char* why) {
+    if (agent.ambush.phase == Phase::Idle) return;
+    parts::Cleanup(Part::Ambush, "letting them be", [&] { Leave(agent, why); });
+    agent.ambush.phase = Phase::Idle;
+}
+
+void Reset() {
+    g_tally = {};
+    g_logged = 0;
+}
+
+std::string Describe(const Agent& agent) {
+    const State& s = agent.ambush;
+    if (s.phase == Phase::Idle) return {};
+    char line[120];
+    snprintf(line, sizeof line, "ambush: %s%s", PhaseName(s.phase),
+             s.phase == Phase::Holding || s.phase == Phase::Sprung ? " on a way in" : "");
+    return line;
+}
+
+std::string Status(const Agent& agent) {
+    const State& s = agent.ambush;
+    char line[320];
+    // No spaces inside a value: the stage's replies are read word by word.
+    snprintf(line, sizeof line,
+             "phase=%d episode=%d decided=%d noise=%d heard=%.0f,%.0f,%.0f way=%d watch=%.0f,%.0f,%.0f "
+             "spot=%.0f,%.0f,%.0f shown=%.2f",
+             static_cast<int>(s.phase), s.trouble.episode, s.decided, static_cast<int>(s.noise), s.trouble.where.x,
+             s.trouble.where.y, s.trouble.where.z, s.way, s.watch.x, s.watch.y, s.watch.z, s.spot.x, s.spot.y,
+             s.spot.z, s.shown);
+    return line;
+}
+
+std::string Report() {
+    const Tally& t = g_tally;
+    if (!t.heard && !t.joined && !t.declined && !t.set && !t.sprung && !t.left && !t.nowhere) return {};
+    char text[200];
+    snprintf(text, sizeof text,
+             "ambush: %d heard trouble, %d set out, %d did not, %d found nowhere, %d in place, %d sprung, %d left off",
+             t.heard, t.joined, t.declined, t.nowhere, t.set, t.sprung, t.left);
+    g_tally = {};
+    return text;
+}
+
+}  // namespace mod::ambush

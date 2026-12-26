@@ -177,6 +177,7 @@ void GiveBack(Agent& agent) {
 
 Urgency Asked(const Agent& agent, bool movement, bool civilians) {
     if (civilians && agent.civ.urgency != Urgency::None) return agent.civ.urgency;
+    if (movement && ambush::Going(agent)) return Urgency::Hurry;
     tactics::Request request;
     if (!movement || !tactics::RequestOf(agent, request)) return Urgency::None;
     switch (request.urgency) {
@@ -542,7 +543,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
             if (neoai::InDoorway(agent.location, each.middle, each.across, each.width)) door = &each;
         }
     }
-    if (!door || Engaged(agent, now) || tactics::Busy(agent) || OnAJob(agent, false)) {
+    if (!door || Engaged(agent, now) || tactics::Busy(agent) || ambush::Owns(agent) || OnAJob(agent, false)) {
         s.doorSince = -1;
         return;
     }
@@ -565,6 +566,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bool free) {
     // Their feet belong to someone else just now.
     if (!free || agent.Impairment() > 0 || agent.civ.still || OnAJob(agent, true) || tactics::Busy(agent) ||
+        ambush::Owns(agent) ||
         game::IsAlive(agent.actor->EscortedCharacter)) {
         agent.move.doorSince = agent.move.lineSince = -1;
         agent.move.waitUntil = -100;

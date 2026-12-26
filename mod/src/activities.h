@@ -28,6 +28,9 @@ Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point);
 Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from);
 Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
                    SDK::UClass* itemClass);
+// Another of the game's ways through a door (`type`: shotgun, charge), with what it takes.
+Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADoor* door, const neoai::Vec3& from,
+             SDK::ABaseItem* item);
 
 // Still the agent's current activity or waiting in its queue.
 bool Ours(const Agent& agent, const Given& given);

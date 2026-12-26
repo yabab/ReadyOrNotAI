@@ -195,6 +195,8 @@ std::string Describe(const Agent& agent, double now) {
     if (!searching.empty()) text += "\n" + searching;
     const std::string pushing = tactics::Describe(agent);
     if (!pushing.empty()) text += "\n" + pushing;
+    const std::string lying = ambush::Describe(agent);
+    if (!lying.empty()) text += "\n" + lying;
     const std::string minding = civilian::Describe(agent);
     if (!minding.empty()) text += "\n" + minding;
     const std::string moving = movement::Describe(agent, now);

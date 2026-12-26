@@ -115,6 +115,7 @@ const char* EntryName(Entry entry) {
         case Entry::Kick: return "kick";
         case Entry::FlashThenEnter: return "flash";
         case Entry::Hold: return "hold";
+        case Entry::Shoot: return "shoot-lock";
         default: return "open";
     }
 }
@@ -122,8 +123,12 @@ const char* EntryName(Entry entry) {
 Entry DecideEntry(const EntryInput& input) {
     const auto& m = GetTuning().maneuver;
     if (input.canThrow) return Entry::FlashThenEnter;
-    if (input.locked) return input.drive >= m.kickDrive ? Entry::Kick : Entry::Hold;
-    if (!Practised(input.skill) && input.drive >= m.recklessDrive) return Entry::Kick;
+    if (input.locked) {
+        if (input.drive < m.kickDrive) return Entry::Hold;
+        if (input.shooter) return Entry::Shoot;
+        return input.kicker ? Entry::Kick : Entry::Hold;
+    }
+    if (input.kicker && !Practised(input.skill) && input.drive >= m.recklessDrive) return Entry::Kick;
     if (static_cast<int>(input.skill) >= static_cast<int>(Skill::Professional) && input.contactAge > m.peekAge) {
         return Entry::Peek;
     }

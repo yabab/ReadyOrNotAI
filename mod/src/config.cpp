@@ -272,13 +272,15 @@ void LoadTuning() {
 }
 
 // [Grenades]. The list of who is longer than the other settings' lines.
-// Who= under `section`: the mission roster entries something is for.
-void ReadRows(const wchar_t* section, std::vector<std::string>& out) {
+// A list of names under `section`: the mission roster entries (or archetypes) something is
+// for. Left out or empty: the built-in one; "none": nobody.
+void ReadRows(const wchar_t* section, std::vector<std::string>& out, const wchar_t* key = L"Who") {
     wchar_t buffer[4096];
-    GetPrivateProfileStringW(section, L"Who", L"", buffer, 4096, g_path.c_str());
-    const std::wstring who = Trimmed(buffer);
+    GetPrivateProfileStringW(section, key, L"", buffer, 4096, g_path.c_str());
+    std::wstring who = Trimmed(buffer);
     if (who.empty()) return;
     out.clear();
+    if (who == L"none") return;
     for (std::size_t at = 0; at <= who.size();) {
         const std::size_t comma = std::min(who.find(L',', at), who.size());
         const std::wstring entry = Trimmed(who.substr(at, comma - at));
@@ -326,6 +328,10 @@ void Load() {
     Read(L"Features", L"Civilians", c.civilians);
     Read(L"Features", L"Company", c.company);
     Read(L"Features", L"Defiance", c.defiance);
+    Read(L"Features", L"Ambush", c.ambush);
+    ReadRows(L"Breach", c.kickers, L"Kick");
+    ReadRows(L"Breach", c.shooters, L"Shotgun");
+    ReadRows(L"Breach", c.civilianKickers, L"Civilians");
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
@@ -441,6 +447,10 @@ const Config& Cfg() {
 
 const std::wstring& ConfigFolder() {
     return g_folder;
+}
+
+bool Listed(const std::vector<std::string>& list, const std::string& archetype) {
+    return std::find(list.begin(), list.end(), archetype) != list.end();
 }
 
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {

@@ -21,6 +21,21 @@ const Temperament kAll[] = {Temperament::Complier, Temperament::Freezer, Tempera
 
 }  // namespace
 
+TEST(civilian, only_runners_and_fighters_break_out) {
+    CHECK(BreaksOut(Temperament::Runner));
+    CHECK(BreaksOut(Temperament::Defiant));
+    CHECK(!BreaksOut(Temperament::Complier));
+    CHECK(!BreaksOut(Temperament::Freezer));
+    CHECK(!BreaksOut(Temperament::Hider));
+}
+
+TEST(civilian, the_way_out_is_the_nearest_that_leads_away) {
+    const Vec3 at{0, 0, 0}, danger{-1000, 0, 0};
+    CHECK(ChooseExit(at, danger, {}) == -1);
+    CHECK(ChooseExit(at, danger, {{-300, 0, 0}}) == -1);                         // toward it
+    CHECK(ChooseExit(at, danger, {{600, 0, 0}, {0, 300, 0}, {-200, 0, 0}}) == 1);  // nearest of those away
+}
+
 TEST(civilian, nothing_sensed_nothing_done) {
     for (const Temperament temperament : kAll) {
         const CivilianDecision out = Fresh(Nothing(temperament));
