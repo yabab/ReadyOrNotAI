@@ -402,6 +402,8 @@ and the log says so. CASUAL is left as it was. STANDARD and HARD (the pairs belo
   `hold_seconds` (5, 8). Less when caught out (`surprise_loss`), with you at their back, hurt,
   shaken or unarmed; a little more with friends about, less with more officers in view; and
   × `again` (0.6, 0.75) for each time they have already stood firm, so telling them again works.
+  Unasked, they decide only over an officer they have seen or heard and had half a second to
+  take in.
 * Meanwhile they stall (the game may still hesitate, run or fire as it would), back away (NeoAI
   walks them to a room further off, or as far back as this one goes) or turn on the officer (eyes
   and gun on them; the game's own trigger). HARD turns on you far more often (`hard_choice`).

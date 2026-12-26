@@ -22,6 +22,7 @@ constexpr float kBehindDegrees = 110.0f;
 constexpr double kStillKnown = 5.0;       // an officer sensed this lately is one to deal with
 constexpr double kSameShout = 1.0;        // shouts closer together than this are one
 constexpr double kUnasked = 20.0;         // without a shout, they make up their mind this often
+constexpr double kTakeIn = 0.5;           // ...once they have had this long to take the officer in
 constexpr float kHurt = 0.05f;            // health lost that ends a stand
 constexpr float kDazed = 0.3f;            // as does this much flash, gas or taser
 
@@ -62,6 +63,7 @@ bool Police(const Agent& other) {
 
 struct Facing {
     const Agent* nearest = nullptr;  // the officer to deal with
+    bool sensed = false;             // ...one they have seen or heard, not one a shout stands for
     int officers = 0;                // of them in view
     bool behind = false;
 };
@@ -86,6 +88,7 @@ Facing Around(Roster& roster, const Agent& self, double now) {
         if (distance < closest) {
             closest = distance;
             facing.nearest = other;
+            facing.sensed = true;
         }
     }
     // Told to give up by someone they cannot place: it is the player's side.
@@ -158,15 +161,20 @@ void Begin(SDK::UWorld* world, Agent& agent, const Facing& facing, neoai::Stand 
         neoai::DifficultyName(Level(world)));
 }
 
-// Whether there is something new to make up their mind about, and if so, doing it.
-void Weigh(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
+// Whether there is something new to make up their mind about, and if so, doing it. True
+// when there is but they have not yet taken the officer in: no giving up before they have.
+bool Weigh(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     State& s = agent.stand;
     auto* body = BodyOf(agent);
     const double shout = body->bHeardYellFromOfficer ? now - body->TimeSinceHeardOfficerYell : -100.0;
     const bool told = shout > s.weighed + kSameShout;
-    if (!told && now - s.weighed < kUnasked) return;
-    s.weighed = told ? shout : now;
+    if (!told && now - s.weighed < kUnasked) return false;
     const Facing facing = Around(roster, agent, now);
+    // Unasked, only over an officer they know is there: turning on one they have not noticed,
+    // or away from them, would give them eyes in the back of their head.
+    if (!told && !facing.sensed) return false;
+    if (!told && now - agent.noticedAt < kTakeIn) return true;
+    s.weighed = told ? shout : now;
     const neoai::DefianceInput input = Facts(world, agent, facing, now);
     const float chance = neoai::DefianceChance(input);
     const neoai::Stand stand = neoai::Confront(input, neoai::MixSeed(agent.id, 0x7374616e));
@@ -175,9 +183,10 @@ void Weigh(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
             Log("gives in, %s: chance of standing firm was %.0f%% (surprise %.2f, morale %.2f, health %.2f, time %d)",
                 game::Name(agent.actor).c_str(), chance * 100, input.surprise, input.morale, input.health, s.stood + 1);
         }
-        return;
+        return false;
     }
     Begin(world, agent, facing, stand, chance, told ? "told to give up" : "faced", now);
+    return false;
 }
 
 neoai::Difficulty g_level = Difficulty::Standard;
@@ -231,7 +240,10 @@ bool ActionWanted(SDK::UWorld* world, Roster& roster, Agent& agent, const SDK::F
     parts::Run(parts::Part::Defiance, "weighing a surrender", [&] {
         const double now = game::Time(world);
         if (agent.Impairment() > kDazed) return;
-        if (!Standing(agent, now)) Weigh(world, roster, agent, now);
+        if (!Standing(agent, now) && Weigh(world, roster, agent, now)) {
+            wanted = kind != Kind::Surrender;
+            return;
+        }
         if (!Standing(agent, now)) return;
         wanted = kind == Kind::Hesitate && agent.stand.what != Defiance::Fight;
     });
@@ -262,8 +274,9 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             if (agent->Impairment() > kDazed) return End(*agent, "dazed");
             if (now >= s.until) return End(*agent, "time");
             if (s.what == Defiance::Fight) {
+                // Followed only while they can tell where the officer is.
                 const Facing facing = Around(roster, *agent, now);
-                if (facing.nearest) TurnOn(*agent, *facing.nearest);
+                if (facing.sensed) TurnOn(*agent, *facing.nearest);
             }
         });
         if (!parts::On(parts::Part::Defiance)) s = {};
