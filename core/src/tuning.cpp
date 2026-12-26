@@ -374,6 +374,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("civilians", "shaken_seconds", people.shakenSeconds, 0, 3600);
     one("civilians", "think_seconds", people.thinkSeconds, 0.05f, 2);
     one("civilians", "refuge_tries", people.refugeTries, 1, 64);
+    one("civilians", "refuge_keep_off_cm", people.refugeKeepOffCm, 300, 100000);
 }
 
 std::string_view Trim(std::string_view text) {

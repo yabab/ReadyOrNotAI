@@ -220,6 +220,31 @@ TEST(civilian, refuge_is_away_from_the_danger) {
              RefugeScore({start, {1500, 0, 0}}, false, false, danger, flee));
 }
 
+TEST(civilian, a_refused_spot_says_why) {
+    const Vec3 danger{0, 0, 0}, start{500, 0, 0};
+    const RefugeLimits flee;
+    RefugeLimits hide;
+    hide.mustHide = true;
+    const auto why = [&](const std::vector<Vec3>& path, bool hidden, bool taken, const RefugeLimits& limits) {
+        RefugeRefusal refused = RefugeRefusal::None;
+        const float score = RefugeScore(path, hidden, taken, danger, limits, &refused);
+        CHECK((score < 0) == (refused != RefugeRefusal::None));
+        return refused;
+    };
+    CHECK(why({start, {1500, 0, 0}}, false, false, flee) == RefugeRefusal::None);
+    CHECK(why({start}, false, false, flee) == RefugeRefusal::NoWay);
+    CHECK(why({start, {1500, 0, 0}}, false, true, flee) == RefugeRefusal::Taken);
+    CHECK(why({start, {1500, 0, 0}}, false, false, hide) == RefugeRefusal::InSight);
+    CHECK(why({start, {900, 0, 0}}, false, false, flee) == RefugeRefusal::TooNear);
+    CHECK(why({start, {3100, 0, 0}}, false, false, flee) == RefugeRefusal::TooFar);
+    CHECK(why({start, {500, 100, 0}, {300, 800, 0}, {600, 100, 0}}, false, false, flee) == RefugeRefusal::None);
+    CHECK(why({start, {500, 800, 0}, {450, 20, 0}}, false, false, flee) == RefugeRefusal::NoFarther);
+    CHECK(why({start, {100, 0, 0}, {100, 900, 0}}, false, false, flee) == RefugeRefusal::PastDanger);
+    for (int i = 0; i < kRefugeRefusals; ++i) {
+        CHECK(std::string(RefugeRefusalName(static_cast<RefugeRefusal>(i))) != "?");
+    }
+}
+
 TEST(civilian, a_hiding_place_must_hide) {
     CivilianDecision hide;
     hide.state = CivilianState::Hide;
@@ -235,6 +260,38 @@ TEST(civilian, a_hiding_place_must_hide) {
     const Vec3 close{200, 0, 0};
     CHECK_OP(RefugeScore({close, {20, 60, 0}, {250, 250, 0}}, true, false, danger, near), <, 0.0f);
     CHECK_OP(RefugeScore({close, {250, 200, 0}, {250, 250, 0}}, true, false, danger, near), >, 0.0f);
+}
+
+TEST(civilian, the_way_out_may_start_towards_the_danger) {
+    const Vec3 danger{0, 0, 0}, start{1300, 0, 0};
+    RefugeLimits flee;
+    // Out by a door 2 m nearer the shot, then away: the only way out of many a room.
+    const std::vector<Vec3> out{start, {1100, 0, 0}, {1100, 900, 0}, {2000, 900, 0}};
+    CHECK_OP(RefugeScore(out, false, false, danger, flee), >, 0.0f);
+    // Not to within 5 m of it, though.
+    CHECK_OP(RefugeScore({start, {450, 0, 0}, {1300, 300, 0}}, false, false, danger, flee), <, 0.0f);
+    // The setting: far enough and it is the old rule, no more than 1 m nearer than the start;
+    flee.keepOff = 100000.0f;
+    CHECK_OP(RefugeScore(out, false, false, danger, flee), <, 0.0f);
+    // and however low, never within 3 m.
+    flee.keepOff = 0.0f;
+    CHECK_OP(RefugeScore({start, {250, 0, 0}, {1300, 300, 0}}, false, false, danger, flee), <, 0.0f);
+}
+
+TEST(civilian, a_way_that_keeps_off_the_danger_wins) {
+    const Vec3 danger{0, 0, 0}, start{1300, 0, 0};
+    const RefugeLimits flee;
+    // The same length, the same end: one bends towards the danger, one away from it.
+    CHECK_OP(RefugeScore({start, {1600, 300, 0}, {1300, 600, 0}}, false, false, danger, flee), >,
+             RefugeScore({start, {1000, 300, 0}, {1300, 600, 0}}, false, false, danger, flee));
+}
+
+TEST(civilian, the_search_goes_on_while_nothing_will_do) {
+    CHECK(!RefugeSearchDone(15, 16, true));
+    CHECK(RefugeSearchDone(16, 16, true));
+    CHECK(!RefugeSearchDone(16, 16, false));
+    CHECK(!RefugeSearchDone(47, 16, false));
+    CHECK(RefugeSearchDone(48, 16, false));
 }
 
 TEST(civilian, deciding_takes_no_positions) {
