@@ -8,7 +8,7 @@
 // doing, throwat, firethrough, activity; and for
 // movement and civilians: pace, civ, yell (walk takes to=, set takes crouch= and aim=, motion
 // takes mode=walk); and for the door pull: doorinfo, lookat, path, promptsin, usekey (door takes
-// action=oneway).
+// action=oneway, lock and unlock).
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
 

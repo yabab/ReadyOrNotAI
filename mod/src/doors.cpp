@@ -87,6 +87,12 @@ SDK::ADoor* Other(const Spot& spot) {
     return game::IsAlive(other) ? other : nullptr;
 }
 
+// Locked, known to the player or not.
+bool Locked(const Spot& spot) {
+    SDK::ADoor* other = Other(spot);
+    return spot.door->IsLocked() || (other && other->IsLocked());
+}
+
 float& Target(SDK::ADoor* door) {
     return *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(door) + kTargetAngle);
 }
@@ -205,8 +211,9 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
     for (const auto* slot : {&spot.comp->ActionSlot1, &spot.comp->ActionSlot2, &spot.comp->ActionSlot3}) {
         if (slot->InputEvent == SDK::EInputEvent::IE_Repeat && slot->bCondition) lockCheck = true;
     }
-    if (spot.peek && lockCheck) {
-        // A press here would start the lock check: the peek is asked for itself.
+    if (spot.peek && lockCheck && !Locked(spot)) {
+        // A press here would start the lock check: the peek is asked for itself. A locked
+        // door is left to the press, which finds that out.
         struct Call {
             SDK::ADoor* door;
             SDK::APlayerCharacter* by;
@@ -241,7 +248,10 @@ void Begin(SDK::UWorld* world, const Spot& spot, SDK::APlayerCharacter* player) 
     const neoai::Vec3 at = game::Location(player);
     const std::vector<neoai::door::Leaf> leaves = Leaves(spot, at);
     neoai::Vec3 step{};
-    if (Cfg().doorStepBack) step = neoai::door::StepClear(leaves, at, Degrees(spot), Room(player), kFarthestStep);
+    // No step for a door that will not come.
+    if (Cfg().doorStepBack && !Locked(spot)) {
+        step = neoai::door::StepClear(leaves, at, Degrees(spot), Room(player), kFarthestStep);
+    }
     const float length = std::hypot(step.x, step.y);
     if (length < 1.0f) {
         Pull(spot, player);

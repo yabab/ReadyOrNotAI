@@ -1260,6 +1260,8 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
                     else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
+                    else if (*b->action == "lock") b->door->SetLocked(true);
+                    else if (*b->action == "unlock") b->door->SetLocked(false);
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);
@@ -1309,9 +1311,10 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Agent* walker = Named(roster, c.Text("who", "player"));
             SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
                 world, game::ToGame(from), game::ToGame(to), walker ? walker->actor : nullptr, {});
-            const bool found = game::IsAlive(path) && path->IsValid();
-            Reply(c, "ok", "found=%d partial=%d length=%.0f", static_cast<int>(found),
-                  static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0);
+            const int points = game::IsAlive(path) ? path->PathPoints.Num() : 0;
+            const bool found = points >= 2;
+            Reply(c, "ok", "found=%d partial=%d length=%.0f points=%d", static_cast<int>(found),
+                  static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0, points);
         }
     } else if (c.verb == "senses") {
         const std::string report = targeting::Report();
