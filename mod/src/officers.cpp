@@ -324,6 +324,48 @@ std::uint64_t __fastcall DisarmDetour(SDK::USWATManager* manager, void* door, st
 }
 
 // ---------------------------------------------------------------------------------------
+// A search passes over what nobody can deal with
+//
+// Search and Secure (and Search Area, Search Room, and the search after a clear) goes to the
+// nearest thing still to secure, and has a way with four sorts: people, loose items, evidence
+// and hiding places. The level lists others too, the reportable things of its scene mostly,
+// and for those it does nothing at all: whoever picks one stands there for good.
+
+constexpr std::size_t kSearchList = 0x2A8;  // USearchAndSecureActivity: what it goes through
+
+using SearchFn = void(__fastcall*)(std::uint8_t* search, float dt);
+SearchFn g_search = nullptr;
+
+bool DealtWith(const SDK::UObject* thing) {
+    return game::IsA(thing, SDK::ACyberneticCharacter::StaticClass()) ||
+           game::IsA(thing, SDK::ABaseItem::StaticClass()) ||
+           game::IsA(thing, SDK::AEvidenceActor::StaticClass()) ||
+           game::IsA(thing, SDK::ACoverLandmark::StaticClass());
+}
+
+void PassOver(std::uint8_t* search) {
+    __try {
+        if (!Active() || !Cfg().searchPassesOver) return;
+        const Array list = Read<Array>(search, kSearchList);  // the search's own copy
+        auto** things = static_cast<SDK::UObject**>(list.data);
+        for (int i = 0; i < list.num; ++i) {
+            if (game::IsAlive(things[i]) && !DealtWith(things[i])) things[i] = nullptr;
+        }
+        const auto* target = Read<SDK::UObject*>(search, kSearchTarget);
+        if (game::IsAlive(target) && !DealtWith(target)) {
+            std::memset(search + kSearchTarget, 0, sizeof target);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+}
+
+void __fastcall SearchDetour(std::uint8_t* search, float dt) {
+    PassOver(search);
+    g_search(search, dt);
+}
+
+// ---------------------------------------------------------------------------------------
 // Move To beyond a doorway
 //
 // Looking through a doorway, the command menu's trace meets the doorway's own box, and Move To
@@ -461,6 +503,10 @@ void InstallHooks() {
              reinterpret_cast<void*>(&CharacterTrapDetour), reinterpret_cast<void**>(&g_characterTrap),
              "a trap found at a door");
     if (!after || !traps) Log("What follows from an order may reach officers it was not given to");
+    if (!Hook(0x4D8EAD0, "40 55 53 56 57 48 8D 6C 24 C1 48 81 EC E8 00 00 00 0F 29 B4 24 D0 00 00 00 48 8B F1",
+              reinterpret_cast<void*>(&SearchDetour), reinterpret_cast<void**>(&g_search), "a search")) {
+        Log("A search may leave officers standing at things they cannot deal with");
+    }
     Hook(0x4E07830, "40 55 53 56 41 54 48 8D AC 24 28 FD FF FF 48 81 EC D8 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4",
          reinterpret_cast<void*>(&MoveDetour), reinterpret_cast<void**>(&g_move), "Move To");
 }

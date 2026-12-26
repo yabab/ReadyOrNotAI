@@ -409,8 +409,32 @@ function Watch-Search($Waiting) {
     }
     return $done
 }
+# Officers on a level-wide search for `$Seconds`: who was left standing in it (20 s without
+# moving, with the search and no job of its own), and who got well away from where they began.
+function Watch-Roam([int]$Seconds) {
+    $start = @{}; $last = @{}; $since = @{}; $far = @{}; $stood = @{}
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
+        Start-Sleep -Seconds 3
+        foreach ($officer in Get-Officers) {
+            $at = Get-Vec $officer.pos
+            $name = $officer.name
+            if (-not $start.ContainsKey($name)) { $start[$name] = $at; $last[$name] = $at; $since[$name] = Get-Date }
+            if ((Get-Flat $at $start[$name]) -gt 400) { $far[$name] = 1 }
+            if ((Get-Flat $at $last[$name]) -gt 60 -or $officer.activity -notmatch 'SearchAndSecure') {
+                $last[$name] = $at; $since[$name] = Get-Date
+            }
+            elseif (((Get-Date) - $since[$name]).TotalSeconds -gt 20) { $stood[$name] = $officer.target }
+        }
+    } while ((Get-Date) -lt $until)
+    Write-Officers 'at the end'
+    [pscustomobject]@{ Stood = $stood.Count; Roamed = $far.Count; At = ($stood.Values -join ', ') }
+}
 function Test-Search {
     Set-Master $true
+    $way = @(Get-NearWays | Where-Object { $_.Room -ge 0 })[0]
+    if (-not $way) { Skip-Check 'search: no way between rooms near'; return }
+    Set-View $way.From $way.Mid
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     $ring = @(@(300, 0), @(-300, 0), @(0, 300), @(0, -300), @(220, 220), @(-220, -220), @(220, -220), @(-220, 220))
     $next = 0
@@ -423,36 +447,41 @@ function Test-Search {
             if ((Send-Stage "teleport who=$($one.id) pos=$to nav=1" -AllowFail).Ok) { break }
         }
     }
-    foreach ($one in $mine) { [void](Send-Stage "surrender who=$($one.id)") }
-    foreach ($one in $dead) { [void](Send-Stage "down who=$($one.id)") }
-    Start-Sleep -Seconds 3
-    $securables = @((Send-Stage 'securables').Items)
-    Note "securables: $($securables.Count)"
-    $securables | Select-Object -First 12 | ForEach-Object { Note "  $_" }
     if (-not $mine) { Skip-Check 'search: no civilians'; return }
     [void](Move-Officers $player)
-    [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
-    $menu = Open-Order
-    $text = Use-Order $menu 34, 35
-    Close-Menu
-    if (-not $text) {
-        Note "no Search and Secure in the menu ($(Format-Menu $menu)); given to the manager instead"
-        [void](Send-Stage "order target=$($mine[0].id) kind=search")
-    }
-    else { Note "ordered: $text" }
-    $done = Watch-Search $mine
-    Assert-That ($done -eq $mine.Count) "Search and Secure restrains the civilians who gave up ($done of $($mine.Count))"
-    if ($Stock -and $done -ne $mine.Count) {
-        Set-Master $false
-        [void](Send-Stage "order target=$($mine[0].id) kind=search")
-        Note "master off: $(Watch-Search $mine) of $($mine.Count) restrained"
-        Set-Master $true
-    }
-    $left = @((Send-Stage 'securables').Items)
-    Note "securables afterwards: $($left.Count)"
-    $left | Select-Object -First 12 | ForEach-Object { Note "  $_" }
-}
+    foreach ($one in $mine) { [void](Send-Stage "surrender who=$($one.id)") }
+    foreach ($one in $dead) { [void](Send-Stage "down who=$($one.id)") }
+    Start-Sleep -Seconds 2
+    Note "securables: $(@((Send-Stage 'securables').Items).Count)"
 
+    # Search Area (Search and Secure once the level is cleared), as the menu gives it.
+    Set-View $way.From $way.Mid
+    $menu = Open-Order
+    $text = Use-Order $menu 35, 34
+    Close-Menu
+    Assert-That ([bool]$text) "the menu gives a search ($text)"
+    if ($text) {
+        Start-Sleep -Seconds 2
+        Write-Officers "after $text"
+        $searching = @(Get-Officers | Where-Object { $_.activity -match 'Search|ArrestTarget|CollectEvidence|ReportTarget' }).Count
+        Assert-That ($searching -gt 0) "$text sets them to work ($searching of $($script:squad.Count))"
+        $done = Watch-Search $mine
+        Assert-That ($done -eq $mine.Count) "$text restrains the civilians who gave up ($done of $($mine.Count))"
+    }
+
+    # Search and Secure, the whole level: first as the game has it, then as it should be.
+    foreach ($passes in 0, 1) {
+        Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'SearchPassesOver' -Value $passes
+        Start-Sleep -Seconds 3
+        [void](Send-Stage "order target=$($mine[0].id) kind=search")
+        $roam = Watch-Roam $(if ($passes) { 75 } else { 35 })
+        if (-not $passes) { Note "as the game has it: $($roam.Stood) stood ($($roam.At)), $($roam.Roamed) got away" }
+        else {
+            Assert-That ($roam.Stood -eq 0) "Search and Secure leaves nobody standing ($($roam.Stood) stood $($roam.At))"
+            Assert-That ($roam.Roamed -ge 2) "they go about the level ($($roam.Roamed) of $($script:squad.Count) got over 4 m away)"
+        }
+    }
+}
 function Test-Shield {
     Set-Master $true
     # Alpha's, whose menu is member 0.
@@ -498,7 +527,7 @@ try {
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Movement' = 1; 'Features/Yield' = 1
         'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1; 'Debug/Trace' = 1
         'Officers/FallInSecures' = 0; 'Officers/FollowUps' = 1
-        'Officers/MoveThroughDoorways' = 1 }
+        'Officers/MoveThroughDoorways' = 1; 'Officers/SearchPassesOver' = 1 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
