@@ -4,9 +4,7 @@
 // then the ammunition's multiplier for the part of the body) and taken off by
 // DecreaseHealth. NeoAI notes what hit whom in the first and changes the amount in the
 // second, so that armour, damage over range and everything else stay the game's. Apart from
-// health, each round in an arm or a leg uses up one of that limb's few "tickets"
-// (DecreaseLimbTickets, on the way to DecreaseHealth). And a round can open an artery, which
-// kills some seconds later whatever the health.
+// health, a round can open an artery, which kills some seconds later whatever the health.
 #include "wounds.h"
 
 #include <algorithm>
@@ -46,9 +44,10 @@ constexpr const char* kSuspectsBytes = "4C 8B DC 55 49 8D 6B A1 48 81 EC F0 00 0
 constexpr std::uintptr_t kCiviliansRva = 0x4DB9FB0;
 constexpr const char* kCiviliansBytes = "4C 8B DC 55 49 8D 6B A9 48 81 EC F0 00 00 00 48 8B 05";
 
-// void UCharacterHealthComponent::DecreaseLimbTickets(const ELimbType&, int32)
-constexpr std::uintptr_t kTicketsRva = 0x4BAADA0;
-constexpr const char* kTicketsBytes = "40 53 48 83 EC 20 48 8B D9 0F B6 0A 83 E9 01 0F 84";
+// FScoreBonus* AScoringManager::(UScoringComponent*, const FText&), by what it does: the entry
+// the manager counts for one score of one character, unlike the component's own.
+constexpr std::uintptr_t kEntryRva = 0x4DB9D70;
+constexpr const char* kEntryBytes = "41 54 41 56 48 83 EC 38 4D 8B F0 4C 8B E2 48 85 D2";
 
 // void AReadyOrNotCharacter::OpenArtery(const FHitResult&, AActor* causer), by what it does (no
 // symbol): when the ammunition's ArteryHitChance comes up and the round struck near one of the
@@ -66,13 +65,13 @@ constexpr int kPointDamage = 1;                     // FPointDamageEvent::ClassI
 using TakeDamageFn = float(__fastcall*)(SDK::AReadyOrNotCharacter*, float, const void*, SDK::AController*,
                                         SDK::AActor*);
 using DecreaseFn = void(__fastcall*)(SDK::AReadyOrNotCharacter*, float);
-using TicketsFn = void(__fastcall*)(SDK::UCharacterHealthComponent*, const std::uint8_t*, std::int32_t);
+using EntryFn = SDK::FScoreBonus*(__fastcall*)(SDK::AScoringManager*, SDK::UScoringComponent*, const SDK::FText*);
 using ArteryFn = void(__fastcall*)(SDK::AReadyOrNotCharacter*, const void*, SDK::AActor*);
 using SuspectsFn = void(__fastcall*)(std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*);
 using CiviliansFn = void(__fastcall*)(std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*);
 TakeDamageFn g_takeDamage = nullptr;
 DecreaseFn g_decrease = nullptr;
-TicketsFn g_tickets = nullptr;
+EntryFn g_entry = nullptr;
 ArteryFn g_artery = nullptr;
 bool g_arteriesLogged = false;
 SuspectsFn g_suspects = nullptr;
@@ -279,44 +278,6 @@ void __fastcall DecreaseDetour(SDK::AReadyOrNotCharacter* self, float damage) {
     if (weighed) Guard(&Weighed, &blow);
 }
 
-struct Tickets {
-    SDK::UCharacterHealthComponent* health;
-    const std::uint8_t* limb;  // ELimbType
-    std::int32_t amount;
-};
-
-bool WeighTickets(void* context) {
-    Tickets& tickets = *static_cast<Tickets*>(context);
-    SDK::AReadyOrNotCharacter* victim = g_pending.victim;
-    const Config& cfg = Cfg();
-    if (!victim || !tickets.limb || !director::Changing() || !cfg.wounds || !game::IsAlive(victim) ||
-        victim->CharacterHealth != tickets.health || !Ruled(victim)) {
-        return false;
-    }
-    const SDK::FLimbHealthData* limb = nullptr;
-    switch (static_cast<SDK::ELimbType>(*tickets.limb)) {
-        case SDK::ELimbType::LT_RightLeg: limb = &tickets.health->RightLeg; break;
-        case SDK::ELimbType::LT_LeftLeg: limb = &tickets.health->LeftLeg; break;
-        case SDK::ELimbType::LT_RightArm: limb = &tickets.health->RightArm; break;
-        case SDK::ELimbType::LT_LeftArm: limb = &tickets.health->LeftArm; break;
-        default: return false;
-    }
-    const int had = limb->Tickets;
-    tickets.amount = neoai::wounds::TicketsTaken(cfg.woundRules, ShotBy(g_pending.causer).round, had, tickets.amount);
-    if ((cfg.trace || cfg.stage) && g_logged < 1500) {
-        ++g_logged;
-        Log("wound: tickets victim=%d limb=%d had=%d taken=%d", victim->Index, static_cast<int>(*tickets.limb), had,
-            tickets.amount);
-    }
-    return true;
-}
-
-void __fastcall TicketsDetour(SDK::UCharacterHealthComponent* self, const std::uint8_t* limb, std::int32_t amount) {
-    Tickets tickets{self, limb, amount};
-    Guard(&WeighTickets, &tickets);
-    if (tickets.amount > 0 || amount <= 0) g_tickets(self, limb, tickets.amount);
-}
-
 struct Artery {
     SDK::AReadyOrNotCharacter* victim;
     SDK::AActor* causer;
@@ -397,8 +358,10 @@ void __fastcall CiviliansDetour(std::int32_t* reported, std::int32_t* injured, s
 }
 
 // The "Arrest" score of one character: the game does not give it when your zipcuffs go on a
-// body on the floor, incapacitated ones included. (Giving or taking it twice counts once, and
-// the component's own bGiven stays unset either way.)
+// body on the floor, incapacitated ones included. (Giving it twice counts once, and the
+// component's own bGiven stays unset either way.) Taken back on the manager's entry itself:
+// the game's TakeScore leaves a score given unless it disables it too, which would take it
+// out of what there is to score.
 bool Score(SDK::AReadyOrNotCharacter* actor, bool give) {
     if (!game::IsA(actor, SDK::ACyberneticCharacter::StaticClass())) return false;
     SDK::UScoringComponent* component = static_cast<SDK::ACyberneticCharacter*>(actor)->ScoringComponent;
@@ -409,9 +372,13 @@ bool Score(SDK::AReadyOrNotCharacter* actor, bool give) {
     auto& bonuses = component->ScoringData.Bonuses;
     for (int i = 0; i < bonuses.Num(); ++i) {
         if (!SDK::UKismetTextLibrary::EqualEqual_TextText(bonuses[i].ScoreName, name)) continue;
-        if (give) manager->GiveScore(component, bonuses[i].ScoreName, true, bonuses[i].ScoreName, 0.0f, 0);
-        else manager->TakeScore(component, bonuses[i].ScoreName, bonuses[i].ScoreName, false, false);
-        return true;
+        if (give) {
+            manager->GiveScore(component, bonuses[i].ScoreName, true, bonuses[i].ScoreName, 0.0f, 0);
+            return true;
+        }
+        SDK::FScoreBonus* entry = g_entry ? g_entry(manager, component, &bonuses[i].ScoreName) : nullptr;
+        if (entry) entry->bGiven = entry->bWasDisplayedOnHUD = false;
+        return entry != nullptr;
     }
     return false;
 }
@@ -425,11 +392,10 @@ void Install() {
                             reinterpret_cast<void**>(&g_decrease), "DecreaseHealth");
     if (!g_hooked) Log("Wounds stay as the game has them");
     if (g_hooked) {
-        Hook(kTicketsRva, kTicketsBytes, reinterpret_cast<void*>(&TicketsDetour),
-             reinterpret_cast<void**>(&g_tickets), "DecreaseLimbTickets");
         Hook(kArteryRva, kArteryBytes, reinterpret_cast<void*>(&ArteryDetour), reinterpret_cast<void**>(&g_artery),
              "OpenArtery");
     }
+    g_entry = reinterpret_cast<EntryFn>(Code(kEntryRva, kEntryBytes, "the manager's score entry"));
     Hook(kSuspectsRva, kSuspectsBytes, reinterpret_cast<void*>(&SuspectsDetour), reinterpret_cast<void**>(&g_suspects),
          "GetSuspectCount");
     Hook(kCiviliansRva, kCiviliansBytes, reinterpret_cast<void*>(&CiviliansDetour),

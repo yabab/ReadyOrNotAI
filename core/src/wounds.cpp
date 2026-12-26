@@ -34,11 +34,6 @@ float Damage(const Rules& rules, const Hit& hit) {
     return hit.damage;
 }
 
-int TicketsTaken(const Rules& rules, Round round, int tickets, int amount) {
-    if (round != Round::ArmourPiercing || !rules.apLimbSpares || amount <= 0) return amount;
-    return std::min(amount, std::max(tickets - 1, 0));
-}
-
 bool OpensArtery(const Rules& rules, Round round) {
     return round != Round::ArmourPiercing || rules.apArteries;
 }

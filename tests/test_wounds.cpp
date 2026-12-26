@@ -61,19 +61,6 @@ TEST(wounds, ap_rounds_in_the_limbs_add_up_to_down) {
     CHECK_NEAR(Left(hit), 88, 0.01);
 }
 
-TEST(wounds, ap_never_takes_a_limbs_last_ticket) {
-    const Rules rules;
-    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 4, 1), ==, 1);
-    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 2, 1), ==, 1);
-    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 1, 1), ==, 0);
-    CHECK_OP(TicketsTaken(rules, Round::ArmourPiercing, 0, 1), ==, 0);
-    CHECK_OP(TicketsTaken(rules, Round::HollowPoint, 1, 1), ==, 1);
-    CHECK_OP(TicketsTaken(rules, Round::Other, 1, 1), ==, 1);
-    Rules off;
-    off.apLimbSpares = false;
-    CHECK_OP(TicketsTaken(off, Round::ArmourPiercing, 1, 1), ==, 1);
-}
-
 TEST(wounds, ap_in_the_torso_downs_before_it_kills) {
     CHECK_NEAR(Left(On(Round::ArmourPiercing, Area::Torso, 160)), 40, 0.01);
     // Still up and hurt: the same.

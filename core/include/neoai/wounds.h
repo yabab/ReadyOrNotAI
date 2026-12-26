@@ -42,11 +42,6 @@ struct Hit {
 // a hollow point is to kill, and otherwise what the game would.
 float Damage(const Rules& rules, const Hit& hit);
 
-// The game also gives each arm and leg a few "tickets", one of which every round in it uses
-// up, and kills whoever runs out, whatever their health. How many of `amount` to take from a
-// limb that has `tickets`: an armour-piercing round that spares never takes the last.
-int TicketsTaken(const Rules& rules, Round round, int tickets, int amount);
-
 // The game also lets a round open an artery (by chance, on the ammunition), which kills some
 // seconds later whatever the health. Whether this round may.
 bool OpensArtery(const Rules& rules, Round round);
