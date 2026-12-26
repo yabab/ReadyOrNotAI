@@ -27,6 +27,7 @@
 #include "melee.h"
 #include "movement.h"
 #include "natives.h"
+#include "officers.h"
 #include "orders.h"
 #include "parts.h"
 #include "rooms.h"
@@ -1079,17 +1080,18 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         };
         for (std::size_t i = 0; i < building.ways.size(); ++i) {
             const neoai::Portal& portal = building.portals[i];
-            if (portal.a != mine && portal.b != mine) continue;
+            if (portal.a != mine && portal.b != mine && c.Number("all", 0) <= 0) continue;
             const rooms::Way& way = building.ways[i];
             const neoai::Vec3 a = standing(rooms::SideOf(building, static_cast<int>(i), portal.a, 150));
             const neoai::Vec3 b = standing(rooms::SideOf(building, static_cast<int>(i), portal.b, 150));
             const bool door = way.door && game::IsAlive(way.door, way.doorIndex);
+            // With all=1 every way, its a= and b= sides telling which room is which.
             Reply(c, "item", "way=%zu door=%d open=%d rooms=%d,%d mid=%.0f,%.0f,%.0f mine=%.0f,%.0f,%.0f "
-                  "beyond=%.0f,%.0f,%.0f",
+                  "beyond=%.0f,%.0f,%.0f a=%.0f,%.0f,%.0f b=%.0f,%.0f,%.0f",
                   i, door ? way.doorIndex : -1, door && way.door->IsOpen() ? 1 : 0, portal.a, portal.b, way.middle.x,
                   way.middle.y, way.middle.z, (portal.a == mine ? a : b).x, (portal.a == mine ? a : b).y,
                   (portal.a == mine ? a : b).z, (portal.a == mine ? b : a).x, (portal.a == mine ? b : a).y,
-                  (portal.a == mine ? b : a).z);
+                  (portal.a == mine ? b : a).z, a.x, a.y, a.z, b.x, b.y, b.z);
         }
         Reply(c, "ok", "rooms=%zu ways=%zu mine=%d", building.points.size(), building.ways.size(), mine);
         return true;
@@ -1593,6 +1595,8 @@ std::string RowText(const Agent& agent) {
 }
 
 // True when the command is finished.
+bool OfficerVerb(SDK::UWorld* world, const Command& c);  // at the end
+
 bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     SDK::APlayerController* pc = Controller(world);
     if (c.verb == "open") {
@@ -1761,6 +1765,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     }
     if (Tactical(world, *roster, c)) return true;
     if (bool finished = true; Situation(world, *roster, c, finished)) return finished;
+    if (OfficerVerb(world, c)) return true;
 
     Agent* who = Named(*roster, c.Text("who", c.Text("shooter").c_str()));
     if (!who) {
@@ -1875,8 +1880,37 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon();
         if (!game::IsAlive(weapon)) Reply(c, "fail", "no weapon");
         else Reply(c, "ok", "magazines=%d", kit::Refill(weapon));
+    } else if (c.verb == "down") {
+        // Dead, or with how=incap only unable to get up.
+        if (c.Text("how", "kill") == "incap") who->actor->Incapacitate();
+        else who->actor->Kill();
+        Reply(c, "ok", "down");
     } else {
         Reply(c, "fail", "unknown verb %s", c.verb.c_str());
+    }
+    return true;
+}
+
+// What each officer is at, what there is to secure, the ways between rooms with no door, and
+// the Deploy Shield order. False: not one of these.
+bool OfficerVerb(SDK::UWorld* world, const Command& c) {
+    if (c.verb == "officers" || c.verb == "securables" || c.verb == "openings") {
+        const std::vector<std::string> lines = c.verb == "officers"     ? officers::Report(world)
+                                               : c.verb == "securables" ? officers::Securables(world)
+                                                                        : officers::Openings(world);
+        for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
+        Reply(c, "ok", "count=%zu", lines.size());
+    } else if (c.verb == "shield") {  // to team= (5: everyone), as the menu gives it
+        auto* manager = static_cast<SDK::USWATManager*>(
+            SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
+        if (!game::IsAlive(manager)) {
+            Reply(c, "fail", "no SWAT manager");
+        } else {
+            manager->GiveDeployShield(static_cast<SDK::ETeamType>(static_cast<int>(c.Number("team", 5))));
+            Reply(c, "ok", "shield");
+        }
+    } else {
+        return false;
     }
     return true;
 }

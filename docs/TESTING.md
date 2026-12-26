@@ -315,6 +315,21 @@ If the added lines vanish and the readout says `orders:OFF (fault)`, the menu co
 and handed the menus back to the game: send the log (`Trace=1` lists the steps before it).
 `orders.ps1` ends by causing one on purpose.
 
+## SWAT officers
+
+What should happen is in [design.md](design.md), "SWAT officers". `scripts\tests\officers.ps1`
+checks it (`-Only alone,shield` for some of it; `-Stock` also does the orders with NeoAI off, to
+compare). To look for yourself:
+
+1. `Fall In` next to someone who has given up: nobody cuffs them or picks anything up. Order it by
+   name (`Restrain`) and they do.
+2. Send one officer alone (their key) to clear a room that opens into another: the others stay where
+   they are through the whole of it, the next room included.
+3. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
+
+`[Officers] FallInSecures=1` and `FollowUps=0` give the game its own ways back. If the log says
+`Officers: a fault`, send it.
+
 ## Turning it off, and tuning
 
 | | |
