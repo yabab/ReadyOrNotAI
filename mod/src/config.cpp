@@ -89,6 +89,16 @@ void ReadKey(const wchar_t* section, const wchar_t* key, int& out) {
     else Log("NeoAI.ini: \"%s\" is not a key, keeping %s", Narrow(text).c_str(), neoai::orders::KeyName(out).c_str());
 }
 
+// A colour as "FFF455", or 0 for none.
+void ReadColour(const wchar_t* section, const wchar_t* key, std::optional<std::array<float, 3>>& out) {
+    const std::string text = Narrow(Text(section, key));
+    if (text.empty()) return;
+    std::array<float, 3> colour{};
+    if (text == "0") out.reset();
+    else if (neoai::orders::ParseColour(text, colour)) out = colour;
+    else Log("NeoAI.ini: \"%s\" is not a colour (RRGGBB, or 0)", text.c_str());
+}
+
 // Two of NeoAI's own keys on one key would both act.
 void CheckKeys(const Config& c) {
     const std::array<std::pair<const char*, int>, 6> keys{{{"OverlayKey", c.overlayKey},
@@ -320,6 +330,8 @@ void Load() {
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
     ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
+    Read(L"Orders", L"CodenameVoice", c.codenameVoice);
+    ReadColour(L"Orders", L"IndividualColour", c.individualColour);
     CheckKeys(c);
     ReadKit(c);
     Read(L"Features", L"PlayerPenalties", c.playerPenalties);

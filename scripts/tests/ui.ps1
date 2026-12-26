@@ -5,7 +5,8 @@
 #     is still there after a restart;
 #   - the squad list at the bottom right names each officer with their codename, and no
 #     longer while the mod is off.
-# The screen is opened and its rows are driven by the stage. Input.ini is put back as it was.
+# The screen is opened and its rows are driven by the stage. Whatever keys the player has bound
+# to the member menus are set aside for the run, and Input.ini is put back as it was.
 # Exit 1 on any failure. About six minutes (two launches).
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -39,11 +40,8 @@ function Get-Screen([string]$Do, [string]$With = '') {
 }
 function Get-Bound($Screen) { (0..3 | ForEach-Object { "$($Screen.Keys[$_].keys)" }) -join ' ' }
 
-$original = Join-Path $repo 'backups\Input.ini.before-ui-test'
 $rebound = Join-Path $repo 'backups\Input.ini.rebound'
-New-Item -ItemType Directory -Force (Split-Path $original) | Out-Null
-if (Test-Path -LiteralPath $original) { throw "$original is left from an earlier run: check Input.ini first." }
-Copy-Item -LiteralPath $inputIni $original
+Hide-MemberKeys
 $out = Join-Path $repo ('out\tests\ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     try {
@@ -143,9 +141,8 @@ try {
     }
 }
 finally {
-    Copy-Item -LiteralPath $original $inputIni -Force
-    Remove-Item -LiteralPath $original, $rebound -Force -ErrorAction SilentlyContinue
-    Write-Host 'Input.ini put back'
+    Restore-InputIni
+    Remove-Item -LiteralPath $rebound -Force -ErrorAction SilentlyContinue
 }
 Write-Host $(if ($failures.Count) { "$($failures.Count) failed" } else { 'all passed' })
 exit $(if ($failures.Count) { 1 } else { 0 })

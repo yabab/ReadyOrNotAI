@@ -10,8 +10,9 @@
 #   - with the squad stacked up, places in the queue are named "2. Delta" and the like;
 #   - Equip changes what a member holds, and it stays in their hands;
 #   - the master switch and [Features] Orders=0 give the game its own menus back.
-# Then with real key presses (only while the game window is in front): the bindings of
-# Input.ini and NeoAI.ini, and that F11 does not change the window. This moves the mouse
+# Then with real key presses (only while the game window is in front): the game's bindings of
+# Input.ini and the member keys of NeoAI.ini (whatever the player has bound to the member menus
+# is set aside for the run), and that F11 does not change the window. This moves the mouse
 # pointer to the middle of the game window and clicks its middle button there.
 # Where a stack up or the BACK key fails, the same is asked of the game's own menu, so the
 # output says whether the mod or the staging is at fault.
@@ -65,13 +66,18 @@ function Press-Path([string]$Path) {
 }
 function Get-Squad {
     @((Send-Stage 'squad').Items | ForEach-Object {
-            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=(\d+) place=(-?\d+) activity=(\S+) pos=(\S+) held=(.*?) weapons=(.*)$') {
+            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=(\d+) place=(-?\d+) line=(-?\d+) activity=(\S+) pos=(\S+) last=(.*?) held=(.*?) weapons=(.*)$') {
                 [pscustomobject]@{ Name = $Matches[1]; Codename = $Matches[2]; Team = [int]$Matches[3]
-                    Area = [int]$Matches[4]; Place = [int]$Matches[5]; Activity = $Matches[6]; Position = $Matches[7]
-                    Held = $Matches[8]; Weapons = @($Matches[9] -split '\|') }
+                    Area = [int]$Matches[4]; Place = [int]$Matches[5]; Line = [int]$Matches[6]; Activity = $Matches[7]
+                    Position = $Matches[8]; LastName = $Matches[9]; Held = $Matches[10]
+                    Weapons = @($Matches[11] -split '\|') }
             }
         })
 }
+# What heads a menu about one officer. (The game shows its headings in capitals: -eq does not care.)
+function Get-Title($Officer) { "$($Officer.Codename): $($Officer.LastName)" }
+# Whether a member's title is up: the team's menus must not carry one.
+function Test-MemberTitle($Menu) { $Menu.Heading -and $Menu.Title -match '^(Alpha|Bravo|Charlie|Delta):' }
 function Set-Feature($Value) {
     Set-IniValue -Path (Get-TestPaths).Ini -Section 'Features' -Key 'Orders' -Value $Value
     Start-Sleep -Seconds 3   # the mod re-reads the ini every couple of seconds
@@ -260,6 +266,7 @@ function Test-StockStack($Door) {
 
 $types = @{ MoveTo = 1; FallIn = 2..6; StackUp = 19; SwapWith = 79..90 }
 $out = Join-Path $repo ('out\tests\orders-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Hide-MemberKeys
 try {
     # Trace: the log then says what the menu code was doing, step by step.
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
@@ -286,8 +293,8 @@ try {
         $equip = @($menu.Lines | Where-Object { $_.Text -eq 'Equip...' })[0]
         $told = @($menu.Lines | Where-Object { $_.Target2 -eq $officer.Name })
         Assert-That ($menu.Open -and $menu.Member -eq $officer.Codename -and $menu.Heading -and
-            $menu.Title -eq $officer.Codename.ToUpper()) `
-            "$($officer.Codename)'s menu opens under their name (title $($menu.Title), shown: $($menu.Heading))"
+            $menu.Title -eq (Get-Title $officer)) `
+            "$($officer.Codename)'s menu is headed '$(Get-Title $officer)' (title $($menu.Title), shown: $($menu.Heading))"
         Assert-That ((Get-Top $menu).Count -ge 1 -and (Get-Top $menu).Count -le 9 -and
             (Find-Order $menu $types.FallIn) -and $told.Count -ge 1) `
             "it has the team's orders, told to them ($(($menu.Lines | Where-Object { $_.Path -notmatch '\.' } | ForEach-Object { $_.Text }) -join ' | '))"
@@ -300,7 +307,7 @@ try {
         $menu = Invoke-Menu 'team' "team=$team"
         Assert-That ($menu.Open -and $menu.Team -eq $team -and $menu.Member -eq 'none' -and $menu.Lines.Count -ge 1 -and
             $menu.BottomText -notmatch '^TO ') "team $team's key opens its menu"
-        Assert-That (-not ($menu.Heading -and $names -contains $menu.Title)) "with no member's name over it ($($menu.Title))"
+        Assert-That (-not (Test-MemberTitle $menu)) "with no member's name over it ($($menu.Title))"
         Close-Menu
     }
 
@@ -572,7 +579,7 @@ try {
 }
 finally {
     try { if (Test-GameAlive) { [void](Save-SessionLog $out) } } catch { Write-Host "log not saved: $_" }
-    Stop-GameTest
+    try { Stop-GameTest } finally { Restore-InputIni }
 }
 if ($failures.Count) {
     Write-Host "`n$($failures.Count) failed"

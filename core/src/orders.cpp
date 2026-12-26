@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <set>
 
@@ -176,11 +177,119 @@ std::string NameThePlace(const std::string& text, int position, int occupant) {
     const char* word = MemberName(position);
     if (!word) return text;
     const char* holder = MemberName(occupant);
-    const std::string named = std::to_string(position + 1) + ". " + (holder ? holder : "(open)");
-    const std::size_t at = Lower(text).find(Lower(word));
+    const std::string named = std::to_string(position + 1) + ". " + (holder ? holder : "Open");
+    const std::string lower = Lower(text);
+    std::size_t at = std::string::npos, length = 0;
+    // The game's parentheses go with what they hold.
+    for (const std::string& part : {"(" + Lower(word) + ")", std::string("(open)"), Lower(word)}) {
+        at = lower.find(part);
+        length = part.size();
+        if (at != std::string::npos) break;
+    }
     // A translation that does not spell the codename keeps its words.
-    if (at == std::string::npos) return text + " (" + named + ")";
-    return text.substr(0, at) + named + text.substr(at + std::string(word).size());
+    if (at == std::string::npos) return text + " " + named;
+    // A number the game put before it is ours to write.
+    std::size_t start = at;
+    if (start >= 3 && text.compare(start - 2, 2, ". ") == 0) {
+        std::size_t digit = start - 2;
+        while (digit > 0 && std::isdigit(static_cast<unsigned char>(text[digit - 1]))) --digit;
+        if (digit < start - 2) start = digit;
+    }
+    return text.substr(0, start) + named + text.substr(at + length);
+}
+
+std::string MemberTitle(int member, const std::string& name) {
+    const char* codename = MemberName(member);
+    if (!codename) return name;
+    return name.empty() ? std::string(codename) : codename + (": " + name);
+}
+
+std::string CodenameLine(int member) {
+    const char* codename = MemberName(member);
+    return codename ? std::string("[CALL]SwapPosition") + codename : std::string();
+}
+
+bool NamesTeam(const std::string& key) {
+    return key.rfind("[CALL]Prefix", 0) == 0;
+}
+
+int CodenameStart(const std::string& path, int member) {
+    // Where the last word starts in each take, read off spectrograms and checked with a
+    // speech recogniser, which hears only the codename in what is left. Takes 0..2, then
+    // the "S" takes 0..2.
+    constexpr int kStarts[4][6] = {{450, 400, 895, 490, 370, 845},
+                                   {470, 440, 910, 460, 460, 910},
+                                   {470, 430, 920, 470, 440, 840},
+                                   {490, 440, 900, 440, 470, 930}};
+    const char* codename = MemberName(member);
+    if (!codename) return -1;
+    const std::string lower = Lower(path);
+    if (lower.find("swatjudge") == std::string::npos) return -1;
+    const std::string stem = "swapposition" + Lower(codename);
+    std::size_t at = lower.find(stem);
+    if (at == std::string::npos) return -1;
+    at += stem.size();
+    const bool other = at < lower.size() && lower[at] == 's';
+    if (other) ++at;
+    if (at + 2 >= lower.size() || lower[at] != '_' || lower[at + 1] < '0' || lower[at + 1] > '2' ||
+        lower[at + 2] != '.') {
+        return -1;
+    }
+    return kStarts[member][(other ? 3 : 0) + (lower[at + 1] - '0')];
+}
+
+std::vector<std::uint8_t> WavFrom(const std::uint8_t* pcm, std::size_t size, int rate, int channels, int startMs,
+                                  int fadeMs) {
+    std::vector<std::uint8_t> out;
+    if (!pcm || rate <= 0 || channels <= 0 || channels > 8 || startMs < 0 || fadeMs < 0) return out;
+    const std::size_t frame = 2 * static_cast<std::size_t>(channels);
+    const std::size_t skip = static_cast<std::size_t>(static_cast<long long>(rate) * startMs / 1000) * frame;
+    if (skip >= size) return out;
+    const std::size_t data = (size - skip) / frame * frame;
+    if (!data) return out;
+    const auto text = [&](const char* four) { out.insert(out.end(), four, four + 4); };
+    const auto number = [&](std::size_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    };
+    out.reserve(44 + data);
+    text("RIFF");
+    number(36 + data, 4);
+    text("WAVE");
+    text("fmt ");
+    number(16, 4);
+    number(1, 2);  // PCM
+    number(static_cast<std::size_t>(channels), 2);
+    number(static_cast<std::size_t>(rate), 4);
+    number(static_cast<std::size_t>(rate) * frame, 4);
+    number(frame, 2);
+    number(16, 2);
+    text("data");
+    number(data, 4);
+    out.insert(out.end(), pcm + skip, pcm + skip + data);
+    const std::size_t fade =
+        std::min(static_cast<std::size_t>(static_cast<long long>(rate) * fadeMs / 1000), data / frame);
+    for (std::size_t i = 0; i < fade * channels; ++i) {
+        std::uint8_t* at = &out[44 + 2 * i];
+        const auto sample = static_cast<std::int16_t>(at[0] | at[1] << 8);
+        const auto faded = static_cast<std::int16_t>(static_cast<long long>(sample) *
+                                                     static_cast<long long>(i / channels) /
+                                                     static_cast<long long>(fade));
+        at[0] = static_cast<std::uint8_t>(faded);
+        at[1] = static_cast<std::uint8_t>(faded >> 8);
+    }
+    return out;
+}
+
+bool ParseColour(const std::string& hex, std::array<float, 3>& linear) {
+    const std::size_t from = !hex.empty() && hex[0] == '#' ? 1 : 0;
+    if (hex.size() - from != 6 || hex.find_first_not_of("0123456789abcdefABCDEF", from) != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float shown = static_cast<float>(std::stoi(hex.substr(from + 2 * i, 2), nullptr, 16)) / 255.0f;
+        linear[i] = shown <= 0.04045f ? shown / 12.92f : std::pow((shown + 0.055f) / 1.055f, 2.4f);
+    }
+    return true;
 }
 
 std::vector<Entry> MemberMenu(const std::vector<Entry>& team, const std::vector<Entry>& own, const Entry* equip) {

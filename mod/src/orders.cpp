@@ -33,6 +33,7 @@
 #include "natives.h"
 #include "officers.h"
 #include "sdk.h"
+#include "voice.h"
 #include "SDK/UMG_classes.hpp"
 #include "SDK/W_HumanCharacter_HUD_V2_classes.hpp"
 #include "SDK/W_Options_Controls_UE5_classes.hpp"
@@ -133,6 +134,7 @@ struct Functions {
     void(__fastcall* weakSet)(void* weak, const SDK::UObject* object);
     SDK::UObject*(__fastcall* weakGet)(const void* weak);  // FWeakObjectPtr::Get, reads 8 bytes
     void(__fastcall* equipSpecific)(void* activity, SDK::ABaseItem* item);
+    SDK::FText*(__fastcall* characterName)(const Officer* officer, SDK::FText* out);  // the last name
 } g_game{};
 
 using SetPageFn = void(__fastcall*)(void* widget, Array* page, std::uint8_t context);
@@ -167,6 +169,7 @@ struct Menu {
     Ref widget;
     Ref member;           // a member key's menu is about them
     SDK::ETeamType team{};  // the team picked when it was opened
+    std::string title;      // over a menu about one officer
 };
 
 struct Preference {
@@ -448,6 +451,43 @@ std::vector<SDK::ABaseWeapon*> Weapons(const Officer* officer) {
     return out;
 }
 
+// An officer's place in the line they have fallen in, and the order that put them there.
+bool FallenIn(const Officer* officer, int& place, const std::uint8_t*& order) {
+    SDK::ASWATController* controller = Controller(officer);
+    SDK::UBaseActivity* activity = controller ? controller->CurrentActivity : nullptr;
+    if (!game::IsAlive(activity) || !game::IsA(activity, SDK::UTeamFallinActivity::StaticClass())) return false;
+    place = static_cast<int>(static_cast<SDK::UTeamBaseActivity*>(activity)->OverrideSquadPosition);
+    order = *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(activity) +
+                                                          kActivityTeamState);
+    return place < static_cast<int>(SDK::ESquadPosition::SP_NONE) && order;
+}
+
+// Who holds place `wanted` in the queue `subject` is in: the line they have fallen in, or
+// else the stack at a door. `member` gets their codename's number, -1 for nobody; false
+// when `subject` is in neither.
+bool Holder(const std::vector<Officer*>& squad, const Officer* subject, const core::Place& wanted, int& member) {
+    int place = 0;
+    const std::uint8_t* order = nullptr;
+    Stacked stacked;
+    if (FallenIn(subject, place, order)) {
+        member = -1;
+        for (Officer* officer : squad) {
+            int theirs = 0;
+            const std::uint8_t* their = nullptr;
+            // As the game's own swap finds them: the same line has the same 16 bytes.
+            if (FallenIn(officer, theirs, their) && theirs == wanted.position &&
+                std::memcmp(their + 8, order + 8, 16) == 0) {
+                member = Member(officer);
+            }
+        }
+        return true;
+    }
+    if (!StackOf(subject, stacked)) return false;
+    const int area = wanted.mirrored ? OtherSide(stacked.area) : stacked.area;
+    member = Occupant(squad, stacked.door, area, wanted.position);
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------
 // An order that reaches one officer
 //
@@ -464,6 +504,8 @@ struct Restriction {
     std::uint8_t* data;  // SwatAI's, to see that it is still the same list
     int swapped, count;
     SDK::ETeamType team;
+    std::array<SDK::FLinearColor, 3> colours;  // the widget's red, blue and gold
+    bool painted;
     bool slots, counted;
     std::array<std::array<std::uint8_t, kSlotSize>, 3> before;
 };
@@ -511,6 +553,14 @@ void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, W
         held.team = widget->ActiveTeamType;
         held.widget = widget;
         widget->ActiveTeamType = officer->GetTeam();
+        // The order's flash takes its team colours from the menu: it is given the colour of
+        // an order to one officer in all three.
+        if (const auto& colour = Cfg().individualColour) {
+            held.colours = {widget->RedTeamColor, widget->BlueTeamColor, widget->GoldTeamColor};
+            held.painted = true;
+            const SDK::FLinearColor paint{(*colour)[0], (*colour)[1], (*colour)[2], 1.0f};
+            widget->RedTeamColor = widget->BlueTeamColor = widget->GoldTeamColor = paint;
+        }
     }
     if (*reinterpret_cast<const std::int32_t*>(held.manager + kSlotCount) == 3) {
         for (int i = 0; i < 3; ++i) std::memcpy(held.before[i].data(), Slot(held.manager, i), kSlotSize);
@@ -534,6 +584,11 @@ void Restore(const Restriction& held) {
         }
     }
     if (held.widget) held.widget->ActiveTeamType = held.team;
+    if (held.painted) {
+        held.widget->RedTeamColor = held.colours[0];
+        held.widget->BlueTeamColor = held.colours[1];
+        held.widget->GoldTeamColor = held.colours[2];
+    }
     for (int i = 0; held.slots && i < 3; ++i) {
         std::uint8_t* slot = Slot(held.manager, i);
         if (std::memcmp(held.before[i].data(), slot, kSlotSize) == 0) continue;
@@ -703,12 +758,10 @@ void NamePlaces(Array& list, Officer* about, const std::vector<Officer*>& squad)
         Step("queue names: line %d, type %d", i + 1, static_cast<int>(command->CommandType));
         Officer* subject = AsOfficer(g_game.weakGet(&command->CommandTarget), squad);
         if (!subject) subject = about;
-        Stacked stacked;
-        if (!subject || !StackOf(subject, stacked)) continue;
-        const int area = place.mirrored ? OtherSide(stacked.area) : stacked.area;
+        int holder = -1;
+        if (!subject || !Holder(squad, subject, place, holder)) continue;
         const std::string text = ReadText(command->CommandText);
-        const std::string named =
-            core::NameThePlace(text, place.position, Occupant(squad, stacked.door, area, place.position));
+        const std::string named = core::NameThePlace(text, place.position, holder);
         if (named != text) SetCommandText(command, named);
     }
 }
@@ -718,6 +771,14 @@ struct Page {
     Array* list;
     std::uint8_t context;  // 1 queued orders, 2 a character, 3 a door, 0 anything else
 };
+
+std::string LastName(const Officer* officer) {
+    SDK::FText text{};
+    g_game.characterName(officer, &text);
+    const std::string name = ReadText(text);
+    g_game.destroyText(&text);
+    return name;
+}
 
 void Arrange(Page& page) {
     Widget* widget = page.widget;
@@ -743,6 +804,10 @@ void Arrange(Page& page) {
         g_menu.member = {};  // they fell, or another team was picked
         member = nullptr;
     }
+
+    // A menu about one officer, by their key or by looking at them, is headed by them.
+    Officer* titled = member ? member : page.context == 2 ? looked : nullptr;
+    g_menu.title = titled ? core::MemberTitle(Member(titled), LastName(titled)) : std::string();
 
     Officer* about = looked;
     if (member) {
@@ -833,10 +898,8 @@ void Dress(Widget* widget) {
         Show(entry->CommandText, entry->SwatCommand.CommandText);
         g_labelled = false;
     }
-    if (Officer* member = Active() ? g_menu.member.Get<Officer>() : nullptr) {
-        std::string name = Codename(member);
-        for (char& c : name) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
-        Show(widget->CommandDirectoryText, Kept(name));
+    if (Active() && !g_menu.title.empty()) {
+        Show(widget->CommandDirectoryText, Kept(g_menu.title));
         if (game::IsAlive(widget->CommandDirectoryText)) {
             widget->CommandDirectoryText->SetVisibility(SDK::ESlateVisibility::HitTestInvisible);
             g_titled = true;
@@ -1054,6 +1117,7 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
 template <int Which>
 void __fastcall SelectDetour(void* player) {
     g_menu.member = {};  // before the game rebuilds an open menu for the team
+    g_menu.title.clear();
     g_select[Which](player);
     if (!Active() || !player) return;
     Shielded([&] {
@@ -1168,6 +1232,10 @@ void OpenMember(MemberPress& press) {
     g_game.openCommand(player);
     g_pending = {};
     press.shown = player->bIsSwatCommandOpen;
+    if (press.shown && Cfg().codenameVoice) {
+        Step("member key: say the codename");
+        voice::SayCodename(player, press.member);
+    }
 }
 
 // OpenMember as AsTheGame takes it.
@@ -1501,7 +1569,9 @@ void InstallHooks() {
              "44 8B 49 04 45 85 C9 74 44 8B 01 85 C0 78 3E 3B 05 ?? ?? ?? ?? 7D 36 8B C8 0F B7 C0",
              "the weak pointer read") &
         Find(f.equipSpecific, 0x4CFFC00, "48 89 5C 24 08 57 48 83 EC 30 48 8B D9 48 8B FA 48 8B 89 08 02 00 00",
-             "the activity's equip");
+             "the activity's equip") &
+        Find(f.characterName, 0x4B186E0, "40 53 48 83 EC 30 48 8B DA 48 8B 91 A8 29 00 00 48 85 D2 74 18",
+             "the character's name");
     if (!found) {
         Log("The SWAT order menus stay the game's");
         return;
@@ -1562,6 +1632,19 @@ bool Hooked() {
 
 bool Failed() {
     return g_off;
+}
+
+bool Swallows(const SDK::UObject* character, const std::string& line) {
+    if (!Active() || !Cfg().codenameVoice || !core::NamesTeam(line)) return false;
+    bool swallow = false;
+    Shielded([&] {
+        SDK::APlayerCharacter* player = Player(SDK::UWorld::GetWorld());
+        if (!player || player != character) return;
+        // While a member's menu opens, or is up: their codename is said instead.
+        swallow = (g_pending.object || (g_menu.member.object && player->bIsSwatCommandOpen)) && voice::Ready();
+        if (swallow) Log("Orders: not said, one officer is addressed: %s", line.c_str());
+    });
+    return swallow;
 }
 
 void BeforeControlsScreen(SDK::UObject* screen) {
@@ -1635,14 +1718,20 @@ std::vector<std::string> Squad(SDK::UWorld*) {
         SDK::ASWATController* controller = Controller(officer);
         SDK::UBaseActivity* activity = controller ? controller->CurrentActivity : nullptr;
         const neoai::Vec3 at = game::Location(officer);
-        // The two names may hold spaces: last, in this order.
+        int line_ = 0;
+        const std::uint8_t* order = nullptr;
+        const bool fallenIn = FallenIn(officer, line_, order);
+        // The names may hold spaces: last, in this order.
         char line[640];
         snprintf(line, sizeof line,
-                 "name=%s codename=%s team=%d area=%d place=%d activity=%s pos=%.0f,%.0f,%.0f held=%s weapons=%s",
+                 "name=%s codename=%s team=%d area=%d place=%d line=%d activity=%s pos=%.0f,%.0f,%.0f last=%s "
+                 "held=%s weapons=%s",
                  game::Name(officer).c_str(), Codename(officer), static_cast<int>(officer->GetTeam()),
                  queued ? stacked.area : 0, queued ? static_cast<int>(stacked.spot->StackUpPosition) : -1,
+                 fallenIn ? line_ : -1,
                  game::IsAlive(activity) ? game::ClassName(activity).c_str() : "none", at.x, at.y, at.z,
-                 game::IsAlive(held) ? ReadText(held->ItemName).c_str() : "none", weapons.c_str());
+                 LastName(officer).c_str(), game::IsAlive(held) ? ReadText(held->ItemName).c_str() : "none",
+                 weapons.c_str());
         out.push_back(line);
     }
     });
@@ -1755,7 +1844,49 @@ void DescribeMenu(SDK::UWorld* world, std::vector<std::string>& out) {
     Describe(AsArray(widget->ActiveCommandPage), "", out);
 }
 
+std::string Colour(const SDK::FLinearColor& colour) {
+    char text[64];
+    snprintf(text, sizeof text, "%.3f,%.3f,%.3f,%.2f", colour.R, colour.G, colour.B, colour.A);
+    return text;
+}
+
+// One entry's three coloured parts: its border, its icon and its words.
+std::string Colours(SDK::USwatCommandEntryWidget* entry) {
+    if (!game::IsAlive(entry)) return "border=none image=none label=none";
+    std::string out = "border=";
+    out += game::IsAlive(entry->EntryBorder) ? Colour(entry->EntryBorder->BrushColor) : "none";
+    out += " image=";
+    out += game::IsAlive(entry->ExtendedImage) ? Colour(entry->ExtendedImage->ColorAndOpacity) : "none";
+    SDK::UTextWidget* label = entry->CommandText;
+    out += " label=";
+    out += game::IsAlive(label) && game::IsAlive(label->txt_Text)
+               ? Colour(reinterpret_cast<SDK::UTextBlock*>(label->txt_Text)->ColorAndOpacity.SpecifiedColor)
+               : "none";
+    return out;
+}
+
+void DescribeFlash(SDK::UWorld* world, std::vector<std::string>& out) {
+    Step("stage: the order's flash");
+    SDK::APlayerCharacter* player = Player(world);
+    Widget* widget = player ? player->SwatCommandWidget : nullptr;
+    if (!game::IsAlive(widget)) return;
+    SDK::USwatCommandEntryWidget* issued = widget->SwatCommandIssued;
+    char line[640];
+    snprintf(line, sizeof line, "override=%d overrideteam=%d team=%d entryteam=%d shown=%d %s",
+             widget->bOverrideActiveTeamType ? 1 : 0, static_cast<int>(widget->OverrideActiveTeamType),
+             static_cast<int>(widget->ActiveTeamType),
+             game::IsAlive(issued) ? static_cast<int>(issued->ActiveTeamType) : -1,
+             game::IsAlive(issued) ? static_cast<int>(issued->GetVisibility()) : -1, Colours(issued).c_str());
+    out.push_back(line);
+}
+
 }  // namespace
+
+std::vector<std::string> Flash(SDK::UWorld* world) {
+    std::vector<std::string> out;
+    if (g_ready) Shielded([&] { DescribeFlash(world, out); });
+    return out;
+}
 
 std::vector<std::string> Menu(SDK::UWorld* world) {
     std::vector<std::string> out;
@@ -1866,6 +1997,37 @@ std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int
                               std::to_string(static_cast<int>(rows[i]->SquadPosition)) + " y=" +
                               std::to_string(static_cast<int>(at.Y)) + " text=" + Shown(rows[i]->SwatName_Text));
             }
+            return;
+        }
+        if (act == "status") {
+            for (SDK::USwatCommandStatusWidget* row : StatusRows(world)) {
+                if (!row) continue;
+                std::string line = "name=" + Shown(row->SwatName_Text);
+                for (SDK::UTextWidget* text : {row->CurrentCommand_Text, row->CurrentCommand_Pulse_Text}) {
+                    line += " command=" + Shown(text) + " colour=" +
+                            (game::IsAlive(text) && game::IsAlive(text->txt_Text)
+                                 ? Colour(reinterpret_cast<SDK::UTextBlock*>(text->txt_Text)->ColorAndOpacity.SpecifiedColor)
+                                 : std::string("none"));
+                }
+                out.push_back(line);
+            }
+            out.push_back("looked");
+            return;
+        }
+        if (act == "said") {
+            auto* objects = SDK::UObject::GObjects.GetTypedPtr();
+            for (int i = 0; i < objects->Num() && out.size() < 20; ++i) {
+                SDK::UObject* object = objects->GetByIndex(i);
+                if (!game::IsAlive(object) || object->IsDefaultObject()) continue;
+                std::string text;
+                if (game::IsA(object, SDK::UTextBlock::StaticClass())) {
+                    text = ReadText(static_cast<SDK::UTextBlock*>(object)->Text);
+                } else if (game::IsA(object, SDK::URichTextBlock::StaticClass())) {
+                    text = ReadText(static_cast<SDK::URichTextBlock*>(object)->Text);
+                }
+                if (text.find(key) != std::string::npos) out.push_back("text=" + text);
+            }
+            out.push_back("looked");
             return;
         }
         SDK::UUserWidget* screen = g_stageScreen.Get<SDK::UUserWidget>();

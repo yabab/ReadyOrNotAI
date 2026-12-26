@@ -64,6 +64,7 @@ add_library(NeoAI SHARED
     src/stage.cpp
     src/tactics.cpp
     src/targeting.cpp
+    src/voice.cpp
     src/weapons.cpp
     src/wounds.cpp)
 target_include_directories(NeoAI PRIVATE src)

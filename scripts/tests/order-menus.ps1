@@ -1,0 +1,249 @@
+# What the SWAT order menus say about one officer (docs\design.md, "SWAT orders"). Short, so
+# it can be run often; orders.ps1 checks that the orders reach whom they should.
+#
+# One mission with everyone but the officers parked, all through the stage's "menu" command,
+# which calls what the keys call:
+#   - every menu about one officer (their key, looking at them, at a door, TO GENERIC) is
+#     headed "Codename: Name", and the team's menus are not;
+#   - a member's key has the player say the codename, not the team's name;
+#   - with the squad fallen in, "Swap With" reads "N. Codename" for who is N-th in the line;
+#   - an order to one officer flashes in [Orders] IndividualColour, a team's order does not;
+#   - Cover and Focus told to one officer are two different orders: Cover moves them to cover,
+#     Focus only turns them.
+# The log is kept in out\tests as it goes. Exit 1 on any failure.
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$out = Join-Path $repo ('out\tests\order-menus-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+
+$failures = [System.Collections.Generic.List[string]]::new()
+function Assert-That([bool]$Condition, [string]$What) {
+    Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
+    if (-not $Condition) { $failures.Add($What) }
+}
+function Keep-Log { [void](Save-SessionLog $out) }
+
+function Get-Menu {
+    $items = @((Send-Stage 'menu do=show').Items)
+    $menu = [pscustomobject]@{ Open = $false; BottomText = ''; Title = ''; Heading = $false; Lines = @() }
+    if ($items.Count -eq 0 -or $items[0] -notmatch
+        '^open=1 team=\d+ depth=-?\d+ member=\S+ bottom=-?\d+ heading=(-?\d+) bottomtext=(.*?) title=(.*)$') {
+        return $menu
+    }
+    $menu.Open = $true
+    $menu.BottomText = $Matches[2]; $menu.Title = $Matches[3]
+    # ESlateVisibility 1 and 2: collapsed and hidden.
+    $menu.Heading = @(0, 3, 4) -contains [int]$Matches[1]
+    $menu.Lines = @($items | Select-Object -Skip 1 | ForEach-Object {
+            if ($_ -match '^line=([\d.]+) type=(\d+) subs=(\d+) target=.*? target2=(.*?) text=(.*)$') {
+                [pscustomobject]@{ Path = $Matches[1]; Type = [int]$Matches[2]; Subs = [int]$Matches[3]
+                    Target2 = $Matches[4]; Text = $Matches[5] }
+            }
+        })
+    return $menu
+}
+function Invoke-Menu([string]$Do, [string]$With = '') {
+    [void](Send-Stage "menu do=$Do $With" -AllowFail)
+    Start-Sleep -Milliseconds 700   # the menu rebuilds its page every 0.15 s
+    return Get-Menu
+}
+function Close-Menu { [void](Invoke-Menu 'close') }
+# Presses the keys that lead to the first order of this type; false when there is none.
+function Press-Order($Menu, [int]$Type) {
+    $line = @($Menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -eq $Type })[0]
+    if (-not $line) { return $false }
+    foreach ($part in ($line.Path -split '\.')) { [void](Invoke-Menu 'line' "line=$part") }
+    return $true
+}
+# A member's own page: at a door or a suspect their key shows that page first.
+function Open-Member([int]$Position) {
+    $menu = Invoke-Menu 'member' "pos=$Position"
+    if ($menu.BottomText -eq 'TO GENERIC') { $menu = Invoke-Menu 'back' }
+    return $menu
+}
+function Get-Squad {
+    @((Send-Stage 'squad').Items | ForEach-Object {
+            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=\d+ place=-?\d+ line=(-?\d+) activity=(\S+) pos=\S+ last=(.*?) held=') {
+                [pscustomobject]@{ Name = $Matches[1]; Codename = $Matches[2]; Team = [int]$Matches[3]
+                    Line = [int]$Matches[4]; Activity = $Matches[5]; LastName = $Matches[6] }
+            }
+        })
+}
+# What heads a menu about one officer. (The game shows its headings in capitals: -eq does not care.)
+function Get-Title($Officer) { "$($Officer.Codename): $($Officer.LastName)" }
+function Test-MemberTitle($Menu) { $Menu.Heading -and $Menu.Title -match '^(Alpha|Bravo|Charlie|Delta):' }
+# The last order's flash: the team its entry was dressed for, and its colours.
+function Get-Flash {
+    $line = @((Send-Stage 'menu do=flash').Items | Where-Object { $_ -match '^override=' })[0]
+    if ($line -notmatch 'entryteam=(-?\d+) .*?border=(\S+) image=(\S+) label=(\S+)') { return $null }
+    [pscustomobject]@{ Team = [int]$Matches[1]; Border = $Matches[2]; Image = $Matches[3]; Label = $Matches[4]; Line = $line }
+}
+# Whether any part of a flash has this red, green and blue.
+function Test-Painted($Flash, [double[]]$Colour) {
+    foreach ($part in $Flash.Border, $Flash.Image, $Flash.Label) {
+        $rgb = @($part -split ',' | ForEach-Object { [double]::Parse($_, [cultureinfo]::InvariantCulture) })
+        if ($rgb.Count -ge 3 -and [math]::Abs($rgb[0] - $Colour[0]) -lt 0.02 -and
+            [math]::Abs($rgb[1] - $Colour[1]) -lt 0.02 -and [math]::Abs($rgb[2] - $Colour[2]) -lt 0.02) { return $true }
+    }
+    return $false
+}
+# [Orders] IndividualColour of mod\NeoAI.ini as the game's linear red, green and blue.
+function Get-IndividualColour {
+    $found = Select-String -LiteralPath (Join-Path $repo 'mod\NeoAI.ini') -Pattern '^IndividualColour=#?([0-9A-Fa-f]{6})'
+    $hex = $found.Matches[0].Groups[1].Value
+    foreach ($i in 0, 2, 4) {
+        $shown = [Convert]::ToInt32($hex.Substring($i, 2), 16) / 255.0
+        if ($shown -le 0.04045) { $shown / 12.92 } else { [math]::Pow(($shown + 0.055) / 1.055, 2.4) }
+    }
+}
+# The session log from line `$Mark` on.
+function Get-LogSince([int]$Mark) { @((Get-SessionLog) | Select-Object -Skip $Mark) }
+function At-Player { (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos -split ',' }
+# The player looks straight up: nothing in view, so the menus have no context.
+function Set-LookingAtNothing {
+    $at = @(At-Player)
+    [void](Send-Stage "face who=player pos=$($at[0]),$($at[1]),$($at[2]) pitch=85")
+    Start-Sleep -Milliseconds 500
+}
+
+$positions = @{ Alpha = 0; Bravo = 1; Charlie = 2; Delta = 3 }
+$individual = @(Get-IndividualColour)
+try {
+    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
+    Open-Mission
+    [void](Send-Stage 'god on=1')
+    $officers = @(Get-Characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
+    [void](Send-Stage "park keep=$(($officers | ForEach-Object { $_.id }) -join ',')")
+    Start-Sleep -Seconds 2
+    $squad = @(Get-Squad)
+    Assert-That ($squad.Count -eq 4 -and @($squad | Where-Object { $positions.ContainsKey($_.Codename) }).Count -eq 4) `
+        "four officers with codenames ($(($squad | ForEach-Object { Get-Title $_ }) -join ', '))"
+
+    # ---- Fall In, so that there is a queue to name ---------------------------------------
+    Set-LookingAtNothing
+    $menu = Invoke-Menu 'team' 'team=5'
+    Assert-That (-not (Test-MemberTitle $menu)) "the team's menu has no member's name over it ($($menu.Title))"
+    Assert-That (Press-Order $menu 3) 'the squad is told to fall in'
+    Close-Menu
+    $until = (Get-Date).AddSeconds(30)
+    do { Start-Sleep -Seconds 2; $squad = @(Get-Squad) }
+    while (@($squad | Where-Object { $_.Line -lt 0 }).Count -gt 0 -and (Get-Date) -lt $until)
+    Assert-That (@($squad | Where-Object { $_.Line -ge 0 }).Count -eq $squad.Count) `
+        "all have a place in the line ($(($squad | ForEach-Object { "$($_.Codename) $($_.Line)" }) -join ', '))"
+
+    # ---- The member keys: heading, voice, queue places ----------------------------------
+    foreach ($officer in $squad) {
+        $mark = (Get-SessionLog).Count
+        $menu = Open-Member $positions[$officer.Codename]
+        Assert-That ($menu.Open -and $menu.Heading -and $menu.Title -eq (Get-Title $officer)) `
+            "$($officer.Codename)'s key: headed '$($menu.Title)'"
+        Start-Sleep -Seconds 1
+        $heard = Get-LogSince $mark
+        $said = @($heard | Where-Object { $_ -match "Orders: the player says '$($officer.Codename)' " })
+        $team = @($heard | Where-Object { $_ -match 'The player says \[CALL\]Prefix' })
+        Assert-That ($said.Count -eq 1 -and $team.Count -eq 0) `
+            "$($officer.Codename)'s key: the player says the codename, not a team's name ($($said.Count), $($team.Count))"
+
+        $seen = 0; $wrong = @()
+        $line = @(Get-Squad)
+        foreach ($entry in $menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -ge 79 -and $_.Type -le 82 }) {
+            $seen++
+            $place = $entry.Type - 79
+            $holder = @($line | Where-Object { $_.Line -eq $place })[0]
+            $want = "$($place + 1). $(if ($holder) { $holder.Codename } else { 'Open' })"
+            if ($entry.Text -ne $want) { $wrong += "'$($entry.Text)' for '$want'" }
+        }
+        Assert-That ($seen -eq 4 -and $wrong.Count -eq 0) `
+            "$($officer.Codename)'s Swap With names the line ($seen entries; $($wrong -join ', '))"
+        Close-Menu
+        Start-Sleep -Seconds 1
+    }
+    Keep-Log
+
+    # ---- One officer's order against the team's: the flash, Cover and Focus ------------
+    $before = @(Get-Squad)
+    $alpha = @($before | Where-Object { $_.Codename -eq 'Alpha' })[0]
+    $charlie = @($before | Where-Object { $_.Codename -eq 'Charlie' })[0]
+
+    $menu = Open-Member $positions.Alpha
+    Assert-That (Press-Order $menu 7) 'Alpha is told to cover'
+    $flash = Get-Flash
+    Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
+    Close-Menu
+    $menu = Open-Member $positions.Charlie
+    Assert-That (Press-Order $menu 96) 'Charlie is told to focus here'
+    $flash = Get-Flash
+    Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
+    Close-Menu
+    Start-Sleep -Seconds 5
+    $after = @(Get-Squad)
+    $covering = @($after | Where-Object { $_.Codename -eq 'Alpha' })[0]
+    $focusing = @($after | Where-Object { $_.Codename -eq 'Charlie' })[0]
+    Assert-That ($covering.Activity -match 'Cover' -and $alpha.Activity -notmatch 'Cover') `
+        "Cover: Alpha goes to cover ($($alpha.Activity), then $($covering.Activity))"
+    Assert-That ($focusing.Activity -eq $charlie.Activity) `
+        "Focus: Charlie carries on and only turns ($($charlie.Activity), then $($focusing.Activity))"
+
+    Set-LookingAtNothing
+    $menu = Invoke-Menu 'team' 'team=1'
+    Assert-That (Press-Order $menu 8) 'red team is told to hold'
+    $flash = Get-Flash
+    Assert-That ($flash -and -not (Test-Painted $flash $individual)) "a team's order flashes in its own colour ($($flash.Line))"
+    Close-Menu
+    Keep-Log
+
+    # ---- Looking at an officer, and at a door -------------------------------------------
+    $found = $null
+    foreach ($officer in $officers) {
+        [void](Send-Stage "face who=player at=$($officer.id)")
+        Start-Sleep -Milliseconds 800
+        $menu = Invoke-Menu 'open'
+        $told = @($menu.Lines | Where-Object { $_.Type -ge 96 -and $_.Type -le 100 -and $_.Target2 -ne 'none' })
+        $own = @($menu.Lines | Where-Object { $_.Type -ge 91 -and $_.Type -le 100 })
+        if ($own.Count) {
+            $found = $menu
+            break
+        }
+        Close-Menu
+    }
+    Assert-That ($null -ne $found) "an officer's menu by looking at them"
+    if ($found) {
+        $names = @(Get-Squad | ForEach-Object { Get-Title $_ })
+        Assert-That ($found.Heading -and $names -contains $found.Title) "it is headed by them ('$($found.Title)')"
+        $generic = Invoke-Menu 'back'
+        Assert-That ($generic.Heading -and $generic.Title -eq $found.Title) "TO GENERIC keeps the heading ('$($generic.Title)')"
+        Close-Menu
+    }
+
+    $doors = @((Send-Stage 'doors near=player range=8000').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) } |
+            Where-Object { $_.open -eq '0' -and $_.locked -eq '0' } | Sort-Object { [double]$_.dist } | Select-Object -First 12)
+    $atDoor = $null
+    foreach ($door in $doors) {
+        foreach ($side in 1, -1) {
+            [void](Send-Stage "atdoor who=player id=$($door.id) side=$side dist=150")
+            Start-Sleep -Milliseconds 800
+            $menu = Invoke-Menu 'team' 'team=5'
+            $atDoor = $menu.BottomText -eq 'TO GENERIC' -and @($menu.Lines | Where-Object { $_.Type -eq 19 }).Count -gt 0
+            Close-Menu
+            if ($atDoor) { break }
+        }
+        if ($atDoor) { break }
+    }
+    Assert-That ([bool]$atDoor) "a door the menu takes as context ($($doors.Count) tried)"
+    if ($atDoor) {
+        $menu = Invoke-Menu 'member' 'pos=0'
+        $alpha = @(Get-Squad | Where-Object { $_.Codename -eq 'Alpha' })[0]
+        Assert-That ($menu.BottomText -eq 'TO GENERIC' -and $menu.Heading -and $menu.Title -eq (Get-Title $alpha)) `
+            "Alpha's key at a door: headed '$($menu.Title)'"
+        Close-Menu
+    }
+}
+finally {
+    try { if (Test-GameAlive) { Keep-Log } } catch { Write-Host "log not kept: $_" }
+    Stop-GameTest
+}
+if ($failures.Count) {
+    Write-Host "$($failures.Count) failed; log in $out"
+    exit 1
+}
+Write-Host "all passed; log in $out"
