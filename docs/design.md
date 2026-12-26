@@ -758,7 +758,8 @@ not count.
 a box across it. The command menu's trace meets that box, and Move To goes half a metre short of
 what was met: the near side, where the squad already stands. For Move To (not the other orders) the
 trace is carried on through an open doorway to what the player sees beyond it. A shut door stops it,
-as before.
+as before. The game stands them within a metre of the point, so one may end up in the doorway: when
+the Movement feature moves them out of it, it goes to the side the order was for.
 
 **The shield and Equip.** This was NeoAI's fault. With a shield out the game leaves the rifle slung,
 but the weapon remembered from `Equip...` was drawn in its place, which put the shield away. The

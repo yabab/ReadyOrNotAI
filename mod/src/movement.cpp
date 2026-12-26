@@ -532,6 +532,22 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     return true;
 }
 
+// Where the order they are walking to takes them, for an officer sent somewhere.
+bool SentTo(const Agent& agent, Vec3& to) {
+    auto* controller = ControllerOf(agent);
+    if (agent.role != neoai::Role::Swat || !controller ||
+        !game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
+        return false;
+    }
+    const SDK::UBaseActivity* activity = static_cast<SDK::ACyberneticController*>(controller)->CurrentActivity;
+    if (!game::IsAlive(activity) || !(game::IsA(activity, SDK::UMoveActivity::StaticClass()) ||
+                                      game::IsA(activity, SDK::UMoveToActivity::StaticClass()))) {
+        return false;
+    }
+    to = game::ToCore(activity->Location);
+    return to.x != 0 || to.y != 0;
+}
+
 // Nobody stands about in a doorway.
 void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.move;
@@ -555,6 +571,9 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         auto* path = controller->GetPathFollowingComponent();
         if (game::IsAlive(path)) goal = game::ToCore(path->GetPathDestination());
     }
+    // An officer's order says which side, also while they wait behind someone: stepping back
+    // the way they came would undo a Move To.
+    if (Vec3 sent; SentTo(agent, sent)) goal = sent;
     if (Step(world, roster, agent, neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal), now,
              "out of a doorway")) {
         s.doorSince = -1;
