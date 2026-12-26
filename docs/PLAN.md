@@ -170,6 +170,11 @@ are under "Found in live play".
   AI's from other areas of a level have a random chance of pre-placing themselves in protected
   positions and already have their sights trained on doors, passageways and other chokepoints
   throughout the level to ambush incoming SWAT. If there isn't, create it.
+- The current balance for suspects surrendering needs work. It's currently fine for the CASUAL
+  difficulty, but suspects need to be a little more resilient in STANDARD and a lot more more
+  stubborn in HARD. Mind you I still want surprise to work in all difficulties, but suspects
+  should try to move away from SWAT, hesitate to give up and sometimes try something other than
+  just giving up or outright open fire more frequently in STANDARD and a lot more in HARD.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
