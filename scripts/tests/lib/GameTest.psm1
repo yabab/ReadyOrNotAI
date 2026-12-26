@@ -17,7 +17,10 @@ $script:Repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScr
 
 $script:Session = $null
 
-$script:DefaultMission = 'RoN_Valley_BarricadedSuspects_Core'
+# Valley of the Dolls unless NEOAI_TEST_MAP names another. It does not have every kind of level
+# design (no one-way doors, few double doors), so a change that depends on the layout is also run
+# on maps that do.
+$script:DefaultMission = if ($env:NEOAI_TEST_MAP) { $env:NEOAI_TEST_MAP } else { 'RoN_Valley_BarricadedSuspects_Core' }
 
 $script:InputIni = Join-Path $env:LOCALAPPDATA 'ReadyOrNot\Saved\Config\Windows\Input.ini'
 # The name an interrupted run is restored from.
