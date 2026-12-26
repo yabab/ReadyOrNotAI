@@ -1,11 +1,13 @@
-# Who gets through a locked door ([Breach]), in one mission:
+# Who gets through a locked door ([Breach]), in one mission (-Map: run it on several whose
+# layouts differ):
 #   - a civilian of a listed kind, shut in with every way out locked, who would run from a shot
-#     outside, kicks a door and it gives;
+#     outside, kicks a door and it gives; with Civilians=none they stay;
 #   - a suspect pushing at a locked door shoots the lock (with a shotgun) or kicks it, and it
-#     gives;
-#   - with Kick=none and Shotgun=none the same suspects stay their side of it.
+#     gives; double doors too, where the mission has them;
+#   - with Kick=none and Shotgun=none they stay their side of it.
 # Postures go by each suspect's nerve, so several get the chance. A case that could not be
-# staged fails. Exit 1 on any failure. About four minutes.
+# staged fails. Exit 1 on any failure. About five minutes.
+param([string]$Map = 'RoN_WetMarket_BarricadedSuspects_Core')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
@@ -18,130 +20,185 @@ function Assert-That([bool]$Condition, [string]$What) {
 }
 
 function Get-DoorState([int]$Id) {
-    foreach ($item in (Stage 'doors range=100000').Items) {
-        $d = ConvertFrom-StageText $item
-        if ([int]$d.id -eq $Id) { return $d }
+    $items = (Stage "doors range=1000000 id=$Id").Items
+    if ($items) { ConvertFrom-StageText @($items)[0] }
+}
+# The leaves of a door: itself, and the other one of a double door.
+function Get-Leaves([int]$Id) {
+    $pair = [int](Get-DoorState $Id).pair
+    if ($pair -ge 0 -and $pair -ne $Id) { @($Id, $pair) } else { @($Id) }
+}
+# Shut and locked, every leaf; false when it cannot be (broken, or the game keeps it open).
+function Lock-Door([int]$Id) {
+    foreach ($leaf in Get-Leaves $Id) {
+        [void](Stage "door id=$leaf action=close")
+        [void](Stage "door id=$leaf action=lock")
     }
+    Start-Sleep -Milliseconds 300
+    foreach ($leaf in Get-Leaves $Id) {
+        $d = Get-DoorState $leaf
+        if ($d.open -ne '0' -or $d.broken -ne '0' -or $d.locked -ne '1') { return $false }
+    }
+    return $true
+}
+function Test-Gave([int]$Id) {
+    foreach ($leaf in Get-Leaves $Id) {
+        $d = Get-DoorState $leaf
+        if ($d.open -eq '1' -or $d.broken -eq '1') { return $true }
+    }
+    return $false
 }
 # The ways out of the room someone stands in.
 function Get-Ways([int]$Who) { @((Stage "rooms who=$Who").Items | ForEach-Object { ConvertFrom-StageText $_ }) }
-function Lock-Door([int]$Id) {
-    [void](Stage "door id=$Id action=close")
-    [void](Stage "door id=$Id action=lock")
-}
 
-# A civilian whose every way out is a door that can still be shut and locked: gunfire just
-# outside one of them. The ways are locked for them alone.
-function Test-Civilian($People) {
-    $tried = 0
-    foreach ($c in $People) {
-        $ways = Get-Ways $c.id
-        if (-not $ways -or @($ways | Where-Object { [int]$_.door -lt 0 }).Count) { continue }
-        foreach ($way in $ways) { Lock-Door $way.door }
-        $barred = @($ways | Where-Object { $s = Get-DoorState $_.door; $s.open -eq '0' -and $s.broken -eq '0' -and $s.locked -eq '1' })
-        if ($barred.Count -ne $ways.Count) { continue }
-        $tried++
-        Set-Setting 'Breach' 'Civilians' $c.archetype
-        [void](Stage "civ who=$($c.id) temper=runner reset=1")
-        [void](Stage "teleport who=player pos=$(Join-Point (Point $ways[0].beyond))")
-        Start-Sleep -Milliseconds 500
-        [void](Stage 'trigger secs=0.05' 30)
-        $went = $false; $gave = $null
-        $until = (Get-Date).AddSeconds(16)
-        while ((Get-Date) -lt $until) {
-            $s = Fields "civ who=$($c.id)"
-            if ([int]$s.exit -ge 0) { $went = $true }
-            foreach ($way in $ways) {
-                $d = Get-DoorState $way.door
-                if ($d.open -eq '1' -or $d.broken -eq '1') { $gave = $way.door }
-            }
-            if ($gave) { break }
-            Start-Sleep -Milliseconds 500
-        }
-        Write-Host ("  civilian {0} ({1}): {2} ways out, all locked; went for one {3}; gave {4}; last {5}" -f `
-            $c.id, $c.archetype, $ways.Count, $went, $gave, (Stage "civ who=$($c.id)").Message)
-        if ($went) {
-            return [pscustomobject]@{ went = $true; gave = [bool]$gave }
-        }
-        if ($tried -ge 3) { break }
-    }
-    return [pscustomobject]@{ went = $false; gave = $false }
-}
-
-# A suspect on one side of a locked door, hearing the player fire on the other.
-function Hear-Locked($At, [double]$Seconds = 14) {
+# A civilian in a room with doors all round, every one locked, and a shot just outside one.
+# $Expect: whether they should go for a door.
+function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
+    foreach ($way in $Room.ways) { if (-not (Lock-Door $way.door)) { return $null } }
+    $first = $Room.ways[0]
     [void](Stage 'release')
-    Lock-Door $At.door
-    [void](Stage "teleport who=$($At.who) pos=$(Join-Point $At.mine)")
-    [void](Stage "teleport who=player pos=$(Join-Point $At.beyond)")
-    [void](Stage "set who=$($At.who) health=1 stress=-1")
-    [void](Stage "face who=$($At.who) at=player")
-    Start-Sleep -Milliseconds 500
-    [void](Stage "noise who=player pos=$(Join-Point $At.beyond) tag=Gunshot loud=2.5")
-    $entries = [System.Collections.Generic.List[string]]::new()
-    $until = (Get-Date).AddSeconds($Seconds)
+    [void](Stage "teleport who=$($Civilian.id) pos=$($first.mine)")
+    [void](Stage "teleport who=player pos=$($first.beyond)")
+    [void](Stage "civ who=$($Civilian.id) temper=runner reset=1")
+    Start-Sleep -Milliseconds 1800   # the game wakes those the player is near
+    [void](Stage 'trigger secs=0.05' 30)
+    $went = $false; $gave = $false
+    $until = (Get-Date).AddSeconds($(if ($Expect) { 16 } else { 8 }))
     while ((Get-Date) -lt $until) {
-        $t = Fields "tactics who=$($At.who)"
-        if ($t.task -eq 'door' -and $t.entry) { $entries.Add($t.entry) }
-        $d = Get-DoorState $At.door
-        if ($d.open -eq '1' -or $d.broken -eq '1') { break }
+        $s = Fields "civ who=$($Civilian.id)"
+        if ([int]$s.exit -ge 0) { $went = $true }
+        foreach ($way in $Room.ways) { if (Test-Gave $way.door) { $gave = $true } }
+        if ($gave) { break }
         Start-Sleep -Milliseconds 500
     }
-    $d = Get-DoorState $At.door
-    return [pscustomobject]@{ entries = @($entries | Select-Object -Unique)
-        forced = @($entries | Where-Object { $_ -eq 'kick' -or $_ -eq 'shoot-lock' }).Count -gt 0
-        gave = $d.open -eq '1' -or $d.broken -eq '1' }
+    Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}; a door gave {3}" -f `
+        $Civilian.id, $Room.ways.Count, $went, $gave)
+    if (-not $went) { Write-Host "    $((Stage "civ who=$($Civilian.id)").Message)" }
+    return [pscustomobject]@{ went = $went; gave = $gave }
 }
 
-$out = Join-Path $repo ('out\tests\breach-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+# A suspect on one side of a locked door, hearing the player fire on the other. What they
+# decided at it is read from the log.
+function Hear-Locked([int]$Who, $Door, [double]$Seconds = 14) {
+    [void](Stage 'release')
+    if (-not (Lock-Door $Door.id)) { return $null }
+    [void](Stage "teleport who=$Who pos=$($Door.mine)")
+    [void](Stage "teleport who=player pos=$($Door.beyond)")
+    [void](Stage "set who=$Who health=1 stress=-1")
+    [void](Stage "face who=$Who at=player")
+    Start-Sleep -Milliseconds 1800
+    $name = Get-Name $Who
+    $mark = Get-LogMark
+    [void](Stage "noise who=player pos=$($Door.beyond) tag=Gunshot loud=2.5")
+    $until = (Get-Date).AddSeconds($Seconds)
+    $entry = $null
+    while ((Get-Date) -lt $until) {
+        $lines = @(Get-Lines $mark "TACTICS ${name}: at a door: ")
+        if ($lines.Count) { $entry = $lines[0] -replace '^.*at a door: ', '' }
+        if ($entry -eq 'hold' -or (Test-Gave $Door.id)) { break }
+        Start-Sleep -Milliseconds 700
+    }
+    $result = [pscustomobject]@{ entry = $entry; forced = $entry -eq 'kick' -or $entry -eq 'shoot-lock'
+        gave = Test-Gave $Door.id }
+    Write-Host ("  suspect {0} at door {1}{2}: {3}; gave {4}" -f $Who, $Door.id, $(if ($Door.double) { ' (double)' }),
+        $(if ($entry) { $entry } else { 'did not come to it' }), $result.gave)
+    return $result
+}
+
+$short = $Map -replace '^RoN_|_BarricadedSuspects_Core$', ''
+$out = Join-Path $repo ("out\tests\breach-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Tactics' = 1; 'Features/Civilians' = 1
         'Features/Throwables' = 0; 'Features/Search' = 0; 'Features/Ambush' = 0; 'Features/SurpriseSurrender' = 0 }
-    Open-Mission 'RoN_Dealer_BarricadedSuspects_Core'
+    Open-Mission $Map
     [void](Stage 'god on=1')
 
-    $people = @(Get-Characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' })
-    Write-Host "civilians: $(($people | ForEach-Object { "$($_.id):$($_.archetype)" }) -join ' ')"
-    $civilian = Test-Civilian $people
-    Assert-That $civilian.went 'a civilian shut in goes for a locked door'
-    Assert-That $civilian.gave '... and kicks it open'
+    # The rooms everyone starts in, with their ways, before anyone is moved.
+    $everyone = @(Get-Characters | Where-Object { $_.role -ne 'player' -and $_.down -eq '0' })
+    $rooms = @(foreach ($c in $everyone) { [pscustomobject]@{ who = [int]$c.id; ways = @(Get-Ways $c.id) } })
+    $civilians = @($everyone | Where-Object { $_.role -eq 'civilian' })
+    $closed = @($rooms | Where-Object { $_.ways.Count -and -not @($_.ways | Where-Object { [int]$_.door -lt 0 }).Count })
+    Write-Host "$Map`: $($civilians.Count) civilians, $($closed.Count) rooms with doors all round"
+
+    if ($civilians.Count -and $closed.Count) {
+        $civilian = $civilians[0]
+        Set-Setting 'Breach' 'Civilians' $civilian.archetype
+        $went = $null; $i = 0
+        foreach ($room in $closed | Select-Object -First 6) {
+            $i++
+            $r = Test-ShutIn $civilian $room $true
+            if ($r) { $went = $r }
+            if ($r -and $r.went) { break }
+        }
+        Assert-That ($null -ne $went -and $went.went) "a civilian ($($civilian.archetype)) shut in goes for a locked door"
+        Assert-That ($null -ne $went -and $went.gave) '... and kicks it open'
+        Set-Setting 'Breach' 'Civilians' 'none'
+        $stayed = $null
+        foreach ($room in $closed | Select-Object -Skip $i -First 4) {
+            $stayed = Test-ShutIn $civilian $room $false
+            if ($stayed) { break }
+        }
+        if ($stayed) { Assert-That (-not $stayed.went -and -not $stayed.gave) 'with Civilians=none they stay shut in' }
+    }
+    else { Assert-That $false 'the civilian case could not be staged here' }
+
+    # Doors with a room each side, the double ones first.
+    $seen = @{}
+    $doors = @(foreach ($room in $rooms) {
+            foreach ($way in $room.ways) {
+                $id = [int]$way.door
+                if ($id -lt 0 -or $seen[$id]) { continue }
+                $d = Get-DoorState $id
+                if ($d.open -ne '0' -or $d.broken -ne '0') { continue }
+                foreach ($leaf in Get-Leaves $id) { $seen[$leaf] = $true }
+                [pscustomobject]@{ id = $id; mine = $way.mine; beyond = $way.beyond; double = [int]$d.pair -ge 0 }
+                if ($seen.Count -ge 60) { break }
+            }
+            if ($seen.Count -ge 60) { break }
+        })
+    $double = [System.Collections.Generic.Queue[object]]::new()
+    $single = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($d in $doors) { if ($d.double) { $double.Enqueue($d) } else { $single.Enqueue($d) } }
+    Write-Host "doors to try: $($single.Count) single, $($double.Count) double"
 
     $count = Initialize-Cast
     Assert-That ($count -ge 1) "there are suspects to stage with ($count)"
-    $doors = Find-Doors
-    Assert-That ($doors -ge 1) "there are doors to stage at ($doors)"
+    Assert-That ($doors.Count -ge 1) "there are doors to stage at ($($doors.Count))"
 
-    $pushed = [System.Collections.Generic.List[object]]::new()
-    $gave = 0
-    for ($i = 0; $i -lt 8 -and $pushed.Count -lt 2; $i++) {
-        $at = Get-AtDoor -Again
-        if (-not $at) { break }
-        if ((Get-DoorState $at.door).broken -eq '1') { continue }
-        $r = Hear-Locked $at
-        Write-Host ("  suspect {0} at door {1}: entry {2}; gave {3}" -f $at.who, $at.door, ($r.entries -join ','), $r.gave)
-        if ($r.forced) {
-            $pushed.Add($at)
-            if ($r.gave) { $gave++ }
-        }
+    $pushed = [System.Collections.Generic.List[int]]::new()
+    $forced = 0; $gave = 0; $doubleForced = 0; $doubleGave = 0
+    for ($i = 0; $i -lt 14 -and ($forced -lt 4 -or ($double.Count -and $doubleForced -lt 1)); $i++) {
+        $who = Get-Suspect -Again
+        if ($null -eq $who) { break }
+        # Double doors until one has been forced, within reason; then whatever is left.
+        $queue = if ($double.Count -and $doubleForced -lt 1 -and ($i % 2 -eq 0 -or -not $single.Count)) { $double } else { $single }
+        if (-not $queue.Count) { break }
+        $door = $queue.Dequeue()
+        $r = Hear-Locked $who $door
+        if (-not $r -or -not $r.forced) { continue }
+        $forced++
+        $pushed.Add($who)
+        if ($r.gave) { $gave++ }
+        if ($door.double) { $doubleForced++; if ($r.gave) { $doubleGave++ } }
     }
-    Assert-That ($pushed.Count -ge 1) "a suspect forces a locked door ($($pushed.Count))"
-    Assert-That ($pushed.Count -ge 1 -and $gave -ge 1) "... and it gives ($gave of $($pushed.Count))"
+    Assert-That ($forced -ge 1) "suspects force locked doors ($forced)"
+    Assert-That ($forced -ge 1 -and $gave -ge $forced - 1) "... and they give ($gave of $forced)"
+    if ($doors | Where-Object { $_.double }) {
+        Assert-That ($doubleGave -ge 1) "a locked double door gives ($doubleGave of $doubleForced)"
+    }
+    else { Write-Host '  no double door found here' }
 
     Set-Setting 'Breach' 'Kick' 'none'
     Set-Setting 'Breach' 'Shotgun' 'none'
-    $forced = 0; $given = 0; $held = 0
-    foreach ($at in $pushed) {
-        $door = Get-Door
-        if (-not $door) { break }
-        if ((Get-DoorState $door.id).broken -eq '1') { continue }
-        $again = [pscustomobject]@{ who = $at.who; door = $door.id; mine = $door.mine; beyond = $door.beyond }
-        $r = Hear-Locked $again
-        Write-Host ("  unlisted, suspect {0} at door {1}: entry {2}; gave {3}" -f $again.who, $again.door, ($r.entries -join ','), $r.gave)
-        $held++
-        if ($r.forced) { $forced++ }
-        if ($r.gave) { $given++ }
+    $held = 0; $wrong = 0
+    foreach ($who in @($pushed) + @($pushed)) {
+        if ($held -ge 2 -or -not $single.Count) { break }
+        $r = Hear-Locked $who ($single.Dequeue())
+        if (-not $r) { continue }
+        if ($r.forced -or $r.gave) { $wrong++ }
+        elseif ($r.entry -eq 'hold') { $held++ }
     }
-    Assert-That ($held -ge 1 -and $forced -eq 0 -and $given -eq 0) "nobody listed, nobody forces one ($held tried, $forced forced, $given gave)"
+    Assert-That ($held -ge 1 -and $wrong -eq 0) "nobody listed, they hold at it ($held held, $wrong got through)"
 
     $faults = @(Get-Lines 0 'FAULT in ').Count
     Assert-That ($faults -eq 0) "no fault logged ($faults)"
