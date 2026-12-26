@@ -1514,6 +1514,11 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                         }
                     }
                 }
+                std::string armour = "-";
+                if (game::IsAlive(a) && game::IsA(a, SDK::ACyberneticCharacter::StaticClass())) {
+                    const SDK::UObject* worn = static_cast<SDK::ACyberneticCharacter*>(a)->GetArmour();
+                    if (game::IsAlive(worn)) armour = game::ClassName(worn);
+                }
                 const bool alive = game::IsAlive(pool);
                 if (alive) {
                     const std::pair<const char*, const SDK::FLimbHealthData*> limbs[] = {
@@ -1525,12 +1530,13 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 }
                 Reply(c, "ok",
                       "health=%.1f max=%.1f status=%d incapable=%d mult=%.2f arrested=%d complete=%d ragdoll=%d "
-                      "down=%d",
+                      "down=%d armour=%s",
                       alive ? pool->Resource : -1.0f, alive ? pool->MaxResource : -1.0f,
                       alive ? static_cast<int>(pool->HealthStatus) : -1,
                       alive ? static_cast<int>(pool->bEnableIncapacitation) : -1,
                       alive ? pool->IncapacitationHealthMultiplier : -1.0f, static_cast<int>(a->IsArrested()),
-                      static_cast<int>(a->bArrestComplete), static_cast<int>(a->bArrestedAsRagdoll), who->down);
+                      static_cast<int>(a->bArrestComplete), static_cast<int>(a->bArrestedAsRagdoll), who->down,
+                      armour.c_str());
             }
         } else if (c.verb == "cuff") {
             // What the zipcuffs do when the player has finished with them.

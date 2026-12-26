@@ -4,6 +4,8 @@
 # rounds put down rather than kill, hollow points kill sooner, battle rifles hurt limbs as
 # much as the torso, and somebody incapacitated and zipcuffed counts as arrested on the score
 # sheet and in the mission's counts, until killed after all. Then the master switch.
+# -Map: the level to play it on; the harness's own when not given.
+param([string]$Map = '')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
@@ -121,10 +123,13 @@ function Invoke-Cuffs([int]$Id) {
     return $sheet
 }
 
-# Armed suspects in turn, each used once.
-$script:queue = [System.Collections.Generic.Queue[int]]::new()
-function Get-Fresh([int]$Health = 0) {
-    $id = $script:queue.Dequeue()
+# Armed suspects in turn, each used once: those in armour for what is aimed at their legs, so
+# that the unarmoured are left for the torso.
+$script:bare = [System.Collections.Generic.Queue[int]]::new()
+$script:clad = [System.Collections.Generic.Queue[int]]::new()
+function Get-Fresh([int]$Health = 0, [switch]$AnyArmour) {
+    $id = if (($AnyArmour -and $script:clad.Count) -or -not $script:bare.Count) { $script:clad.Dequeue() }
+        else { $script:bare.Dequeue() }
     Set-Range $id
     if ($Health) { [void](Stage "set who=$id max=$Health") }
     return $id
@@ -137,7 +142,7 @@ $chest = 'spine_2', 'spine_3', 'spine_1'
 $out = Join-Path $repo ('out\tests\wounds-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Features/Wounds' = 0; 'Features/BattleRifleLimbs' = 0; 'Features/IncapArrest' = 0 }
-    Open-Mission
+    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     foreach ($hook in 'TakeDamage', 'DecreaseHealth', 'DecreaseLimbTickets', 'GetSuspectCount', 'GetCivilianCount') {
         Assert-That (@(@(Get-SessionLog) -match "Detoured $hook").Count -ge 1) "$hook is hooked"
@@ -146,16 +151,19 @@ try {
     $suspects = @($all | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     $civilians = @($all | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     Assert-That ($suspects.Count -ge 9 -and $civilians.Count -ge 1) "enough people: $($suspects.Count) suspects, $($civilians.Count) civilians"
-    foreach ($id in $suspects) { $script:queue.Enqueue($id) }
     # Everyone to be shot later stays on the floor plan; the rest are sent out of the way.
     [void](Send-Stage "park keep=$(($suspects + $civilians) -join ',')")
     foreach ($id in $suspects + $civilians) { [void](Stage "hold who=$id") }
+    foreach ($id in $suspects) {
+        if ((Get-Sheet $id).armour -eq '-') { $script:bare.Enqueue($id) } else { $script:clad.Enqueue($id) }
+    }
+    Write-Host "suspects: $($script:bare.Count) without armour, $($script:clad.Count) with"
     $arena = Send-Stage 'arena radius=350'
     if (-not $arena.Ok) { throw 'no open spot' }
     $script:spot = Point (ConvertFrom-StageText $arena.Message).pos
 
     Write-Host '--- the game as it is, with a health too large to matter'
-    $a = Get-Fresh 100000
+    $a = Get-Fresh 100000 -AnyArmour
     Set-Weapon 'Primary_M14' '762x51FMJ'
     $hits = @(Get-Shot $a $leg 'leg')
     $stock = $hits | Where-Object { $_.area -eq 'leg' } | Select-Object -First 1
@@ -167,7 +175,7 @@ try {
 
     Write-Host '--- battle rifle limbs'
     Set-Setting 'Features' 'BattleRifleLimbs' 1
-    $b = Get-Fresh 100000
+    $b = Get-Fresh 100000 -AnyArmour
     $hits = @(Get-Shot $b $leg 'leg')
     $more = $hits | Where-Object { $_.area -eq 'leg' } | Select-Object -First 1
     Assert-That ($more -and [math]::Abs($more.applied / $more.damage - 1.0 / $more.games) -lt 0.05) "on: the leg takes the whole round, as the torso does ($(Show $hits))"
@@ -180,7 +188,7 @@ try {
     Write-Host '--- armour-piercing rounds'
     Set-Setting 'Features' 'Wounds' 1
     Set-Setting 'Wounds' 'ApLimbHitsToDown' 0
-    $c = Get-Fresh 100000
+    $c = Get-Fresh 100000 -AnyArmour
     Set-Weapon 'Primary_M14' '762x51FMJ'
     foreach ($n in 1..6) { [void](Get-Shot $c $leg 'leg') }
     $sheet = Get-Sheet $c
@@ -244,6 +252,19 @@ try {
     Assert-That ($hits -and $hits[-1].status -eq 4) "a second JHP round in the torso kills, where the game would leave them alive ($(Show $hits))"
     Remove-Target $g
 
+    if ($script:clad.Count) {
+        Write-Host '--- armour, as the game has it'
+        $k = Get-Fresh 100000 -AnyArmour
+        $vest = (Get-Sheet $k).armour
+        Set-Weapon 'Primary_M4A1' '556x45JHP'
+        $soft = @(Get-Shot $k $chest 'torso')
+        Set-Weapon 'Primary_M4A1' '556x45FMJ'
+        $hard = @(Get-Shot $k $chest 'torso')
+        Write-Host "note $vest, JHP: $(Show $soft)"
+        Write-Host "note $vest, AP:  $(Show $hard)"
+        Remove-Target $k
+    }
+
     Write-Host '--- a civilian'
     $h = $civilians[0]
     Set-Range $h
@@ -265,7 +286,7 @@ try {
     $hits = @(Get-Shot $i $chest 'torso' -FromBehind)
     Assert-That ($hits -and $hits[-1].status -eq 4) "off: the torso round kills ($(Show $hits))"
     Remove-Target $i
-    $j = Get-Fresh 100000
+    $j = Get-Fresh 100000 -AnyArmour
     foreach ($n in 1..4) { [void](Get-Shot $j $leg 'leg') }
     Assert-That ((Get-Sheet $j).status -eq '4') 'and four in a leg kill again'
     [void](Send-Stage 'master on=1')
