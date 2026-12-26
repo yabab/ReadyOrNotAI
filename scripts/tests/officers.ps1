@@ -198,6 +198,20 @@ function Get-NearWays {
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     @(Get-Ways | Where-Object { [Math]::Abs($_.Mid[2] - $player[2]) -lt 200 } | Sort-Object { Get-Flat $_.Mid $player })
 }
+# What the open menu was built for, and where the last order given from it went.
+function Write-Looked([string]$When) { Note "$($When) looks $((Send-Stage 'looked').Items)" }
+# Move To across a way: the squad's (from the generic page at a door, as after Tab), or with
+# -Member that officer's own "Move... Here". Returns the order's text.
+function Invoke-Move($Way, [int]$Member = -1) {
+    Set-View $Way.From $Way.Beyond
+    $menu = Open-Order $Member
+    $type = if ($Member -ge 0) { 91 } else { 1 }
+    if ($script:master -and -not @($menu.Lines | Where-Object { $_.Type -eq $type }).Count) { $menu = Invoke-Menu 'back' }
+    Write-Looked 'menu'
+    $text = Use-Order $menu $type
+    Close-Menu
+    return $text
+}
 function Test-MoveTo {
     $ways = Get-NearWays
     $chosen = @(@($ways | Where-Object { $_.Door -lt 0 })[0]) + @(@($ways | Where-Object { $_.Door -ge 0 })[0]) |
@@ -205,26 +219,30 @@ function Test-MoveTo {
     if (-not $chosen) { Skip-Check 'moveto: no ways between rooms'; return }
     foreach ($way in $chosen) {
         $kind = if ($way.Door -ge 0) { "door $($way.Door)" } else { 'an opening' }
-        foreach ($on in @($true) + $(if ($Stock) { @($false) } else { @() })) {
+        $runs = @(@{ On = $true; Member = -1 }, @{ On = $true; Member = 0 })
+        # Off, the game offers no Move To at a door.
+        if ($Stock -and $way.Door -lt 0) { $runs += @{ On = $false; Member = -1 } }
+        foreach ($run in $runs) {
             Set-Master $true
             Open-Way $way
             Set-AtWay $way
-            Set-Master $on
-            Set-View $way.From $way.Beyond
-            $menu = Open-Order
-            $text = Use-Order $menu 1
-            Close-Menu
-            if (-not $text) { Skip-Check "moveto: no Move To at $kind ($(Format-Menu $menu))"; continue }
+            Set-Master $run.On
+            $label = "$(if ($run.On) { 'NeoAI on' } else { 'master off' }), $(if ($run.Member -ge 0) { 'one officer' } else { 'the squad' }), $kind"
+            $text = Invoke-Move $way $run.Member
+            if (-not $text) { Skip-Check "moveto: no Move To ($label)"; continue }
             Start-Sleep -Seconds 1
             $goals = @(Get-Officers | ForEach-Object { if ($_.goal -ne '-') { [int](Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) } })
             Start-Sleep -Seconds 9
             $officers = Get-Officers
-            $past = @($officers | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
-            $there = @($past | Where-Object { $_ -gt 20 }).Count
-            $label = if ($on) { 'NeoAI on' } else { 'master off' }
-            Note "$label, ${kind}: rooms $($way.Room)->$($way.Other), sent $($goals -join '/') cm past, now $($past -join '/')"
+            Note "$($label): rooms $($way.Room)->$($way.Other), goals $($goals -join '/') cm past"
+            Write-Looked $label
             Write-Officers $label
-            if ($on) { Assert-That ($there -ge $officers.Count - 1) "Move To beyond $kind takes the squad there ($there of $($officers.Count))" }
+            if (-not $run.On) { continue }
+            $sent = @($officers | Where-Object { $run.Member -lt 0 -or $_.alone -eq '1' })
+            $past = @($sent | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
+            $there = @($past | Where-Object { $_ -gt 20 }).Count
+            $wanted = if ($run.Member -ge 0) { 1 } else { $officers.Count - 1 }
+            Assert-That ($there -ge $wanted) "Move To beyond takes them there ($label; $($past -join '/') cm past)"
         }
     }
     Set-Master $true
@@ -437,7 +455,9 @@ try {
         $state = ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message
         $officer | Add-Member -NotePropertyName name -NotePropertyValue $state.name -Force
     }
-    [void](Send-Stage "park keep=$(($script:squad | ForEach-Object { $_.id }) -join ',')")
+    # Some civilians and a suspect stay in play, for what there is to secure.
+    $keep = $script:squad + @($script:civilians | Select-Object -First 3) + @($script:suspects | Select-Object -First 1)
+    [void](Send-Stage "park keep=$(($keep | ForEach-Object { $_.id }) -join ',')")
     Start-Sleep -Seconds 2
     Note "$($script:squad.Count) officers ($($names -join ', ')), $($script:civilians.Count) civilians, $($script:suspects.Count) suspects"
     $bad = @((Get-SessionLog) | Where-Object { $_ -match 'does not match its signature|Could not detour|order menus stay|not the expected build' })
@@ -451,9 +471,9 @@ try {
         catch { Write-Host "FAIL $($name): $_"; Write-Host $_.ScriptStackTrace; $failures.Add("$($name): $_") }
         Set-Master $true
     }
-    $log = @((Get-SessionLog) | Where-Object { $_ -match '\] Officers:|a fault|disabled' } | Select-Object -Unique)
-    $log | Select-Object -First 30 | ForEach-Object { Note $_ }
-    Assert-That (@($log | Where-Object { $_ -match 'a fault|disabled' }).Count -eq 0) 'no fault in the mod'
+    @((Get-SessionLog) | Where-Object { $_ -match '\] (Officers:|Order:)' }) | Select-Object -First 30 | ForEach-Object { Note $_ }
+    $faults = @((Get-SessionLog) | Where-Object { $_ -match '\] (FAULT in |Officers: a fault|NeoAI disabled)' })
+    Assert-That ($faults.Count -eq 0) "no fault in the mod $($faults -join ' / ')"
 }
 finally {
     $out = Join-Path $repo ('out\tests\officers-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))

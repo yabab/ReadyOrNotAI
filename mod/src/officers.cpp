@@ -456,6 +456,23 @@ std::vector<std::string> Openings(SDK::UWorld* world) {
     return out;
 }
 
+std::vector<std::string> Looked(SDK::UWorld* world) {
+    auto* pawn = SDK::UGameplayStatics::GetPlayerPawn(world, 0);
+    if (!game::IsAlive(pawn) || !game::IsA(pawn, SDK::APlayerCharacter::StaticClass())) return {};
+    const auto* widget = static_cast<SDK::APlayerCharacter*>(pawn)->SwatCommandWidget;
+    if (!game::IsAlive(widget)) return {};
+    const SDK::FHitResult& hit = widget->ContextualData1;
+    const SDK::UPrimitiveComponent* component = hit.Component.Get();
+    char line[512];
+    snprintf(line, sizeof line, "at=%s normal=%.2f,%.2f,%.2f sent=%s what=%s",
+             Where(game::ToCore(hit.Location)).c_str(), hit.ImpactNormal.X, hit.ImpactNormal.Y, hit.ImpactNormal.Z,
+             Where(game::ToCore(widget->LastExecutedCommandContextualData.Location)).c_str(),
+             game::IsAlive(component) && game::IsAlive(component->GetOwner())
+                 ? (game::ClassName(component->GetOwner()) + "/" + game::Name(component)).c_str()
+                 : "nothing");
+    return {line};
+}
+
 std::vector<std::string> ClearPoints(SDK::UWorld* world, int door) {
     std::vector<std::string> out;
     SDK::TArray<SDK::AActor*> found;
