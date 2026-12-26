@@ -392,7 +392,7 @@ the number of steps that failed:
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
-| `wounds.ps1` | not timed | your own rounds at suspects and a civilian: AP puts down, JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off |
+| `wounds.ps1` | not timed | your own rounds at suspects and a civilian: AP puts down, JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off; `-Map` picks the level |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
