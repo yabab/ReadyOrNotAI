@@ -504,8 +504,9 @@ function Test-Search {
     Start-Sleep -Seconds 2
     Note "securables: $(@((Send-Stage 'securables').Items).Count)"
 
-    # Search Area (Search and Secure once the level is cleared), as the menu gives it.
-    Set-View $way.From $way.Mid
+    # Search Area (Search and Secure once the level is cleared), as the menu gives it, looking
+    # at the floor at your feet: the room searched is the one looked into.
+    [void](Send-Stage 'face who=player pos=0,0,0 pitch=-80')
     $menu = Open-Order
     $text = Use-Order $menu 35, 34
     Close-Menu
