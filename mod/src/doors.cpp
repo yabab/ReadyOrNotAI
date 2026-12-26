@@ -56,6 +56,7 @@ struct Press {
     float stepped = 0;  // share of it taken
     float seconds = 0;  // it takes
     double since = 0;
+    float fill = 0;  // of the prompt's ring
 };
 
 Press g_press;
@@ -275,12 +276,14 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
     const float held = player->HoldingUseTime;
     switch (neoai::door::HoldStep(player->bHoldingUse, player->LastInteractableComponent == spot.comp, held, needed)) {
         case neoai::door::Use::Waiting:
-            spot.comp->CurrentProgress = std::clamp(held / needed, 0.0f, 1.0f);
+            g_press.fill = std::clamp(held / needed, 0.0f, 1.0f);
+            spot.comp->CurrentProgress = g_press.fill;
             return;
         case neoai::door::Use::Press:
             Stock(player);
             break;
         case neoai::door::Use::Hold:
+            g_press.fill = 0;
             spot.comp->CurrentProgress = 0;
             // Switched off, or the door taken in hand by another since: the press it was.
             if (Offered(Read(spot, player, changing))) {
@@ -327,6 +330,10 @@ void Show(SDK::APlayerCharacter* player, bool changing) {
 }
 
 }  // namespace
+
+void Fill() {
+    if (g_press.fill > 0 && g_press.on.Alive()) g_press.on.comp->CurrentProgress = g_press.fill;
+}
 
 void Frame(SDK::UWorld* world, bool changing) {
     SDK::APlayerCharacter* player = Player(world);
