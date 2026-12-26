@@ -1283,6 +1283,12 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Reply(c, "ok", "at=%.0f,%.0f,%.0f pitch=%.0f far=%.0f", at.x, at.y, at.z, pitch,
                   std::hypot(at.x - eyes.x, at.y - eyes.y));
         }
+    } else if (c.verb == "promptsin") {
+        // The game's World Space Action Prompts setting, for this run only (nothing is saved):
+        // where=world floats a prompt on its thing, where=hud puts it on the screen.
+        const bool floating = c.Text("where", "world") != "hud";
+        SDK::UBpGameplayHelperLib::UpdateInteractableComponentsWorldSpaceActionPrompts(world, floating);
+        Reply(c, "ok", "prompts=%s", floating ? "world" : "hud");
     } else if (c.verb == "usekey") {
         // The player's use key where the game window has no focus: down=1 or 0, or for=seconds
         // for a press that comes up by itself.
@@ -1295,12 +1301,14 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Reply(c, "ok", "which=%d down=%d", which, static_cast<int>(down));
         }
     } else if (c.verb == "path") {
-        // The way an AI would walk from= one point to= another, on the game's own navmesh.
+        // The way an AI would walk from= one point to= another, on the game's own navmesh;
+        // who= names the one whose size picks that navmesh.
         neoai::Vec3 from, to;
         if (!ReadPoint(c, "from", from) || !ReadPoint(c, "to", to)) Reply(c, "fail", "need from= and to=");
         else {
+            Agent* walker = Named(roster, c.Text("who", "player"));
             SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
-                world, game::ToGame(from), game::ToGame(to), nullptr, {});
+                world, game::ToGame(from), game::ToGame(to), walker ? walker->actor : nullptr, {});
             const bool found = game::IsAlive(path) && path->IsValid();
             Reply(c, "ok", "found=%d partial=%d length=%.0f", static_cast<int>(found),
                   static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0);

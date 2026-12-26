@@ -723,6 +723,12 @@ bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component) {
     return ours;
 }
 
+bool OwnsLine(const void* prompt) {
+    bool ours = false;
+    parts::Run(parts::Part::Doors, "a door's prompt line", [&] { ours = doors::OwnsLine(prompt); });
+    return ours;
+}
+
 bool KeyPressed(int key, bool& wasDown) {
     const bool down = (GetAsyncKeyState(key) & 0x8000) != 0;
     const bool pressed = down && !wasDown;
