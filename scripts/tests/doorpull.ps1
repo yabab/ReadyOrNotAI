@@ -7,7 +7,8 @@
 #
 # One map does not have every kind of door: run it on several. Port has the one-way frames;
 # Hospital, WetMarket, Campus and Tower have double doors; WetMarket and Tower have locks,
-# Hospital none. A part a map cannot stage says NOT STAGED.
+# Hospital none. A part a map cannot stage says NOT STAGED. Some maps (Hospital) load with no AI
+# unless opened as co-op: -Map "RoN_Hospital_BarricadedSuspects_Core?game=coop".
 #
 # The keys are posted to the game's window and to nothing else, so it need not be in front and
 # what you are typing elsewhere is left alone. Should the game not take them there, its own
@@ -16,7 +17,7 @@ param([string]$Parts = '', [string]$Map = '')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module "$PSScriptRoot\lib\GameTest.psm1" -Force
-$tag = if ($Map) { $Map -replace '^RoN_', '' -replace '_BarricadedSuspects_Core$', '' } else { 'default' }
+$tag = if ($Map) { $Map -replace '\?.*$', '' -replace '^RoN_', '' -replace '_BarricadedSuspects_Core$', '' } else { 'default' }
 $out = Join-Path $repo ("out\tests\doorpull-$tag-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $out | Out-Null
 $report = Join-Path $out 'report.txt'
@@ -206,6 +207,8 @@ try {
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
+    Say ("characters: {0} officers, {1} suspects" -f @($characters | Where-Object { $_.role -eq 'swat' }).Count,
+        @($characters | Where-Object { $_.role -eq 'suspect' }).Count)
     $officer = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' }) | Select-Object -First 1
     [void](Send-Stage "park keep=$($officer.id)")
     $officerHome = ''
