@@ -5,7 +5,7 @@
 // hide, face, teleport, noise, voice, doors, door, surrender, order, state, config, quarry,
 // senses; for melee: mark, master, arena, swing, probe, holster, disarm; and for behaviour:
 // mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
-// doing, throwat, firethrough, activity; and for
+// doing, throwat, firethrough, activity, exitpath; and for
 // movement and civilians: pace, civ, refuge, yell (walk takes to=, set takes crouch= and aim=,
 // motion takes mode=walk; order also gives the player's own to one AI); for wounds: bodyparts,
 // aimat, ammo, sheet, cuff, zipcuffs, use, totals (set takes max=); and for the door pull:
