@@ -48,6 +48,7 @@ struct State {
     const char* note = "";
     double noteAt = -100;
     double nextThink = 0;
+    neoai::Vec3 sent;  // where an officer's last move order took them, kept after they arrive
 };
 
 // Once a frame, after whatever else moves them.

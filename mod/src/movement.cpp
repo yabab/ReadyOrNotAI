@@ -532,20 +532,22 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     return true;
 }
 
-// Where the order they are walking to takes them, for an officer sent somewhere.
-bool SentTo(const Agent& agent, Vec3& to) {
+// Where their order takes an officer, remembered: it is over by the time they have got there,
+// and the doorway they may have ended in still has a side they were sent to.
+void Remember(Agent& agent) {
+    State& s = agent.move;
     auto* controller = ControllerOf(agent);
-    if (agent.role != neoai::Role::Swat || !controller ||
+    if (s.stepping || agent.role != neoai::Role::Swat || !controller ||
         !game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
-        return false;
+        return;
     }
     const SDK::UBaseActivity* activity = static_cast<SDK::ACyberneticController*>(controller)->CurrentActivity;
-    if (!game::IsAlive(activity) || !(game::IsA(activity, SDK::UMoveActivity::StaticClass()) ||
-                                      game::IsA(activity, SDK::UMoveToActivity::StaticClass()))) {
-        return false;
+    if (!game::IsAlive(activity)) return;  // nothing new: what they had stands
+    s.sent = {};
+    if (game::IsA(activity, SDK::UMoveActivity::StaticClass()) ||
+        game::IsA(activity, SDK::UMoveToActivity::StaticClass())) {
+        s.sent = game::ToCore(activity->Location);
     }
-    to = game::ToCore(activity->Location);
-    return to.x != 0 || to.y != 0;
 }
 
 // Nobody stands about in a doorway.
@@ -571,9 +573,9 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         auto* path = controller->GetPathFollowingComponent();
         if (game::IsAlive(path)) goal = game::ToCore(path->GetPathDestination());
     }
-    // An officer's order says which side, also while they wait behind someone: stepping back
-    // the way they came would undo a Move To.
-    if (Vec3 sent; SentTo(agent, sent)) goal = sent;
+    // An officer's order says which side, also while they wait behind someone and after they
+    // have arrived: stepping back the way they came would undo a Move To.
+    if (s.sent.x != 0 || s.sent.y != 0) goal = s.sent;
     if (Step(world, roster, agent, neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal), now,
              "out of a doorway")) {
         s.doorSince = -1;
@@ -582,6 +584,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 }
 
 void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bool free) {
+    Remember(agent);
     // Their feet belong to someone else just now.
     if (!free || agent.Impairment() > 0 || agent.civ.still || OnAJob(agent, true) || tactics::Busy(agent) ||
         game::IsAlive(agent.actor->EscortedCharacter)) {
