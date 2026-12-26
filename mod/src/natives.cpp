@@ -115,6 +115,16 @@ constexpr std::uintptr_t kInteractRva = 0x49CBBB0;
 constexpr const char* kInteractBytes =
     "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 40 49 8B E8 48 8B FA 48 8B F1";
 
+// The player's handlers for the use key, down and up (UseKey).
+constexpr std::uintptr_t kUseDownRva[] = {0x4B84C30, 0x4B84CB0};
+constexpr const char* kUseDownBytes[] = {
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 75 5A 80 B9 28 1C 00 00 00 75 51 80 B9 29 1C 00 00 00",
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 75 47 80 B9 28 1C 00 00 00 75 3E 80 B9 29 1C 00 00 00"};
+constexpr std::uintptr_t kUseUpRva[] = {0x4B49520, 0x4B49590};
+constexpr const char* kUseUpBytes[] = {
+    "40 53 48 83 EC 20 80 B9 28 1C 00 00 00 48 8B D9 75 54 C6 81 10 21 00 00 00",
+    "40 53 48 83 EC 20 80 B9 50 30 00 00 00 48 8B D9 C6 81 10 21 00 00 00 75 4F"};
+
 using TryFireFn = std::uint64_t(__fastcall*)(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo);
 using AimFn = bool(__fastcall*)(void* activity, SDK::AActor* target);
 using TickFn = void(__fastcall*)(void* gameMode, float seconds);
@@ -728,6 +738,14 @@ void Interact(void* useable, SDK::AActor* who, SDK::UObject* component) {
 
 bool DoorsHooked() {
     return g_doorsHooked;
+}
+
+bool UseKey(SDK::APlayerCharacter* player, int which, bool down) {
+    const int i = which == 2 ? 1 : 0;
+    void* code = Code(down ? kUseDownRva[i] : kUseUpRva[i], down ? kUseDownBytes[i] : kUseUpBytes[i], "the use key");
+    if (!code) return false;
+    reinterpret_cast<void(__fastcall*)(void*)>(code)(player);
+    return true;
 }
 
 bool MeleeHooked() {

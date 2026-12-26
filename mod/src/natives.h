@@ -6,6 +6,7 @@
 
 namespace SDK {
 class AActor;
+class APlayerCharacter;
 class UObject;
 }
 
@@ -42,6 +43,11 @@ void Interact(void* useable, SDK::AActor* who, SDK::UObject* component);
 
 // False when the door's use could not be hooked: a hold then does what the game has it do.
 bool DoorsHooked();
+
+// The player's own handlers for the use key, as a key going down or coming up calls them: the
+// game has two (`which` 1 or 2). For the test stage, where the game window has no focus. False
+// when the code is not what is expected.
+bool UseKey(SDK::APlayerCharacter* player, int which, bool down);
 
 // False when AI_DoMelee could not be hooked: melee then stays as the game has it.
 bool MeleeHooked();

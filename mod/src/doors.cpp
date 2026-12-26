@@ -370,14 +370,14 @@ bool SpotAt(SDK::ADoor* door, const std::string& part, neoai::Vec3& at) {
     return true;
 }
 
-std::string Status(SDK::UWorld* world, SDK::ADoor* door) {
+std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
     SDK::APlayerCharacter* player = Player(world);
     if (!player) return "no player";
     const neoai::Vec3 at = game::Location(player);
     Spot spot;
     const bool looked = SpotOf(player->LastInteractableComponent, spot) && spot.door == door;
     neoai::door::Offering o;
-    if (looked) o = Read(spot, player, true);
+    if (looked) o = Read(spot, player, changing);
     const neoai::door::Leaf leaf = LeafOf(door, at);
     const float yaw = game::IsAlive(door->DoorStatic) ? static_cast<float>(door->DoorStatic->RelativeRotation.Yaw) : 0;
     // How far the panel's middle is out of the doorway, towards the player (+) or away, and
@@ -393,7 +393,7 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door) {
         text, sizeof text,
         "spot=%s offered=%d opens=%d lockcheck=%d oneway=%d sub=%d line=%d yaw=%.1f target=%.1f max=%.0f inc=%.0f "
         "hinge=%.0f,%.0f mid=%.0f,%.0f width=%.0f midside=%.0f clear=%.0f room=%.0f pos=%.0f,%.0f,%.0f locked=%d "
-        "open=%d lockable=%d slot4=%d progress=%.2f",
+        "open=%d lockable=%d slot4=%d progress=%.2f down=%d",
         !looked ? "none" : spot.peek ? "peek" : "open", static_cast<int>(looked && Offered(o)),
         static_cast<int>(o.pressOpens), static_cast<int>(o.lockCheck), static_cast<int>(door->bOneWay),
         game::IsAlive(door->DriveSubDoor) ? door->DriveSubDoor->Index : 0,
@@ -401,7 +401,7 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door) {
         door->IncrementAngle, leaf.hinge.x, leaf.hinge.y, mid.x, mid.y, leaf.width, side, clear, Room(player), at.x,
         at.y, at.z, static_cast<int>(door->IsLocked()), static_cast<int>(door->IsOpen()),
         static_cast<int>(door->DoorData.bLockable), static_cast<int>(looked ? !LineFree(spot.comp->ActionSlot4) : 0),
-        looked ? spot.comp->CurrentProgress : 0.0f);
+        looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse));
     return text;
 }
 

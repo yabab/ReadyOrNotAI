@@ -30,6 +30,6 @@ bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component, bool cha
 
 // For the test stage: where a door's spot is, and what the prompt and the door are doing.
 bool SpotAt(SDK::ADoor* door, const std::string& part, neoai::Vec3& at);  // open, peek or both
-std::string Status(SDK::UWorld* world, SDK::ADoor* door);
+std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing);
 
 }  // namespace mod::doors
