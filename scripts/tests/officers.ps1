@@ -283,20 +283,20 @@ function Test-MoveTo {
     Set-Master $true
 }
 
-# A passage: a room with a way in and another close by it, on to a third.
+# A way on through: a door into a room that has another door to a third, so that after clearing
+# the first the game goes on to the second. Rooms that only lead through come first.
 function Get-Passages($Ways) {
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
-    $found = foreach ($in in $Ways) {
-        foreach ($out in ($Ways | Where-Object { $_.Room -eq $in.Other -and $_.Id -ne $in.Id -and $_.Other -ne $in.Room })) {
+    $found = foreach ($in in $Ways | Where-Object { $_.Door -ge 0 }) {
+        foreach ($out in ($Ways | Where-Object { $_.Room -eq $in.Other -and $_.Door -ge 0 -and $_.Door -ne $in.Door -and $_.Other -ne $in.Room -and $_.Other -ne $in.Other })) {
             $length = Get-Flat $in.Mid $out.Mid
-            if ($length -gt 600 -or [Math]::Abs($in.Mid[2] - $out.Mid[2]) -gt 150) { continue }
-            $others = @($Ways | Where-Object { $_.Room -eq $in.Other }).Count
-            [pscustomobject]@{ In = $in; Out = $out; Length = $length; Ways = $others
+            if ($length -lt 120 -or $length -gt 900 -or [Math]::Abs($in.Mid[2] - $out.Mid[2]) -gt 150) { continue }
+            $count = @($Ways | Where-Object { $_.Room -eq $in.Other }).Count
+            [pscustomobject]@{ In = $in; Out = $out; Length = $length; Ways = $count
                 Far = (Get-Flat $in.Mid $player) + 500 * [Math]::Abs($in.Mid[2] - $player[2]) / 100 }
         }
     }
-    # A door to order at, a passage with no third way, and near.
-    @($found | Sort-Object @{ e = { [int]($_.In.Door -lt 0) } }, Ways, Far)
+    @($found | Sort-Object @{ e = { [int]($_.Ways -ne 2) } }, Far)
 }
 function Invoke-Clear($Way, [int]$Member = -1) {
     Set-View $Way.From $Way.Mid
@@ -306,76 +306,93 @@ function Invoke-Clear($Way, [int]$Member = -1) {
     if (-not $text) { Note "no clear order offered: $(Format-Menu $menu)" }
     return $text
 }
-function Test-Passage {
-    $passages = Get-Passages (Get-Ways)
-    Note "$($passages.Count) passages; trying up to 2"
-    $tried = 0
-    foreach ($passage in $passages) {
-        if ($tried -ge 2) { break }
-        $in = $passage.In
-        Set-Master $true
-        Set-AtWay $in
-        if (-not (Invoke-Clear $in)) { continue }
-        $tried++
-        Note "passage: door $($in.Door), room $($in.Room) -> passage $($in.Other) -> room $($passage.Out.Other) ($([int]$passage.Length) cm, $($passage.Ways) ways)"
-        foreach ($door in @($in.Door, $passage.Out.Door | Where-Object { $_ -ge 0 })) {
-            Note "clear points of door $($door): $((Send-Stage "clearpoints id=$door").Items -join ' / ')"
-        }
-        foreach ($i in 1..9) {
-            Start-Sleep -Seconds 5
-            Write-Officers "t+$($i * 5)"
-            $now = Get-Officers
-            if ($i -ge 4 -and @($now | Where-Object { $_.activity -match 'BreachAndClear|Search' }).Count -eq 0) { break }
-        }
-        $inPassage = @($now | Where-Object { [int]$_.room -eq $in.Other }).Count
-        $inRoom = @($now | Where-Object { [int]$_.room -eq $passage.Out.Other }).Count
-        Assert-That ($inRoom -eq 0 -or $inPassage -eq 0) "nobody waits in the passage while another is in the room behind ($inPassage waiting, $inRoom inside)"
-        if ($Stock) {
-            Set-Master $true
-            Set-AtWay $in
-            Set-Master $false
-            if (Invoke-Clear $in) {
-                foreach ($i in 1..8) { Start-Sleep -Seconds 5; Write-Officers "master off t+$($i * 5)" }
-            }
-            Set-Master $true
-        }
-    }
-    if (-not $tried) { Skip-Check 'passage: none where a clear is offered' }
-}
-
-function Test-Alone {
-    Set-Master $true
-    $doors = @(Get-Passages (Get-Ways) | Where-Object { $_.In.Door -ge 0 } | ForEach-Object { $_.In }) +
-        @(Get-NearWays | Where-Object { $_.Door -ge 0 })
-    $way = $null
-    foreach ($candidate in $doors | Select-Object -First 6) {
-        Set-AtWay $candidate
-        Set-View $candidate.From $candidate.Mid
-        $menu = Open-Order 0
-        if (@($menu.Lines | Where-Object { @(37, 43, 49) -contains $_.Type }).Count) { $way = $candidate; break }
-        Close-Menu
-    }
-    if (-not $way) { Skip-Check 'alone: no door to clear'; return }
-    $before = Get-Officers
-    $menu = Get-Menu
-    [void](Use-Order $menu 37, 43, 49)
-    Close-Menu
-    Start-Sleep -Seconds 2
-    $sent = @(Get-Officers | Where-Object { $_.alone -eq '1' })
-    if ($sent.Count -ne 1) { Skip-Check "alone: $($sent.Count) officers marked as sent"; return }
-    $others = @{}
-    $followed = @{}
-    foreach ($i in 1..30) {
+# Watches a clear and what follows it until nobody has been clearing or searching for 12 s.
+# Returns who has been in the room `$Behind`, and what the follow-ups gave to whom.
+function Watch-Clear([int]$Behind, [int]$From, [int]$Seconds = 120) {
+    $visited = @{}
+    $idle = 0
+    $next = 0
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
         Start-Sleep -Seconds 2
         $now = Get-Officers
-        foreach ($officer in $now) {
-            if ($officer.name -eq $sent[0].name) { $followed[$officer.activity] = 1 }
-            elseif ($officer.activity -match 'BreachAndClear|SearchAndSecure|DisarmTrap') { $others[$officer.name] = $officer.activity }
-        }
-        if ($i % 5 -eq 0) { Write-Officers "t+$($i * 2)" }
+        foreach ($officer in $now) { if ([int]$officer.room -eq $Behind) { $visited[$officer.name] = 1 } }
+        if (@($now | Where-Object { $_.activity -match 'BreachAndClear|Search|DisarmTrap' }).Count) { $idle = 0 } else { $idle += 2 }
+        if (($next++ % 5) -eq 0) { Note "  $(Format-Officers $now)" }
+    } while ($idle -lt 12 -and (Get-Date) -lt $until)
+    $followed = @(@(Get-SessionLog) | Select-Object -Skip $From | ForEach-Object {
+            if ($_ -match 'Officers: (\S+) is given (\S+) as (.+)$') {
+                [pscustomobject]@{ Name = $Matches[1]; Job = $Matches[2]; As = $Matches[3] }
+            }
+        })
+    foreach ($group in $followed | Group-Object As, Job) {
+        Note "  $($group.Name): $(($group.Group.Name | Sort-Object -Unique | ForEach-Object { $_ -replace '.*_C_', '' }) -join ', ')"
     }
-    Note "the one sent did: $($followed.Keys -join ', ')"
-    Assert-That ($others.Count -eq 0) "what follows one officer's clear takes nobody else ($($others.Values -join ', '))"
+    [pscustomobject]@{ Officers = $now; Visited = @($visited.Keys); Followed = $followed
+        NextRoom = @($followed | Where-Object { $_.As -eq 'the clear of the next room' }) }
+}
+function Test-Passage {
+    $passages = Get-Passages (Get-Ways)
+    Note "$($passages.Count) ways on through; trying up to 5"
+    $tried = 0; $went = 0; $rooms = @{}
+    foreach ($passage in $passages) {
+        if ($went -ge 2 -or $tried -ge 5) { break }
+        $in = $passage.In
+        if ($rooms[$in.Other] -or $rooms[$passage.Out.Other]) { continue }   # a cleared room stays cleared
+        Set-Master $true
+        Open-Way $in
+        Set-AtWay $in
+        $from = @(Get-SessionLog).Count
+        if (-not (Invoke-Clear $in)) { continue }
+        $tried++; $rooms[$in.Other] = 1
+        Note "door $($in.Door), room $($in.Room) -> room $($in.Other) -> door $($passage.Out.Door) -> room $($passage.Out.Other) ($([int]$passage.Length) cm, $($passage.Ways) ways)"
+        $seen = Watch-Clear $passage.Out.Other $from
+        if (-not $seen.NextRoom.Count) { Note 'the clear did not go on to another room'; continue }
+        $went++; $rooms[$passage.Out.Other] = 1
+        $on = @($seen.NextRoom.Name | Sort-Object -Unique)
+        Note "sent on: $($on.Count) of $($seen.Officers.Count); were in the room behind: $($seen.Visited.Count)"
+        $waiting = @($seen.Officers | Where-Object { [int]$_.room -eq $in.Other }).Count
+        Assert-That ($on.Count -eq $seen.Officers.Count) "the clear goes on with the whole squad ($($on.Count) of $($seen.Officers.Count) sent)"
+        if ($seen.Visited.Count) {
+            Assert-That ($seen.Visited.Count -gt 1 -or $waiting -lt $seen.Officers.Count - 1) "nobody is left waiting on the way through ($($seen.Visited.Count) went in, $waiting waiting)"
+        }
+        if ($Stock) {
+            Note 'the same with the master switch off is not staged: the room is cleared now'
+        }
+    }
+    if (-not $went) { Skip-Check "passage: no clear went on to another room in $tried tries" }
+}
+
+# One officer sent: everything that follows is theirs. Doors are tried until one clear goes on
+# to a next room, which is the follow-up reported.
+function Test-Alone {
+    Set-Master $true
+    $passages = Get-Passages (Get-Ways)
+    $tried = 0; $went = 0; $rooms = @{}
+    foreach ($passage in $passages) {
+        if ($went -ge 1 -or $tried -ge 5) { break }
+        $in = $passage.In
+        if ($rooms[$in.Other] -or $rooms[$passage.Out.Other]) { continue }
+        Open-Way $in
+        Set-AtWay $in
+        Set-View $in.From $in.Mid
+        $menu = Open-Order 0
+        if (-not @($menu.Lines | Where-Object { @(37, 43, 49) -contains $_.Type }).Count) { Close-Menu; continue }
+        $from = @(Get-SessionLog).Count
+        [void](Use-Order $menu 37, 43, 49)
+        Close-Menu
+        Start-Sleep -Seconds 2
+        $sent = @(Get-Officers | Where-Object { $_.alone -eq '1' })
+        if ($sent.Count -ne 1) { Skip-Check "alone: $($sent.Count) officers marked as sent"; return }
+        $tried++; $rooms[$in.Other] = 1
+        Note "$($sent[0].name -replace '.*_C_', '') alone: door $($in.Door), room $($in.Room) -> room $($in.Other) -> door $($passage.Out.Door) -> room $($passage.Out.Other)"
+        $seen = Watch-Clear $passage.Out.Other $from
+        $others = @($seen.Followed | Where-Object { $_.Name -ne $sent[0].name })
+        Assert-That ($others.Count -eq 0) "what follows one officer's clear takes nobody else ($($seen.Followed.Count) follow-ups, $($others.Count) to others)"
+        if ($seen.NextRoom.Count) { $went++; $rooms[$passage.Out.Other] = 1 }
+        else { Note 'the clear did not go on to another room' }
+    }
+    if (-not $went) { Skip-Check "alone: no clear went on to another room in $tried tries" }
 }
 
 # Up to 40 s of a search; how many of `$Waiting` it has restrained.
@@ -496,6 +513,8 @@ try {
     [void](Send-Stage "park keep=$(($keep | ForEach-Object { $_.id }) -join ',')")
     Start-Sleep -Seconds 2
     Note "$($script:squad.Count) officers ($($names -join ', ')), $($script:civilians.Count) civilians, $($script:suspects.Count) suspects"
+    $all = @((Send-Stage 'rooms who=player all=1').Items | ForEach-Object { ConvertFrom-StageText $_ })
+    Note "$($Map): $(@($all | Where-Object { $_.door -ne '-1' }).Count) doors between rooms, $(@($all | Where-Object { $_.door -eq '-1' }).Count) ways without a door, $(@((Send-Stage 'openings').Items).Count) doorways without a door"
     $bad = @((Get-SessionLog) | Where-Object { $_ -match 'does not match its signature|Could not detour|order menus stay|not the expected build' })
     Assert-That ($bad.Count -eq 0) "every hook went in $($bad -join ' / ')"
 

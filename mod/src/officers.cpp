@@ -43,6 +43,7 @@ struct Array {
 bool g_off = false;             // a fault: the game's own ways until it restarts
 bool g_securing = false;        // inside the game's look for things to secure
 Officer* g_trapFor = nullptr;   // inside what follows from this one finding a trap
+const char* g_following = nullptr;  // inside this follow-up
 Following g_orders;             // who was last told something of their own
 
 bool Active() {
@@ -130,8 +131,23 @@ void NoteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
     }
 }
 
+// The log of a job that came of a follow-up: who was given what.
+void WriteFollowUp(SDK::UBaseActivity* activity, Officer* officer) {
+    if (!game::IsA(officer, SDK::ASWATCharacter::StaticClass())) return;
+    Log("Officers: %s is given %s as %s", game::Name(officer).c_str(), game::ClassName(activity).c_str(), g_following);
+}
+
+void NoteFollowUp(SDK::UBaseActivity* activity, Officer* officer) {
+    __try {
+        if (game::IsAlive(activity) && game::IsAlive(officer)) WriteFollowUp(activity, officer);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+}
+
 std::uint64_t __fastcall GiveDetour(SDK::UBaseActivity* activity, Officer* officer, std::uint64_t queue,
                                     std::uint64_t extra) {
+    if (g_following && Cfg().trace) NoteFollowUp(activity, officer);
     if (g_securing) {
         const bool declined = Active() && !Cfg().fallInSecures && Declined(activity, officer);
         if (Cfg().trace) NoteJob(activity, officer, declined);
@@ -203,8 +219,11 @@ bool Chosen(SDK::USWATManager* manager, Officer* owner, Officer*& alone, Kept& k
 void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), void* context, const char* what) {
     Officer* alone = nullptr;
     Kept kept{};
+    const char* const before = g_following;
+    g_following = what;
     if (!Chosen(manager, owner, alone, kept)) {
         body(context);
+        g_following = before;
         return;
     }
     __try {
@@ -218,6 +237,7 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Fault();
     }
+    g_following = before;
 }
 
 using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);
