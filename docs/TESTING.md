@@ -437,7 +437,7 @@ the number of steps that failed:
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
 | `doorpull.ps1` | about 3 min | your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear; no pull line on Close, a one-way door, an unchecked lock or with the mod off; an officer walks through a pulled door and closes it |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
-| `surrender.ps1` | about 10 min | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty` or `stand` for one of them |
+| `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `wounds.ps1` | not timed | your own rounds at suspects and a civilian: AP puts down, JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
