@@ -55,8 +55,10 @@ struct Limbs {
 // with NeoAI's in its place. Unchanged outside the limbs.
 float BattleRifleDamage(const Limbs& limbs, Area area, float games, float damage);
 
-// Whether somebody down counts as arrested: they are restrained, or restraint is not asked
-// for. The dead never do.
-bool CountsAsArrest(bool incapacitated, bool restrained, bool needsRestraint);
+// Whether NeoAI is to count somebody incapacitated as arrested: they were restrained where
+// they lay (the game gives nothing for that), or restraint is not asked for. Somebody
+// restrained while still up is left to the game, which has given their arrest already, or has
+// none to give (those the mission starts with tied up).
+bool CountsAsArrest(bool incapacitated, bool restrained, bool restrainedLying, bool needsRestraint);
 
 }  // namespace neoai::wounds

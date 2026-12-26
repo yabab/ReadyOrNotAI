@@ -49,8 +49,8 @@ float BattleRifleDamage(const Limbs& limbs, Area area, float games, float damage
     return damage * (wanted / games);
 }
 
-bool CountsAsArrest(bool incapacitated, bool restrained, bool needsRestraint) {
-    return incapacitated && (restrained || !needsRestraint);
+bool CountsAsArrest(bool incapacitated, bool restrained, bool restrainedLying, bool needsRestraint) {
+    return incapacitated && (restrained ? restrainedLying : !needsRestraint);
 }
 
 }  // namespace neoai::wounds

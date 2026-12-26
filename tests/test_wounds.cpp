@@ -117,8 +117,11 @@ TEST(wounds, battle_rifle_limbs) {
 }
 
 TEST(wounds, what_counts_as_an_arrest) {
-    CHECK(CountsAsArrest(true, true, true));
-    CHECK(!CountsAsArrest(true, false, true));
-    CHECK(CountsAsArrest(true, false, false));
-    CHECK(!CountsAsArrest(false, true, false));
+    CHECK(CountsAsArrest(true, true, true, true));
+    CHECK(!CountsAsArrest(true, false, false, true));
+    CHECK(CountsAsArrest(true, false, false, false));
+    // Tied up before they were hurt: the game's business, with or without restraint asked for.
+    CHECK(!CountsAsArrest(true, true, false, true));
+    CHECK(!CountsAsArrest(true, true, false, false));
+    CHECK(!CountsAsArrest(false, true, true, false));
 }

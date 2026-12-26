@@ -403,7 +403,8 @@ void Tick(Roster& roster, double now) {
             Score(actor, false);  // killed after all
             g_credited.erase(credited);
         } else if (director::Changing() && cfg.incapArrest &&
-                   neoai::wounds::CountsAsArrest(down, actor->bArrestComplete, cfg.incapArrestNeedsCuffs)) {
+                   neoai::wounds::CountsAsArrest(down, actor->bArrestComplete, actor->bArrestedAsRagdoll,
+                                                 cfg.incapArrestNeedsCuffs)) {
             if (Score(actor, true)) {
                 g_credited[actor->Index] = {actor, suspect};
                 Log("wounds: %s %d, incapacitated%s, counts as arrested", suspect ? "suspect" : "civilian",

@@ -1538,6 +1538,25 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                       static_cast<int>(a->bArrestComplete), static_cast<int>(a->bArrestedAsRagdoll), who->down,
                       armour.c_str());
             }
+        } else if (c.verb == "restrain") {
+            // The player's zipcuffs, in hand, start on who, as they do when the use button finds
+            // somebody: the game's own checks, animation and arrest follow.
+            Agent* by = Player(roster);
+            SDK::AActor* held = by ? by->actor->GetEquippedItem() : nullptr;
+            if (!who || !game::IsAlive(held) || !game::IsA(held, SDK::AZipcuffs::StaticClass())) {
+                Reply(c, "fail", "no zipcuffs in hand");
+            } else {
+                struct Restraining {
+                    SDK::AActor* cuffs;
+                    SDK::AActor* who;
+                } restraining{held, who->actor};
+                AsTheGame([](void* context) {
+                    const auto* r = static_cast<Restraining*>(context);
+                    using StartFn = void(__fastcall*)(SDK::AActor*, SDK::AActor*);
+                    reinterpret_cast<StartFn>((*reinterpret_cast<void***>(r->cuffs))[288])(r->cuffs, r->who);
+                }, &restraining);
+                Reply(c, "ok", "started");
+            }
         } else if (c.verb == "cuff") {
             // What the zipcuffs do when the player has finished with them.
             Agent* by = Player(roster);

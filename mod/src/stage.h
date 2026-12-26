@@ -7,7 +7,7 @@
 // mind, aim, stun, bang, walk; and for the suspect tactics: squads, rooms, cover, give,
 // doing, throwat, firethrough, activity; and for
 // movement and civilians: pace, civ, yell (walk takes to=, set takes crouch= and aim=, motion
-// takes mode=walk); and for wounds: bodyparts, aimat, ammo, sheet, cuff, zipcuffs, use, totals (set takes
+// takes mode=walk); and for wounds: bodyparts, aimat, ammo, sheet, cuff, restrain, zipcuffs, use, totals (set takes
 // max=).
 // See scripts/tests/lib/GameTest.psm1. Game thread only.
 #pragma once
