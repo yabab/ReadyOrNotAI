@@ -759,7 +759,16 @@ a box across it. The command menu's trace meets that box, and Move To goes half 
 what was met: the near side, where the squad already stands. For Move To (not the other orders) the
 trace is carried on through an open doorway to what the player sees beyond it. A shut door stops it,
 as before. The game stands them within a metre of the point, so one may end up in the doorway: when
-the Movement feature moves them out of it, it goes to the side the order was for.
+the Movement feature moves them out of it, it goes to the side the order was for, also after they
+have arrived.
+
+**Searching** (`SearchPassesOver=1`). This is the game's own fault, the same with NeoAI off. A search
+(`4D8EAD0`: Search and Secure, Search Area or Room, the search after a clear) goes to the nearest
+thing on the level's list of things to secure, and its next step (`4D9E590`) does something only for
+a person, a loose item, a piece of evidence or a hiding place. The list holds other things as well,
+reportable scene props mostly: an officer who picked one stood there for good, and the search never
+ended, so no next room followed either. NeoAI takes everything else out of the search's own list.
+Officers cannot report those props (the game has no search step for it): that stays yours.
 
 **The shield and Equip.** This was NeoAI's fault. With a shield out the game leaves the rifle slung,
 but the weapon remembered from `Equip...` was drawn in its place, which put the shield away. The

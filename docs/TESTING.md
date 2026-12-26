@@ -328,8 +328,11 @@ compare). To look for yourself:
 3. Look through an open door or a passageway at the floor beyond it and order `Move To` (at a
    door, `Tab` or BACK gets the page that has it): they go through, not to your side of it.
 4. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
+5. `Search Area`, or `Search and Secure` once the level is done: the officers keep going from one
+   thing to the next, hiding places included, and none stands about by a bag of contraband.
 
-`[Officers] FallInSecures=1` and `FollowUps=0` give the game its own ways back. If the log says
+`[Officers] FallInSecures=1`, `FollowUps=0`, `MoveThroughDoorways=0` and `SearchPassesOver=0` give
+the game its own ways back. If the log says
 `Officers: a fault`, send it.
 
 ## Turning it off, and tuning
