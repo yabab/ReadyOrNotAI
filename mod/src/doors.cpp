@@ -393,7 +393,7 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
         text, sizeof text,
         "spot=%s offered=%d opens=%d lockcheck=%d oneway=%d sub=%d line=%d yaw=%.1f target=%.1f max=%.0f inc=%.0f "
         "hinge=%.0f,%.0f mid=%.0f,%.0f width=%.0f midside=%.0f clear=%.0f room=%.0f pos=%.0f,%.0f,%.0f locked=%d "
-        "open=%d lockable=%d slot4=%d progress=%.2f down=%d",
+        "open=%d lockable=%d slot4=%d progress=%.2f down=%d trap=%d wedge=%d broken=%d",
         !looked ? "none" : spot.peek ? "peek" : "open", static_cast<int>(looked && Offered(o)),
         static_cast<int>(o.pressOpens), static_cast<int>(o.lockCheck), static_cast<int>(door->bOneWay),
         game::IsAlive(door->DriveSubDoor) ? door->DriveSubDoor->Index : 0,
@@ -401,7 +401,9 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
         door->IncrementAngle, leaf.hinge.x, leaf.hinge.y, mid.x, mid.y, leaf.width, side, clear, Room(player), at.x,
         at.y, at.z, static_cast<int>(door->IsLocked()), static_cast<int>(door->IsOpen()),
         static_cast<int>(door->DoorData.bLockable), static_cast<int>(looked ? !LineFree(spot.comp->ActionSlot4) : 0),
-        looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse));
+        looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse),
+        static_cast<int>(door->GetAttachedTrap() != nullptr), static_cast<int>(door->GetAttachedWedge() != nullptr),
+        static_cast<int>(door->IsDoorBroken()));
     return text;
 }
 

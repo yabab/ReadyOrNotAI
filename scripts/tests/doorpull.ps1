@@ -1,17 +1,23 @@
 # Does a hold of the use key open or peek a door towards the player, and a press still push
-# it away? Presses of your own bound keys, on doors of the default mission.
+# it away? Presses of your own bound keys, on the doors of a mission.
 #
-#   doorpull.ps1          exit 1 on failure; results and screenshots in out\tests\doorpull-*
+#   doorpull.ps1 [-Map RoN_Port_BarricadedSuspects_Core]
+#                                  exit 1 on failure; results and screenshots in out\tests\doorpull-*
 #   doorpull.ps1 -Parts "panel,double"    only the parts whose names have those words
+#
+# One map does not have every kind of door: run it on several. Port has the one-way frames;
+# Hospital, WetMarket, Campus and Tower have double doors; WetMarket and Tower have locks,
+# Hospital none. A part a map cannot stage says NOT STAGED.
 #
 # The keys are posted to the game's window and to nothing else, so it need not be in front and
 # what you are typing elsewhere is left alone. Should the game not take them there, its own
 # use-key handlers are called instead (the stage's `usekey`); the report says which it was.
-param([string]$Parts = '')
+param([string]$Parts = '', [string]$Map = '')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module "$PSScriptRoot\lib\GameTest.psm1" -Force
-$out = Join-Path $repo ('out\tests\doorpull-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$tag = if ($Map) { $Map -replace '^RoN_', '' -replace '_BarricadedSuspects_Core$', '' } else { 'default' }
+$out = Join-Path $repo ("out\tests\doorpull-$tag-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $out | Out-Null
 $report = Join-Path $out 'report.txt'
 $script:failed = 0
@@ -116,6 +122,7 @@ function Show-Door([string]$What, $Door) {
     Say ("      $What : " + (($Door.Keys | Sort-Object | ForEach-Object { "$_=$($Door[$_])" }) -join ' '))
 }
 function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]$_ }) }
+function Get-Apart($A, $B) { [math]::Sqrt([math]::Pow($A[0] - $B[0], 2) + [math]::Pow($A[1] - $B[1], 2)) }
 # Stands `dist` cm off the door's panel and looks at one of its spots. The reading after it.
 function Stand([int]$Id, [int]$Side, [int]$Dist, [string]$Part) {
     $there = Send-Stage "atdoor who=player id=$Id side=$Side dist=$Dist nav=1" -AllowFail
@@ -132,6 +139,18 @@ function Look([int]$Id, [string]$Part) {
     Start-Sleep -Milliseconds 600
     return Get-Door $Id
 }
+# A side and distance from which the spot is looked at and, for `open`, offers to open.
+function Find-Stance([int]$Id, [string]$Part, [int[]]$Dists = @(110, 80)) {
+    foreach ($side in 1, -1) {
+        foreach ($dist in $Dists) {
+            $seen = Stand $Id $side $dist $Part
+            $spot = if ($Part -eq 'peek') { 'peek' } else { 'open' }
+            if ($seen -and $seen.spot -eq $spot -and $seen.opens -eq '1') {
+                return [pscustomobject]@{ Id = $Id; Side = $side; Dist = $dist; Lockable = $seen.lockable }
+            }
+        }
+    }
+}
 function Reset-Door([int]$Id) {
     [void](Send-Stage "door id=$Id action=close")
     Start-Sleep -Milliseconds 1500
@@ -143,60 +162,91 @@ function Get-Swung($Door) {
     return -1
 }
 function Get-Radius($Door) { [double]$Door.room - 10 }  # the capsule's, without the margin
+# Along a closed door from its hinge (u), and square to it towards the player (n).
+function Get-Axes($Door) {
+    $hinge = Point $Door.hinge; $mid = Point $Door.mid; $me = Point $Door.pos
+    $length = Get-Apart $mid $hinge
+    $ux = ($mid[0] - $hinge[0]) / $length; $uy = ($mid[1] - $hinge[1]) / $length
+    $along = ($me[0] - $hinge[0]) * $ux + ($me[1] - $hinge[1]) * $uy
+    $nx = $me[0] - $hinge[0] - $along * $ux; $ny = $me[1] - $hinge[1] - $along * $uy
+    $off = [math]::Sqrt($nx * $nx + $ny * $ny)
+    [pscustomobject]@{ Hinge = $hinge; Me = $me; Ux = $ux; Uy = $uy; Nx = $nx / $off; Ny = $ny / $off; Off = $off }
+}
+function Get-State([int]$Who) { ConvertFrom-StageText (Send-Stage "state who=$Who").Message }
+# Puts the officer on a spot and keeps them there.
+function Set-Officer([double]$X, [double]$Y, [double]$Z) {
+    $there = Send-Stage ('teleport who={0} pos={1:0},{2:0},{3:0}' -f $officer.id, $X, $Y, $Z) -AllowFail
+    [void](Send-Stage "hold who=$($officer.id) on=1")
+    Start-Sleep -Seconds 1
+    return $there.Ok
+}
+function Send-OfficerHome {
+    [void](Send-Stage "hold who=$($officer.id) on=1")
+    [void](Send-Stage "teleport who=$($officer.id) pos=$officerHome")
+}
+function Test-Usable($Info) {
+    [double]$Info.width -ge 60 -and [math]::Abs([double]$Info.yaw) -le 1 -and
+        $Info.trap -ne '1' -and $Info.wedge -ne '1' -and $Info.broken -ne '1'
+}
 
 $status = 1
 try {
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Features/Lean' = 0 }
-    Open-Mission
+    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
     $officer = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' }) | Select-Object -First 1
     [void](Send-Stage "park keep=$($officer.id)")
-    [void](Send-Stage "hold who=$($officer.id) on=1")  # not trailing the player into a doorway
-    Start-Sleep -Seconds 1
-    $officerHome = (ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message).pos
+    $officerHome = ''
+    if ($officer) {
+        [void](Send-Stage "hold who=$($officer.id) on=1")  # not trailing the player into a doorway
+        Start-Sleep -Seconds 1
+        $officerHome = (Get-State $officer.id).pos
+    }
 
     $key = Get-BoundLetter 'UseOnly'; if (-not $key) { $key = Get-BoundLetter 'Use' }
     $other = Get-BoundLetter 'Use'
-    Say "keys: interact $key, use $other"
+    Say "map: $tag; keys: interact $key, use $other"
     Assert-That ([bool]$key) 'a keyboard key is bound to interact'
     $faults = { @((Get-SessionLog) | Where-Object { $_ -match "does not match its signature|Could not detour a door's use|part of NeoAI is off|NeoAI disabled" }) }
     Assert-That ((& $faults).Count -eq 0) "the hook went in $(& $faults)"
 
     # ---- Which doors ------------------------------------------------------------------------
-    $near = (Send-Stage 'doors near=player range=6000').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) } |
-        Where-Object { $_.open -eq '0' } | Sort-Object { [double]$_.dist }
-    Say "closed doors within 60 m: $(@($near).Count)"
-    $any = [int]@($near)[0].id
+    $closed = @((Send-Stage 'doors near=player range=1000000').Items | ForEach-Object { ConvertFrom-StageText $_ } |
+        Where-Object { $_.open -eq '0' } | Sort-Object { [double]$_.dist })
+    $any = [int]$closed[0].id
     if (-not (Test-Key 'posted' $any)) {
-        Assert-That (Test-Key 'handler' $any) "the game takes a use key"
+        Assert-That (Test-Key 'handler' $any) 'the game takes a use key'
     }
     Say "keys reach the game: $(if ($script:how -eq 'posted') { 'posted to its window' } else { 'by calling its own handlers' })"
-    $single = @(); $double = $null
-    $script:shown = 0
-    foreach ($door in $near) {
-        if ($single.Count -ge 3 -and $double) { break }
-        $info = Get-Door $door.id
-        if ([double]$info.width -lt 60 -or [math]::Abs([double]$info.yaw) -gt 1 -or $info.oneway -ne '0') { continue }
-        $isDouble = $info.sub -ne '0'
-        if ($isDouble -and [math]::Abs([double](Get-Door ([int]$info.sub)).yaw) -gt 1) {
-            Reset-Door ([int]$info.sub)   # the game opens some doors at random
-        }
-        if (($isDouble -and $double) -or (-not $isDouble -and $single.Count -ge 3)) { continue }
-        :tries foreach ($side in 1, -1) {
-            foreach ($dist in 110, 80) {
-                $seen = Stand $door.id $side $dist $(if ($isDouble) { 'both' } else { 'open' })
-                if ($seen -and $script:shown -lt 10) { $script:shown++; Show-Door "tried $($door.id) side $side dist $dist" $seen }
-                if ($seen -and $seen.spot -eq 'open' -and $seen.opens -eq '1') {
-                    $pick = [pscustomobject]@{ Id = [int]$door.id; Side = $side; Lockable = $seen.lockable; Locked = $seen.locked }
-                    if ($isDouble) { $double = $pick } else { $single += $pick }
-                    Say "      picked door $($door.id), side $side, $dist cm, lockable $($seen.lockable), double $isDouble"
-                    break tries
-                }
-            }
+
+    $all = @()
+    foreach ($door in $closed) {
+        $info = Get-Door ([int]$door.id)
+        $info['id'] = [int]$door.id
+        $info['dist'] = [double]$door.dist
+        $all += $info
+    }
+    $usable = @($all | Where-Object { Test-Usable $_ })
+    $plain = @($usable | Where-Object { $_.sub -eq '0' -and $_.oneway -eq '0' -and $_.locked -eq '0' } |
+        Sort-Object { $_.lockable -ne '1' }, { $_.dist })
+    $lockedDoors = @($usable | Where-Object { $_.sub -eq '0' -and $_.oneway -eq '0' -and $_.locked -eq '1' })
+    $pairs = @($usable | Where-Object { $_.sub -ne '0' -and $_.oneway -eq '0' -and [int]$_.id -lt [int]$_.sub })
+    $oneWay = @($usable | Where-Object { $_.oneway -eq '1' })
+    Say ("doors: {0} closed; two-way single unlocked {1} (lockable {2}), locked {3}, double pairs {4}, one-way {5}, trapped {6}" -f
+        $all.Count, $plain.Count, @($plain | Where-Object { $_.lockable -eq '1' }).Count, $lockedDoors.Count,
+        $pairs.Count, $oneWay.Count, @($all | Where-Object { $_.trap -eq '1' }).Count)
+
+    $single = @()
+    foreach ($info in $plain) {
+        if ($single.Count -ge 3) { break }
+        $pick = Find-Stance $info.id 'open'
+        if ($pick) {
+            $single += $pick
+            Say "      picked door $($pick.Id), side $($pick.Side), $($pick.Dist) cm, lockable $($pick.Lockable)"
         }
     }
-    Assert-That ($single.Count -ge 1) "a two-way door to try ($($single.Count) single, $([int][bool]$double) double)"
+    Assert-That ($single.Count -ge 1) "a two-way door to try ($($single.Count) found)"
     $a = $single[0]
 
     # ---- The handle: prompt, press, close, hold ---------------------------------------------
@@ -210,7 +260,7 @@ try {
         Assert-That ((Get-Swung $now) -eq -1 -and [math]::Abs([double]$now.yaw) -gt 45) 'a press opens it away from the player, as ever'
         $now = Look $a.Id 'open'
         Show-Door 'looking at the open door' $now
-        Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'with the prompt on Close there is no pull line'
+        Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'with the door open there is no pull line'
         Save-Screen 'a2-prompt-close'
         if ($now.spot -eq 'open') { Send-Press $key } else { Reset-Door $a.Id }
         $now = Get-Door $a.Id
@@ -239,31 +289,33 @@ try {
         $stoodAt = Point $now.pos
         Send-Hold $key
         $now = Get-Door $a.Id; Show-Door 'after a hold' $now
-        $movedTo = Point $now.pos
-        $moved = [math]::Sqrt([math]::Pow($movedTo[0] - $stoodAt[0], 2) + [math]::Pow($movedTo[1] - $stoodAt[1], 2))
-        Say ("      stepped {0:0} cm; {1} cm from the open panel, capsule {2}" -f $moved, $now.clear, (Get-Radius $now))
+        Say ("      stepped {0:0} cm; {1} cm from the open panel, capsule {2}" -f (Get-Apart (Point $now.pos) $stoodAt), $now.clear, (Get-Radius $now))
         Assert-That ((Get-Swung $now) -eq 1 -and [math]::Abs([double]$now.yaw) -gt 45) 'a hold opens it fully towards the player'
         Assert-That ([double]$now.clear -ge (Get-Radius $now) - 1) 'and the player is clear of the panel'
         Save-Screen 'a4-pulled-open'
+        Reset-Door $a.Id
     }
 
     # ---- The way through a pulled door, for the AI ------------------------------------------
     Invoke-Part 'the AI and a pulled door' {
+        if (-not $officer) { Say '      NOT STAGED: no officer'; return }
+        $now = Stand $a.Id $a.Side 110 'open'
+        Send-Hold $key
+        Assert-That ((Get-Swung (Get-Door $a.Id)) -eq 1) 'the door is pulled open for the officer'
         $far = Stand $a.Id (-$a.Side) 170 'open'
         if ($far) {
             $from = $far.pos
-            $near2 = Send-Stage "atdoor who=$($officer.id) id=$($a.Id) side=$($a.Side) dist=250 nav=1" -AllowFail
-            $start = (ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message).pos
+            $near = Send-Stage "atdoor who=$($officer.id) id=$($a.Id) side=$($a.Side) dist=250 nav=1" -AllowFail
+            $start = (Get-State $officer.id).pos
             $path = ConvertFrom-StageText (Send-Stage "path from=$start to=$from").Message
             Say "      path through the pulled door: found=$($path.found) partial=$($path.partial) length=$($path.length)"
-            Assert-That ($near2.Ok -and $path.found -eq '1' -and $path.partial -eq '0') 'there is an AI way through the pulled door'
+            Assert-That ($near.Ok -and $path.found -eq '1' -and $path.partial -eq '0') 'there is an AI way through the pulled door'
             [void](Send-Stage "hold who=$($officer.id) on=0")
             [void](Send-Stage 'order kind=move target=player')
             $target = Point $from; $closest = 1e9
             for ($i = 0; $i -lt 24 -and $closest -gt 200; $i++) {
                 Start-Sleep -Milliseconds 500
-                $at = Point (ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message).pos
-                $closest = [math]::Min($closest, [math]::Sqrt([math]::Pow($at[0] - $target[0], 2) + [math]::Pow($at[1] - $target[1], 2)))
+                $closest = [math]::Min($closest, (Get-Apart (Point (Get-State $officer.id).pos) $target))
             }
             $now = Get-Door $a.Id
             Say ("      officer got within {0:0} cm; door yaw {1}" -f $closest, $now.yaw)
@@ -273,10 +325,9 @@ try {
 
         # An AI's close, which is the game's own, works on a pulled door.
         [void](Send-Stage "door who=$($officer.id) id=$($a.Id) action=close")
-        Start-Sleep -Milliseconds 1500
+        Start-Sleep -Milliseconds 2000
         Assert-That ((Get-Swung (Get-Door $a.Id)) -eq 0) 'an officer can close the pulled door'
-        [void](Send-Stage "hold who=$($officer.id) on=1")
-        [void](Send-Stage "teleport who=$($officer.id) pos=$officerHome")  # out of the later parts' way
+        Send-OfficerHome
         Reset-Door $a.Id
     }
 
@@ -298,8 +349,7 @@ try {
             Show-Door 'standing close' $now
             Send-Hold $key
             $now = Get-Door $a.Id; Show-Door 'after a hold close up' $now
-            $movedTo = Point $now.pos
-            $moved = [math]::Sqrt([math]::Pow($movedTo[0] - $stoodAt[0], 2) + [math]::Pow($movedTo[1] - $stoodAt[1], 2))
+            $moved = Get-Apart (Point $now.pos) $stoodAt
             Say ("      stepped {0:0} cm; yaw {1} of {2}; {3} cm clear" -f $moved, $now.yaw, $now.max, $now.clear)
             Assert-That ((Get-Swung $now) -eq 1 -and $moved -gt 10) 'close to the door the player steps back and the door comes'
             Assert-That ([double]$now.clear -ge (Get-Radius $now) - 1) 'and is not caught by it'
@@ -356,36 +406,147 @@ try {
 
     # ---- A lock nobody knows: the game's Check Lock keeps the hold ----------------------------
     Invoke-Part 'an unknown lock' {
-        $locked = @($single | Select-Object -Skip 1 | Where-Object { $_.Lockable -eq '1' }) | Select-Object -First 1
-        if ($locked) {
-            $now = Stand $locked.Id $locked.Side 100 'peek'
-            Show-Door 'unknown lock' $now
-            if ($now.spot -eq 'peek' -and $now.lockcheck -eq '1') {
-                Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'where the hold checks the lock there is no pull peek'
-                Save-Screen 'c1-check-lock'
-                Set-IniValue -Path (Get-TestPaths).Ini -Section 'Doors' -Key 'PullPeekOverLockCheck' -Value 1
-                Start-Sleep -Seconds 2
-                $now = Look $locked.Id 'peek'
-                Assert-That ($now.offered -eq '1') 'with PullPeekOverLockCheck=1 it is offered'
-                Set-IniValue -Path (Get-TestPaths).Ini -Section 'Doors' -Key 'PullPeekOverLockCheck' -Value 0
-                Start-Sleep -Seconds 2
-                $now = Look $locked.Id 'peek'
-                Send-Hold $key
-                $now = Look $locked.Id 'peek'
-                Show-Door 'after holding for the lock' $now
-                Assert-That ((Get-Swung $now) -eq 0 -and $now.lockcheck -eq '0') 'and without it the hold still checks the lock'
-                Reset-Door $locked.Id
-            }
-            else { Say '      NOT STAGED: no door with a lock check at the panel' }
-        }
-        else { Say '      NOT STAGED: no second lockable door' }
+        $fresh = @($single | Select-Object -Skip 1 | Where-Object { $_.Lockable -eq '1' }) | Select-Object -First 1
+        if (-not $fresh) { Say '      NOT STAGED: no second lockable door'; return }
+        $now = Stand $fresh.Id $fresh.Side 100 'peek'
+        Show-Door 'unknown lock' $now
+        if (-not ($now.spot -eq 'peek' -and $now.lockcheck -eq '1')) { Say '      NOT STAGED: no lock check at the panel'; return }
+        Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'where the hold checks the lock there is no pull peek'
+        Save-Screen 'c1-check-lock'
+        Set-IniValue -Path (Get-TestPaths).Ini -Section 'Doors' -Key 'PullPeekOverLockCheck' -Value 1
+        Start-Sleep -Seconds 2
+        $now = Look $fresh.Id 'peek'
+        Assert-That ($now.offered -eq '1') 'with PullPeekOverLockCheck=1 it is offered'
+        Set-IniValue -Path (Get-TestPaths).Ini -Section 'Doors' -Key 'PullPeekOverLockCheck' -Value 0
+        Start-Sleep -Seconds 2
+        $now = Look $fresh.Id 'peek'
+        Send-Hold $key
+        $now = Look $fresh.Id 'peek'
+        Show-Door 'after holding for the lock' $now
+        Assert-That ((Get-Swung $now) -eq 0 -and $now.lockcheck -eq '0') 'and without it the hold still checks the lock'
+        Reset-Door $fresh.Id
     }
 
-    # ---- One way, master switch -------------------------------------------------------------
-    Invoke-Part 'one way and master switch' {
+    # ---- Locked doors ------------------------------------------------------------------------
+    Invoke-Part 'a locked door' {
+        $done = 0
+        foreach ($info in $lockedDoors) {
+            if ($done -ge 2) { break }
+            $stance = Find-Stance $info.id 'open'
+            if (-not $stance) { continue }
+            $done++
+            $now = Get-Door $info.id; Show-Door "locked door $($info.id), lock not tried" $now
+            Save-Screen "f$done-locked-untried"
+            Send-Hold $key
+            $now = Get-Door $info.id; Show-Door 'after a hold' $now
+            Assert-That ((Get-Swung $now) -eq 0) "a hold does not open locked door $($info.id)"
+            Start-Sleep -Seconds 1
+            $now = Look $info.id 'open'; Show-Door 'looked at again, the lock known' $now
+            Save-Screen "f$done-locked-known"
+            Send-Press $key
+            Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0) 'nor does a press'
+            $now = Stand $info.id $stance.Side 100 'peek'
+            if ($now -and $now.spot -eq 'peek') {
+                Show-Door 'its panel' $now
+                Send-Hold $key
+                Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0) 'nor does a hold at its panel'
+            }
+            Reset-Door $info.id
+        }
+        if (-not $done) { Say "      NOT STAGED: no locked door to stand at ($($lockedDoors.Count) on this map)" }
+    }
+
+    # ---- One-way frames ----------------------------------------------------------------------
+    Invoke-Part 'a one-way frame' {
+        $done = 0; $tried = $false
+        foreach ($info in $oneWay) {
+            if ($done -ge 4) { break }
+            $counted = $false
+            foreach ($side in 1, -1) {
+                $dist = 110
+                $now = Stand $info.id $side $dist 'open'
+                if (-not ($now -and $now.spot -eq 'open')) { $dist = 80; $now = Stand $info.id $side $dist 'open' }
+                if (-not ($now -and $now.spot -eq 'open')) { continue }
+                $counted = $true
+                Show-Door "one-way $($info.id), side $side" $now
+                Assert-That ($now.offered -eq '0' -and $now.line -eq '0') "one-way door $($info.id), side ${side}: no pull line"
+                if ($now.opens -eq '1' -and -not $tried) {
+                    $tried = $true
+                    Save-Screen 'e1-one-way'
+                    Send-Press $key
+                    $pressed = Get-Swung (Get-Door $info.id)
+                    Reset-Door $info.id
+                    $now = Stand $info.id $side $dist 'open'
+                    Send-Hold $key
+                    $after = Get-Door $info.id; Show-Door 'one-way after a hold' $after
+                    Say "      a press swung it $pressed, a hold $(Get-Swung $after) (1 towards the player, -1 away)"
+                    Assert-That ((Get-Swung $after) -eq $pressed) 'a held key there does what a press does'
+                    Reset-Door $info.id
+                }
+            }
+            if ($counted) { $done++ }
+        }
+        if (-not $done) { Say "      NOT STAGED: no one-way door to stand at ($($oneWay.Count) on this map)" }
+    }
+
+    # ---- Little room behind the leaf ---------------------------------------------------------
+    Invoke-Part 'a tight space' {
+        $done = 0; $looked = 0
+        foreach ($info in $plain) {
+            if ($done -ge 2 -or $looked -ge 40) { break }
+            $looked++
+            foreach ($side in 1, -1) {
+                if ($done -ge 2) { break }
+                # How deep the floor is on that side of the door.
+                $there = Send-Stage "atdoor who=player id=$($info.id) side=$side dist=220 nav=1" -AllowFail
+                $depth = 0
+                if ($there.Ok) { Start-Sleep -Milliseconds 300; $depth = (Get-Axes (Get-Door $info.id)).Off }
+                if ($depth -ge 140) { continue }
+                $now = Stand $info.id $side 70 'open'
+                if (-not ($now -and $now.spot -eq 'open' -and $now.offered -eq '1')) { continue }
+                $done++
+                $stood = Point $now.pos
+                Show-Door ("tight: door {0}, side {1}, floor {2:0} cm deep" -f $info.id, $side, $depth) $now
+                Send-Hold $key
+                $now = Get-Door $info.id; Show-Door 'after a hold in a tight space' $now
+                Save-Screen "g$done-tight"
+                Say ("      stepped {0:0} cm; yaw {1} of {2}; {3} cm clear" -f (Get-Apart (Point $now.pos) $stood), $now.yaw, $now.max, $now.clear)
+                Assert-That ((Get-Swung $now) -eq 0 -or ((Get-Swung $now) -eq 1 -and [double]$now.clear -ge (Get-Radius $now) - 1)) `
+                    "with little room behind (door $($info.id)) the leaf does not catch the player or go the other way"
+                Reset-Door $info.id
+            }
+        }
+        if (-not $done) { Say "      NOT STAGED: no shallow side among $looked doors" }
+    }
+
+    # ---- Somebody right behind the player ----------------------------------------------------
+    Invoke-Part 'hemmed in' {
+        if (-not $officer) { Say '      NOT STAGED: no officer'; return }
+        Reset-Door $a.Id
+        $now = Stand $a.Id $a.Side 70 'open'
+        if (-not ($now -and $now.spot -eq 'open')) { Say '      NOT STAGED: no spot at 70 cm'; return }
+        $axes = Get-Axes $now
+        $placed = Set-Officer ($axes.Me[0] + 80 * $axes.Nx) ($axes.Me[1] + 80 * $axes.Ny) $axes.Me[2]
+        $now = Look $a.Id 'open'
+        if ($placed -and $now.offered -eq '1') {
+            $stood = Point $now.pos
+            Send-Hold $key
+            $now = Get-Door $a.Id; Show-Door 'after a hold with somebody behind' $now
+            Save-Screen 'g3-hemmed-in'
+            Say ("      stepped {0:0} cm; yaw {1} of {2}; {3} cm clear" -f (Get-Apart (Point $now.pos) $stood), $now.yaw, $now.max, $now.clear)
+            Assert-That ((Get-Swung $now) -eq 0 -or ((Get-Swung $now) -eq 1 -and [double]$now.clear -ge (Get-Radius $now) - 1)) `
+                'with somebody behind, the leaf does not catch the player or go the other way'
+        }
+        else { Say "      NOT STAGED: officer placed=$placed offered=$($now.offered)" }
+        Send-OfficerHome
+        Reset-Door $a.Id
+    }
+
+    # ---- One way by hand, master switch ------------------------------------------------------
+    Invoke-Part 'one way by hand and master switch' {
         [void](Send-Stage "door id=$($a.Id) action=oneway")
         $now = Stand $a.Id $a.Side 110 'open'
-        Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'a one-way door offers no pull'
+        Assert-That ($now.offered -eq '0' -and $now.line -eq '0') 'a door made one-way offers no pull'
         [void](Send-Stage "door id=$($a.Id) action=oneway")
 
         [void](Send-Stage 'master on=0')
@@ -399,47 +560,50 @@ try {
 
     # ---- Double doors -----------------------------------------------------------------------
     Invoke-Part 'double doors' {
-        if ($double) {
-            $now = Stand $double.Id $double.Side 130 'both'
-            if ($now.spot -eq 'open' -and $now.offered -eq '1') {
-                $second = [int]$now.sub
-                Send-Hold $key
-                $now = Get-Door $double.Id; Show-Door 'double, first leaf' $now
-                $leaf = Get-Door $second; Show-Door 'double, second leaf' $leaf
-                Assert-That ((Get-Swung $now) -eq 1 -and (Get-Swung $leaf) -eq 1) 'a hold pulls both leaves of a double door'
-                Assert-That ([double]$now.clear -ge (Get-Radius $now) - 1 -and [double]$leaf.clear -ge (Get-Radius $now) - 1) `
-                    'and the player is clear of both'
-                Reset-Door $double.Id; Reset-Door $second
-            }
-            else { Say '      NOT STAGED: the double door offers nothing here' }
+        $done = 0
+        foreach ($info in $pairs) {
+            if ($done -ge 2) { break }
+            $second = [int]$info.sub
+            if ([math]::Abs([double](Get-Door $second).yaw) -gt 1) { Reset-Door $second }  # some start open
+            $stance = Find-Stance $info.id 'both' @(130, 100)
+            if (-not $stance) { continue }
+            $done++
+            Send-Press $key
+            $one = Get-Door $info.id; $two = Get-Door $second
+            Assert-That ((Get-Swung $one) -eq -1 -and (Get-Swung $two) -eq -1) "a press opens both leaves of double door $($info.id) away"
+            Reset-Door $info.id; Reset-Door $second
+            $now = Stand $info.id $stance.Side $stance.Dist 'both'
+            Assert-That ($now.offered -eq '1' -and $now.line -eq '1') 'the pull is offered for both'
+            Save-Screen "h$done-double-prompt"
+            Send-Hold $key
+            $one = Get-Door $info.id; Show-Door 'double, first leaf' $one
+            $two = Get-Door $second; Show-Door 'double, second leaf' $two
+            Save-Screen "h$done-double-pulled"
+            Assert-That ((Get-Swung $one) -eq 1 -and (Get-Swung $two) -eq 1) 'a hold pulls both leaves'
+            Assert-That ([double]$one.clear -ge (Get-Radius $one) - 1 -and [double]$two.clear -ge (Get-Radius $one) - 1) `
+                'and the player is clear of both'
+            Reset-Door $info.id; Reset-Door $second
         }
-        else { Say '      NOT STAGED: no double door found' }
+        if (-not $done) { Say "      NOT STAGED: no double door to stand at ($($pairs.Count) pairs on this map)" }
     }
 
     # ---- Someone standing where the leaf comes ----------------------------------------------
     # The player gets out of the way; anyone else is the game's to deal with, as when a door is
     # pushed into them. What must not happen is a panel left through somebody.
     Invoke-Part 'someone in the way' {
+        if (-not $officer) { Say '      NOT STAGED: no officer'; return }
         Reset-Door $a.Id
         # In the leaf's way by the hinge, so that the handle can still be looked at past them.
         $now = Stand $a.Id $a.Side 125 'open'
-        $hinge = Point $now.hinge; $mid = Point $now.mid; $me = Point $now.pos
-        $length = [math]::Sqrt([math]::Pow($mid[0] - $hinge[0], 2) + [math]::Pow($mid[1] - $hinge[1], 2))
-        $ux = ($mid[0] - $hinge[0]) / $length; $uy = ($mid[1] - $hinge[1]) / $length
-        $along = ($me[0] - $hinge[0]) * $ux + ($me[1] - $hinge[1]) * $uy
-        $nx = $me[0] - $hinge[0] - $along * $ux; $ny = $me[1] - $hinge[1] - $along * $uy
-        $off = [math]::Sqrt($nx * $nx + $ny * $ny); $nx /= $off; $ny /= $off
-        $spot = '{0:0},{1:0},{2:0}' -f ($hinge[0] + 30 * $ux + 55 * $nx), ($hinge[1] + 30 * $uy + 55 * $ny), $me[2]
-        $there = Send-Stage "teleport who=$($officer.id) pos=$spot" -AllowFail
-        [void](Send-Stage "hold who=$($officer.id) on=1")
-        Start-Sleep -Seconds 1
+        $axes = Get-Axes $now
+        $placed = Set-Officer ($axes.Hinge[0] + 30 * $axes.Ux + 55 * $axes.Nx) ($axes.Hinge[1] + 30 * $axes.Uy + 55 * $axes.Ny) $axes.Me[2]
         $now = Look $a.Id 'open'
-        if ($there.Ok -and $now -and $now.spot -eq 'open' -and $now.offered -eq '1') {
-            $before = Point (ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message).pos
+        if ($placed -and $now.spot -eq 'open' -and $now.offered -eq '1') {
+            $before = Point (Get-State $officer.id).pos
             Send-Hold $key
             Start-Sleep -Seconds 2
             $now = Get-Door $a.Id; Show-Door 'after a hold with an officer in the way' $now
-            $state = ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message
+            $state = Get-State $officer.id
             $at = Point $state.pos
             # From the officer to the panel: hinge to the far end, which is as far past the middle.
             $hinge = Point $now.hinge; $mid = Point $now.mid
@@ -447,13 +611,13 @@ try {
             $t = (($at[0] - $hinge[0]) * $vx + ($at[1] - $hinge[1]) * $vy) / ($vx * $vx + $vy * $vy)
             $t = [math]::Max(0, [math]::Min(1, $t))
             $gap = [math]::Sqrt([math]::Pow($at[0] - $hinge[0] - $t * $vx, 2) + [math]::Pow($at[1] - $hinge[1] - $t * $vy, 2))
-            $shoved = [math]::Sqrt([math]::Pow($at[0] - $before[0], 2) + [math]::Pow($at[1] - $before[1], 2))
-            Say ("      door yaw {0}; officer moved {1:0} cm, {2:0} cm from the panel, down={3}" -f $now.yaw, $shoved, $gap, $state.down)
+            Say ("      door yaw {0}; officer moved {1:0} cm, {2:0} cm from the panel, down={3}" -f $now.yaw, (Get-Apart $at $before), $gap, $state.down)
             Save-Screen 'd1-officer-in-the-way'
             Assert-That ($state.down -eq '0' -and $gap -ge 25) 'nobody is left with the panel through them'
             Assert-That ([double]$now.clear -ge (Get-Radius $now) - 1 -or (Get-Swung $now) -eq 0) 'and the player is not caught'
         }
-        else { Say "      NOT STAGED: officer placed=$($there.Ok) spot=$($now.spot) offered=$($now.offered)" }
+        else { Say "      NOT STAGED: officer placed=$placed spot=$($now.spot) offered=$($now.offered)" }
+        Send-OfficerHome
         Reset-Door $a.Id
     }
 
