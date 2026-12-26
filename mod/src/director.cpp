@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include <neoai/orders.h>
 
@@ -722,7 +724,24 @@ bool KeyPressed(int key, bool& wasDown) {
     return process == GetCurrentProcessId();
 }
 
+// For the probes (Debug Trace): which of the game's actions it weighs for each suspect.
+void TraceAction(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    static std::set<std::tuple<neoai::ActorId, int, const void*>> seen;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self || self->role != neoai::Role::Suspect) return;
+    const SDK::UClass* type = action.ActionType == SDK::EAIAction::Custom
+                                  ? static_cast<const SDK::UClass*>(action.CustomActionClass)
+                                  : nullptr;
+    if (!seen.insert({self->id, static_cast<int>(action.ActionType), type}).second) return;
+    Log("suspect %s: the game weighs action %d %s", game::Name(self->actor).c_str(),
+        static_cast<int>(action.ActionType), type ? game::Name(type).c_str() : "");
+}
+
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (Cfg().trace && controller) TraceAction(controller, action);
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);

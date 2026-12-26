@@ -53,6 +53,18 @@ SDK::UWorld* World() {
     return IsAlive(world) ? world : nullptr;
 }
 
+SDK::UDifficultySubsystem* Difficulties() {
+    auto* subsystem = static_cast<SDK::UDifficultySubsystem*>(
+        SDK::USubsystemBlueprintLibrary::GetEngineSubsystem(SDK::UDifficultySubsystem::StaticClass()));
+    return IsAlive(subsystem) ? subsystem : nullptr;
+}
+
+std::string DifficultyTag() {
+    const SDK::UDifficultySubsystem* subsystem = Difficulties();
+    if (!subsystem || subsystem->CurrentDifficulty.TagName.IsNone()) return {};
+    return subsystem->CurrentDifficulty.TagName.ToString();
+}
+
 SDK::AReadyOrNotGameState* GameState(SDK::UWorld* world) {
     if (!world) return nullptr;
     auto* state = world->GameState;
