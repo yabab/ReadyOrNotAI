@@ -306,13 +306,16 @@ everyone. Placement pauses while it is set; clear it to resume.
 ## SWAT orders
 
 What should happen is in [design.md](design.md), "SWAT orders". `scripts\tests\orders.ps1` checks
-most of it; to look for yourself:
+most of it, and the shorter `scripts\tests\order-menus.ps1` what the menus say about one officer
+(headings, the codename said, "Swap With" fallen in and stacked up, the flash colour, Cover
+against Focus). Both take `-Map RoN_<Name>_BarricadedSuspects_Core`; levels differ in their doors
+and stairs, so run them on more than one. To look for yourself:
 
 1. Look at a door and open the command menu (middle mouse button, or F5 to F7). The bottom line
    reads `TO GENERIC`; press **Tab**: the team page, `TO CONTEXTUAL`. Watch whether Tab also brings
    up the tablet or scoreboard.
-2. Press **F8** to **F11**: the menu of Alpha to Delta (red team's first and second officer,
-   then blue team's), titled with their codename, ending in
+2. Press the member keys (**F8** to **F11** unless you bound others): the menu of Alpha to Delta
+   (red team's first and second officer, then blue team's), headed `Codename: Name`, ending in
    `Equip...`. F11 must not change the window, and no console may open (with UE4SS installed
    it would, on F10 and F11; the mod keeps its keys off the console's list).
    In the game's settings, Controls, Teamwork: four entries, `Alpha Command Menu` to `Delta
@@ -321,9 +324,13 @@ most of it; to look for yourself:
    `(ALPHA)` to `(DELTA)`.
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
-4. With the team stacked up, open an officer's menu: queue places read `2. Delta`, not `Bravo`.
-   The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
+4. With the team stacked up, or fallen in, open an officer's menu: queue places read `2. Delta`,
+   not `Bravo`. The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
+6. Pick a team with its key, close the menu, press a member key: you say the codename (the end of
+   your "Swap with ..." line), not the team's name. Does it sound cleanly cut?
+7. Give one officer an order from their menu: the flash is yellow, whatever their team. A team's
+   order flashes in the team's colour.
 
 If the added lines vanish and the readout says `orders:OFF (fault)`, the menu code hit an error
 and handed the menus back to the game: send the log (`Trace=1` lists the steps before it).

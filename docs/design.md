@@ -696,6 +696,13 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   told to them alone, then their own, then `Equip...`. A command the team menu already has is
   listed once; their "Move..." page takes the place of the plain "Move To". Lines past the ninth go
   behind `More...`.
+* **Headings.** Every menu about one officer (their key, looking at them, at a door, and the
+  TO GENERIC page of those) is headed `Codename: Name`, the name being the one the game puts over
+  an officer's own menu. The team's menus have no member's name.
+* **The flash of an order to one officer** is yellow, `[Orders] IndividualColour`, whatever their
+  team: every order from a member's menu, and the officer's own from the menu of an officer looked
+  at. The game dresses the flash (`SwatCommandIssued`) in a team's colour, or white, as the order
+  is given, and its parts are painted over straight after. A team's order flashes as before.
 * **Equip** puts the chosen carried weapon in their hands. It is remembered for the level: whenever
   the game's AI would draw its own choice of weapon or their primary, they draw this one, unless it
   has no ammunition left.
@@ -708,14 +715,25 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   game's team keys open the menu as well as picking the team. NeoAI's master switch and readout moved to Insert and
   Home, since the game binds F5..F7 to the teams. With F11 as a member key the engine's F11
   fullscreen toggle is held off while NeoAI is on.
-* **Codenames.** Where the game writes "Alpha" for the first in a queue at a door and "Bravo" for
-  the second ("Swap With Alpha"), the line reads "1. Charlie": the number is the place, the name is
-  who holds it now ("(open)" if nobody). Codenames go by team: red is Alpha and Bravo, blue
+* **Codenames.** Where the game writes "Alpha" for the first in a queue (at a door, or in the line
+  fallen in) and "Bravo" for the second ("Swap With Alpha", "1. (Alpha)"), the line reads
+  "1. Charlie": the number is the place, the name is who holds it now ("Open" if nobody). A
+  fallen-in officer's place is their activity's `OverrideSquadPosition`, and those with the same
+  team order data are one line. Codenames go by team: red is Alpha and Bravo, blue
   Charlie and Delta, the first of each team first. The game's `ESquadPosition` has names of its
   own (`SP_Alpha`, `SP_Beta`, ...) that are not these: its first two positions are blue.
   The squad list draws blue's box over red's, so the two boxes are shifted past each other
   (`SetRenderTranslation`; the game's widgets stay as it built them) to read Alpha to Delta.
   The squad list at the bottom right of the screen has it after each name: "Name (ALPHA)".
+
+**The codename out loud.** As a member's menu opens, the game has the player say the team's name
+(`[CALL]PrefixRedTeam` and the like) when the team picked has changed. That line is held back and
+the codename said instead (`[Orders] CodenameVoice`). There is no recording of a codename alone:
+it is the last word of the player's "Swap with Alpha" lines (`[CALL]SwapPosition<Codename>`, in
+`VO_PC/SWATJudge`). The game plays such a line through an FMOD programmer sound, and as FMOD
+creates the sound NeoAI decodes the recording and hands it the end only, from a start time noted
+for each of the files. `fmod.dll`'s `createSound` is hooked for this; it does nothing unless a
+member's menu has just asked.
 
 **How.** The command menu is native code (`USwatCommandWidget`; the widget blueprint is only its
 layout). Addresses are of this build, each checked against its bytes before use:
@@ -730,6 +748,8 @@ layout). Addresses are of this build, each checked against its bytes before use:
 | `4CC3820` | DoCommand, also off the queue | keep a member's order to the member |
 | `4B746B0` `4B74650` `4B74680` | red, blue, gold team key | open the menu too |
 | `4CFFC70` `4CFFA80` | an activity draws a weapon | draw the one chosen with Equip |
+
+`4B186E0` (called, not hooked) gives the officer's name for the heading.
 
 A first page is rebuilt by the game every 0.15 s from `4CE95E0`, which hands it to `4CDF510` with
 a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.
@@ -757,8 +777,10 @@ used on `CommandTarget2` it crashed on the first member menu.
 * The 9-bang entry orders (commands `0x89`..`0x8F`) are not marked, in case they use
   `CommandTarget2` themselves. From a member's menu they reach that member when given at once,
   but not when queued.
-* A place in a queue is named only once the officer it is about is stacked up: until then the line
-  keeps the game's words.
+* A place in a queue is named only once the officer it is about has one (stacked up, or fallen in
+  and in line): until then the line keeps the game's words.
+* The codename's start times are for the English recordings of the game build named above; other
+  voices or a changed recording would be cut in the wrong place (`CodenameVoice=0`).
 * Only the keyboard was designed for; a gamepad's BACK is recognised the way the game does it, but
   nothing was checked with one.
 * BACK is Tab, which is also the game's tablet and scoreboard key.
