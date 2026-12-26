@@ -1145,15 +1145,23 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
                                                          : nullptr;
         const SDK::UObject* montage = who->actor->GetCurrentMontage();
         const SDK::UObject* held = who->actor->GetEquippedItem();
+        // Where the walk under way ends, - when they are standing.
+        char dest[64] = "-";
+        if (brain && brain->GetMoveStatus() == SDK::EPathFollowingStatus::Moving) {
+            if (auto* path = brain->GetPathFollowingComponent(); game::IsAlive(path)) {
+                const neoai::Vec3 to = game::ToCore(path->GetPathDestination());
+                std::snprintf(dest, sizeof dest, "%.0f,%.0f,%.0f", to.x, to.y, to.z);
+            }
+        }
         Reply(c, "ok", "activity=%s aware=%d queued=%d combatMove=%s montage=%s held=%s stunned=%d flashStun=%d "
-              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f",
+              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s",
               game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
               brain ? static_cast<int>(brain->GetAwarenessState()) : -1,
               brain ? brain->ActivityQueue.Num() : 0, game::IsAlive(move) ? game::ClassName(move).c_str() : "-",
               game::IsAlive(montage) ? game::Name(montage).c_str() : "-",
               game::IsAlive(held) ? game::ClassName(held).c_str() : "-", static_cast<int>(who->actor->IsStunned()),
               static_cast<int>(who->actor->IsStunnedWith(SDK::EStunType::ST_Flash)), static_cast<int>(who->Blinded()),
-              who->health, who->fired, who->location.x, who->location.y, who->location.z);
+              who->health, who->fired, who->location.x, who->location.y, who->location.z, dest);
     } else if (c.verb == "throwat" || c.verb == "firethrough") {
         neoai::Vec3 to;
         std::string why;
@@ -1187,6 +1195,38 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         }
         Reply(c, given.Any() ? "ok" : "fail", "%s", given.Any() ? "given" : "the game would not take it");
     }
+    return true;
+}
+
+// The player's own orders to one AI who has complied, as the command menu gives them
+// (kind=exit, moveto with pos=, stop, turn). False: not one of those.
+bool PersonalOrder(Roster& roster, const Command& c, const std::string& kind, const Agent* target) {
+    if (kind != "exit" && kind != "moveto" && kind != "stop" && kind != "turn") return false;
+    Agent* player = Player(roster);
+    if (!player || !target || !target->ai) {
+        Reply(c, "fail", "no player or target");
+        return true;
+    }
+    struct Order {
+        SDK::APlayerCharacter* from;
+        SDK::ACyberneticCharacter* to;
+        SDK::FVector at;
+        const std::string* kind;
+    } order{static_cast<SDK::APlayerCharacter*>(player->actor),
+            static_cast<SDK::ACyberneticCharacter*>(target->actor), {}, &kind};
+    neoai::Vec3 at = player->location;
+    ReadPoint(c, "pos", at);
+    order.at = game::ToGame(at);
+    AsTheGame(
+        [](void* context) {
+            const auto& o = *static_cast<Order*>(context);
+            if (*o.kind == "exit") o.from->Server_GiveAIMoveToExit(o.to);
+            else if (*o.kind == "moveto") o.from->Server_GiveAIMoveTo(o.to, o.at);
+            else if (*o.kind == "stop") o.from->Server_StopAIMoveTo(o.to);
+            else o.from->Server_GiveAITurnAroundOrder(o.to);
+        },
+        &order);
+    Reply(c, "ok", "ordered %s", kind.c_str());
     return true;
 }
 
@@ -1354,6 +1394,20 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                           who->actor);
                 Reply(c, "ok", "yelled");
             }
+        } else if (c.verb == "refuge") {
+            // Spots weighed for them as state= (flee, hide or cower) from a danger at danger=.
+            neoai::Vec3 danger;
+            const std::string as = c.Text("state", "flee");
+            if (!who || !who->ai || !ReadPoint(c, "danger", danger)) Reply(c, "fail", "need who= and danger=");
+            else {
+                const neoai::CivilianState state = as == "hide"    ? neoai::CivilianState::Hide
+                                                   : as == "cower" ? neoai::CivilianState::Cower
+                                                                   : neoai::CivilianState::Flee;
+                const std::vector<std::string> lines = civilian::Survey(world, roster, *who, state, danger,
+                                                                        static_cast<int>(c.Number("samples", 100)));
+                for (std::size_t i = 0; i + 1 < lines.size(); ++i) Reply(c, "item", "%s", lines[i].c_str());
+                Reply(c, "ok", "%s", lines.back().c_str());
+            }
         } else if (c.verb == "civ") {
             // A civilian's state. temper= sets the temperament, reset=1 forgets what they are doing.
             if (!who || who->role != neoai::Role::Civilian) Reply(c, "fail", "need a civilian who=");
@@ -1433,10 +1487,11 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             auto* manager = static_cast<SDK::USWATManager*>(
                 SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
             Agent* target = Named(roster, c.Text("target"));
-            if (!game::IsAlive(manager) || !target) {
+            const std::string kind = c.Text("kind", "restrain");
+            if (PersonalOrder(roster, c, kind, target)) {
+            } else if (!game::IsAlive(manager) || !target) {
                 Reply(c, "fail", "no SWAT manager or target");
             } else {
-                const std::string kind = c.Text("kind", "restrain");
                 const SDK::FVector at = game::ToGame(target->location);
                 if (kind == "restrain") manager->GiveRestrainCommand(target->actor, SDK::ETeamType::TT_SQUAD, at);
                 else if (kind == "move") manager->GiveMoveCommand(SDK::ETeamType::TT_SQUAD, at);
@@ -1697,9 +1752,10 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         const neoai::Vec3 v = game::Velocity(who->actor);
         const bool cowering = who->role == neoai::Role::Civilian &&
                               who->actor->IsTableMontagePlayingByName(game::MakeName(L"tp_civ_cower"));
-        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d",
+        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
-              who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)));
+              who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)),
+              who->actor->K2_GetActorRotation().Yaw);
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is
