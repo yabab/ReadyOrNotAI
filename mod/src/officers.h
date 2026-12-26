@@ -26,5 +26,7 @@ void Ordered(SDK::USWATManager* manager, SDK::ASWATCharacter* one, bool marked, 
 std::vector<std::string> Report(SDK::UWorld* world);
 std::vector<std::string> Securables(SDK::UWorld* world);
 std::vector<std::string> Openings(SDK::UWorld* world);
+// Where the game has officers go in the rooms either side of the door with object index `door`.
+std::vector<std::string> ClearPoints(SDK::UWorld* world, int door);
 
 }  // namespace mod::officers

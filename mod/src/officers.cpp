@@ -301,6 +301,24 @@ neoai::Vec3 VectorAt(const void* object, std::size_t at) {
     return game::ToCore(Read<SDK::FVector>(object, at));
 }
 
+// An officer's place in line and clearing stage while clearing a room: "place/stage".
+std::string Clearing(const SDK::UBaseActivity* activity, const Officer* officer) {
+    if (!activity || !game::IsA(activity, SDK::UBreachAndClearActivity::StaticClass())) return "-";
+    const auto* squads = static_cast<const SDK::UBreachAndClearActivity*>(activity)->SquadsActivity;
+    if (!game::IsAlive(squads)) return "-";
+    const SDK::FBreachAndClearData& data = squads->BreachAndClearData;
+    int place = -1, stage = -1;
+    for (int i = 0; i < data.ClearingOrder.Num(); ++i) {
+        if (data.ClearingOrder[i] == officer) place = i;
+    }
+    for (int i = 0; i < data.CurrentClearingStage.NumAllocated(); ++i) {
+        if (data.CurrentClearingStage.IsValidIndex(i) && data.CurrentClearingStage[i].First == officer) {
+            stage = data.CurrentClearingStage[i].Second;
+        }
+    }
+    return std::to_string(place) + "/" + std::to_string(stage);
+}
+
 }  // namespace
 
 void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamType team, int type) {
@@ -387,13 +405,14 @@ std::vector<std::string> Report(SDK::UWorld* world) {
         char line[640];
         snprintf(line, sizeof line,
                  "name=%s team=%d alone=%d pos=%s room=%d held=%s activity=%s queued=%d goal=%s order=%s "
-                 "securables=%d target=%s roomonly=%d",
+                 "securables=%d target=%s roomonly=%d clear=%s",
                  game::Name(officer).c_str(), static_cast<int>(officer->GetTeam()),
                  static_cast<int>(g_orders.Alone(Id(officer))),
                  Where(at).c_str(), rooms::RoomOf(world, at),
                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-",
                  activity ? game::ClassName(activity).c_str() : "-", controller ? controller->ActivityQueue.Num() : 0,
-                 goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly);
+                 goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly,
+                 Clearing(activity, officer).c_str());
         out.push_back(line);
     }
     return out;
@@ -433,6 +452,35 @@ std::vector<std::string> Openings(SDK::UWorld* world) {
         snprintf(line, sizeof line, "id=%d pos=%s forward=%.2f,%.2f extent=%.0f,%.0f,%.0f", actor->Index,
                  Where(game::ToCore(origin)).c_str(), forward.x, forward.y, extent.X, extent.Y, extent.Z);
         out.push_back(line);
+    }
+    return out;
+}
+
+std::vector<std::string> ClearPoints(SDK::UWorld* world, int door) {
+    std::vector<std::string> out;
+    SDK::TArray<SDK::AActor*> found;
+    SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ADoor::StaticClass(), &found);
+    for (SDK::AActor* actor : found) {
+        if (!game::IsAlive(actor) || actor->Index != door) continue;
+        auto* d = static_cast<SDK::ADoor*>(actor);
+        const struct {
+            const char* set;
+            const SDK::TArray<SDK::FClearPoint>& points;
+        } sets[] = {{"frontleft", d->FrontLeftClearPoints},
+                    {"frontright", d->FrontRightClearPoints},
+                    {"backleft", d->BackLeftClearPoints},
+                    {"backright", d->BackRightClearPoints}};
+        for (const auto& s : sets) {
+            for (const SDK::FClearPoint& point : s.points) {
+                const neoai::Vec3 at = game::ToCore(point.Location);
+                // The room is that of somebody standing there.
+                char line[160];
+                snprintf(line, sizeof line, "set=%s stage=%d los=%d room=%d pos=%s", s.set, point.Stage,
+                         point.bHasLineOfSightToDoor ? 1 : 0, rooms::RoomOf(world, {at.x, at.y, at.z + 90}),
+                         Where(at).c_str());
+                out.push_back(line);
+            }
+        }
     }
     return out;
 }

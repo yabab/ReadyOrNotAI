@@ -1900,6 +1900,10 @@ bool OfficerVerb(SDK::UWorld* world, const Command& c) {
                                                                         : officers::Openings(world);
         for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
         Reply(c, "ok", "count=%zu", lines.size());
+    } else if (c.verb == "clearpoints") {  // of door id=
+        const std::vector<std::string> lines = officers::ClearPoints(world, static_cast<int>(c.Number("id", -1)));
+        for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
+        Reply(c, "ok", "count=%zu", lines.size());
     } else if (c.verb == "shield") {  // to team= (5: everyone), as the menu gives it
         auto* manager = static_cast<SDK::USWATManager*>(
             SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));

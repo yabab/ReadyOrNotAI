@@ -89,7 +89,9 @@ function Get-Officers {
 }
 function Format-Officers($Officers) {
     ($Officers | ForEach-Object {
-            "$($_.name -replace '.*_C_', '') r$($_.room) $($_.activity) at $($_.pos)$(if ($_.alone -eq '1') { ' alone' })"
+            "$($_.name -replace '.*_C_', '') r$($_.room) $($_.activity) at $($_.pos) to $($_.goal)$(
+                if ($_.clear -ne '-') { " clear $($_.clear)" })$(if ($_.queued -ne '0') { " +$($_.queued)" })$(
+                if ($_.alone -eq '1') { ' alone' })"
         }) -join '; '
 }
 function Write-Officers([string]$When) { Note "$($When): $(Format-Officers (Get-Officers))" }
@@ -263,6 +265,9 @@ function Test-Passage {
         if (-not (Invoke-Clear $in)) { continue }
         $tried++
         Note "passage: door $($in.Door), room $($in.Room) -> passage $($in.Other) -> room $($passage.Out.Other) ($([int]$passage.Length) cm, $($passage.Ways) ways)"
+        foreach ($door in @($in.Door, $passage.Out.Door | Where-Object { $_ -ge 0 })) {
+            Note "clear points of door $($door): $((Send-Stage "clearpoints id=$door").Items -join ' / ')"
+        }
         foreach ($i in 1..9) {
             Start-Sleep -Seconds 5
             Write-Officers "t+$($i * 5)"
