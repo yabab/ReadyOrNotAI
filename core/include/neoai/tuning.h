@@ -216,6 +216,19 @@ struct Tuning {
         float recoveryHalfLifeSeconds = 120.0f;
     } morale;
 
+    // Others of their own side about while they are in contact with the police.
+    struct Company {
+        float nearCm = 600.0f;                  // this near with a clear line: together
+        float awareCm = 2000.0f;                // or this near...
+        float seenSeconds = 10.0f;              // ...and seen this recently
+        float contactSeconds = 10.0f;           // the police seen or heard this recently
+        float most = 3.0f;                      // no more than this many count
+        float arrivalRelief = 0.2f;             // share of stress gone as one joins them
+        float stressHalfLifeSeconds = 30.0f;    // per companion, on top of the usual wearing off
+        float moraleHalfLifeSeconds = 30.0f;    // per companion, on top of the usual recovery
+        float forgetSeconds = 60.0f;            // out of contact this long, a companion is new again
+    } company;
+
     struct Suppression {
         float radius = 250.0f;                  // rounds passing further than this do nothing
         float gain = 0.3f;
@@ -242,6 +255,24 @@ struct Tuning {
         float outOfAmmo = 2.5f;
         float lostMorale = 1.5f;
     } surrender;
+
+    // Suspects above CASUAL hold out (neoai/resolve.h). The pairs are STANDARD, HARD; CASUAL
+    // is left exactly as it was.
+    struct Resolve {
+        std::array<float, 2> surprisePenalty{0.5f, 1.4f};  // log-odds off the surprise surrender
+        std::array<float, 2> standFirm{0.45f, 0.8f};       // chance of not giving in to being told
+        std::array<float, 2> holdSeconds{5.0f, 8.0f};      // for this long nothing talks them down
+        std::array<float, 2> again{0.6f, 0.75f};           // the chance times this each time after
+        std::array<float, 3> standardChoice{0.55f, 0.3f, 0.15f};  // stall, back away, turn on them
+        std::array<float, 3> hardChoice{0.3f, 0.35f, 0.35f};
+        float surpriseLoss = 0.7f;                         // share of the chance full surprise takes
+        float behindKeeps = 0.5f;                          // share left with an officer at their back
+        float woundLoss = 0.6f;                            // share taken by no health at all
+        float moraleLoss = 0.6f;                           // share taken by no morale at all
+        float unarmedKeeps = 0.7f;
+        float perFriend = 0.05f;                           // added for each of their own with them
+        float perOfficer = 0.05f;                          // taken for each officer beyond the first
+    } resolve;
 
     struct Fire {
         float minChanceLethal = 0.35f;

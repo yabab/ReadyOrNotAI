@@ -11,7 +11,7 @@
 namespace mod::parts {
 namespace {
 
-constexpr const char* kNames[kParts] = {"tactics", "rooms", "throwing", "cover fire"};
+constexpr const char* kNames[kParts] = {"tactics", "rooms", "throwing", "cover fire", "defiance"};
 
 bool g_off[kParts] = {};
 bool g_faultNext[kParts] = {};

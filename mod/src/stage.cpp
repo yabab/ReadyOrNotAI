@@ -29,6 +29,7 @@
 #include "natives.h"
 #include "orders.h"
 #include "parts.h"
+#include "resolve.h"
 #include "rooms.h"
 #include "tactics.h"
 #include "targeting.h"
@@ -60,7 +61,7 @@ constexpr int kNoFocus = -2;
 struct Held {
     bool hold = false;              // stand where put
     bool crouch = false, crouchSet = false;
-    float stress = -1, suppression = -1, health = -1;
+    float stress = -1, suppression = -1, health = -1, morale = -1;
     bool walk = false;              // at a steady velocity (cm/s), for the swing tests
     float walkX = 0, walkY = 0;
     bool strafe = false;
@@ -1451,15 +1452,23 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 const double now = game::Time(world);
                 const neoai::ShooterState shooter = ShooterOf(*who, ReadGun(*who, now), now);
                 const neoai::Vec3 v = game::Velocity(who->actor);
+                const SDK::ACyberneticController* brain = BrainOf(*who);
+                const SDK::UMoraleComponent* nerve = brain ? brain->MoraleComponent : nullptr;
                 Reply(c, "ok",
                       "surprise=%.2f noticed=%.2f mustered=%d blind=%d stress=%.3f gamestress=%.3f skill=%d "
-                      "aiming=%d aimflag=%d sights=%.2f placing=%d speed=%.0f surrendered=%d archetype=%s",
+                      "aiming=%d aimflag=%d sights=%.2f placing=%d speed=%.0f surrendered=%d morale=%.3f "
+                      "gamemorale=%.3f surprised=%d contact=%.1f odds=%.2f company=%d stand=%s stood=%d archetype=%s",
                       who->Surprise(now), now - who->noticedAt, static_cast<int>(who->memory.Mustered(now)),
                       static_cast<int>(who->Blinded()), who->stress, body->Stress, static_cast<int>(who->skill),
                       static_cast<int>(body->bAiming), static_cast<int>(body->bAimingAtTarget),
                       shooter.aimingDownSights ? shooter.sightsUp : 0.0f,
                       static_cast<int>(who->place.phase == placement::Phase::Moving), std::hypot(v.x, v.y),
-                      static_cast<int>(who->actor->IsSurrendered()), who->archetype.c_str());
+                      static_cast<int>(who->actor->IsSurrendered()), who->morale,
+                      game::IsAlive(nerve) ? nerve->GetMorale() : -1.0f,
+                      static_cast<int>(who->surrenderLatched), who->threatAt > 0 ? now - who->threatAt : -1.0,
+                      who->surrenderOdds, who->company,
+                      resolve::Standing(*who, now) ? neoai::DefianceName(who->stand.what) : "-", who->stand.stood,
+                      who->archetype.c_str());
             }
         } else if (c.verb == "aim") {
             // As an ImproveAim verdict does: the sights come up and stay for so long.
@@ -1604,6 +1613,34 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
     if (c.verb == "world") {
         Reply(c, "ok", "world=%s live=%d characters=%zu", game::Name(world).c_str(), roster != nullptr,
               roster ? roster->All().size() : 0);
+        return true;
+    }
+    if (c.verb == "difficulty") {  // in the menus too; set= chooses one, without writing it to a save
+        SDK::UDifficultySubsystem* subsystem = game::Difficulties();
+        if (!subsystem) {
+            Reply(c, "fail", "no difficulty settings");
+            return true;
+        }
+        if (const std::string set = c.Text("set"); !set.empty()) {
+            SDK::FGameplayTag tag{};
+            tag.TagName = game::MakeName(Wide(set).c_str());
+            subsystem->SetDifficulty(tag, false, true);
+        }
+        const SDK::TArray<SDK::FGameplayTag> all = subsystem->GetOrderedDifficulties(true);
+        for (int i = 0; i < all.Num() && i < 16; ++i) {
+            std::string name = "-";
+            bool hidden = false;
+            for (const auto& entry : subsystem->DifficultyDataMap) {
+                if (entry.Key().TagName != all[i].TagName) continue;
+                name = SDK::UKismetTextLibrary::Conv_TextToString(entry.Value().DifficultyName).ToString();
+                hidden = entry.Value().bIsHidden;
+            }
+            std::replace(name.begin(), name.end(), ' ', '_');
+            Reply(c, "item", "tag=%s hidden=%d name=%s", all[i].TagName.ToString().c_str(), static_cast<int>(hidden),
+                  name.c_str());
+        }
+        Reply(c, "ok", "tag=%s asked=%s", game::DifficultyTag().c_str(),
+              subsystem->GetCurrentDifficulty().TagName.ToString().c_str());
         return true;
     }
     if (!roster) {
@@ -1804,6 +1841,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.stress = c.Number("stress", held.stress);
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
+        held.morale = c.Number("morale", held.morale);
         // The character's own too: what NeoAI reads of it is read again every frame. Written to
         // the pool itself: the game's DecreaseHealth faults on someone who has never been hit.
         // Never on the dead: bringing the player back would hide that the mission has ended.
@@ -1929,6 +1967,7 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         if (held.stress >= 0) agent->stress = held.stress;
         if (held.suppression >= 0) agent->suppression = held.suppression;
         if (held.health >= 0) agent->health = held.health;
+        if (held.morale >= 0) agent->morale = held.morale;
         if (held.walk) {
             if (game::IsAlive(actor->CharacterMovement)) {
                 actor->CharacterMovement->Velocity.X = held.walkX;

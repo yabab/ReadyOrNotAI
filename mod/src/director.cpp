@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include <neoai/orders.h>
 
@@ -19,6 +21,7 @@
 #include "kit.h"
 #include "lean.h"
 #include "placement.h"
+#include "resolve.h"
 #include "search.h"
 #include "log.h"
 #include "lowready.h"
@@ -93,12 +96,12 @@ std::string Status() {
         else ++swat;
     }
     const Config& cfg = Cfg();
-    char text[480];
+    char text[640];
     snprintf(text, sizeof text,
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
              "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
-             "movement:%s yield:%s crouch:%s civilians:%s",
+             "movement:%s yield:%s crouch:%s civilians:%s company:%s defiance:%s%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
@@ -110,7 +113,10 @@ std::string Status() {
              !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
              !orders::Hooked() ? "UNAVAILABLE" : orders::Failed() ? "OFF (fault)" : cfg.orders ? "on" : "off",
              !movement::SpeedsAvailable() ? "UNAVAILABLE" : cfg.movement ? "on" : "off", cfg.yield ? "on" : "off",
-             cfg.crouchUnderFire ? "on" : "off", !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off");
+             cfg.crouchUnderFire ? "on" : "off", !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off",
+             cfg.company ? "on" : "off",
+             !parts::On(parts::Part::Defiance) ? "OFF (fault)" : !cfg.defiance ? "off" : "on ",
+             parts::On(parts::Part::Defiance) && cfg.defiance ? resolve::LevelName() : "");
     return text;
 }
 
@@ -126,6 +132,7 @@ void EnterWorld(const SDK::UWorld* world) {
     placement::Reset();
     search::Reset();
     tactics::Reset();
+    resolve::Reset();
     movement::Reset();
     civilian::Reset();
     rooms::Reset();
@@ -563,8 +570,10 @@ void Frame() {
         // Who of their own, and which civilians, a suspect can see, and which armed
         // suspects a civilian can: less often.
         const Config& cfg = Cfg();
-        const bool looks = agent->role == neoai::Role::Suspect    ? cfg.tactics || cfg.coverFire || cfg.throwables
-                           : agent->role == neoai::Role::Civilian ? cfg.civilians
+        // Company goes by who is about them, too.
+        const bool looks = agent->role == neoai::Role::Suspect
+                               ? cfg.tactics || cfg.coverFire || cfg.throwables || cfg.company
+                           : agent->role == neoai::Role::Civilian ? cfg.civilians || cfg.company
                                                                   : false;
         if (looks && now >= agent->nextAround) {
             agent->nextAround = now + kLookAroundSeconds;
@@ -604,6 +613,7 @@ void Frame() {
     }
 
     const bool testing = LeanTest(now);
+    resolve::Update(world, g_roster, now, g_change && !testing);
     tactics::Update(world, g_roster, now, g_change && !testing);
     civilian::Update(world, g_roster, now, g_change && !testing);
     search::Update(world, g_roster, now, g_change && !testing);
@@ -722,8 +732,41 @@ bool KeyPressed(int key, bool& wasDown) {
     return process == GetCurrentProcessId();
 }
 
+namespace {
+
+// For the probes (Debug Trace): which of the game's actions it weighs for each suspect.
+void TraceAction(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    static std::set<std::tuple<neoai::ActorId, int, const void*>> seen;
+    SDK::UWorld* world = Live();
+    if (!world) return;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self || self->role != neoai::Role::Suspect) return;
+    const SDK::UClass* type = action.ActionType == SDK::EAIAction::Custom
+                                  ? static_cast<const SDK::UClass*>(action.CustomActionClass)
+                                  : nullptr;
+    if (!seen.insert({self->id, static_cast<int>(action.ActionType), type}).second) return;
+    Log("suspect %s: the game weighs action %d %s", game::Name(self->actor).c_str(),
+        static_cast<int>(action.ActionType), type ? game::Name(type).c_str() : "");
+}
+
+// A suspect standing firm is not to be talked down yet, whatever else is switched off.
+bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (!g_change || !controller || !Cfg().defiance || !resolve::Concerns(action)) return false;
+    SDK::UWorld* world = Live();
+    if (!world) return false;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(controller, nullptr, &brain);
+    return self && !resolve::ActionWanted(world, g_roster, *self, action);
+}
+
+}  // namespace
+
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (Cfg().trace && controller) TraceAction(controller, action);
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
+    if (StandsAgainst(controller, action)) return false;
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
     const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;

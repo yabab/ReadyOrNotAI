@@ -183,6 +183,17 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("morale", "ally_arrived", mo.allyArrived, -1, 1);
     one("morale", "recovery_half_life_seconds", mo.recoveryHalfLifeSeconds, 0.01f, kBig);
 
+    auto& co = t.company;
+    one("company", "near_cm", co.nearCm, 0, 10000);
+    one("company", "aware_cm", co.awareCm, 0, 100000);
+    one("company", "seen_seconds", co.seenSeconds, 0, 600);
+    one("company", "contact_seconds", co.contactSeconds, 0, 600);
+    one("company", "most", co.most, 0, 16);
+    one("company", "arrival_relief", co.arrivalRelief, 0, 1);
+    one("company", "stress_half_life_seconds", co.stressHalfLifeSeconds, 0.01f, kBig);
+    one("company", "morale_half_life_seconds", co.moraleHalfLifeSeconds, 0.01f, kBig);
+    one("company", "forget_seconds", co.forgetSeconds, 0, kBig);
+
     auto& su = t.suppression;
     one("suppression", "radius", su.radius, 1, kBig);
     one("suppression", "gain", su.gain, 0, 1);
@@ -205,6 +216,21 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("surrender", "aimed_at", g.aimedAt, -100, 100);
     one("surrender", "out_of_ammo", g.outOfAmmo, -100, 100);
     one("surrender", "lost_morale", g.lostMorale, -100, 100);
+
+    auto& rs = t.resolve;
+    many("resolve", "surprise_penalty", rs.surprisePenalty, 0, 100);
+    many("resolve", "stand_firm", rs.standFirm, 0, 1);
+    many("resolve", "hold_seconds", rs.holdSeconds, 0, 600);
+    many("resolve", "again", rs.again, 0, 1);
+    many("resolve", "standard_choice", rs.standardChoice, 0, 100);
+    many("resolve", "hard_choice", rs.hardChoice, 0, 100);
+    one("resolve", "surprise_loss", rs.surpriseLoss, 0, 1);
+    one("resolve", "behind_keeps", rs.behindKeeps, 0, 1);
+    one("resolve", "wound_loss", rs.woundLoss, 0, 1);
+    one("resolve", "morale_loss", rs.moraleLoss, 0, 1);
+    one("resolve", "unarmed_keeps", rs.unarmedKeeps, 0, 1);
+    one("resolve", "per_friend", rs.perFriend, 0, 1);
+    one("resolve", "per_officer", rs.perOfficer, 0, 1);
 
     auto& f = t.fire;
     one("fire", "min_chance_lethal", f.minChanceLethal, 0, 1);

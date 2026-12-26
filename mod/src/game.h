@@ -24,6 +24,10 @@ bool Awake(SDK::UWorld* world, const SDK::AActor* actor);
 
 SDK::UWorld* World();
 SDK::AReadyOrNotGameState* GameState(SDK::UWorld* world);
+// The game's difficulty settings, and the tag of the one the player chose
+// ("Difficulty.Standard.Hard"); empty when the game cannot say.
+SDK::UDifficultySubsystem* Difficulties();
+std::string DifficultyTag();
 // True on the host and in single player, the only places the mod may change anything.
 bool HasAuthority(SDK::UWorld* world);
 double Time(SDK::UWorld* world);

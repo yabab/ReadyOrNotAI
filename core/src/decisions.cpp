@@ -85,7 +85,7 @@ float SurrenderChance(const SurrenderInput& input) {
     if (input.aimedAt) odds += g.aimedAt;
     if (input.threatBehind) odds += g.behind;
     if (input.outOfAmmo && input.role == Role::Suspect) odds += g.outOfAmmo;
-    return Clamp01(detail::Logistic(odds));
+    return Clamp01(detail::Logistic(odds - input.penalty));
 }
 
 bool WouldSurrender(const SurrenderInput& input, std::uint64_t seed) {

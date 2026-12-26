@@ -1,0 +1,333 @@
+# How hard suspects are to talk down, and what company does for them.
+#   -Part company: one suspect in contact with you, alone and then with two of their own:
+#     stress and morale, NeoAI's and the game's. Not with [Features] Company=0.
+#   -Part difficulty: the game's three difficulties are read; on CASUAL nobody stands firm,
+#     on STANDARD and HARD some do.
+#   -Part ambush: sneaking up and shouting still works on HARD.
+#   -Part stand: a suspect made to stand firm does not give up, backs away, or turns on you;
+#     wounding them ends it; with the chance at nothing they give up again.
+# The shouts are your own yell (the game's own key does the same). Exit 1 on any failure.
+# Each part is 3 to 6 minutes. The difficulty is chosen without writing it to your save.
+# Results are also added to out\tests\surrender.txt as they come.
+param([ValidateSet('all', 'company', 'difficulty', 'ambush', 'stand')][string]$Part = 'all')
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+. (Join-Path $PSScriptRoot 'lib\Cast.ps1')
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+$record = Join-Path $repo 'out\tests\surrender.txt'
+New-Item -ItemType Directory -Force (Split-Path $record) | Out-Null
+function Note([string]$Line) {
+    Write-Host $Line
+    Add-Content -LiteralPath $record -Value $Line -Encoding utf8
+}
+$failures = [System.Collections.Generic.List[string]]::new()
+function Assert-That([bool]$Condition, [string]$What) {
+    Note ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
+    if (-not $Condition) { $failures.Add($What) }
+}
+$script:seed = 60
+$casual = 'Difficulty.Standard.Casual'; $standard = 'Difficulty.Standard'; $hard = 'Difficulty.Standard.Hard'
+
+# A fresh level on a difficulty, with its armed suspects kept and everyone else gone.
+function Open-On([string]$Tag) {
+    [void](Send-Stage "difficulty set=$Tag")
+    $from = Get-LogMark
+    [void](Send-Stage 'open map=RoN_Valley_BarricadedSuspects_Core')
+    Start-Sleep -Seconds 5
+    $until = (Get-Date).AddSeconds(240)
+    while (-not @(Get-Lines $from 'Level .*: \d+ characters').Count) {
+        if ((Get-Date) -gt $until) { throw 'the level did not load' }
+        Start-Sleep -Seconds 1
+    }
+    Start-Sleep -Seconds 8
+    [void](Stage 'god on=1')
+    [void](Stage 'navsample count=600 radius=7000' 120)
+    $count = Initialize-Cast
+    Assert-That ($count -ge 6) "armed suspects on $Tag ($count)"
+    Assert-That ((Fields 'difficulty').tag -eq $Tag) "the game has $Tag"
+}
+
+# The next suspect, put facing the player $Dist cm off and free to move.
+function Get-Facing([double]$Dist = 500) {
+    for ($try = 0; $try -lt 6; $try++) {
+        $id = Get-Suspect
+        if ($null -eq $id) { return $null }
+        $r = Stage "place shooter=$id target=player dist=$Dist covermin=0.95 seed=$(++$script:seed)" 120
+        if (-not $r.Ok) { continue }
+        [void](Stage "hold who=$id on=0")
+        return $id
+    }
+    return $null
+}
+# As a player sneaks up: the suspect watches the other way while you are out of sight, then
+# you are behind them.
+function Get-Unaware([double]$Dist = 350) {
+    for ($try = 0; $try -lt 6; $try++) {
+        $id = Get-Suspect
+        if ($null -eq $id) { return $null }
+        $r = Stage "place shooter=$id target=player dist=$Dist covermin=0.95 seed=$(++$script:seed) apart=1" 120
+        if (-not $r.Ok) { continue }
+        $at = (ConvertFrom-StageText $r.Message).at
+        [void](Stage "face who=$id pos=$at turn=180")
+        Start-Sleep -Seconds 4
+        [void](Stage "teleport who=player pos=$at")
+        [void](Stage "face who=player at=$id")
+        return $id
+    }
+    return $null
+}
+function Test-GivenUp($State) { $State.surrendered -ne '0' -or $State.compliant -ne '0' }
+# Shouts at $Id until they give up or $Most shouts have gone. Returns the last state and how
+# many shouts it took (0: they did not give up).
+function Send-Shouts([int]$Id, [int]$Most) {
+    foreach ($n in 1..$Most) {
+        [void](Stage 'yell who=player')
+        foreach ($i in 1..5) {
+            Start-Sleep -Milliseconds 500
+            $state = Fields "state who=$Id"
+            if (Test-GivenUp $state) { return [pscustomobject]@{ shouts = $n; state = $state } }
+            if ($state.down -ne '0') { return [pscustomobject]@{ shouts = 0; state = $state } }
+        }
+    }
+    return [pscustomobject]@{ shouts = 0; state = $state }
+}
+# Faces suspects one after another and shouts: how many gave up (surprise alone, or told),
+# how many stood firm at some point, and what they did.
+function Measure-Level([string]$Tag, [int]$Suspects = 5, [int]$Shouts = 2) {
+    Open-On $Tag
+    $from = Get-LogMark
+    $tried = 0; $gave = 0; $unasked = 0
+    foreach ($n in 1..$Suspects) {
+        $id = Get-Facing
+        if ($null -eq $id) { break }
+        $tried++
+        Start-Sleep -Milliseconds 1500
+        if (Test-GivenUp (Fields "state who=$id")) { $unasked++; $gave++ }
+        elseif ((Send-Shouts $id $Shouts).shouts -gt 0) { $gave++ }
+        Remove-Suspect $id
+    }
+    $defies = @(Get-Lines $from '\] DEFIES ')
+    $kinds = @($defies | ForEach-Object { if ($_ -match ': (stall|retreat|fight) for ') { $Matches[1] } })
+    $who = @($defies | ForEach-Object { if ($_ -match 'DEFIES (\S+) ') { $Matches[1] } } | Sort-Object -Unique)
+    $out = [pscustomobject]@{ tried = $tried; gave = $gave; unasked = $unasked; stood = $who.Count
+        stall = @($kinds -eq 'stall').Count; retreat = @($kinds -eq 'retreat').Count; fight = @($kinds -eq 'fight').Count }
+    Note "     ${Tag}: $tried faced, $gave gave up within $Shouts shouts ($unasked before a word), $($out.stood) stood firm (stall $($out.stall), back away $($out.retreat), turn on you $($out.fight))"
+    return $out
+}
+
+$out = Join-Path $repo ('out\tests\surrender-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Note "== $Part, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+try {
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 1; 'Features/Company' = 1
+        'Features/Defiance' = 1 }
+    [void](Wait-Log -Pattern '\] stage ready' -Seconds 240 -FromStart)
+
+    if ($Part -in 'all', 'difficulty') {
+        $list = Send-Stage 'difficulty'
+        $tags = @($list.Items | ForEach-Object { (ConvertFrom-StageText $_).tag })
+        Note "     the game lists: $($list.Items -join ' | ')"
+        Assert-That (-not (@($casual, $standard, $hard) | Where-Object { $_ -notin $tags })) 'the game has its three difficulties'
+
+        $c = Measure-Level $casual
+        Assert-That ($c.tried -ge 4) "suspects to shout at on CASUAL ($($c.tried))"
+        Assert-That ($c.stood -eq 0) "nobody stands firm on CASUAL ($($c.stood))"
+        Assert-That (@(Get-Lines 0 "suspects stand up to you as on casual").Count -ge 1) 'CASUAL is read from the game'
+        $s = Measure-Level $standard
+        Assert-That (@(Get-Lines 0 "suspects stand up to you as on standard").Count -ge 1) 'STANDARD is read from the game'
+        $h = Measure-Level $hard
+        Assert-That (@(Get-Lines 0 "suspects stand up to you as on hard").Count -ge 1) 'HARD is read from the game'
+        # Which of them do is chance, and so is what the game's own would have done: that some do
+        # is what can be asked of so few. The odds themselves are unit tested.
+        Assert-That ($s.stood + $h.stood -ge 2) "some stand firm above CASUAL ($($s.stood) on STANDARD, $($h.stood) on HARD)"
+        Assert-That ($h.stood -ge 1) "  on HARD too ($($h.stood) of $($h.tried))"
+    }
+
+    if ($Part -in 'all', 'ambush') {
+        # Sneaking up and shouting still works on HARD.
+        Open-On $hard
+        $from = Get-LogMark
+        $tried = 0; $gave = 0
+        foreach ($n in 1..6) {
+            $id = Get-Unaware
+            if ($null -eq $id) { break }
+            $tried++
+            Start-Sleep -Milliseconds 300
+            if ((Send-Shouts $id 2).shouts -gt 0 -or (Test-GivenUp (Fields "state who=$id"))) { $gave++ }
+            Remove-Suspect $id
+        }
+        Assert-That ($tried -ge 4 -and $gave -ge 1) "caught from behind on HARD, some still give up ($gave of $tried)"
+        @(Get-Lines $from '\] (SURRENDER|DEFIES) ') | ForEach-Object { Note "     $($_ -replace '^.*?\] ', '')" }
+    }
+
+    if ($Part -in 'all', 'stand') {
+        Open-On $hard
+        # One way at a time, and nothing talks anyone out of it: the surprise surrender off,
+        # every stand certain (all but 1 in 20) and long.
+        Set-Setting 'Features' 'SurpriseSurrender' 0
+        foreach ($pair in @(@('stand_firm', '1, 1'), @('again', '1, 1'), @('surprise_loss', 0), @('behind_keeps', 1),
+                @('wound_loss', 0), @('morale_loss', 0), @('unarmed_keeps', 1), @('hold_seconds', '8, 8'))) {
+            Set-Setting 'resolve' $pair[0] $pair[1]
+        }
+
+        # With nothing in their hands the game has them give up the moment they face you: the
+        # plainest case of being talked down, and of not being.
+        Set-Setting 'resolve' 'hard_choice' '1, 0, 0'
+        $held = $false
+        foreach ($try in 1..4) {
+            $id = Get-Suspect
+            if ($null -eq $id) { break }
+            [void](Stage "disarm who=$id")
+            $from = Get-LogMark   # facing you is enough for them: they may make up their mind at once
+            if (-not (Stage "place shooter=$id target=player dist=350 covermin=0.95 seed=$(++$script:seed)" 120).Ok) { continue }
+            [void](Stage "hold who=$id on=0")
+            [void](Stage 'yell who=player')
+            Start-Sleep -Seconds 4
+            $state = Fields "state who=$id"
+            $said = @(Get-Lines $from 'DEFIES .*: stall ').Count
+            Note "     disarmed, told to give up: stood firm $said, given up $($state.surrendered)/$($state.compliant)"
+            if ($said -and -not (Test-GivenUp $state)) { $held = $true }
+            Remove-Suspect $id
+            if ($held) { break }
+        }
+        Assert-That $held 'one standing firm does not give up, unarmed and told to'
+
+        Set-Setting 'resolve' 'stand_firm' '0, 0'
+        Set-Setting 'resolve' 'per_friend' 0
+        $from = Get-LogMark
+        $gave = 0; $tried = 0
+        foreach ($try in 1..3) {
+            $id = Get-Suspect
+            if ($null -eq $id) { break }
+            [void](Stage "disarm who=$id")
+            if (-not (Stage "place shooter=$id target=player dist=350 covermin=0.95 seed=$(++$script:seed)" 120).Ok) { continue }
+            [void](Stage "hold who=$id on=0")
+            $tried++
+            if ((Send-Shouts $id 3).shouts -gt 0) { $gave++ }
+            Remove-Suspect $id
+        }
+        Assert-That (@(Get-Lines $from '\] DEFIES ').Count -eq 0) 'with no chance of standing firm nobody does'
+        Assert-That ($tried -ge 1 -and $gave -ge 1) "and they give up ($gave of $tried)"
+
+        Set-Setting 'resolve' 'stand_firm' '1, 1'
+        Set-Setting 'resolve' 'hard_choice' '0, 1, 0'
+        $backed = $false
+        foreach ($try in 1..5) {
+            $id = Get-Facing 350
+            if ($null -eq $id) { break }
+            $before = Point (Fields "state who=$id").pos
+            $you = Point (Fields 'state who=player').pos
+            $from = Get-LogMark
+            [void](Stage 'yell who=player')
+            Start-Sleep -Seconds 1
+            if (-not @(Get-Lines $from 'DEFIES .*: retreat ').Count) { Remove-Suspect $id; continue }   # nowhere to go
+            $far = 0.0; $given = $false
+            foreach ($i in 1..14) {
+                Start-Sleep -Milliseconds 500
+                $state = Fields "state who=$id"
+                if (Test-GivenUp $state) { $given = $true; break }
+                $far = [math]::Max($far, (Gap $you (Point $state.pos)) - (Gap $you $before))
+            }
+            Note ('     told to give up, backed off {0:0} cm (given up: {1})' -f $far, $given)
+            Remove-Suspect $id
+            if ($far -ge 150) { $backed = $true; break }
+        }
+        Assert-That $backed 'one told to give up backs away from you'
+
+        Set-Setting 'resolve' 'hard_choice' '0, 0, 1'
+        $turned = $false
+        foreach ($try in 1..5) {
+            $id = Get-Facing 400
+            if ($null -eq $id) { break }
+            [void](Stage "face who=$id at=player turn=90")   # side on: turning to you is theirs
+            $from = Get-LogMark
+            $fired = [int](Fields "state who=$id").fired
+            [void](Stage 'yell who=player')
+            Start-Sleep -Seconds 1
+            if (-not @(Get-Lines $from 'DEFIES .*: fight ').Count) { Remove-Suspect $id; continue }
+            Start-Sleep -Seconds 3
+            $state = Fields "state who=$id"
+            $mind = Fields "mind who=$id"
+            $shot = [int]$state.fired - $fired
+            Note "     turned on you: aiming=$($mind.aiming) rounds=$shot given up=$($state.surrendered)/$($state.compliant) stand=$($mind.stand)"
+            Assert-That (-not (Test-GivenUp $state)) 'one who turns on you does not give up meanwhile'
+            Assert-That ($mind.aiming -eq '1' -or $shot -gt 0) '  and brings the weapon to bear'
+            # Hurt, the stand is over and a shout can work again.
+            $from = Get-LogMark
+            [void](Stage "set who=$id health=0.5")
+            Start-Sleep -Seconds 1
+            Assert-That (@(Get-Lines $from 'stand over, .*: hurt').Count -ge 1) 'wounding them ends the stand'
+            Remove-Suspect $id
+            $turned = $true
+            break
+        }
+        Assert-That $turned 'one told to give up turns on you'
+    }
+
+    if ($Part -in 'all', 'company') {
+        Open-On $standard
+        Set-Setting 'Features' 'Defiance' 0
+        Set-Setting 'Features' 'SurpriseSurrender' 0
+        # Contact lasts though you step out of sight, so that nobody is shooting: gunfire beside
+        # them frightens them far more than company calms.
+        Set-Setting 'company' 'contact_seconds' 120
+        $lead = Get-Suspect; $a = Get-Suspect; $b = Get-Suspect
+        Assert-That ($null -ne $b) 'three suspects to gather'
+        [void](Stage "place shooter=$lead target=player dist=700 covermin=0.95 seed=7" 120)
+        Remove-Suspect @($script:castInPlay | Where-Object { $_ -ne $lead -and $_ -ne $a -and $_ -ne $b })
+        Start-Sleep -Seconds 2
+        Assert-That (Stage "hide who=player from=$lead min=600 max=2500").Ok 'you get out of their sight'
+        # Stress set high and morale low, then let go: what is left some seconds on says how
+        # fast they came back.
+        function Measure-Calm {
+            [void](Stage "set who=$lead stress=0.9 morale=0.4")
+            Start-Sleep -Milliseconds 600
+            [void](Stage "set who=$lead stress=-1 morale=-1")
+            Start-Sleep -Seconds 8
+            return Fields "mind who=$lead"
+        }
+        $alone = Measure-Calm
+        Assert-That ($alone.company -eq '0' -and [double]$alone.contact -ge 0) "in contact and alone (company $($alone.company), contact $($alone.contact) s ago)"
+        $at = Point (Fields "state who=$lead").pos
+        $you = Point (Fields 'state who=player').pos
+        $dx = $you[0] - $at[0]; $dy = $you[1] - $at[1]; $len = [math]::Sqrt($dx * $dx + $dy * $dy)
+        $from = Get-LogMark
+        $before = Fields "mind who=$lead"
+        foreach ($pair in @(@($a, 160), @($b, -160))) {
+            $p = @(($at[0] - $dy / $len * $pair[1]), ($at[1] + $dx / $len * $pair[1]), $at[2])
+            [void](Stage "hold who=$($pair[0])")
+            [void](Stage "teleport who=$($pair[0]) pos=$(Join-Point $p) nav=1")
+            [void](Stage "face who=$($pair[0]) at=$lead")
+        }
+        Start-Sleep -Seconds 1
+        $after = Fields "mind who=$lead"
+        $joins = @(Get-Lines $from "company: $((Fields "state who=$lead").name) joined by ")
+        $joins | ForEach-Object { Note "     $($_ -replace '^.*?\] ', '')" }
+        Note "     as they arrive: stress $($before.stress) -> $($after.stress), game morale $($before.gamemorale) -> $($after.gamemorale), company $($after.company)"
+        Assert-That ([int]$after.company -ge 1) "company is counted ($($after.company))"
+        Assert-That ($joins.Count -ge 1) 'and said to have joined'
+        Assert-That ([double]$after.gamemorale - [double]$before.gamemorale -ge 0.07 -or [double]$before.gamemorale -ge 0.9) `
+            "the game's morale goes up as they arrive ($($before.gamemorale) -> $($after.gamemorale))"
+        $together = Measure-Calm
+        Note "     8 s after stress 0.9, morale 0.4. Alone: $($alone.stress), $($alone.morale). With company $($together.company): $($together.stress), $($together.morale)"
+        Assert-That ([double]$together.stress -lt [double]$alone.stress - 0.08) "stress wears off faster with company ($($together.stress) against $($alone.stress))"
+        Assert-That ([double]$together.morale -gt [double]$alone.morale + 0.08) "morale comes back faster with company ($($together.morale) against $($alone.morale))"
+        Set-Setting 'Features' 'Company' 0
+        $off = Measure-Calm
+        Note "     Company=0, the same two beside them: $($off.stress), $($off.morale)"
+        Assert-That ($off.company -eq '0' -and [double]$off.stress -gt [double]$together.stress + 0.08 -and
+            [double]$off.morale -lt [double]$together.morale - 0.08) 'with Company=0, as before this, they are no help'
+    }
+
+    $unread = @((Get-SessionLog) | Where-Object { $_ -match '\] NeoAI\.ini \[' })
+    Assert-That ($unread.Count -eq 0) "the settings file is understood ($($unread | Select-Object -First 3))"
+    $faults = @((Get-SessionLog) | Where-Object { $_ -cmatch 'FAULT|NeoAI disabled|C\+\+ exception' })
+    Assert-That ($faults.Count -eq 0) "no faults ($($faults.Count))"
+}
+finally {
+    try { Note "log: $(Save-SessionLog $out)" } catch { Note "log not saved: $_" }
+    Stop-GameTest
+}
+
+if ($failures.Count) { Note "FAIL: $($failures.Count) of the surrender checks"; exit 1 }
+Note 'PASS'
