@@ -1157,8 +1157,26 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         // shipping code keeps them after the flags).
         float surrenderedFor = 0;
         std::memcpy(&surrenderedFor, reinterpret_cast<const std::uint8_t*>(who->actor) + 0x1228, sizeof surrenderedFor);
+        // The walk itself: the path follower's state, how the body is moving, and where the
+        // activity is bound (its state and location, as the shipping code keeps them).
+        char walk[120] = "move=- mode=- max=- acts=- goal=-";
+        if (brain) {
+            auto* movement = who->actor->CharacterMovement;
+            std::uint8_t state = 0;
+            SDK::FVector goal{};
+            if (game::IsAlive(activity)) {
+                std::memcpy(&state, reinterpret_cast<const std::uint8_t*>(activity) + 0x1dc, sizeof state);
+                std::memcpy(&goal, reinterpret_cast<const std::uint8_t*>(activity) + 0x130, sizeof goal);
+            }
+            const neoai::Vec3 to = game::ToCore(goal);
+            std::snprintf(walk, sizeof walk, "move=%d mode=%d max=%.0f acts=%d goal=%.0f,%.0f,%.0f",
+                          static_cast<int>(brain->GetMoveStatus()),
+                          game::IsAlive(movement) ? static_cast<int>(movement->MovementMode) : -1,
+                          game::IsAlive(movement) ? movement->MaxWalkSpeed : 0.0f, static_cast<int>(state), to.x, to.y,
+                          to.z);
+        }
         Reply(c, "ok", "activity=%s aware=%d queued=%d combatMove=%s montage=%s held=%s stunned=%d flashStun=%d "
-              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s surr=%d complete=%d for=%.1f",
+              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s surr=%d complete=%d for=%.1f %s",
               game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
               brain ? static_cast<int>(brain->GetAwarenessState()) : -1,
               brain ? brain->ActivityQueue.Num() : 0, game::IsAlive(move) ? game::ClassName(move).c_str() : "-",
@@ -1167,7 +1185,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
               static_cast<int>(who->actor->IsStunnedWith(SDK::EStunType::ST_Flash)), static_cast<int>(who->Blinded()),
               who->health, who->fired, who->location.x, who->location.y, who->location.z, dest,
               static_cast<int>(who->actor->bSurrendered), static_cast<int>(who->actor->bSurrenderComplete),
-              surrenderedFor);
+              surrenderedFor, walk);
     } else if (c.verb == "exitpath") {
         // Where "Move To Exit" takes them from here, and the way the game finds to it, with its
         // own filter for that order and without.
