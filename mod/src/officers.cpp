@@ -1,0 +1,440 @@
+#include "officers.h"
+
+#include <Windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include <neoai/following.h>
+
+#include "config.h"
+#include "director.h"
+#include "game.h"
+#include "hook.h"
+#include "log.h"
+#include "natives.h"
+#include "orders.h"
+#include "rooms.h"
+
+namespace mod::officers {
+namespace {
+
+using Officer = SDK::ASWATCharacter;
+using neoai::Following;
+
+// The game's build 5.3.2 (v1.6.1).
+constexpr std::size_t kActivityCharacter = 0x208;  // UBaseActivity: whose it is
+constexpr std::size_t kActivityGoal = 0x130;       // ...where it takes them
+constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
+constexpr std::size_t kSearchActivity = 0xB10;     // ASWATController
+constexpr std::size_t kSearchRoomOnly = 0x269;     // USearchAndSecureActivity
+constexpr std::size_t kSearchCount = 0x2B0;
+constexpr std::size_t kSearchTarget = 0x2B8;
+constexpr int kSquadLimit = 16;
+
+// A TArray as it lies in memory.
+struct Array {
+    void* data;
+    std::int32_t num, max;
+};
+
+bool g_off = false;             // a fault: the game's own ways until it restarts
+bool g_declining = false;       // inside the game's look for things to secure
+Officer* g_trapFor = nullptr;   // inside what follows from this one finding a trap
+Following g_orders;             // who was last told something of their own
+
+bool Active() {
+    return !g_off && !Disabled() && director::Changing();
+}
+
+void Fault() {
+    g_off = true;
+    Log("Officers: a fault; orders and what follows from them are the game's until it restarts");
+}
+
+SDK::USWATManager* Manager(SDK::UWorld* world) {
+    auto* manager = static_cast<SDK::USWATManager*>(
+        SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
+    return game::IsAlive(manager) ? manager : nullptr;
+}
+
+SDK::ASWATController* Controller(const Officer* officer) {
+    auto* controller = officer->Controller;
+    return game::IsAlive(controller) && game::IsA(controller, SDK::ASWATController::StaticClass())
+               ? static_cast<SDK::ASWATController*>(controller)
+               : nullptr;
+}
+
+Following::Officer Id(const Officer* officer) {
+    return reinterpret_cast<Following::Officer>(officer);
+}
+
+template <class T>
+T Read(const void* object, std::size_t at) {
+    T value;
+    std::memcpy(&value, static_cast<const std::uint8_t*>(object) + at, sizeof value);
+    return value;
+}
+
+// ---------------------------------------------------------------------------------------
+// Falling in is not securing
+//
+// The game looks now and then for people to restrain and evidence to collect, and gives the
+// job to the nearest officer who is falling in, holding or covering.
+
+using SecureFn = void(__fastcall*)(void* manager, void* a, void* b, void* c);
+using GiveFn = std::uint64_t(__fastcall*)(SDK::UBaseActivity* activity, Officer* officer, std::uint64_t queue,
+                                          std::uint64_t extra);
+SecureFn g_secure = nullptr;
+GiveFn g_give = nullptr;
+
+// Whether this is a job that would take `officer` out of a Fall In.
+bool Declined(SDK::UBaseActivity* activity, Officer* officer) {
+    bool declined = false;
+    __try {
+        if (game::IsAlive(activity) && game::IsAlive(officer) &&
+            game::IsA(officer, SDK::ASWATCharacter::StaticClass()) &&
+            (game::IsA(activity, SDK::UArrestTargetActivity::StaticClass()) ||
+             game::IsA(activity, SDK::UCollectEvidenceActivity::StaticClass()))) {
+            SDK::ASWATController* controller = Controller(officer);
+            declined = controller && game::IsA(controller->CurrentActivity, SDK::UTeamFallinActivity::StaticClass());
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+    return declined;
+}
+
+void __fastcall SecureDetour(void* manager, void* a, void* b, void* c) {
+    const bool before = g_declining;
+    g_declining = Active() && !Cfg().fallInSecures;
+    g_secure(manager, a, b, c);
+    g_declining = before;
+}
+
+std::uint64_t __fastcall GiveDetour(SDK::UBaseActivity* activity, Officer* officer, std::uint64_t queue,
+                                    std::uint64_t extra) {
+    if (g_declining && Declined(activity, officer)) return 0;
+    return g_give(activity, officer, queue, extra);
+}
+
+// ---------------------------------------------------------------------------------------
+// What follows from an order stays with whoever got it
+//
+// The game's follow-ups go to whoever of USWATManager::SwatAI is on the team. For the length
+// of the call that list holds the officers the order is still theirs.
+
+struct Kept {
+    Officer* members[kSquadLimit];
+    int count;
+};
+
+// `body` with only `kept` on the squad list. __finally also runs when a fault unwinds.
+void WithList(Array& list, const Kept& kept, void (*body)(void*), void* context) {
+    void* const data = list.data;
+    const int num = list.num;
+    Officer* before[kSquadLimit];
+    std::memcpy(before, data, num * sizeof(Officer*));
+    __try {
+        std::memcpy(data, kept.members, kept.count * sizeof(Officer*));
+        list.num = kept.count;
+        body(context);
+    } __finally {
+        if (list.data == data && list.num == kept.count) {
+            std::memcpy(data, before, num * sizeof(Officer*));
+            list.num = num;
+        } else {
+            Log("Officers: the squad list changed during a follow-up");
+        }
+    }
+}
+
+// Whom the follow-up of `owner`'s order goes to (following.h): `alone`, or `kept`. False:
+// the whole squad, as the game would.
+bool Choose(SDK::USWATManager* manager, Officer* owner, Officer*& alone, Kept& kept) {
+    const Array& list = reinterpret_cast<const Array&>(manager->SwatAI);
+    if (list.num <= 0 || list.num > kSquadLimit) return false;
+    auto* const* members = static_cast<Officer* const*>(list.data);
+    std::vector<Following::Officer> squad;
+    for (int i = 0; i < list.num; ++i) squad.push_back(Id(members[i]));
+    const std::vector<Following::Officer> chosen = g_orders.Choose(Id(owner), squad);
+    if (chosen.size() == squad.size()) return false;
+    if (chosen.size() == 1 && chosen[0] == Id(owner) && g_orders.Alone(Id(owner))) {
+        alone = owner;
+        return true;
+    }
+    for (const Following::Officer id : chosen) kept.members[kept.count++] = reinterpret_cast<Officer*>(id);
+    return true;
+}
+
+// Choose, with a fault in it leaving the game to it.
+bool Chosen(SDK::USWATManager* manager, Officer* owner, Officer*& alone, Kept& kept) {
+    bool some = false;
+    __try {
+        some = Active() && Cfg().followUps && game::IsAlive(manager) && Choose(manager, owner, alone, kept);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+    return some;
+}
+
+void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), void* context, const char* what) {
+    Officer* alone = nullptr;
+    Kept kept{};
+    if (!Chosen(manager, owner, alone, kept)) {
+        body(context);
+        return;
+    }
+    __try {
+        if (alone) {
+            if (Cfg().trace) Log("Officers: %s stays with the one officer it was ordered of", what);
+            orders::AsOne(manager, alone, body, context);
+        } else if (kept.count > 0) {
+            if (Cfg().trace) Log("Officers: %s goes to the %d still on the order", what, kept.count);
+            WithList(reinterpret_cast<Array&>(manager->SwatAI), kept, body, context);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+}
+
+using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);
+using TrapFn = void(__fastcall*)(std::uint8_t* activity, void* a, void* b, void* c);
+using CharacterTrapFn = std::uint64_t(__fastcall*)(Officer* character, void* a, std::uint64_t b, std::uint64_t c,
+                                                   std::uint64_t d);
+using DisarmFn = std::uint64_t(__fastcall*)(SDK::USWATManager* manager, void* door, std::uint64_t team,
+                                            const void* location);
+FinishedFn g_finishedClearing = nullptr;
+FinishedFn g_finishedSearch = nullptr;
+TrapFn g_breachTrap = nullptr;
+CharacterTrapFn g_characterTrap = nullptr;
+DisarmFn g_disarm = nullptr;
+
+struct Finished {
+    FinishedFn original;
+    SDK::USWATManager* manager;
+    std::uint8_t* activity;
+    void* extra;  // the clear: whether the game ordered it itself. The search: its door
+};
+
+void RunFinished(void* context) {
+    const auto* call = static_cast<const Finished*>(context);
+    call->original(call->manager, call->activity, call->extra);
+}
+
+void AfterActivity(FinishedFn original, SDK::USWATManager* manager, std::uint8_t* activity, void* extra,
+                   const char* what) {
+    Finished call{original, manager, activity, extra};
+    Officer* owner = activity ? Read<Officer*>(activity, kActivityCharacter) : nullptr;
+    Follow(manager, owner, &RunFinished, &call, what);
+}
+
+void __fastcall FinishedClearingDetour(SDK::USWATManager* manager, std::uint8_t* activity, void* automatic) {
+    AfterActivity(g_finishedClearing, manager, activity, automatic, "the search after a clear");
+}
+
+void __fastcall FinishedSearchDetour(SDK::USWATManager* manager, std::uint8_t* activity, void* door) {
+    AfterActivity(g_finishedSearch, manager, activity, door, "the clear of the next room");
+}
+
+void __fastcall BreachTrapDetour(std::uint8_t* activity, void* a, void* b, void* c) {
+    Officer* const before = g_trapFor;
+    g_trapFor = activity ? Read<Officer*>(activity, kActivityCharacter) : nullptr;
+    g_breachTrap(activity, a, b, c);
+    g_trapFor = before;
+}
+
+std::uint64_t __fastcall CharacterTrapDetour(Officer* character, void* a, std::uint64_t b, std::uint64_t c,
+                                             std::uint64_t d) {
+    Officer* const before = g_trapFor;
+    g_trapFor = character;
+    const std::uint64_t result = g_characterTrap(character, a, b, c, d);
+    g_trapFor = before;
+    return result;
+}
+
+struct Disarm {
+    SDK::USWATManager* manager;
+    void* door;
+    std::uint64_t team, result;
+    const void* location;
+};
+
+void RunDisarm(void* context) {
+    auto* call = static_cast<Disarm*>(context);
+    call->result = g_disarm(call->manager, call->door, call->team, call->location);
+}
+
+std::uint64_t __fastcall DisarmDetour(SDK::USWATManager* manager, void* door, std::uint64_t team,
+                                      const void* location) {
+    if (!g_trapFor) return g_disarm(manager, door, team, location);
+    Disarm call{manager, door, team, 0, location};
+    Follow(manager, g_trapFor, &RunDisarm, &call, "disarming a trap");
+    return call.result;
+}
+
+// ---------------------------------------------------------------------------------------
+// Where a Move To went, for the log
+
+using MoveFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t team, const SDK::FVector* at);
+MoveFn g_move = nullptr;
+
+void __fastcall MoveDetour(SDK::USWATManager* manager, std::uint8_t team, const SDK::FVector* at) {
+    __try {
+        if (Cfg().trace && at) Log("Officers: team %d, Move To %.0f,%.0f,%.0f", team, at->X, at->Y, at->Z);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+    g_move(manager, team, at);
+}
+
+// ---------------------------------------------------------------------------------------
+
+std::string Where(const neoai::Vec3& at) {
+    char text[64];
+    snprintf(text, sizeof text, "%.0f,%.0f,%.0f", at.x, at.y, at.z);
+    return text;
+}
+
+neoai::Vec3 VectorAt(const void* object, std::size_t at) {
+    return game::ToCore(Read<SDK::FVector>(object, at));
+}
+
+}  // namespace
+
+void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamType team, int type) {
+    if (one) {
+        g_orders.One(Id(one), marked, type);
+        return;
+    }
+    if (!game::IsAlive(manager)) return;
+    std::vector<Following::Officer> members;
+    for (Officer* officer : manager->SwatAI) {
+        if (game::IsAlive(officer) && (team == SDK::ETeamType::TT_SQUAD || officer->GetTeam() == team)) {
+            members.push_back(Id(officer));
+        }
+    }
+    g_orders.Team(members, type);
+}
+
+void InstallHooks() {
+    if (Hook(0x4DEEC20, "40 55 53 41 55 48 8D 6C 24 B0 48 81 EC 50 01 00 00 4C 8B E9",
+             reinterpret_cast<void*>(&SecureDetour), reinterpret_cast<void**>(&g_secure),
+             "the look for things to secure")) {
+        if (!Hook(0x4DC3580, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 F0 48 8B DA 48 8B F9",
+                  reinterpret_cast<void*>(&GiveDetour), reinterpret_cast<void**>(&g_give),
+                  "the giving of an activity")) {
+            Log("Officers falling in also restrain and collect, as in the game");
+        }
+    }
+    // Non-short-circuit: every mismatch is logged.
+    const bool after =
+        Hook(0x4E11910, "44 88 44 24 18 48 89 54 24 10 55 53 57 41 57 48 8B EC 48 83 EC 78",
+             reinterpret_cast<void*>(&FinishedClearingDetour), reinterpret_cast<void**>(&g_finishedClearing),
+             "what follows a clear") &
+        Hook(0x4E11D50,
+             "40 55 56 57 48 8D AC 24 10 FE FF FF 48 81 EC F0 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4",
+             reinterpret_cast<void*>(&FinishedSearchDetour), reinterpret_cast<void**>(&g_finishedSearch),
+             "what follows a room search");
+    const bool traps =
+        Hook(0x4E06AC0, "48 89 5C 24 18 48 89 74 24 20 55 57 41 54 41 55 41 57 48 8D 6C 24 C9 48 81 EC 90 00 00 00",
+             reinterpret_cast<void*>(&DisarmDetour), reinterpret_cast<void**>(&g_disarm), "the order to disarm") &&
+        Hook(0x4D95E20, "48 89 5C 24 18 55 56 57 48 8B EC 48 83 EC 70 4C 89 B4 24 98 00 00 00",
+             reinterpret_cast<void*>(&BreachTrapDetour), reinterpret_cast<void**>(&g_breachTrap),
+             "a trap found while breaching") &&
+        Hook(0x4B32780, "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 54 41 55 41 56 41 57 48 8D 6C 24 D1",
+             reinterpret_cast<void*>(&CharacterTrapDetour), reinterpret_cast<void**>(&g_characterTrap),
+             "a trap found at a door");
+    if (!after || !traps) Log("What follows from an order may reach officers it was not given to");
+    Hook(0x4E07830, "40 55 53 56 41 54 48 8D AC 24 28 FD FF FF 48 81 EC D8 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4",
+         reinterpret_cast<void*>(&MoveDetour), reinterpret_cast<void**>(&g_move), "Move To");
+}
+
+// ---------------------------------------------------------------------------------------
+// The test stage
+
+std::vector<std::string> Report(SDK::UWorld* world) {
+    std::vector<std::string> out;
+    SDK::USWATManager* manager = Manager(world);
+    if (!manager) return out;
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(manager);
+    for (Officer* officer : manager->SwatAI) {
+        if (!game::IsAlive(officer)) continue;
+        const neoai::Vec3 at = game::Location(officer);
+        SDK::ASWATController* controller = Controller(officer);
+        const SDK::UBaseActivity* activity = controller ? controller->CurrentActivity : nullptr;
+        if (!game::IsAlive(activity)) activity = nullptr;
+        std::string goal = "-", state = "-";
+        if (activity && activity->Class && activity->Class->Size >= static_cast<int>(kActivityTeamState + 8)) {
+            goal = Where(VectorAt(activity, kActivityGoal));
+            if (game::IsA(activity, SDK::UTeamBaseActivity::StaticClass())) {
+                const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
+                // The squad's own order data lies in the manager; one officer's beside it.
+                if (data) state = data >= bytes && data < bytes + 0xD18 ? "team" : "own";
+            }
+        }
+        const SDK::UObject* search = controller ? Read<SDK::UObject*>(controller, kSearchActivity) : nullptr;
+        int securables = -1, roomOnly = 0;
+        std::string target = "-";
+        if (game::IsAlive(search)) {
+            securables = Read<std::int32_t>(search, kSearchCount);
+            roomOnly = Read<std::uint8_t>(search, kSearchRoomOnly);
+            const auto* object = Read<const SDK::UObject*>(search, kSearchTarget);
+            if (game::IsAlive(object)) target = game::Name(object);
+        }
+        const SDK::UObject* held = officer->GetEquippedItem();
+        char line[640];
+        snprintf(line, sizeof line,
+                 "name=%s team=%d alone=%d pos=%s room=%d held=%s activity=%s queued=%d goal=%s order=%s "
+                 "securables=%d target=%s roomonly=%d",
+                 game::Name(officer).c_str(), static_cast<int>(officer->GetTeam()),
+                 static_cast<int>(g_orders.Alone(Id(officer))),
+                 Where(at).c_str(), rooms::RoomOf(world, at),
+                 game::IsAlive(held) ? game::ClassName(held).c_str() : "-",
+                 activity ? game::ClassName(activity).c_str() : "-", controller ? controller->ActivityQueue.Num() : 0,
+                 goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly);
+        out.push_back(line);
+    }
+    return out;
+}
+
+std::vector<std::string> Securables(SDK::UWorld* world) {
+    std::vector<std::string> out;
+    SDK::AReadyOrNotGameState* state = game::GameState(world);
+    if (!state) return out;
+    for (SDK::AActor* actor : state->AllSecurables) {
+        if (!game::IsAlive(actor)) continue;
+        const neoai::Vec3 at = game::Location(actor);
+        int arrested = 0, down = 0;
+        if (game::IsA(actor, SDK::AReadyOrNotCharacter::StaticClass())) {
+            auto* character = static_cast<SDK::AReadyOrNotCharacter*>(actor);
+            arrested = character->IsArrested();
+            down = character->IsDeadOrUnconscious() ? 2 : character->IsIncapacitated() ? 1 : 0;
+        }
+        char line[320];
+        snprintf(line, sizeof line, "name=%s class=%s arrested=%d down=%d room=%d pos=%s", game::Name(actor).c_str(),
+                 game::ClassName(actor).c_str(), arrested, down, rooms::RoomOf(world, at), Where(at).c_str());
+        out.push_back(line);
+    }
+    return out;
+}
+
+std::vector<std::string> Openings(SDK::UWorld* world) {
+    std::vector<std::string> out;
+    SDK::TArray<SDK::AActor*> found;
+    SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ADoorwayWithoutDoor::StaticClass(), &found);
+    for (SDK::AActor* actor : found) {
+        if (!game::IsAlive(actor) || game::IsA(actor, SDK::ADoor::StaticClass())) continue;
+        SDK::FVector origin{}, extent{};
+        actor->GetActorBounds(false, &origin, &extent, false);
+        const neoai::Vec3 forward = game::Forward(actor);
+        char line[256];
+        snprintf(line, sizeof line, "id=%d pos=%s forward=%.2f,%.2f extent=%.0f,%.0f,%.0f", actor->Index,
+                 Where(game::ToCore(origin)).c_str(), forward.x, forward.y, extent.X, extent.Y, extent.Z);
+        out.push_back(line);
+    }
+    return out;
+}
+
+}  // namespace mod::officers

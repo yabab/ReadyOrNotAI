@@ -8,7 +8,9 @@
 #include <vector>
 
 namespace SDK {
+class ASWATCharacter;
 class UObject;
+class USWATManager;
 class UWorld;
 }
 
@@ -21,6 +23,8 @@ bool Hooked();
 // True once a fault in the menu code has left the game its own menus. The rest of NeoAI
 // runs on.
 bool Failed();
+// Runs `body` with only `officer` on the squad list, as for an order that reaches them alone.
+void AsOne(SDK::USWATManager* manager, SDK::ASWATCharacter* officer, void (*body)(void*), void* context);
 // Once a frame. `live`: in a level NeoAI may change.
 void Frame(SDK::UWorld* world, bool live);
 // The game is about to build its controls screen (W_Options_Controls_UE5): the four member

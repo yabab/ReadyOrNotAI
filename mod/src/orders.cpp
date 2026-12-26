@@ -31,6 +31,7 @@
 #include "hook.h"
 #include "log.h"
 #include "natives.h"
+#include "officers.h"
 #include "sdk.h"
 #include "SDK/UMG_classes.hpp"
 #include "SDK/W_HumanCharacter_HUD_V2_classes.hpp"
@@ -970,12 +971,22 @@ void Weigh(Order& order) {
     }
 }
 
+// Whom an order reaches, for what follows from it (officers.h). From a member's menu it is
+// theirs, whether or not it is marked.
+void Record(const Order& order) {
+    Officer* one = order.officer;
+    if (!one && g_menu.widget.object == order.widget) one = g_menu.member.Get<Officer>();
+    officers::Ordered(order.manager, one, order.officer != nullptr, order.widget->ActiveTeamType,
+                      static_cast<int>(order.command->CommandType));
+}
+
 std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_t queued, std::uint8_t extra) {
     Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false};
     if (Active() && widget && command) {
         Guarded([&] {
             NewPress("order given");
             Weigh(order);
+            if (!order.done && !queued && order.manager && !g_restricting) Record(order);
         });
         // After a fault it is not known whom it was for: nobody gets it.
         order.done = order.done || g_off;
@@ -1011,6 +1022,11 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
         Guarded([&] {
             Step("order carried out: for whom");
             WeighCommand(order);
+            // A queued order takes them when it is carried out, not when it is given.
+            if (fromQueue && order.manager && !g_restricting) {
+                officers::Ordered(order.manager, order.officer, order.officer != nullptr,
+                                  static_cast<SDK::ETeamType>(team), static_cast<int>(command->CommandType));
+            }
         });
         if (g_off) {  // as in IssueDetour
             Shielded([&] { g_game.destroy(command); });
@@ -1559,6 +1575,10 @@ void BeforeControlsScreen(SDK::UObject* screen) {
 
 void FaultNext() {
     g_faultNext = true;
+}
+
+void AsOne(SDK::USWATManager* manager, SDK::ASWATCharacter* officer, void (*body)(void*), void* context) {
+    WithOnly(manager, officer, nullptr, body, context);
 }
 
 void Frame(SDK::UWorld* world, bool live) {

@@ -328,6 +328,8 @@ void Load() {
     Read(L"Features", L"CoverFire", c.coverFire);
     Read(L"Features", L"Tactics", c.tactics);
     Read(L"Features", L"Throwables", c.throwables);
+    Read(L"Officers", L"FallInSecures", c.fallInSecures);
+    Read(L"Officers", L"FollowUps", c.followUps);
     Read(L"Suspects", L"SuspectCoverCap", c.suspectCoverCap);
     Read(L"Suspects", L"UseActivities", c.useActivities);
     Read(L"Suspects", L"VetoStockMoves", c.vetoStockMoves);
