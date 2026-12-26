@@ -67,6 +67,36 @@ float RecoverMorale(float current, float seconds) {
     return 1.0f - (1.0f - Clamp01(current)) * detail::Remaining(seconds, halfLife);
 }
 
+bool InCompany(float distanceCm, bool clearLine, float secondsSinceSeen) {
+    const auto& c = GetTuning().company;
+    if (!(distanceCm >= 0)) return false;
+    if (clearLine && distanceCm <= c.nearCm) return true;
+    return secondsSinceSeen >= 0 && secondsSinceSeen <= c.seenSeconds && distanceCm <= c.awareCm;
+}
+
+int CompanyCounted(int companions) {
+    return std::clamp(companions, 0, static_cast<int>(GetTuning().company.most));
+}
+
+float ArrivalStress(float stress) {
+    return Clamp01(stress) * (1.0f - Clamp01(GetTuning().company.arrivalRelief));
+}
+
+float CompanyStress(float stress, int companions, float seconds) {
+    const float level = Clamp01(stress);
+    const int count = CompanyCounted(companions);
+    if (count == 0) return level;
+    return level * detail::Remaining(seconds, GetTuning().company.stressHalfLifeSeconds / static_cast<float>(count));
+}
+
+float CompanyMorale(float morale, int companions, float seconds) {
+    const float level = Clamp01(morale);
+    const int count = CompanyCounted(companions);
+    if (count == 0) return level;
+    const float halfLife = GetTuning().company.moraleHalfLifeSeconds / static_cast<float>(count);
+    return 1.0f - (1.0f - level) * detail::Remaining(seconds, halfLife);
+}
+
 float ApplySuppression(float current, float missDistance) {
     const auto& s = GetTuning().suppression;
     const float level = Clamp01(current);

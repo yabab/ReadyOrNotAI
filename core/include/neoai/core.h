@@ -517,6 +517,20 @@ float DecaySuppression(float current, float seconds);
 // Delay between noticing a threat and being able to act on it.
 float ReactionSeconds(float surprise, float stress, Skill skill);
 
+// ---- Company -----------------------------------------------------------------
+// Others of one's own side, close by or known to be near, take the edge off while the police
+// are about: one who joins them takes some stress away at once (and MoraleEvent::AllyArrived
+// lifts them), and as long as they stay, stress wears off faster and morale comes back faster.
+// Numbers under [company] in the tuning.
+
+// Whether another of their side this far off counts: close with nothing in between, or seen
+// this recently (negative: not seen).
+bool InCompany(float distanceCm, bool clearLine, float secondsSinceSeen);
+int CompanyCounted(int companions);            // no more than [company] most
+float ArrivalStress(float stress);             // as one joins them
+float CompanyStress(float stress, int companions, float seconds);
+float CompanyMorale(float morale, int companions, float seconds);
+
 // ---- Ammunition --------------------------------------------------------------
 
 // Magazine-by-magazine count, the way the player's works: a reload keeps the partial
@@ -557,6 +571,7 @@ struct SurrenderInput {
     bool threatBehind = false;
     bool outOfAmmo = false;
     float morale = 1;                   // from ApplyMorale
+    float penalty = 0;                  // log-odds off, for the difficulty (neoai/resolve.h)
 };
 float SurrenderChance(const SurrenderInput& input);
 

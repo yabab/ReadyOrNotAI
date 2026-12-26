@@ -112,3 +112,32 @@ TEST(state, ammunition_is_counted_by_the_magazine) {
     CHECK_OP(Ammo(30, 1, 12).Loaded(), ==, 12);
     CHECK_OP(Ammo(30, -1, 99).Total(), ==, 30);
 }
+
+// ---- Company -----------------------------------------------------------------
+
+TEST(state, company_is_those_close_by_or_seen_lately) {
+    CHECK(InCompany(300, true, -1));
+    CHECK(!InCompany(300, false, -1));   // a wall between, and never seen
+    CHECK(InCompany(1500, false, 2));    // seen a moment ago
+    CHECK(!InCompany(1500, true, -1));   // too far to be together, and not seen
+    CHECK(!InCompany(1500, true, 30));   // seen long ago
+    CHECK(!InCompany(5000, true, 0));
+}
+
+TEST(state, company_takes_stress_down_and_lifts_morale) {
+    CHECK_OP(CompanyStress(0.8f, 0, 10), ==, 0.8f);
+    CHECK_OP(CompanyStress(0.8f, 1, 10), <, 0.8f);
+    CHECK_OP(CompanyStress(0.8f, 3, 10), <, CompanyStress(0.8f, 1, 10));
+    CHECK_OP(CompanyStress(0.8f, 9, 10), ==, CompanyStress(0.8f, 3, 10));
+    CHECK_OP(ArrivalStress(0.8f), <, 0.8f);
+
+    CHECK_OP(CompanyMorale(0.4f, 0, 30), ==, 0.4f);
+    CHECK_NEAR(CompanyMorale(0.4f, 1, 30), 0.7f, 0.001f);  // half of what was lost, back
+    CHECK_OP(CompanyMorale(0.4f, 2, 30), >, CompanyMorale(0.4f, 1, 30));
+    CHECK_OP(CompanyMorale(1.0f, 3, 30), ==, 1.0f);
+
+    // However the time is cut up.
+    float stress = 0.8f;
+    for (int i = 0; i < 100; ++i) stress = CompanyStress(stress, 2, 0.1f);
+    CHECK_NEAR(stress, CompanyStress(0.8f, 2, 10), 0.001f);
+}
