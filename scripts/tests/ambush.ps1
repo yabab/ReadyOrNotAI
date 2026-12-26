@@ -1,12 +1,14 @@
 # Suspects lying in wait for a fight they have heard ([Features] Ambush), with the game's own
-# gunfire: the player empties a few rounds where one suspect stood.
+# gunfire, in one mission (-Map: run it on several whose layouts differ): the player empties a
+# few rounds where one suspect stood.
 #   - nobody has set out before a noise;
-#   - others, out of earshot of nothing else, go and hold a place off a doorway or passageway,
+#   - others who hear it go and hold a place off a doorway or passageway on their own floor,
 #     with the gun up on it, out of most of the sight of whoever comes through;
-#   - coming through that way, the player is fired on;
+#   - coming through that way, the player is taken on;
 #   - with Ambush=0 nobody goes.
 # The chance to go is set to 1 and the wait to a second or two, so that one launch says
 # something; the chance itself is unit tested. Exit 1 on any failure. About four minutes.
+param([string]$Map = 'RoN_Tower_BarricadedSuspects_Core')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
@@ -21,12 +23,13 @@ function Assert-That([bool]$Condition, [string]$What) {
 function Get-Ambush([int]$Id) { Fields "ambush who=$Id" }
 function Fire-Shots { foreach ($n in 1..3) { [void](Stage 'trigger secs=0.2' 30); Start-Sleep -Milliseconds 700 } }
 
-$out = Join-Path $repo ('out\tests\ambush-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$short = $Map -replace '^RoN_|_BarricadedSuspects_Core$', ''
+$out = Join-Path $repo ("out\tests\ambush-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Ambush' = 1; 'Features/Tactics' = 1
         'Features/SurpriseSurrender' = 0; 'ambush/join_chance' = '1,1,1,1,1'; 'ambush/delay_max_seconds' = 2
         'ambush/quiet_seconds' = 8 }
-    Open-Mission 'RoN_Dealer_BarricadedSuspects_Core'
+    Open-Mission $Map
     [void](Stage 'god on=1')
     $count = Initialize-Cast
     Assert-That ($count -ge 3) "there are suspects to stage with ($count)"
@@ -35,12 +38,19 @@ try {
     $early = @($ids | Where-Object { (Get-Ambush $_).phase -ne '0' }).Count
     Assert-That ($early -eq 0) "nobody is setting up before anything is heard ($early)"
 
-    # The one whose place the shots come from is taken out of it: the others only hear.
-    $first = $ids[0]
-    $from = Point (Fields "state who=$first").pos
+    # The shots come from where the suspect with the most others within earshot stands, and
+    # that one is taken out of it: the others only hear.
+    $at = @{}
+    foreach ($id in $ids) { $at[$id] = Point (Fields "state who=$id").pos }
+    $first = $ids | Sort-Object -Descending {
+        $mine = $_
+        @($ids | Where-Object { $_ -ne $mine -and (Gap $at[$_] $at[$mine]) -gt 900 -and (Gap $at[$_] $at[$mine]) -lt 3500 }).Count
+    } | Select-Object -First 1
+    $from = $at[$first]
     Remove-Suspect $first
     $ids = @($ids | Where-Object { $_ -ne $first })
     [void](Stage "teleport who=player pos=$(Join-Point $from)")
+    Start-Sleep -Seconds 2   # the game wakes those the player is near
     $mark = Get-LogMark
     Fire-Shots
 
@@ -49,55 +59,68 @@ try {
     $seen = @{}
     $until = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $until) {
+        $going = 0
         foreach ($id in $ids) {
             $a = Get-Ambush $id
             if ($a.phase -ne '0') { $seen[$id] = [int]$a.phase }
-            if ($a.phase -eq '4') { $holding[$id] = $a }
+            if ($a.phase -eq '4') { $holding[$id] = $a } else { $holding.Remove($id) }
+            if ($a.phase -match '^[123]$') { $going++ }
         }
-        $going = @($ids | Where-Object { (Get-Ambush $_).phase -match '^[123]$' }).Count
-        if ($holding.Count -and -not $going) { break }
+        if ($holding.Count -ge 2 -and -not $going) { break }
         Start-Sleep -Seconds 2
     }
     Start-Sleep -Seconds 3   # the gun comes up
     foreach ($line in @(Get-Lines $mark '\] ambush')) { Write-Host "  $($line -replace '^.*?\] ', '')" }
     Assert-That ($seen.Count -ge 1) "some who heard it set out ($($seen.Count) of $($ids.Count))"
-    Assert-That ($holding.Count -ge 1) "one of them takes up a place ($($holding.Count))"
+    Assert-That ($holding.Count -ge 1) "some take up a place ($($holding.Count))"
 
-    $spring = $null
+    $checked = [System.Collections.Generic.List[object]]::new()
+    $doorWays = 0; $openWays = 0; $floors = @{}
     foreach ($id in @($holding.Keys)) {
         $a = Get-Ambush $id
         if ($a.phase -ne '4') { continue }   # moved on since
         $state = Fields "state who=$id"
         $mind = Fields "mind who=$id"
-        $gap = Gap (Point $state.pos) (Point $a.watch)
-        Write-Host ("  suspect {0}: {1:0} cm from the way it watches, muzzle {2} deg off, shows {3}, aiming {4}" -f `
-            $id, $gap, $a.off, $a.shown, $mind.aiming)
+        $watch = Point $a.watch
+        $spot = Point $a.spot
+        $gap = Gap (Point $state.pos) $watch
+        if ([int]$a.doorid -ge 0) { $doorWays++ } else { $openWays++ }
+        $floors[[int][math]::Round($spot[2] / 300.0)] = $true
+        Write-Host ("  suspect {0}: {1:0} cm from the {2} it watches, muzzle {3} deg off, shows {4}, aiming {5}, floor height {6:0}" -f `
+            $id, $gap, $(if ([int]$a.doorid -ge 0) { 'door' } else { 'passageway' }), $a.off, $a.shown, $mind.aiming, $spot[2])
         Assert-That ($mind.aiming -eq '1') "suspect $id has the gun up"
         Assert-That ([double]$a.off -ge 0 -and [double]$a.off -le 25) "suspect $id has it on the way in ($($a.off) deg off)"
         Assert-That ($gap -ge 150 -and $gap -le 1300) "suspect $id stands back from it ($([int]$gap) cm)"
         Assert-That ([double]$a.shown -le 0.75) "suspect $id is not stood in the open to it (shows $($a.shown))"
-        if (-not $spring) { $spring = @{ id = $id; watch = Point $a.watch; at = Point $state.pos } }
+        Assert-That ([math]::Abs($watch[2] - 100 - $spot[2]) -le 130) "suspect $id waits on the floor it watches"
+        $checked.Add([pscustomobject]@{ id = $id; watch = $watch; mid = Point $a.mid; door = [int]$a.doorid })
     }
+    Write-Host "  watched: $doorWays doors, $openWays passageways, on $($floors.Count) floor levels"
 
-    if ($spring) {
-        # Through their doorway, from the far side of it.
-        $dx = $spring.watch[0] - $spring.at[0]; $dy = $spring.watch[1] - $spring.at[1]
+    # Through their way: just inside it, where someone coming in would be.
+    $took = $false
+    foreach ($one in $checked) {
+        if ((Get-Ambush $one.id).phase -ne '4') { continue }
+        $dx = $one.watch[0] - $one.mid[0]; $dy = $one.watch[1] - $one.mid[1]
         $long = [math]::Max(1.0, [math]::Sqrt($dx * $dx + $dy * $dy))
-        $beyond = @(($spring.watch[0] + $dx / $long * 60), ($spring.watch[1] + $dy / $long * 60), $spring.watch[2])
-        $firedBefore = [int](Fields "state who=$($spring.id)").fired
-        [void](Stage "teleport who=player pos=$(Join-Point $beyond)")
+        $inside = @(($one.mid[0] + $dx / $long * 60), ($one.mid[1] + $dy / $long * 60), ($one.watch[2] - 4))
+        if ($one.door -ge 0) {
+            [void](Stage "door id=$($one.door) action=unlock")
+            [void](Stage "door id=$($one.door) action=open")
+        }
+        $firedBefore = [int](Fields "state who=$($one.id)").fired
+        [void](Stage "teleport who=player pos=$(Join-Point $inside)")
         $sprung = $false; $fired = $false
         $until = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $until -and -not ($sprung -and $fired)) {
-            if ((Get-Ambush $spring.id).phase -eq '5') { $sprung = $true }
-            if ([int](Fields "state who=$($spring.id)").fired -gt $firedBefore) { $fired = $true }
+            if ((Get-Ambush $one.id).phase -eq '5') { $sprung = $true }
+            if ([int](Fields "state who=$($one.id)").fired -gt $firedBefore) { $fired = $true }
             Start-Sleep -Milliseconds 400
         }
-        Assert-That ($sprung -or $fired) "suspect $($spring.id) takes the player coming through (sprung $sprung, fired $fired)"
+        Write-Host "  walked in on suspect $($one.id): sprung $sprung, fired $fired"
+        if ($sprung -or $fired) { $took = $true; break }
     }
-    else {
-        Assert-That $false 'nobody held a place long enough to be walked in on'
-    }
+    Assert-That $took 'coming through the way they watch, the player is taken on'
 
     Set-Setting 'Features' 'Ambush' 0
     Start-Sleep -Seconds 10   # quiet long enough for a new episode
