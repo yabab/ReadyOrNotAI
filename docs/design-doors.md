@@ -51,4 +51,6 @@ about half are lockable.
 
 A pulled door is in the state a door is in when someone on the far side opened it, which the AI
 handle as they always have: nothing of theirs is changed. NeoAI's own door handling reads the
-doorway, not which way the leaf went.
+doorway, not which way the leaf went. The check has seen a path found through a pulled door, an
+officer walking through it and closing it, and a door pulled into an officer springing shut as
+the game does.
