@@ -173,6 +173,13 @@ SDK::APlayerController* Controller(SDK::UWorld* world) {
     return game::IsAlive(pc) ? pc : nullptr;
 }
 
+// A game text as one word, for the replies.
+std::string Words(const SDK::FText& text) {
+    std::string out = SDK::UKismetTextLibrary::Conv_TextToString(text).ToString();
+    std::replace(out.begin(), out.end(), ' ', '_');
+    return out;
+}
+
 Agent* ByIndex(Roster& roster, int index) {
     for (Agent* agent : roster.All()) {
         if (agent->index == index) return agent;
@@ -614,6 +621,11 @@ struct Trigger {
     int rounds = 0;
 } g_trigger;
 
+struct Use {
+    bool active = false, released = false;
+    double start = 0;
+} g_use;
+
 // The player fires for a moment, hands off the mouse: how far does the view climb?
 // The player's weapon near a wall. "facewall dist=X" puts the camera X cm from a wall,
 // looking straight at it; "lowready" says what the weapon's distances are and whether it is
@@ -688,6 +700,34 @@ bool Pull(SDK::UWorld* world, Roster& roster, const Command& c) {
     Reply(c, "ok", "climb=%.3f rounds=%d weapon=%s", g_trigger.peak, g_trigger.rounds - ammo,
           game::ClassName(weapon).c_str());
     g_trigger = {};
+    return true;
+}
+
+// Takes the zipcuffs out, and holds the use button, as the player does: "use secs=" holds it
+// that long. True when the command is finished.
+bool HoldUse(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* player = Player(roster);
+    if (!player) {
+        Reply(c, "fail", "no player");
+        g_use = {};
+        return true;
+    }
+    auto* who = static_cast<SDK::APlayerCharacter*>(player->actor);
+    const double now = game::Time(world);
+    if (!g_use.active) {
+        g_use = {true, false, now};
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->PrimaryUse(); }, who);
+        return false;
+    }
+    const float secs = c.Number("secs", 0.1f);
+    if (!g_use.released && now - g_use.start >= secs) {
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->EndPrimaryUse(); }, who);
+        g_use.released = true;
+    }
+    if (now - g_use.start < secs + 0.5) return false;
+    const SDK::UObject* held = who->GetEquippedItem();
+    Reply(c, "ok", "held=%s", game::IsAlive(held) ? game::ClassName(held).c_str() : "-");
+    g_use = {};
     return true;
 }
 
@@ -1409,6 +1449,137 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                       who->location.x, who->location.y, who->location.z, who->health,
                       game::Name(who->actor).c_str());
             }
+        } else if (c.verb == "bodyparts") {
+            // The bone lists the game reads a hit's part from.
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                const auto say = [&](const char* part, const SDK::TArray<SDK::FName>& bones) {
+                    std::string list;
+                    for (int i = 0; i < bones.Num(); ++i) list += (list.empty() ? "" : ",") + bones[i].ToString();
+                    Reply(c, "item", "part=%s bones=%s", part, list.c_str());
+                };
+                const SDK::AReadyOrNotCharacter* a = who->actor;
+                say("head", a->HeadBones), say("upper", a->UpperBody), say("lower", a->LowerBody);
+                say("larm", a->L_Arm), say("rarm", a->R_Arm), say("lhand", a->L_Hand), say("rhand", a->R_Hand);
+                say("lleg", a->L_Leg), say("rleg", a->R_Leg), say("lfoot", a->L_Foot), say("rfoot", a->R_Foot);
+                Reply(c, "ok", "listed");
+            }
+        } else if (c.verb == "aimat") {
+            // Turns the player's view so that the middle of it is on a bone of who's.
+            SDK::APlayerController* pc = Controller(world);
+            const std::string bone = c.Text("bone", "spine_2");
+            if (!who || !pc || !game::IsAlive(pc->PlayerCameraManager) || !game::IsAlive(who->actor->Mesh)) {
+                Reply(c, "fail", "no such character");
+            } else {
+                const neoai::Vec3 at = game::ToCore(who->actor->Mesh->GetSocketLocation(
+                    game::MakeName(std::wstring(bone.begin(), bone.end()).c_str())));
+                const neoai::Vec3 eye = game::ToCore(pc->PlayerCameraManager->GetCameraLocation());
+                const float dx = at.x - eye.x, dy = at.y - eye.y, dz = at.z + c.Number("dz", 0) - eye.z;
+                SDK::FRotator view{};
+                view.Yaw = std::atan2(dy, dx) / kRadians + c.Number("yaw", 0);
+                view.Pitch = std::atan2(dz, std::hypot(dx, dy)) / kRadians + c.Number("pitch", 0);
+                pc->SetControlRotation(view);
+                Reply(c, "ok", "dist=%.0f pitch=%.1f bone=%.0f,%.0f,%.0f", std::hypot(dx, dy), view.Pitch, at.x, at.y,
+                      at.z);
+            }
+        } else if (c.verb == "sheet") {
+            // One character's health, arrest and score sheet.
+            if (!who) Reply(c, "fail", "no such character");
+            else {
+                SDK::AReadyOrNotCharacter* a = who->actor;
+                SDK::UCharacterHealthComponent* pool = a->CharacterHealth;
+                if (game::IsAlive(a) && game::IsA(a, SDK::ACyberneticCharacter::StaticClass())) {
+                    SDK::UScoringComponent* score = static_cast<SDK::ACyberneticCharacter*>(a)->ScoringComponent;
+                    if (game::IsAlive(score)) {
+                        // What has been given is kept in the manager's copy, not the character's.
+                        const SDK::FScoreData* data = &score->ScoringData;
+                        SDK::AScoringManager* manager = SDK::AScoringManager::Get();
+                        const auto groups = game::IsAlive(manager) ? manager->GetScoreGroups()
+                                                                   : SDK::TArray<SDK::FScoreGroup>{};
+                        for (int i = 0; i < groups.Num(); ++i) {
+                            for (const auto* list : {&groups[i].Scores, &groups[i].InactiveScores}) {
+                                for (int j = 0; j < list->Num(); ++j) {
+                                    if ((*list)[j].FromScoringComponent == score) data = &(*list)[j];
+                                }
+                            }
+                        }
+                        const auto& bonuses = data->Bonuses;
+                        for (int i = 0; i < bonuses.Num(); ++i) {
+                            Reply(c, "item", "bonus=%s score=%d given=%d", Words(bonuses[i].ScoreName).c_str(),
+                                  bonuses[i].Score, static_cast<int>(bonuses[i].bGiven));
+                        }
+                        const auto& penalties = data->Penalties;
+                        for (int i = 0; i < penalties.Num(); ++i) {
+                            Reply(c, "item", "penalty=%s score=%d given=%d", Words(penalties[i].ScoreName).c_str(),
+                                  penalties[i].Score, static_cast<int>(penalties[i].bGiven));
+                        }
+                    }
+                }
+                const bool alive = game::IsAlive(pool);
+                if (alive) {
+                    const std::pair<const char*, const SDK::FLimbHealthData*> limbs[] = {
+                        {"head", &pool->Head},         {"rleg", &pool->RightLeg}, {"lleg", &pool->LeftLeg},
+                        {"rarm", &pool->RightArm},     {"larm", &pool->LeftArm}};
+                    for (const auto& [name, limb] : limbs) {
+                        Reply(c, "item", "limb=%s health=%.0f tickets=%d", name, limb->Health, limb->Tickets);
+                    }
+                }
+                Reply(c, "ok",
+                      "health=%.1f max=%.1f status=%d incapable=%d mult=%.2f arrested=%d complete=%d ragdoll=%d "
+                      "down=%d",
+                      alive ? pool->Resource : -1.0f, alive ? pool->MaxResource : -1.0f,
+                      alive ? static_cast<int>(pool->HealthStatus) : -1,
+                      alive ? static_cast<int>(pool->bEnableIncapacitation) : -1,
+                      alive ? pool->IncapacitationHealthMultiplier : -1.0f, static_cast<int>(a->IsArrested()),
+                      static_cast<int>(a->bArrestComplete), static_cast<int>(a->bArrestedAsRagdoll), who->down);
+            }
+        } else if (c.verb == "cuff") {
+            // What the zipcuffs do when the player has finished with them.
+            Agent* by = Player(roster);
+            if (!who || !by) Reply(c, "fail", "no such pair");
+            else {
+                struct Cuffing {
+                    SDK::AReadyOrNotCharacter* who;
+                    SDK::AReadyOrNotCharacter* by;
+                } cuffing{who->actor, by->actor};
+                AsTheGame([](void* context) {
+                    const auto* c2 = static_cast<Cuffing*>(context);
+                    // As the zipcuffs mark somebody they lift off the floor.
+                    if (c2->who->IsIncapacitated() || c2->who->IsDeadOrUnconscious() || c2->who->IsInRagdoll()) {
+                        c2->who->bArrestedAsRagdoll = true;
+                    }
+                    c2->who->ArrestComplete(c2->by, nullptr);
+                }, &cuffing);
+                Reply(c, "ok", "arrested=%d complete=%d", static_cast<int>(who->actor->IsArrested()),
+                      static_cast<int>(who->actor->bArrestComplete));
+            }
+        } else if (c.verb == "ammo") {
+            // The ammunition in who's weapon, by its row in the game's table, as choosing it
+            // in the loadout does.
+            using SetAmmoFn = void(__fastcall*)(SDK::ABaseWeapon*, SDK::FName);
+            static const auto set = reinterpret_cast<SetAmmoFn>(
+                Code(0x49DDB40, "48 89 54 24 10 4C 8B DC 53 57 48 81 EC F8 01 00 00", "SetAmmoType"));
+            SDK::ABaseMagazineWeapon* weapon = who ? who->actor->GetEquippedWeapon() : nullptr;
+            const std::string row = c.Text("row");
+            if (!set || !game::IsAlive(weapon)) Reply(c, "fail", "no weapon");
+            else {
+                int at = -1;
+                std::string rows;
+                for (int i = 0; i < weapon->AmmunitionTypes.Num(); ++i) {
+                    const std::string name = weapon->AmmunitionTypes[i].ToString();
+                    rows += (rows.empty() ? "" : ",") + name;
+                    if (name == row) at = i;
+                }
+                if (row.empty()) Reply(c, "ok", "rows=%s", rows.c_str());
+                else if (at < 0) Reply(c, "fail", "not among %s", rows.c_str());
+                else {
+                    for (int i = 0; i < weapon->Magazines.Num(); ++i) {
+                        weapon->Magazines[i].AmmoType = static_cast<std::uint16_t>(at);
+                    }
+                    set(weapon, weapon->AmmunitionTypes[at]);
+                    Reply(c, "ok", "row=%s rows=%s", row.c_str(), rows.c_str());
+                }
+            }
         } else if (c.verb == "quarry") {
             // Names whom an investigator is after, as the game does when it ties a noise to
             // somebody: it then walks to where that character really is.
@@ -1720,6 +1891,18 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         return true;
     }
     if (c.verb == "trigger") return Pull(world, *roster, c);
+    if (c.verb == "use") return HoldUse(world, *roster, c);
+    if (c.verb == "zipcuffs") {
+        Agent* player = Player(*roster);
+        if (!player) {
+            Reply(c, "fail", "no player");
+            return true;
+        }
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->EquipZipcuffs(); },
+                  player->actor);
+        Reply(c, "ok", "taken out");
+        return true;
+    }
     if (c.verb == "status") {
         Agent* who = Named(*roster, c.Text("who", "player"));
         if (!who) {
@@ -1779,6 +1962,41 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         const SDK::EMatchState match = static_cast<SDK::AReadyOrNotGameState*>(state)->MatchState;
         Reply(c, "ok", "state=%d over=%d", static_cast<int>(match),
               static_cast<int>(match >= SDK::EMatchState::MS_RoundEnded));
+        return true;
+    }
+    if (c.verb == "totals") {  // the mission's score as the game has it
+        struct Totals {
+            int score = 0, pool = 0, penalties = 0, reported = 0, arrested = 0, killed = 0, suspects = 0;
+            int civReported = 0, injured = 0, civKilled = 0, civArrested = 0, civilians = 0;
+        } totals;
+        // As the game's own: the counts pass through the mod's hooks.
+        AsTheGame([](void* context) {
+            auto& t = *static_cast<Totals*>(context);
+            SDK::AScoringManager* manager = SDK::AScoringManager::Get();
+            if (!game::IsAlive(manager)) return;
+            manager->GetTotalScore(&t.score, true);
+            manager->GetTotalScorePool(&t.pool);
+            const auto penalties = manager->GetPenaltyScoreGroups();
+            for (int i = 0; i < penalties.Num(); ++i) t.penalties += penalties[i].PenaltyCount;
+            SDK::AScoringManager::GetSuspectCount(&t.reported, &t.arrested, &t.killed, &t.suspects);
+            SDK::AScoringManager::GetCivilianCount(&t.civReported, &t.injured, &t.civKilled, &t.civArrested,
+                                                   &t.civilians);
+        }, &totals);
+        SDK::AScoringManager* manager = SDK::AScoringManager::Get();
+        if (game::IsAlive(manager)) {
+            const auto penalties = manager->GetPenaltyScoreGroups();
+            for (int i = 0; i < penalties.Num(); ++i) {
+                if (penalties[i].PenaltyCount > 0) {
+                    Reply(c, "item", "penalty=%s score=%d count=%d", Words(penalties[i].GroupName).c_str(),
+                          penalties[i].Score, penalties[i].PenaltyCount);
+                }
+            }
+        }
+        Reply(c, "ok",
+              "score=%d pool=%d penalties=%d suspects=%d arrested=%d killed=%d reported=%d civilians=%d "
+              "civarrested=%d civkilled=%d injured=%d",
+              totals.score, totals.pool, totals.penalties, totals.suspects, totals.arrested, totals.killed,
+              totals.reported, totals.civilians, totals.civArrested, totals.civKilled, totals.injured);
         return true;
     }
     if (c.verb == "god") {
@@ -1851,6 +2069,12 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                 if (share >= 1 && pool->Resource < pool->MaxResource) who->actor->ResetHealth();  // what bleeds too
                 pool->Resource = pool->MaxResource * std::clamp(share, 0.05f, 1.0f);
             }
+        }
+        // max= makes the pool that large and full, so that rounds can be measured on somebody
+        // they do not put down.
+        if (const float max = c.Number("max", 0); max > 0 && !who->down && game::IsAlive(who->actor->CharacterHealth)) {
+            who->actor->CharacterHealth->MaxResource = max;
+            who->actor->CharacterHealth->Resource = max;
         }
         // crouch=1 or 0 holds the stance, crouch=free lets it go.
         if (const std::string crouch = c.Text("crouch"); !crouch.empty()) {

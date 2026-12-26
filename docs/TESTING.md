@@ -342,6 +342,7 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
+| Rounds put down and kill as the game has it | `[Features] Wounds=0`; battle rifle limbs `BattleRifleLimbs=0`; no arrest for the incapacitated `IncapArrest=0` (numbers under `[Wounds]`) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
 | Frame cost | `[Mod]`: `TraceBudget` (line traces a frame), `DecisionsPerFrame` |
@@ -406,6 +407,7 @@ the number of steps that failed:
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `surrender.ps1` | about 10 min | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty` or `stand` for one of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
+| `wounds.ps1` | not timed | your own rounds at suspects and a civilian: AP puts down, JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each

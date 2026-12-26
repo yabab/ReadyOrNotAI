@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <neoai/core.h>
+#include <neoai/wounds.h>
 
 namespace mod {
 
@@ -50,6 +51,15 @@ struct Config {
     bool coverFire = true;        // fire through cover at where they sensed someone
     bool tactics = true;          // push, hold, give ground, take doors, stay together
     bool throwables = true;       // grenades and launchers a suspect carries, used by choice
+    // Wounds (docs/design.md, "Wounds"): these change your own rounds too.
+    bool wounds = true;           // armour-piercing puts people down, hollow points kill more readily
+    bool battleRifleLimbs = true; // battle rifle rounds hurt limbs as they do the torso
+    bool incapArrest = true;      // somebody incapacitated counts as arrested for the score
+
+    // [Wounds]: the numbers of the above.
+    neoai::wounds::Rules woundRules;
+    neoai::wounds::Limbs limbs;
+    bool incapArrestNeedsCuffs = true;  // false: counted as soon as they are down
 
     // [Suspects]: how the above is carried out, so that each part the game may not allow
     // (docs/TESTING.md, the P1-P8 probes) can be turned off on its own.

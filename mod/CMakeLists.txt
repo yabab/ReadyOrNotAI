@@ -63,7 +63,8 @@ add_library(NeoAI SHARED
     src/stage.cpp
     src/tactics.cpp
     src/targeting.cpp
-    src/weapons.cpp)
+    src/weapons.cpp
+    src/wounds.cpp)
 target_include_directories(NeoAI PRIVATE src)
 target_compile_options(NeoAI PRIVATE /W3 /MP /bigobj)
 target_compile_definitions(NeoAI PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
