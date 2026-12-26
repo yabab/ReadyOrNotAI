@@ -6,11 +6,14 @@
 #   - every menu about one officer (their key, looking at them, at a door, TO GENERIC) is
 #     headed "Codename: Name", and the team's menus are not;
 #   - a member's key has the player say the codename, not the team's name;
-#   - with the squad fallen in, "Swap With" reads "N. Codename" for who is N-th in the line;
+#   - with the squad fallen in, or stacked up at a door, "Swap With" reads "N. Codename" for
+#     who is N-th in the queue;
 #   - an order to one officer flashes in [Orders] IndividualColour, a team's order does not;
 #   - Cover and Focus told to one officer are two different orders: Cover takes them out of the
 #     line to watch the spot, Focus only turns them and they stay in it.
-# The log is kept in out\tests as it goes. Exit 1 on any failure.
+# -Map picks the level (RoN_<Name>_BarricadedSuspects_Core); doors and officers' places
+# differ from one to the next. The log is kept in out\tests as it goes. Exit 1 on any failure.
+param([string]$Map)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -63,9 +66,10 @@ function Open-Member([int]$Position) {
 }
 function Get-Squad {
     @((Send-Stage 'squad').Items | ForEach-Object {
-            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=\d+ place=-?\d+ line=(-?\d+) activity=(\S+) pos=\S+ look=(-?\d+) last=(.*?) held=') {
+            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=(\d+) place=(-?\d+) line=(-?\d+) activity=(\S+) pos=\S+ look=(-?\d+) last=(.*?) held=') {
                 [pscustomobject]@{ Name = $Matches[1]; Codename = $Matches[2]; Team = [int]$Matches[3]
-                    Line = [int]$Matches[4]; Activity = $Matches[5]; Look = [int]$Matches[6]; LastName = $Matches[7] }
+                    Area = [int]$Matches[4]; Place = [int]$Matches[5]; Line = [int]$Matches[6]; Activity = $Matches[7]
+                    Look = [int]$Matches[8]; LastName = $Matches[9] }
             }
         })
 }
@@ -122,11 +126,48 @@ function Get-Officer([string]$Codename) { @(Get-Squad | Where-Object { $_.Codena
 # The smallest turn between two headings, in degrees.
 function Get-Turn([double]$From, [double]$To) { [math]::Abs((($To - $From) % 360 + 540) % 360 - 180) }
 
+# Stands the officers on the floor at the player's side of a door, further from it than the
+# player and so out of view; how many could be placed.
+function Move-Squad([string]$Door, [int]$Side) {
+    $placed = 0; $dist = 280
+    foreach ($officer in $officers) {
+        while ($dist -le 1000) {
+            $reply = Send-Stage "atdoor who=$($officer.id) id=$Door side=$Side dist=$dist nav=1" -AllowFail
+            $dist += 90
+            if ($reply.Ok) { $placed++; break }
+        }
+    }
+    Start-Sleep -Seconds 2
+    return $placed
+}
+# A menu's places in the queue of `$Officer` that do not name who holds them. The holder is in
+# the line fallen in, or at the same door on the officer's side (79..82) or the other (83..86);
+# the places to move to (87..90) only have to be written the same way.
+function Test-QueueNames($Menu, $Officer, $Squad) {
+    $seen = 0; $wrong = @()
+    foreach ($entry in $Menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -ge 79 -and $_.Type -le 90 }) {
+        $seen++
+        $place = ($entry.Type - 79) % 4
+        $named = $entry.Text -match "$($place + 1)\. (Alpha|Bravo|Charlie|Delta|Open)" -and $entry.Text -notmatch '[()]\s*(Alpha|Bravo|Charlie|Delta|Open)|(Alpha|Bravo|Charlie|Delta|Open)\s*\)'
+        if ($named -and $entry.Type -le 86) {
+            $holder = if ($Officer.Line -ge 0) { @($Squad | Where-Object { $_.Line -eq $place })[0] }
+            else {
+                $area = $Officer.Area
+                if ($entry.Type -ge 83) { $area = @(0, 2, 1, 4, 3)[$area] }
+                @($Squad | Where-Object { $_.Area -eq $area -and $_.Place -eq $place })[0]
+            }
+            $named = $entry.Text.Contains("$($place + 1). $(if ($holder) { $holder.Codename } else { 'Open' })")
+        }
+        if (-not $named) { $wrong += "'$($entry.Text)' (type $($entry.Type))" }
+    }
+    [pscustomobject]@{ Seen = $seen; Wrong = $wrong }
+}
+
 $positions = @{ Alpha = 0; Bravo = 1; Charlie = 2; Delta = 3 }
 $individual = @(Get-IndividualColour)
 try {
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
-    Open-Mission
+    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $officers = @(Get-Characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
     [void](Send-Stage "park keep=$(($officers | ForEach-Object { $_.id }) -join ',')")
@@ -186,17 +227,10 @@ try {
         Assert-That ($said.Count -eq 1 -and $team.Count -eq 0) `
             "$($officer.Codename)'s key: the player says the codename, not a team's name ($($said.Count), $($team.Count))"
 
-        $seen = 0; $wrong = @()
         $line = @(Get-Squad)
-        foreach ($entry in $menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -ge 79 -and $_.Type -le 82 }) {
-            $seen++
-            $place = $entry.Type - 79
-            $holder = @($line | Where-Object { $_.Line -eq $place })[0]
-            $want = "$($place + 1). $(if ($holder) { $holder.Codename } else { 'Open' })"
-            if ($entry.Text -ne $want) { $wrong += "'$($entry.Text)' for '$want'" }
-        }
-        Assert-That ($seen -eq 4 -and $wrong.Count -eq 0) `
-            "$($officer.Codename)'s Swap With names the line ($seen entries; $($wrong -join ', '))"
+        $queue = Test-QueueNames $menu (@($line | Where-Object { $_.Codename -eq $officer.Codename })[0]) $line
+        Assert-That ($queue.Seen -ge 4 -and $queue.Wrong.Count -eq 0) `
+            "$($officer.Codename)'s Swap With names the line ($($queue.Seen) entries; $($queue.Wrong -join ', '))"
         Close-Menu
         Start-Sleep -Seconds 1
     }
@@ -265,26 +299,46 @@ try {
         Close-Menu
     }
 
-    $doors = @((Send-Stage 'doors near=player range=8000').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) } |
-            Where-Object { $_.open -eq '0' -and $_.locked -eq '0' } | Sort-Object { [double]$_.dist } | Select-Object -First 12)
-    $atDoor = $null
+    # A door where the menu offers Stack Up and where the squad can walk up to it: two at
+    # least must stack up, so that there is a queue.
+    $doors = @((Send-Stage 'doors near=player range=20000').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) } |
+            Where-Object { $_.open -eq '0' -and $_.locked -eq '0' } | Sort-Object { [double]$_.dist } | Select-Object -First 30)
+    $stacked = @(); $tried = 0
     foreach ($door in $doors) {
         foreach ($side in 1, -1) {
             [void](Send-Stage "atdoor who=player id=$($door.id) side=$side dist=150")
             Start-Sleep -Milliseconds 800
             $menu = Invoke-Menu 'team' 'team=5'
-            $atDoor = $menu.BottomText -eq 'TO GENERIC' -and @($menu.Lines | Where-Object { $_.Type -eq 19 }).Count -gt 0
+            $offered = $menu.BottomText -eq 'TO GENERIC' -and @($menu.Lines | Where-Object { $_.Type -eq 19 }).Count -gt 0
             Close-Menu
-            if ($atDoor) { break }
+            if (-not $offered -or (Move-Squad $door.id $side) -lt 2) { continue }
+            $tried++
+            [void](Send-Stage "atdoor who=player id=$($door.id) side=$side dist=150")
+            Start-Sleep -Seconds 1
+            $menu = Invoke-Menu 'member' 'pos=0'
+            $alpha = @(Get-Squad | Where-Object { $_.Codename -eq 'Alpha' })[0]
+            Assert-That ($menu.BottomText -eq 'TO GENERIC' -and $menu.Heading -and $menu.Title -eq (Get-Title $alpha)) `
+                "Alpha's key at door $($door.id): headed '$($menu.Title)'"
+            Close-Menu
+            $menu = Invoke-Menu 'team' 'team=5'
+            if (-not (Press-Order $menu 19)) { Close-Menu; continue }
+            $until = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Seconds 3; $squad = @(Get-Squad) }
+            while (@($squad | Where-Object { $_.Area -eq 0 }).Count -gt 0 -and (Get-Date) -lt $until)
+            $stacked = @($squad | Where-Object { $_.Area -ne 0 })
+            Write-Host "     door $($door.id): $(($squad | ForEach-Object { "$($_.Codename) $($_.Area):$($_.Place)" }) -join ', ')"
+            if ($stacked.Count -ge 2) { break }
+            Close-Menu
         }
-        if ($atDoor) { break }
+        if ($stacked.Count -ge 2 -or $tried -ge 4) { break }
     }
-    Assert-That ([bool]$atDoor) "a door the menu takes as context ($($doors.Count) tried)"
-    if ($atDoor) {
-        $menu = Invoke-Menu 'member' 'pos=0'
-        $alpha = @(Get-Squad | Where-Object { $_.Codename -eq 'Alpha' })[0]
-        Assert-That ($menu.BottomText -eq 'TO GENERIC' -and $menu.Heading -and $menu.Title -eq (Get-Title $alpha)) `
-            "Alpha's key at a door: headed '$($menu.Title)'"
+    Assert-That ($stacked.Count -ge 2) "the squad stacks up at a door ($($stacked.Count) of $($squad.Count) stacked, $($doors.Count) doors listed)"
+    foreach ($officer in $stacked) {
+        $menu = Open-Member $positions[$officer.Codename]
+        $queue = Test-QueueNames $menu $officer @(Get-Squad)
+        Assert-That ($queue.Seen -ge 1 -and $queue.Wrong.Count -eq 0) `
+            "$($officer.Codename), stacked $($officer.Area):$($officer.Place), queue places named ($($queue.Seen) entries; $($queue.Wrong -join ', '))"
+        Assert-That ($menu.Title -eq (Get-Title $officer)) "and headed '$($menu.Title)'"
         Close-Menu
     }
 }

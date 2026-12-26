@@ -16,7 +16,8 @@
 # pointer to the middle of the game window and clicks its middle button there.
 # Where a stack up or the BACK key fails, the same is asked of the game's own menu, so the
 # output says whether the mod or the staging is at fault.
-# Exit 1 on any failure.
+# -Map picks another level (RoN_<Name>_BarricadedSuspects_Core). Exit 1 on any failure.
+param([string]$Map)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -270,7 +271,7 @@ Hide-MemberKeys
 try {
     # Trace: the log then says what the menu code was doing, step by step.
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
-    Open-Mission
+    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
     $officers = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
