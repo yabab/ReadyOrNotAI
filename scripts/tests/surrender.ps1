@@ -59,14 +59,12 @@ function Get-Facing([double]$Dist = 500) {
     }
     return $null
 }
-# As a player sneaks up: somebody not yet worked up watches the other way while you are out
-# of sight, long enough to lose track of where you were, and then you are behind them.
+# As a player sneaks up: they watch the other way while you are out of sight, long enough to
+# lose track of where you were, and then you are behind them.
 function Get-Unaware {
-    for ($try = 0; $try -lt 8; $try++) {
+    for ($try = 0; $try -lt 4; $try++) {
         $id = Get-Suspect
         if ($null -eq $id) { return $null }
-        $state = Fields "state who=$id"
-        if ($state.fired -ne '0' -or [double]$state.stress -ge 0.3) { continue }
         $seed = ++$script:seed
         $r = Stage "place shooter=$id target=player dist=$(300 + 25 * ($seed % 5)) covermin=0.95 seed=$seed apart=1" 120
         if (-not $r.Ok) { continue }
@@ -151,7 +149,7 @@ try {
         Open-On $hard
         $from = Get-LogMark
         $tried = 0; $gave = 0
-        foreach ($n in 1..6) {
+        foreach ($n in 1..8) {
             $id = Get-Unaware
             if ($null -eq $id) { break }
             $tried++

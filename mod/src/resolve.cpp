@@ -63,6 +63,7 @@ bool Police(const Agent& other) {
 
 struct Facing {
     const Agent* nearest = nullptr;  // the officer to deal with
+    neoai::Vec3 at;                  // where they take them to be
     bool sensed = false;             // ...one they have seen or heard, not one a shout stands for
     int officers = 0;                // of them in view
     bool behind = false;
@@ -88,13 +89,16 @@ Facing Around(Roster& roster, const Agent& self, double now) {
         if (distance < closest) {
             closest = distance;
             facing.nearest = other;
+            facing.at = visible || !contact ? other->location : contact->believedLocation;
             facing.sensed = true;
         }
     }
     // Told to give up by someone they cannot place: it is the player's side.
     if (!facing.nearest) {
         for (const Agent* other : roster.All()) {
-            if (other->role == neoai::Role::Player) facing.nearest = other;
+            if (other->role != neoai::Role::Player) continue;
+            facing.nearest = other;
+            facing.at = other->location;
         }
     }
     return facing;
@@ -123,13 +127,13 @@ void Unfocus(Agent& agent) {
     if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.focus) < 50) controller->K2_ClearFocus();
 }
 
-// Turned on the officer: eyes and muzzle on them, and the game's own trigger does the rest.
-void TurnOn(Agent& agent, const Agent& officer) {
+// Turned on the officer: eyes and muzzle their way, and the game's own trigger does the rest.
+void TurnOn(Agent& agent, const neoai::Vec3& at) {
     State& s = agent.stand;
     auto* controller = BrainOf(agent);
     if (!controller) return;
-    controller->K2_SetFocalPoint(game::ToGame(officer.location));
-    s.focus = officer.location;
+    controller->K2_SetFocalPoint(game::ToGame(at));
+    s.focus = at;
     s.focused = true;
     agent.aimUntil = s.until;
 }
@@ -151,10 +155,10 @@ void Begin(SDK::UWorld* world, Agent& agent, const Facing& facing, neoai::Stand 
     s.health = agent.health;
     ++s.stood;
     if (s.what == Defiance::Retreat &&
-        !(facing.nearest && tactics::GiveGround(world, agent, facing.nearest->location, s.until, now))) {
+        !(facing.nearest && tactics::GiveGround(world, agent, facing.at, s.until, now))) {
         s.what = Defiance::Stall;  // nowhere to back away to
     }
-    if (s.what == Defiance::Fight && facing.nearest) TurnOn(agent, *facing.nearest);
+    if (s.what == Defiance::Fight && facing.nearest) TurnOn(agent, facing.at);
     agent.Decide(now, std::string("STANDS FIRM: ") + neoai::DefianceName(s.what));
     Log("DEFIES %s (%s), %s: %s for %.0f s, chance %.0f%%, time %d, %s", game::Name(agent.actor).c_str(),
         agent.archetype.c_str(), told, neoai::DefianceName(s.what), stand.seconds, chance * 100, s.stood,
@@ -276,7 +280,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             if (s.what == Defiance::Fight) {
                 // Followed only while they can tell where the officer is.
                 const Facing facing = Around(roster, *agent, now);
-                if (facing.sensed) TurnOn(*agent, *facing.nearest);
+                if (facing.sensed) TurnOn(*agent, facing.at);
             }
         });
         if (!parts::On(parts::Part::Defiance)) s = {};
