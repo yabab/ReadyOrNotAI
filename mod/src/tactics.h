@@ -113,6 +113,11 @@ std::string Status(Roster& roster, const Agent& agent, double now);  // for the 
 std::string Report();                           // for the log; empty when nothing was done
 void Reset();
 
+// Backs them away from `from`, to a room further off or as far as this one goes, whatever
+// their posture says, and leaves them to think of nothing else until `until`. False when
+// there is nowhere to go, or they cannot be moved.
+bool GiveGround(SDK::UWorld* world, Agent& agent, const neoai::Vec3& from, double until, double now);
+
 // Test staging: carry these out whatever the decisions say.
 bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, double now, std::string& why);
 bool ForceFire(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, int rounds, double now, std::string& why);

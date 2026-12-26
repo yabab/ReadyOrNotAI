@@ -29,6 +29,7 @@
 #include "natives.h"
 #include "orders.h"
 #include "parts.h"
+#include "resolve.h"
 #include "rooms.h"
 #include "tactics.h"
 #include "targeting.h"
@@ -1456,7 +1457,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 Reply(c, "ok",
                       "surprise=%.2f noticed=%.2f mustered=%d blind=%d stress=%.3f gamestress=%.3f skill=%d "
                       "aiming=%d aimflag=%d sights=%.2f placing=%d speed=%.0f surrendered=%d morale=%.3f "
-                      "gamemorale=%.3f surprised=%d contact=%.1f odds=%.2f archetype=%s",
+                      "gamemorale=%.3f surprised=%d contact=%.1f odds=%.2f company=%d stand=%s stood=%d archetype=%s",
                       who->Surprise(now), now - who->noticedAt, static_cast<int>(who->memory.Mustered(now)),
                       static_cast<int>(who->Blinded()), who->stress, body->Stress, static_cast<int>(who->skill),
                       static_cast<int>(body->bAiming), static_cast<int>(body->bAimingAtTarget),
@@ -1465,7 +1466,9 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                       static_cast<int>(who->actor->IsSurrendered()), who->morale,
                       game::IsAlive(nerve) ? nerve->GetMorale() : -1.0f,
                       static_cast<int>(who->surrenderLatched), who->threatAt > 0 ? now - who->threatAt : -1.0,
-                      who->surrenderOdds, who->archetype.c_str());
+                      who->surrenderOdds, who->company,
+                      resolve::Standing(*who, now) ? neoai::DefianceName(who->stand.what) : "-", who->stand.stood,
+                      who->archetype.c_str());
             }
         } else if (c.verb == "aim") {
             // As an ImproveAim verdict does: the sights come up and stay for so long.

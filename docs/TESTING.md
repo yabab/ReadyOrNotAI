@@ -185,6 +185,20 @@ If walks fail (`gives up going` in the log), `UseActivities=0` uses plain move o
 suspects dither between NeoAI's walk and the game's, keep `VetoStockMoves=1`; `RoomMoves=0`
 leaves rooms and doors alone.
 
+## Company, and how hard they are to talk down
+
+* **Company** (`Company`). While the police are about, a suspect or civilian with others of their
+  own side close by, or seen a moment ago, loses stress with each one who joins them and gets
+  some morale back, the game's too; while they stay it wears off faster. `Trace=1` writes a
+  `company:` line.
+* **Difficulty** (`Defiance`). CASUAL plays as it did. On STANDARD a suspect told to give up may
+  not: they stall, back away or turn their gun on you; on HARD far more often and for longer, and
+  catching them out works less surely. Keep telling them, wound them or flash them and it gets
+  easier. The log gets a `DEFIES` line each time. `DefianceLevel` under `[Mod]` picks a level
+  other than the game's.
+
+Passes `surrender.ps1`. By eye: whether one backing away or turning on you looks right.
+
 ## Movement and civilians
 
 `movement.ps1` and `civilians.ps1` pass in staged cases; nobody has played a mission through with
@@ -324,7 +338,7 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
@@ -390,6 +404,7 @@ the number of steps that failed:
 | `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
+| `surrender.ps1` | about 10 min | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty` or `stand` for one of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
 

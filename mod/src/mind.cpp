@@ -4,9 +4,12 @@
 #include <cstdio>
 #include <string>
 
+#include <neoai/tuning.h>
+
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "resolve.h"
 #include "senses.h"
 
 namespace mod::mind {
@@ -86,8 +89,17 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
         self.surrenderOdds = 0;
         return;
     }
+    // Above CASUAL it takes more to make them.
+    input.penalty = resolve::SurprisePenalty(world);
     self.surrenderOdds = neoai::SurrenderChance(input);
-    if (!neoai::WouldSurrender(input, neoai::MixSeed(self.id, 0x6e657276))) return;
+    if (!neoai::WouldSurrender(input, neoai::MixSeed(self.id, 0x6e657276))) {
+        neoai::SurrenderInput easy = input;
+        easy.penalty = 0;
+        if (change && input.penalty > 0 && neoai::WouldSurrender(easy, neoai::MixSeed(self.id, 0x6e657276))) {
+            resolve::Refused(world, roster, self, now);
+        }
+        return;
+    }
 
     if (!change) return;
     self.surrenderLatched = true;
@@ -98,6 +110,52 @@ void ReconsiderSurrender(SDK::UWorld* world, Roster& roster, Agent& self, double
     if (!pressure.empty()) Log("  held up by:%s", pressure.c_str());
     self.Decide(now, "SURRENDER");
     static_cast<SDK::ACyberneticCharacter*>(self.actor)->Surrender();
+}
+
+// Others of their side with them while the police are about (neoai/core.h, Company): each
+// one who joins takes some stress away and lifts them, theirs and the game's, and while they
+// stay it wears off faster.
+void Gather(SDK::UWorld* world, Roster& roster, Agent& self, float seconds, double now) {
+    const auto& c = neoai::GetTuning().company;
+    const double since = now - self.threatAt;
+    if (!Cfg().company || since > c.contactSeconds) {
+        self.company = 0;
+        if (since > c.forgetSeconds) self.joined.clear();
+        return;
+    }
+    int count = 0;
+    for (const Agent* other : roster.All()) {
+        if (other == &self || !other->ai || other->role != self.role || !other->Active() || other->surrenderLatched) continue;
+        const float distance = game::Distance(self.location, other->location);
+        if (distance > std::max(c.awareCm, c.nearCm)) continue;
+        const auto seen = self.others.find(other->id);
+        const float ago = seen != self.others.end() ? static_cast<float>(now - seen->second.last) : -1.0f;
+        // Seen lately they count as it is; the line is only asked about for one who is not.
+        bool together = neoai::InCompany(distance, false, ago);
+        if (!together && distance <= c.nearCm) {
+            together = neoai::InCompany(
+                distance, game::ClearLine(world, game::Eyes(self.actor), game::Eyes(other->actor), self.actor, other->actor),
+                ago);
+        }
+        if (!together) continue;
+        ++count;
+        if (static_cast<int>(self.joined.size()) >= static_cast<int>(c.most) || !self.joined.insert(other->id).second) continue;
+        const float morale = self.morale, stress = self.stress;
+        self.morale = neoai::ApplyMorale(self.morale, neoai::MoraleEvent::AllyArrived, self.skill);
+        if (Cfg().stress) self.stress = neoai::ArrivalStress(self.stress);
+        // The game's own morale too: its surrender is weighed by it.
+        SDK::UMoraleComponent::IncreaseMoraleOnCharacter(static_cast<SDK::ACyberneticCharacter*>(self.actor),
+                                                         neoai::GetTuning().morale.allyArrived,
+                                                         game::MakeName(L"NeoAICompany"));
+        if (Cfg().trace) {
+            Log("company: %s joined by %s at %.0f cm, stress %.2f -> %.2f, morale %.2f -> %.2f",
+                game::Name(self.actor).c_str(), game::Name(other->actor).c_str(), distance, stress, self.stress, morale,
+                self.morale);
+        }
+    }
+    self.company = neoai::CompanyCounted(count);
+    if (Cfg().stress) self.stress = neoai::CompanyStress(self.stress, count, seconds);
+    self.morale = neoai::CompanyMorale(self.morale, count, seconds);
 }
 
 }  // namespace
@@ -142,6 +200,9 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
     }
     // Switched off, the game's value is the truth.
     if (!Cfg().stress) agent.stress = agent.gameStress >= 0 ? agent.gameStress : theirs;
+    // After the game's value is taken in: it goes on raising its own while they are aimed at,
+    // and company is worth something then above all.
+    if (change) Gather(world, roster, agent, seconds, now);
     if (change && Cfg().stress && Cfg().shareStress) {
         if (agent.gameStress < 0) agent.gameStress = theirs;
         cybernetic->Stress = agent.writtenStress = agent.stress;

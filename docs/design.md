@@ -359,6 +359,19 @@ have been (the game's later changes applied to it), to give back on the master s
   halves every `half_life_seconds`.
 * **Reaction delay**: `base_seconds × (1 + surprise_factor × surprise) × (1 + stress_factor × stress)`.
 
+### Company (`[Features] Company`, `[company]`)
+
+While a suspect or civilian is in contact with the police (seen or heard them in the last
+`contact_seconds`), others of their own side count as company when they are within `near_cm` with
+nothing between, or were seen in the last `seen_seconds` within `aware_cm`; at most `most` of them.
+
+    one joins      stress × (1 − arrival_relief), morale + [morale] ally_arrived (NeoAI's and the game's)
+    while there    stress × 0.5^(seconds × n / stress_half_life_seconds)
+                   lost morale × 0.5^(seconds × n / morale_half_life_seconds)
+
+The extra wearing off is applied after the game's own stress is taken in, so it holds while you aim
+at them. A companion counts as joining once until contact has been lost for `forget_seconds`.
+
 ## 6. Surrender
     chance = logistic( base + surprise·S + stress·σ + injury·(1−health) + lost_morale·(1−morale)
                        + per_threat·min(threats,4) − per_ally·min(allies,4)
@@ -374,6 +387,24 @@ at them or being behind them.
 | aimed at by one | 6% | 18% | 43% | 96% |
 
 Ambushed by skill: 97 / 96 / 92 / 84 / 66%.
+
+### Standing firm: difficulty (`[Features] Defiance`, `core/src/resolve.cpp`, `[resolve]`)
+
+The game's difficulty tag picks the level: `Difficulty.Standard.Casual` (menu CASUAL),
+`Difficulty.Standard` (STANDARD), `Difficulty.Standard.Hard` (HARD); any other counts as STANDARD
+and the log says so. CASUAL is left as it was. STANDARD and HARD (the pairs below):
+
+* NeoAI's surprise surrender loses `surprise_penalty` (0.5, 1.4) in log-odds: amateur ambushed from
+  the front 79% / 70% / 49% on CASUAL / STANDARD / HARD, from behind 93 / 88 / 76%.
+* When the game is about to make a suspect give up (after your shout, or unasked for one with no
+  weapon), they first make up their mind: with chance `stand_firm` (0.45, 0.8) they do not, for
+  `hold_seconds` (5, 8). Less when caught out (`surprise_loss`), with you at their back, hurt,
+  shaken or unarmed; a little more with friends about, less with more officers in view; and
+  × `again` (0.6, 0.75) for each time they have already stood firm, so telling them again works.
+* Meanwhile they stall (the game may still hesitate, run or fire as it would), back away (NeoAI
+  walks them to a room further off, or as far back as this one goes) or turn on the officer (eyes
+  and gun on them; the game's own trigger). HARD turns on you far more often (`hard_choice`).
+  Wounding, flashing, gassing or tasing them ends it at once.
 
 ## 7. Fire discipline (`DecideEngagement`; `DecideFire` returns its decision)
 1. Empty magazine: Reload, or Hold without spares.

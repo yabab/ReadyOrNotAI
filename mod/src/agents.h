@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "lean.h"
 #include "movement.h"
 #include "placement.h"
+#include "resolve.h"
 #include "sdk.h"
 #include "search.h"
 #include "tactics.h"
@@ -166,6 +168,11 @@ struct Agent {
     tactics::State tactic;
     movement::State move;
     civilian::State civ;
+    resolve::State stand;
+    // Others of their side with them while the police are about (mind.cpp): how many count
+    // now, and who has joined them so far.
+    int company = 0;
+    std::set<neoai::ActorId> joined;
     // The last shot or blast heard, and where hearing put it (senses.cpp).
     double bangAt = -1000;
     neoai::Vec3 bangPlace;

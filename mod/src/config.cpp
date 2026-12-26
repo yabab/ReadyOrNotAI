@@ -314,6 +314,8 @@ void Load() {
     Read(L"Features", L"Yield", c.yield);
     Read(L"Features", L"CrouchUnderFire", c.crouchUnderFire);
     Read(L"Features", L"Civilians", c.civilians);
+    Read(L"Features", L"Company", c.company);
+    Read(L"Features", L"Defiance", c.defiance);
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
@@ -359,6 +361,7 @@ void Load() {
     Read(L"Mod", L"SightHalfAngle", c.sightHalfAngle);
     Read(L"Mod", L"LostSightSeconds", c.lostSightSeconds);
     Read(L"Mod", L"SurrenderSurprise", c.surrenderSurprise);
+    if (const std::wstring level = Text(L"Mod", L"DefianceLevel"); !level.empty()) c.defianceLevel = Narrow(level);
     Read(L"Mod", L"TraceBudget", c.traceBudget);
     Read(L"Mod", L"DecisionsPerFrame", c.decisionsPerFrame);
     Read(L"Debug", L"Trace", c.trace);

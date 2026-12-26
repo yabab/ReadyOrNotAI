@@ -34,6 +34,8 @@ struct Config {
     bool yield = true;            // out of doorways, the player's way and lines of fire
     bool crouchUnderFire = true;  // get down when rounds come close
     bool civilians = true;        // civilians act on what they have seen and heard (needs senses)
+    bool company = true;          // others of their side about calm them and lift their morale
+    bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
 
     // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
     std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
@@ -90,6 +92,7 @@ struct Config {
     float lostSightSeconds = 1.0f;     // unseen this long before the stock AI is denied a target
 
     float surrenderSurprise = 0.4f;    // surprise needed before NeoAI offers surrender
+    std::string defianceLevel = "auto";  // the difficulty defiance plays to; auto: the game's
     int traceBudget = 200;             // line traces NeoAI may spend in one frame
     int decisionsPerFrame = 4;         // engagement decisions in one frame
 

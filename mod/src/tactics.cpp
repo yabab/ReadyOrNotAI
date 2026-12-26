@@ -35,6 +35,7 @@ constexpr float kShortOf = 450.0f;        // an advance stops this far short of 
 constexpr float kDoorSide = 100.0f;       // where to stand to take a door
 constexpr float kWaitBack = 200.0f;       // ...and this much further back while someone else does
 constexpr float kBodyHeight = 90.0f;      // an actor's location above the floor it stands on
+constexpr float kStepBackGain = 150.0f;   // backing off has to gain this much on them
 constexpr float kMoved = 300.0f;          // the enemy thought this much elsewhere: plan again
 constexpr float kLeaderMoved = 150.0f;
 constexpr float kFacing = 0.7f;           // cosine: facing the way in, near enough
@@ -1430,6 +1431,67 @@ void Reset() {
     g_logged = 0;
     g_nextSquad = 0;
     g_kinds.clear();  // classes belong to the level
+}
+
+namespace {
+
+// Where there is no room further off to go to: the far side of this one, or a few steps away.
+bool StepBack(SDK::UWorld* world, Agent& agent, const Vec3& from, double now) {
+    State& s = agent.tactic;
+    s.path.clear();
+    s.step = 0;
+    s.purpose = Posture::FallBack;
+    s.plannedAt = now;
+    s.unreachable = false;
+    s.enemyAt = from;
+    s.urgency = Urgency::Run;
+    const float gap = Flat(agent.location, from);
+    const Vec3 feet = Floor(agent.location);
+    const Vec3 chest = Up(agent.location, 20);
+    Vec3 best;
+    float gain = kStepBackGain;
+    const auto weigh = [&](const Vec3& point) {
+        const float further = Flat(point, from) - gap;
+        if (further <= gain || std::fabs(point.z - feet.z) > 150) return;
+        // Straight there: no walking round past the officer to get to it.
+        if (!game::ClearLine(world, chest, Up(point, kBodyHeight + 20), agent.actor, nullptr)) return;
+        best = point;
+        gain = further;
+    };
+    const float away = std::atan2(feet.y - from.y, feet.x - from.x);
+    for (const float turn : {0.0f, 0.6f, -0.6f, 1.2f, -1.2f}) {
+        for (const float reach : {600.0f, 350.0f}) {
+            Vec3 floor;
+            const Vec3 point{feet.x + std::cos(away + turn) * reach, feet.y + std::sin(away + turn) * reach, feet.z};
+            if (OnFloor(world, point, floor)) weigh(floor);
+        }
+    }
+    if (gain <= kStepBackGain) return false;
+    s.path.push_back(Step{best});
+    return true;
+}
+
+}  // namespace
+
+bool GiveGround(SDK::UWorld* world, Agent& agent, const Vec3& from, double until, double now) {
+    State& s = agent.tactic;
+    if (!Eligible(agent) || s.task == Task::Throw || agent.blind.active) return false;
+    Known known;
+    known.any = true;
+    known.contact.believedLocation = from;
+    bool begun = false;
+    parts::Run(Part::Tactics, "giving ground", [&] {
+        StopWalk(agent);
+        EndTask(agent);
+        if (!Plan(world, agent, Posture::FallBack, known, now) && !StepBack(world, agent, from, now)) return;
+        Begin(world, agent, now);
+        begun = true;
+    });
+    if (!begun) return false;
+    s.forced = true;
+    s.nextThink = until;
+    ++g_tally.fallBack;
+    return true;
 }
 
 bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, double now, std::string& why) {
