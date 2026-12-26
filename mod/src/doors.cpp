@@ -96,8 +96,7 @@ bool IsName(const SDK::FName& name, const wchar_t* text) { return name == game::
 // The fourth line of a door's prompt is the mod's: the game fills three at most.
 bool LineFree(const SDK::FPlayerActionPromptSlot& slot) {
     return slot.InputActionName.IsNone() ||
-           (slot.InputEvent == SDK::EInputEvent::IE_Repeat && slot.bUseCustomActionText &&
-            IsName(slot.InputActionName, L"Use"));
+           (slot.InputEvent == SDK::EInputEvent::IE_Repeat && IsName(slot.InputActionName, L"Use"));
 }
 
 neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool changing) {
@@ -125,31 +124,40 @@ neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool
     return o;
 }
 
-// The middle of the panel's mesh, where it is now; the doorway's when it has none.
-neoai::Vec3 PanelMiddle(SDK::ADoor* door) {
-    SDK::UStaticMeshComponent* panel = door->DoorStatic;
-    SDK::UStaticMesh* mesh = game::IsAlive(panel) ? panel->StaticMesh : nullptr;
-    if (!game::IsAlive(mesh)) return game::ToCore(door->GetDoorMidLocation());
-    return game::ToCore(SDK::UKismetMathLibrary::TransformLocation(panel->K2_GetComponentToWorld(),
-                                                                   mesh->GetBounds().Origin));
+// How far round the panel is, degrees, the way the level turns.
+float Opened(SDK::ADoor* door) {
+    const SDK::FVector scale = door->GetActorScale3D();
+    const float open = static_cast<float>(door->DoorStatic->RelativeRotation.Yaw);
+    return scale.X * scale.Y < 0 ? -open : open;  // a mirrored door turns the other way
 }
 
-// The leaf as it stands closed: hinged where the panel turns, and lying towards the middle
-// of its mesh once turned back by how far it is open.
+neoai::Vec3 Turned(const neoai::Vec3& at, const neoai::Vec3& hinge, float degrees) {
+    const float turn = degrees / 57.29578f;
+    const float x = at.x - hinge.x, y = at.y - hinge.y;
+    return {hinge.x + x * std::cos(turn) - y * std::sin(turn), hinge.y + x * std::sin(turn) + y * std::cos(turn),
+            hinge.z};
+}
+
+// The middle of the panel, where it is now: its mesh's, or the doorway's swung round with it
+// where the panel has no mesh of its own to ask.
+neoai::Vec3 PanelMiddle(SDK::ADoor* door) {
+    SDK::UStaticMeshComponent* panel = door->DoorStatic;
+    if (!game::IsAlive(panel)) return game::ToCore(door->GetDoorMidLocation());
+    if (game::IsAlive(panel->StaticMesh)) {
+        return game::ToCore(SDK::UKismetMathLibrary::TransformLocation(panel->K2_GetComponentToWorld(),
+                                                                       panel->StaticMesh->GetBounds().Origin));
+    }
+    return Turned(game::ToCore(door->GetDoorMidLocation()), game::ToCore(panel->K2_GetComponentLocation()),
+                  Opened(door));
+}
+
+// The leaf as it stands closed: hinged where the panel turns, and lying towards its middle
+// once turned back by how far it is open.
 neoai::door::Leaf LeafOf(SDK::ADoor* door, const neoai::Vec3& player) {
     SDK::UStaticMeshComponent* panel = door->DoorStatic;
     if (!game::IsAlive(panel)) return {};
     const neoai::Vec3 hinge = game::ToCore(panel->K2_GetComponentLocation());
-    const neoai::Vec3 centre = PanelMiddle(door);
-    if (!game::IsAlive(panel->StaticMesh)) return neoai::door::MakeLeaf(hinge, centre, player);
-    const SDK::FVector scale = door->GetActorScale3D();
-    float open = static_cast<float>(panel->RelativeRotation.Yaw);
-    if (scale.X * scale.Y < 0) open = -open;  // a mirrored door turns the other way
-    const float turn = -open / 57.29578f;
-    const float x = centre.x - hinge.x, y = centre.y - hinge.y;
-    const neoai::Vec3 middle{hinge.x + x * std::cos(turn) - y * std::sin(turn),
-                             hinge.y + x * std::sin(turn) + y * std::cos(turn), hinge.z};
-    return neoai::door::MakeLeaf(hinge, middle, player);
+    return neoai::door::MakeLeaf(hinge, Turned(PanelMiddle(door), hinge, -Opened(door)), player);
 }
 
 std::vector<neoai::door::Leaf> Leaves(const Spot& spot, const neoai::Vec3& player) {
@@ -299,7 +307,8 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
     g_press = {};
 }
 
-// What the line under the prompt says, written once: the component owns the text from then on.
+// The line's own words, written once: the component owns the text from then on. The game
+// puts "HOLD <key> TO" in front, with the key the player has bound, as for its own lines.
 void Write(const Spot& spot) {
     SDK::FPlayerActionPromptSlot& slot = spot.comp->ActionSlot4;
     if (!slot.InputActionName.IsNone()) return;
@@ -307,10 +316,29 @@ void Write(const Spot& spot) {
     slot.InputActionName = game::MakeName(L"Use");
     slot.InputEvent = SDK::EInputEvent::IE_Repeat;
     // Both strings are made by the game, which will free them with the component.
-    slot.CustomActionPromptText = SDK::UKismetTextLibrary::Conv_StringToText(
-        SDK::FString(spot.peek ? L"Pull Peek" : L"Pull Open"));
+    slot.ActionText = SDK::UKismetTextLibrary::Conv_StringToText(
+        SDK::FString(spot.peek ? L"Pull Door Ajar" : L"Pull Door Open"));
     slot.ColorLabel = SDK::UKismetStringLibrary::Concat_StrStr(press.ColorLabel, SDK::FString(L""));
-    slot.bUseCustomActionText = true;
+}
+
+// What the prompt's fourth line shows: markup taken out, spaces as underscores, "-" for
+// nothing. Read off the widget the player sees, for the test stage.
+std::string Drawn(SDK::APlayerCharacter* player, SDK::UInteractableComponent* comp) {
+    SDK::UPlayerActionPromptWidget* line = nullptr;
+    if (comp->bShowActionPromptInWorld) {
+        if (game::IsAlive(comp->IconWidget)) line = comp->IconWidget->PlayerActionPrompt_Widget4;
+    } else if (game::IsAlive(player->HumanCharacterWidget_V2)) {
+        line = player->HumanCharacterWidget_V2->PlayerActionText_Slot_4;
+    }
+    if (!game::IsAlive(line) || !line->IsVisible()) return "-";
+    std::string text;
+    bool tag = false;
+    for (char c : SDK::UKismetTextLibrary::Conv_TextToString(line->GetActionText()).ToString()) {
+        if (c == '<') tag = true;
+        else if (c == '>') tag = false;
+        else if (!tag) text += c == ' ' ? '_' : c;
+    }
+    return text.empty() ? "-" : text;
 }
 
 void Show(SDK::APlayerCharacter* player, bool changing) {
@@ -333,6 +361,10 @@ void Show(SDK::APlayerCharacter* player, bool changing) {
 
 void Fill() {
     if (g_press.fill > 0 && g_press.on.Alive()) g_press.on.comp->CurrentProgress = g_press.fill;
+}
+
+bool OwnsLine(const void* prompt) {
+    return prompt && g_lined.Alive() && static_cast<const void*>(g_lined.comp->IconWidget) == prompt;
 }
 
 void Frame(SDK::UWorld* world, bool changing) {
@@ -388,12 +420,13 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
         side = (mid.x - leaf.hinge.x) * leaf.toward.x + (mid.y - leaf.hinge.y) * leaf.toward.y;
         clear = neoai::door::Clearance({leaf}, at, std::fabs(yaw));
     }
-    char text[700];
+    const std::string drawn = looked ? Drawn(player, spot.comp) : "-";
+    char text[800];
     std::snprintf(
         text, sizeof text,
         "spot=%s offered=%d opens=%d lockcheck=%d oneway=%d sub=%d line=%d yaw=%.1f target=%.1f max=%.0f inc=%.0f "
         "hinge=%.0f,%.0f mid=%.0f,%.0f width=%.0f midside=%.0f clear=%.0f room=%.0f pos=%.0f,%.0f,%.0f locked=%d "
-        "open=%d lockable=%d slot4=%d progress=%.2f down=%d",
+        "open=%d lockable=%d slot4=%d progress=%.2f down=%d trap=%d wedge=%d broken=%d drawn=%.60s",
         !looked ? "none" : spot.peek ? "peek" : "open", static_cast<int>(looked && Offered(o)),
         static_cast<int>(o.pressOpens), static_cast<int>(o.lockCheck), static_cast<int>(door->bOneWay),
         game::IsAlive(door->DriveSubDoor) ? door->DriveSubDoor->Index : 0,
@@ -401,7 +434,9 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
         door->IncrementAngle, leaf.hinge.x, leaf.hinge.y, mid.x, mid.y, leaf.width, side, clear, Room(player), at.x,
         at.y, at.z, static_cast<int>(door->IsLocked()), static_cast<int>(door->IsOpen()),
         static_cast<int>(door->DoorData.bLockable), static_cast<int>(looked ? !LineFree(spot.comp->ActionSlot4) : 0),
-        looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse));
+        looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse),
+        static_cast<int>(door->GetAttachedTrap() != nullptr), static_cast<int>(door->GetAttachedWedge() != nullptr),
+        static_cast<int>(door->IsDoorBroken()), drawn.c_str());
     return text;
 }
 

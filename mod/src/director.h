@@ -35,6 +35,9 @@ void Frame();
 // A press of the use key on a door, before the game acts on it: true when NeoAI answers it
 // later instead (doors.h).
 bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component);
+// The game is about to set or show the fourth line of a floating prompt: true when that
+// prompt is the one NeoAI wrote a line for (doors.h).
+bool OwnsLine(const void* prompt);
 // Called before the game handles the event. Returns true to stop it from happening, which
 // only ever applies to WeaponFired.
 bool OnEvent(Event event, const SDK::UObject* object, void* params);

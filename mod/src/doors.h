@@ -19,6 +19,9 @@ namespace mod::doors {
 // Once a frame: the prompt's line, the press or hold under way, and the player's step back.
 void Frame(SDK::UWorld* world, bool changing);
 
+// True for the floating prompt of the spot whose line is on show (compared, never read).
+bool OwnsLine(const void* prompt);
+
 // At every event: the door's own tick empties a panel's ring, so it is filled again for the
 // HUD, which reads it after.
 void Fill();

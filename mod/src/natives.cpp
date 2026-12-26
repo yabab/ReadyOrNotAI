@@ -117,6 +117,20 @@ constexpr std::uintptr_t kInteractRva = 0x49CBBB0;
 constexpr const char* kInteractBytes =
     "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 40 49 8B E8 48 8B FA 48 8B F1";
 
+// The prompt floating on a thing (the game's World Space Action Prompts setting, on unless the
+// player turned it off) has four lines, set and shown by these two. Both look for the fourth
+// under index 4 where their callers, counting from 0, pass 3, so the game never draws it
+// (docs/design-doors.md). The second addresses are those comparisons: a build that has them
+// right is left alone.
+constexpr std::uintptr_t kLineTextRva = 0x4C64FC0;
+constexpr const char* kLineTextBytes = "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 41 8B D8 48 8B CA";
+constexpr std::uintptr_t kLineShownRva = 0x4C67A40;
+constexpr const char* kLineShownBytes = "40 53 48 83 EC 20 48 8B D9 45 85 C0 74 ?? 41 83 E8 01";
+constexpr std::uintptr_t kLineTextSlipRva[] = {0x4C65020, 0x4C6507F};
+constexpr const char* kLineTextSlip = "83 FB 02 0F 85";
+constexpr std::uintptr_t kLineShownSlipRva = 0x4C67A5A;
+constexpr const char* kLineShownSlip = "41 83 F8 02 0F 85";
+
 // The player's handlers for the use key, down and up (UseKey).
 constexpr std::uintptr_t kUseDownRva[] = {0x4B84C30, 0x4B84CB0};
 constexpr const char* kUseDownBytes[] = {
@@ -612,6 +626,39 @@ void __fastcall InteractDetour(void* useable, SDK::AActor* who, SDK::UObject* co
     if (useable && who && component) Guard(&Pressing, &press);
     if (!press.ours) g_interact(useable, who, component);
 }
+
+using LineTextFn = void(__fastcall*)(void* prompt, void* text, int line);
+using LineShownFn = void(__fastcall*)(void* prompt, char shown, int line);
+LineTextFn g_lineText = nullptr;
+LineShownFn g_lineShown = nullptr;
+
+struct Prompt {
+    void* widget;
+    bool ours;
+};
+
+bool Asking(void* context) {
+    auto* prompt = static_cast<Prompt*>(context);
+    prompt->ours = director::OwnsLine(prompt->widget);
+    return true;
+}
+
+bool Ours(void* widget) {
+    Prompt prompt{widget, false};
+    Guard(&Asking, &prompt);
+    return prompt.ours;
+}
+
+void __fastcall LineTextDetour(void* widget, void* text, int line) {
+    if (line == 3 && Ours(widget)) line = 4;
+    g_lineText(widget, text, line);
+}
+
+void __fastcall LineShownDetour(void* widget, char shown, int line) {
+    // Taking it off is right for any prompt: nothing else can have put it there.
+    if (line == 3 && (!shown || Ours(widget))) line = 4;
+    g_lineShown(widget, shown, line);
+}
 }  // namespace
 
 namespace {
@@ -683,6 +730,14 @@ void InstallNativeHooks() {
 
     g_doorsHooked = Hook(kInteractRva, kInteractBytes, reinterpret_cast<void*>(&InteractDetour),
                          reinterpret_cast<void**>(&g_interact), "a door's use");
+    if (g_doorsHooked && Code(kLineTextSlipRva[0], kLineTextSlip, "the prompt's fourth line") &&
+        Code(kLineTextSlipRva[1], kLineTextSlip, "the prompt's fourth line") &&
+        Code(kLineShownSlipRva, kLineShownSlip, "the prompt's fourth line")) {
+        Hook(kLineTextRva, kLineTextBytes, reinterpret_cast<void*>(&LineTextDetour),
+             reinterpret_cast<void**>(&g_lineText), "a prompt line's text");
+        Hook(kLineShownRva, kLineShownBytes, reinterpret_cast<void*>(&LineShownDetour),
+             reinterpret_cast<void**>(&g_lineShown), "a prompt line's showing");
+    }
 
     Hook(kSpawnRva, kSpawnBytes, reinterpret_cast<void*>(&SpawnDetour), reinterpret_cast<void**>(&g_spawn),
          "the spawning of a round");

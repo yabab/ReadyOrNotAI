@@ -88,14 +88,14 @@ std::map<int, Held> g_held;        // by object index; -1 is the player
 std::vector<neoai::Vec3> g_points;
 Search g_search;
 
-// A use key put down by the `use` command for a set time: which handler, and when it comes up.
+// A use key put down by the `usekey` command for a set time: which handler, and when it comes up.
 struct UseDown {
     int which = 0;
     double until = 0;
 };
 UseDown g_useDown;
 
-// The player's use key, as the game's own handler takes it: see the `use` command.
+// The player's use key, as the game's own handler takes it: see the `usekey` command.
 bool PressUse(SDK::UWorld* world, int which, bool down) {
     SDK::APawn* pawn = SDK::UGameplayStatics::GetPlayerPawn(world, 0);
     if (!game::IsAlive(pawn) || !game::IsA(pawn, SDK::APlayerCharacter::StaticClass())) return false;
@@ -1477,7 +1477,13 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Reply(c, "ok", "at=%.0f,%.0f,%.0f pitch=%.0f far=%.0f", at.x, at.y, at.z, pitch,
                   std::hypot(at.x - eyes.x, at.y - eyes.y));
         }
-    } else if (c.verb == "use") {
+    } else if (c.verb == "promptsin") {
+        // The game's World Space Action Prompts setting, for this run only (nothing is saved):
+        // where=world floats a prompt on its thing, where=hud puts it on the screen.
+        const bool floating = c.Text("where", "world") != "hud";
+        SDK::UBpGameplayHelperLib::UpdateInteractableComponentsWorldSpaceActionPrompts(world, floating);
+        Reply(c, "ok", "prompts=%s", floating ? "world" : "hud");
+    } else if (c.verb == "usekey") {
         // The player's use key where the game window has no focus: down=1 or 0, or for=seconds
         // for a press that comes up by itself.
         const int which = c.Number("which", 1) > 1.5f ? 2 : 1;
@@ -1489,12 +1495,14 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             Reply(c, "ok", "which=%d down=%d", which, static_cast<int>(down));
         }
     } else if (c.verb == "path") {
-        // The way an AI would walk from= one point to= another, on the game's own navmesh.
+        // The way an AI would walk from= one point to= another, on the game's own navmesh;
+        // who= names the one whose size picks that navmesh.
         neoai::Vec3 from, to;
         if (!ReadPoint(c, "from", from) || !ReadPoint(c, "to", to)) Reply(c, "fail", "need from= and to=");
         else {
+            Agent* walker = Named(roster, c.Text("who", "player"));
             SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
-                world, game::ToGame(from), game::ToGame(to), nullptr, {});
+                world, game::ToGame(from), game::ToGame(to), walker ? walker->actor : nullptr, {});
             const bool found = game::IsAlive(path) && path->IsValid();
             Reply(c, "ok", "found=%d partial=%d length=%.0f", static_cast<int>(found),
                   static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0);
