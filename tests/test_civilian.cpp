@@ -48,6 +48,15 @@ TEST(civilian, the_untouchable_are_left_alone) {
     }
 }
 
+TEST(civilian, giving_up_is_for_good) {
+    CHECK(!GivenUp(false, false, false, false));
+    CHECK(GivenUp(false, true, false, false));  // to a shout, the game's doing
+    CHECK(GivenUp(false, false, true, false));  // tied
+    CHECK(GivenUp(false, false, false, true));  // told to by NeoAI
+    // An order to leave takes the surrender off them in the game's eyes; not in NeoAI's.
+    CHECK(GivenUp(true, false, false, false));
+}
+
 TEST(civilian, a_police_shout_comes_first) {
     for (const Temperament temperament : kAll) {
         CivilianInputs in = Nothing(temperament);

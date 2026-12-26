@@ -199,7 +199,9 @@ std::string Describe(const Agent& agent, double now) {
     if (!minding.empty()) text += "\n" + minding;
     const std::string moving = movement::Describe(agent, now);
     if (!moving.empty()) text += "\n" + moving;
-    if (agent.surrenderLatched) {
+    if (agent.gaveUp) {
+        text += agent.compliant ? "\nGAVE UP" : "\ngave up earlier, left to the game (stock AI)";
+    } else if (agent.surrenderLatched) {
         text += agent.compliant ? "\nGAVE UP" : "\ngave up earlier, resisting again (stock AI)";
     } else if (now - agent.decisionAt < 3.0) {
         text += "\n" + agent.decision;

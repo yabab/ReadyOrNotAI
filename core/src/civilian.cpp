@@ -146,6 +146,10 @@ Temperament PickTemperament(bool hostile, std::uint64_t seed) {
     return Temperament::Defiant;
 }
 
+bool GivenUp(bool before, bool surrendered, bool arrested, bool told) {
+    return before || surrendered || arrested || told;
+}
+
 CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDecision& current,
                                 float secondsInState) {
     const CivilianDecision wanted = Wanted(inputs, current);

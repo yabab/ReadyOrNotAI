@@ -70,7 +70,7 @@ bool Police(neoai::Role role) { return role == neoai::Role::Swat || role == neoa
 
 // Someone whose part is already written: given up, in somebody's hands, or a mission's.
 bool Untouchable(const Agent& agent) {
-    if (!agent.Active() || agent.surrenderLatched) return true;
+    if (!agent.Active() || agent.surrenderLatched || agent.gaveUp) return true;
     auto* actor = agent.actor;
     if (actor->IsSurrendered() || actor->IsArrested() || actor->IsBeingArrested() || actor->IsBeingCarried() ||
         actor->IsEscorted()) {
@@ -539,6 +539,7 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
 }
 
 bool MayPlace(const Agent& agent) {
+    if (agent.gaveUp) return false;  // where they go is the player's to say
     if (!Cfg().civilians || agent.role != neoai::Role::Civilian) return true;
     const CivilianState state = agent.civ.decision.state;
     return state == CivilianState::Stock || state == CivilianState::Watch ||
