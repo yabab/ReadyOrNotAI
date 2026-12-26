@@ -1095,7 +1095,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         return true;
     }
     const bool known = c.verb == "cover" || c.verb == "give" || c.verb == "doing" || c.verb == "throwat" ||
-                       c.verb == "firethrough" || c.verb == "activity";
+                       c.verb == "firethrough" || c.verb == "activity" || c.verb == "exitpath";
     if (!known) return false;
     Agent* who = Named(roster, c.Text("who", "player"));
     if (!who) return Reply(c, "fail", "no such character"), true;
@@ -1153,15 +1153,61 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
                 std::snprintf(dest, sizeof dest, "%.0f,%.0f,%.0f", to.x, to.y, to.z);
             }
         }
+        // Of a surrender: given up, its animation finished, and the seconds it has lasted (the
+        // shipping code keeps them after the flags).
+        float surrenderedFor = 0;
+        std::memcpy(&surrenderedFor, reinterpret_cast<const std::uint8_t*>(who->actor) + 0x1228, sizeof surrenderedFor);
         Reply(c, "ok", "activity=%s aware=%d queued=%d combatMove=%s montage=%s held=%s stunned=%d flashStun=%d "
-              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s",
+              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s surr=%d complete=%d for=%.1f",
               game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
               brain ? static_cast<int>(brain->GetAwarenessState()) : -1,
               brain ? brain->ActivityQueue.Num() : 0, game::IsAlive(move) ? game::ClassName(move).c_str() : "-",
               game::IsAlive(montage) ? game::Name(montage).c_str() : "-",
               game::IsAlive(held) ? game::ClassName(held).c_str() : "-", static_cast<int>(who->actor->IsStunned()),
               static_cast<int>(who->actor->IsStunnedWith(SDK::EStunType::ST_Flash)), static_cast<int>(who->Blinded()),
-              who->health, who->fired, who->location.x, who->location.y, who->location.z, dest);
+              who->health, who->fired, who->location.x, who->location.y, who->location.z, dest,
+              static_cast<int>(who->actor->bSurrendered), static_cast<int>(who->actor->bSurrenderComplete),
+              surrenderedFor);
+    } else if (c.verb == "exitpath") {
+        // Where "Move To Exit" takes them from here, and the way the game finds to it, with its
+        // own filter for that order and without.
+        auto* manager = static_cast<SDK::USWATManager*>(
+            SDK::USubsystemBlueprintLibrary::GetWorldSubsystem(world, SDK::USWATManager::StaticClass()));
+        if (!game::IsAlive(manager)) return Reply(c, "fail", "no squad manager"), true;
+        // The point the exit activity walks to (the shipping code reads it from here).
+        SDK::FVector goal{};
+        std::memcpy(&goal, reinterpret_cast<const std::uint8_t*>(manager) + 0x40, sizeof goal);
+        const neoai::Vec3 feet{who->location.x, who->location.y, who->location.z - 90};
+        for (const bool exit : {true, false}) {
+            SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+                world, game::ToGame(feet), goal, who->actor,
+                exit ? SDK::TSubclassOf<SDK::UNavigationQueryFilter>(SDK::UNavQuery_MoveToExit::StaticClass())
+                     : SDK::TSubclassOf<SDK::UNavigationQueryFilter>{});
+            if (!game::IsAlive(path)) {
+                Reply(c, "item", "filter=%s none", exit ? "exit" : "plain");
+                continue;
+            }
+            const int count = path->PathPoints.Num();
+            const neoai::Vec3 end = count ? game::ToCore(path->PathPoints[count - 1]) : neoai::Vec3{};
+            float length = 0;
+            std::string way;
+            for (int i = 0; i < count; ++i) {
+                const neoai::Vec3 point = game::ToCore(path->PathPoints[i]);
+                if (i) length += game::Distance(game::ToCore(path->PathPoints[i - 1]), point);
+                char text[64];
+                std::snprintf(text, sizeof text, "%s%.0f,%.0f,%.0f", i ? ";" : "", point.x, point.y, point.z);
+                way += text;
+            }
+            Reply(c, "item", "filter=%s points=%d partial=%d length=%.0f end=%.0f,%.0f,%.0f path=%s",
+                  exit ? "exit" : "plain", count, static_cast<int>(path->IsPartial()), length, end.x, end.y, end.z,
+                  way.c_str());
+        }
+        const neoai::Vec3 to = game::ToCore(goal);
+        auto* cybernetic = game::IsA(who->actor, SDK::ACyberneticCharacter::StaticClass())
+                               ? static_cast<SDK::ACyberneticCharacter*>(who->actor)
+                               : nullptr;
+        Reply(c, "ok", "goal=%.0f,%.0f,%.0f tried=%d", to.x, to.y, to.z,
+              cybernetic ? static_cast<int>(cybernetic->bTriedToMoveToExit) : -1);
     } else if (c.verb == "throwat" || c.verb == "firethrough") {
         neoai::Vec3 to;
         std::string why;
