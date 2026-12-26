@@ -251,10 +251,27 @@ function Wait-Still([int]$Seconds = 30) {
     } while ((Get-Date) -lt $until)
     return $now
 }
+# Whether looking across a way meets nobody: an order goes to whoever the look meets first.
+function Test-View($Way) {
+    Open-Way $Way
+    Set-AtWay $Way
+    Set-View $Way.From $Way.Beyond
+    [void](Open-Order)
+    $seen = (Send-Stage 'looked').Items -join ' '
+    Close-Menu
+    return $seen -notmatch 'what=Cybernetic'
+}
 function Test-MoveTo {
     $ways = Get-NearWays
-    $chosen = @(@($ways | Where-Object { $_.Door -lt 0 } | Select-Object -First 1)) +
-        @(@($ways | Where-Object { $_.Door -ge 0 } | Select-Object -First 2)) | Where-Object { $_ }
+    $chosen = @(@($ways | Where-Object { $_.Door -lt 0 } | Select-Object -First 1))
+    $doors = 0; $looked = 0
+    foreach ($way in $ways | Where-Object { $_.Door -ge 0 }) {
+        if ($doors -ge 2 -or $looked -ge 8) { break }
+        $looked++
+        if (Test-View $way) { $chosen += $way; $doors++ }
+        else { Note "door $($way.Door): somebody in the way, taking another" }
+    }
+    $chosen = @($chosen | Where-Object { $_ })
     if (-not $chosen) { Skip-Check 'moveto: no ways between rooms'; return }
     $first = $true
     foreach ($way in $chosen) {
