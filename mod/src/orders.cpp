@@ -1063,6 +1063,9 @@ void Pick(Draw& draw) {
     if (it == g_preferred.end() || it->second.officer.Get<Officer>() != character) return;
     auto* weapon = it->second.weapon.Get<SDK::ABaseWeapon>();
     if (!weapon) return;
+    // With a shield out the game leaves the rifle slung; drawing it would put the shield away.
+    SDK::ABaseItem* held = static_cast<Officer*>(character)->GetEquippedItem();
+    if (game::IsAlive(held) && game::IsA(held, SDK::ABallisticsShield::StaticClass())) return;
     const std::vector<SDK::ABaseWeapon*> carried = Weapons(static_cast<Officer*>(character));
     if (std::find(carried.begin(), carried.end(), weapon) == carried.end()) return;
     if (game::IsA(weapon, SDK::ABaseMagazineWeapon::StaticClass()) &&
