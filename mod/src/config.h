@@ -71,6 +71,10 @@ struct Config {
     bool launchers = true;         // fire a launcher a suspect carries
     bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
 
+    // [Officers] (docs/design.md, "SWAT officers").
+    bool fallInSecures = false;    // falling in, they restrain and collect as in the game
+    bool followUps = true;         // what follows from an order stays with whoever got it
+
     // [Grenades]: soldiers and terrorists the game arms without one (kit.h).
     float grenadeChance = 0.15f;  // of each carrying one; 0 gives none
     std::string grenadeItem = "Grenade_Flashbang_V2";

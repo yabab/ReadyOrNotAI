@@ -1,0 +1,466 @@
+# SWAT officers keep to what they were told (docs\design.md, "SWAT officers"):
+#   fallin   Fall In only forms them up: nobody restrains or collects (and with
+#            [Officers] FallInSecures=1 they do again, so the staging is shown to work);
+#   moveto   Move To beyond an opening takes the squad there;
+#   passage  Move -> Clear into a passage clears the room behind it, with nobody left waiting;
+#   alone    one officer sent to clear: what follows stays with them;
+#   search   Search and Secure reaches what there is to secure;
+#   shield   after Equip, Deploy Shield leaves the shield in their hands.
+# One mission with everyone but the officers parked, ordered through the game's own menu.
+# -Only runs some of them. -Stock also does moveto, passage and search with the master
+# switch off, to tell the mod's faults from the game's. Exit 1 on any failure; what could not
+# be staged is said so and is not a pass.
+param([string[]]$Only = @('fallin', 'moveto', 'passage', 'alone', 'search', 'shield'), [switch]$Stock,
+    [string]$Map = '')
+$ErrorActionPreference = 'Stop'
+$Only = @($Only -split ',' | Where-Object { $_ })   # "a,b" also arrives as one string with -File
+Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+$failures = [System.Collections.Generic.List[string]]::new()
+function Assert-That([bool]$Condition, [string]$What) {
+    Write-Host ('{0} {1}' -f $(if ($Condition) { 'ok  ' } else { 'FAIL' }), $What)
+    if (-not $Condition) { $failures.Add($What) }
+}
+function Note([string]$What) { Write-Host "     $What" }
+function Skip-Check([string]$What) { Write-Host "NOT STAGED $What"; $failures.Add("not staged: $What") }
+
+# ---- The menu -----------------------------------------------------------------------------
+function Get-Menu {
+    $items = @((Send-Stage 'menu do=show').Items)
+    $menu = [pscustomobject]@{ Open = $false; Member = 'none'; Lines = @() }
+    if ($items.Count -eq 0 -or $items[0] -notmatch '^open=1 .*member=(\S+)') { return $menu }
+    $menu.Open = $true; $menu.Member = $Matches[1]
+    $menu.Lines = @($items | Select-Object -Skip 1 | ForEach-Object {
+            if ($_ -match '^line=([\d.]+) type=(\d+) subs=(\d+) target=(.*?) target2=(.*?) text=(.*)$') {
+                [pscustomobject]@{ Path = $Matches[1]; Type = [int]$Matches[2]; Subs = [int]$Matches[3]
+                    Text = $Matches[6] }
+            }
+        })
+    return $menu
+}
+function Invoke-Menu([string]$Do, [string]$With = '') {
+    [void](Send-Stage "menu do=$Do $With" -AllowFail)
+    Start-Sleep -Milliseconds 700
+    return Get-Menu
+}
+function Close-Menu { [void](Invoke-Menu 'close') }
+function Format-Menu($Menu) { ($Menu.Lines | ForEach-Object { "$($_.Path):$($_.Type):$($_.Text)" }) -join ' | ' }
+# Picks the first order of `$Types` (in that order of preference) from the open menu. Returns
+# its text, or '' when the menu does not offer any.
+function Use-Order($Menu, [int[]]$Types) {
+    foreach ($type in $Types) {
+        $line = @($Menu.Lines | Where-Object { $_.Subs -eq 0 -and $_.Type -eq $type })[0]
+        if ($line) {
+            foreach ($part in ($line.Path -split '\.')) { [void](Invoke-Menu 'line' "line=$part") }
+            return $line.Text
+        }
+    }
+    return ''
+}
+# The whole squad's menu, or with -Member one officer's, over whatever the player looks at.
+function Open-Order([int]$Member = -1) {
+    Close-Menu
+    if ($script:master) {
+        if ($Member -ge 0) { return Invoke-Menu 'member' "pos=$Member" }
+        [void](Invoke-Menu 'team' 'team=5'); return Get-Menu
+    }
+    [void](Invoke-Menu 'team' 'team=5')   # off: only picks the team
+    return Invoke-Menu 'open'
+}
+function Set-Master([bool]$On) {
+    Close-Menu
+    [void](Send-Stage "master on=$([int]$On)")
+    $script:master = $On
+    Start-Sleep -Seconds 2
+}
+
+# ---- Where things are -----------------------------------------------------------------------
+function Get-Vec([string]$Text) { , [double[]]($Text -split ',') }
+function Format-Vec($V) { '{0:F0},{1:F0},{2:F0}' -f $V[0], $V[1], $V[2] }
+function Get-Flat($A, $B) { [Math]::Sqrt(($A[0] - $B[0]) * ($A[0] - $B[0]) + ($A[1] - $B[1]) * ($A[1] - $B[1])) }
+# How far past the opening at `$Mid` towards `$Beyond` a point lies, in cm.
+function Get-Past($Point, $Mid, $Beyond) {
+    $x = $Beyond[0] - $Mid[0]; $y = $Beyond[1] - $Mid[1]; $length = [Math]::Sqrt($x * $x + $y * $y)
+    (($Point[0] - $Mid[0]) * $x + ($Point[1] - $Mid[1]) * $y) / $length
+}
+function Get-Officers {
+    @((Send-Stage 'officers').Items | ForEach-Object { [pscustomobject](ConvertFrom-StageText $_) })
+}
+function Format-Officers($Officers) {
+    ($Officers | ForEach-Object {
+            "$($_.name -replace '.*_C_', '') r$($_.room) $($_.activity) at $($_.pos) to $($_.goal)$(
+                if ($_.clear -ne '-') { " clear $($_.clear)" })$(if ($_.queued -ne '0') { " +$($_.queued)" })$(
+                if ($_.alone -eq '1') { ' alone' })"
+        }) -join '; '
+}
+function Write-Officers([string]$When) { Note "$($When): $(Format-Officers (Get-Officers))" }
+# Stands the officers round a point, on floor they can walk from.
+function Move-Officers($At) {
+    $offsets = @(@(0, 0), @(90, 0), @(-90, 0), @(0, 90), @(0, -90), @(90, 90), @(-90, -90), @(90, -90),
+        @(-90, 90), @(170, 0), @(-170, 0), @(0, 170), @(0, -170))
+    $next = 0; $placed = 0
+    foreach ($officer in $script:squad) {
+        while ($next -lt $offsets.Count) {
+            $to = Format-Vec @(($At[0] + $offsets[$next][0]), ($At[1] + $offsets[$next][1]), $At[2])
+            $next++
+            if ((Send-Stage "teleport who=$($officer.id) pos=$to nav=1" -AllowFail).Ok) { $placed++; break }
+        }
+    }
+    return $placed
+}
+# The player stands at `$From` and looks at the floor at `$At` (both where a character stands).
+function Set-View($From, $At) {
+    [void](Send-Stage "teleport who=player pos=$(Format-Vec $From)")
+    $pitch = -[Math]::Atan(162 / [Math]::Max((Get-Flat $From $At), 50)) * 180 / [Math]::PI
+    [void](Send-Stage "face who=player pos=$(Format-Vec $At) pitch=$([int]$pitch)")
+    Start-Sleep -Milliseconds 700
+}
+# A point `$Cm` further from the opening than `$Side`, straight back.
+function Get-Back($Side, $Mid, [double]$Cm) {
+    $x = $Side[0] - $Mid[0]; $y = $Side[1] - $Mid[1]; $length = [Math]::Sqrt($x * $x + $y * $y)
+    , @(($Side[0] + $x / $length * $Cm), ($Side[1] + $y / $length * $Cm), $Side[2])
+}
+# Every way between rooms, each once from either side: From is the side ordered from.
+function Get-Ways {
+    foreach ($item in (Send-Stage 'rooms who=player all=1').Items) {
+        $way = ConvertFrom-StageText $item
+        $rooms = $way.rooms -split ','
+        foreach ($flip in 0, 1) {
+            [pscustomobject]@{ Id = $way.way; Door = [int]$way.door; Open = $way.open -eq '1'
+                Room = [int]$rooms[$flip]; Other = [int]$rooms[1 - $flip]; Mid = Get-Vec $way.mid
+                From = Get-Vec $(if ($flip) { $way.b } else { $way.a }); Beyond = Get-Vec $(if ($flip) { $way.a } else { $way.b }) }
+        }
+    }
+}
+# The squad stands falling in at the near side of a way, the player in front of them.
+function Set-AtWay($Way) {
+    [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
+    Set-View $Way.From $Way.Beyond
+    $menu = Open-Order
+    [void](Use-Order $menu 2, 3, 4, 5, 6)
+    Close-Menu
+    Start-Sleep -Seconds 4
+    [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
+    Set-View $Way.From $Way.Beyond
+}
+# Opens a shut door of a way, so that what is beyond can be looked at and walked to.
+function Open-Way($Way) {
+    if ($Way.Door -ge 0 -and -not $Way.Open) {
+        [void](Send-Stage "door who=player id=$($Way.Door) action=open" -AllowFail)
+        Start-Sleep -Seconds 3
+    }
+}
+
+# ---- The checks -----------------------------------------------------------------------------
+function Test-FallIn {
+    $civilian = $script:civilians[0]
+    if (-not $civilian) { Skip-Check 'fallin: no civilian'; return }
+    $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
+    [void](Move-Officers $player)
+    $near = $false
+    foreach ($offset in @(@(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180))) {
+        $to = Format-Vec @(($player[0] + $offset[0]), ($player[1] + $offset[1]), $player[2])
+        if ((Send-Stage "teleport who=$($civilian.id) pos=$to nav=1" -AllowFail).Ok) { $near = $true; break }
+    }
+    if (-not $near) { Skip-Check 'fallin: no floor for the civilian'; return }
+    [void](Send-Stage "surrender who=$($civilian.id)")
+    foreach ($secures in 0, 1) {
+        Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'FallInSecures' -Value $secures
+        Start-Sleep -Seconds 3
+        [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
+        $menu = Open-Order
+        [void](Use-Order $menu 2, 3, 4, 5, 6)
+        Close-Menu
+        $took = @{}
+        $until = (Get-Date).AddSeconds($(if ($secures) { 30 } else { 18 }))
+        do {
+            Start-Sleep -Seconds 2
+            foreach ($officer in Get-Officers) {
+                if ($officer.activity -match 'ArrestTarget|CollectEvidence') { $took[$officer.name] = $officer.activity }
+            }
+        } while ((Get-Date) -lt $until -and -not ($secures -and $took.Count))
+        Write-Officers "FallInSecures=$secures"
+        $state = ConvertFrom-StageText (Send-Stage "state who=$($civilian.id)").Message
+        if ($secures) {
+            if ($took.Count -or $state.arrested -eq '1') { Note "as the game has it: $($took.Values -join ', '), arrested=$($state.arrested)" }
+            else { Skip-Check "fallin: the game secured nothing with FallInSecures=1 either" }
+        }
+        else {
+            Assert-That ($took.Count -eq 0 -and $state.arrested -ne '1') "falling in, nobody restrains or collects ($($took.Values -join ', ') arrested=$($state.arrested))"
+        }
+    }
+    Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'FallInSecures' -Value 0
+}
+
+# The ways to try: from the player's part of the map, one without a door and one with.
+function Get-NearWays {
+    $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
+    @(Get-Ways | Where-Object { [Math]::Abs($_.Mid[2] - $player[2]) -lt 200 } | Sort-Object { Get-Flat $_.Mid $player })
+}
+function Test-MoveTo {
+    $ways = Get-NearWays
+    $chosen = @(@($ways | Where-Object { $_.Door -lt 0 })[0]) + @(@($ways | Where-Object { $_.Door -ge 0 })[0]) |
+        Where-Object { $_ }
+    if (-not $chosen) { Skip-Check 'moveto: no ways between rooms'; return }
+    foreach ($way in $chosen) {
+        $kind = if ($way.Door -ge 0) { "door $($way.Door)" } else { 'an opening' }
+        foreach ($on in @($true) + $(if ($Stock) { @($false) } else { @() })) {
+            Set-Master $true
+            Open-Way $way
+            Set-AtWay $way
+            Set-Master $on
+            Set-View $way.From $way.Beyond
+            $menu = Open-Order
+            $text = Use-Order $menu 1
+            Close-Menu
+            if (-not $text) { Skip-Check "moveto: no Move To at $kind ($(Format-Menu $menu))"; continue }
+            Start-Sleep -Seconds 1
+            $goals = @(Get-Officers | ForEach-Object { if ($_.goal -ne '-') { [int](Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) } })
+            Start-Sleep -Seconds 9
+            $officers = Get-Officers
+            $past = @($officers | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
+            $there = @($past | Where-Object { $_ -gt 20 }).Count
+            $label = if ($on) { 'NeoAI on' } else { 'master off' }
+            Note "$label, ${kind}: rooms $($way.Room)->$($way.Other), sent $($goals -join '/') cm past, now $($past -join '/')"
+            Write-Officers $label
+            if ($on) { Assert-That ($there -ge $officers.Count - 1) "Move To beyond $kind takes the squad there ($there of $($officers.Count))" }
+        }
+    }
+    Set-Master $true
+}
+
+# A passage: a room with a way in and another close by it, on to a third.
+function Get-Passages($Ways) {
+    $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
+    $found = foreach ($in in $Ways) {
+        foreach ($out in ($Ways | Where-Object { $_.Room -eq $in.Other -and $_.Id -ne $in.Id -and $_.Other -ne $in.Room })) {
+            $length = Get-Flat $in.Mid $out.Mid
+            if ($length -gt 600 -or [Math]::Abs($in.Mid[2] - $out.Mid[2]) -gt 150) { continue }
+            $others = @($Ways | Where-Object { $_.Room -eq $in.Other }).Count
+            [pscustomobject]@{ In = $in; Out = $out; Length = $length; Ways = $others
+                Far = (Get-Flat $in.Mid $player) + 500 * [Math]::Abs($in.Mid[2] - $player[2]) / 100 }
+        }
+    }
+    # A door to order at, a passage with no third way, and near.
+    @($found | Sort-Object @{ e = { [int]($_.In.Door -lt 0) } }, Ways, Far)
+}
+function Invoke-Clear($Way, [int]$Member = -1) {
+    Set-View $Way.From $Way.Mid
+    $menu = Open-Order $Member
+    $text = Use-Order $menu 37, 43, 49
+    Close-Menu
+    if (-not $text) { Note "no clear order offered: $(Format-Menu $menu)" }
+    return $text
+}
+function Test-Passage {
+    $passages = Get-Passages (Get-Ways)
+    Note "$($passages.Count) passages; trying up to 2"
+    $tried = 0
+    foreach ($passage in $passages) {
+        if ($tried -ge 2) { break }
+        $in = $passage.In
+        Set-Master $true
+        Set-AtWay $in
+        if (-not (Invoke-Clear $in)) { continue }
+        $tried++
+        Note "passage: door $($in.Door), room $($in.Room) -> passage $($in.Other) -> room $($passage.Out.Other) ($([int]$passage.Length) cm, $($passage.Ways) ways)"
+        foreach ($door in @($in.Door, $passage.Out.Door | Where-Object { $_ -ge 0 })) {
+            Note "clear points of door $($door): $((Send-Stage "clearpoints id=$door").Items -join ' / ')"
+        }
+        foreach ($i in 1..9) {
+            Start-Sleep -Seconds 5
+            Write-Officers "t+$($i * 5)"
+            $now = Get-Officers
+            if ($i -ge 4 -and @($now | Where-Object { $_.activity -match 'BreachAndClear|Search' }).Count -eq 0) { break }
+        }
+        $inPassage = @($now | Where-Object { [int]$_.room -eq $in.Other }).Count
+        $inRoom = @($now | Where-Object { [int]$_.room -eq $passage.Out.Other }).Count
+        Assert-That ($inRoom -eq 0 -or $inPassage -eq 0) "nobody waits in the passage while another is in the room behind ($inPassage waiting, $inRoom inside)"
+        if ($Stock) {
+            Set-Master $true
+            Set-AtWay $in
+            Set-Master $false
+            if (Invoke-Clear $in) {
+                foreach ($i in 1..8) { Start-Sleep -Seconds 5; Write-Officers "master off t+$($i * 5)" }
+            }
+            Set-Master $true
+        }
+    }
+    if (-not $tried) { Skip-Check 'passage: none where a clear is offered' }
+}
+
+function Test-Alone {
+    Set-Master $true
+    $doors = @(Get-Passages (Get-Ways) | Where-Object { $_.In.Door -ge 0 } | ForEach-Object { $_.In }) +
+        @(Get-NearWays | Where-Object { $_.Door -ge 0 })
+    $way = $null
+    foreach ($candidate in $doors | Select-Object -First 6) {
+        Set-AtWay $candidate
+        Set-View $candidate.From $candidate.Mid
+        $menu = Open-Order 0
+        if (@($menu.Lines | Where-Object { @(37, 43, 49) -contains $_.Type }).Count) { $way = $candidate; break }
+        Close-Menu
+    }
+    if (-not $way) { Skip-Check 'alone: no door to clear'; return }
+    $before = Get-Officers
+    $menu = Get-Menu
+    [void](Use-Order $menu 37, 43, 49)
+    Close-Menu
+    Start-Sleep -Seconds 2
+    $sent = @(Get-Officers | Where-Object { $_.alone -eq '1' })
+    if ($sent.Count -ne 1) { Skip-Check "alone: $($sent.Count) officers marked as sent"; return }
+    $others = @{}
+    $followed = @{}
+    foreach ($i in 1..30) {
+        Start-Sleep -Seconds 2
+        $now = Get-Officers
+        foreach ($officer in $now) {
+            if ($officer.name -eq $sent[0].name) { $followed[$officer.activity] = 1 }
+            elseif ($officer.activity -match 'BreachAndClear|SearchAndSecure|DisarmTrap') { $others[$officer.name] = $officer.activity }
+        }
+        if ($i % 5 -eq 0) { Write-Officers "t+$($i * 2)" }
+    }
+    Note "the one sent did: $($followed.Keys -join ', ')"
+    Assert-That ($others.Count -eq 0) "what follows one officer's clear takes nobody else ($($others.Values -join ', '))"
+}
+
+# Up to 40 s of a search; how many of `$Waiting` it has restrained.
+function Watch-Search($Waiting) {
+    $done = 0
+    foreach ($i in 1..10) {
+        Start-Sleep -Seconds 4
+        Note "t+$($i * 4): $((Get-Officers | ForEach-Object { "$($_.activity) n=$($_.securables) target=$($_.target) at $($_.pos) r$($_.room)" }) -join '; ')"
+        $done = @($Waiting | Where-Object { (ConvertFrom-StageText (Send-Stage "state who=$($_.id)").Message).arrested -eq '1' }).Count
+        if ($done -eq $Waiting.Count) { break }
+    }
+    return $done
+}
+function Test-Search {
+    Set-Master $true
+    $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
+    $ring = @(@(300, 0), @(-300, 0), @(0, 300), @(0, -300), @(220, 220), @(-220, -220), @(220, -220), @(-220, 220))
+    $next = 0
+    $mine = @($script:civilians | Select-Object -Skip 1 -First 2)
+    $dead = @($script:suspects | Select-Object -First 1)
+    foreach ($one in $mine + $dead) {
+        while ($next -lt $ring.Count) {
+            $to = Format-Vec @(($player[0] + $ring[$next][0]), ($player[1] + $ring[$next][1]), $player[2])
+            $next++
+            if ((Send-Stage "teleport who=$($one.id) pos=$to nav=1" -AllowFail).Ok) { break }
+        }
+    }
+    foreach ($one in $mine) { [void](Send-Stage "surrender who=$($one.id)") }
+    foreach ($one in $dead) { [void](Send-Stage "down who=$($one.id)") }
+    Start-Sleep -Seconds 3
+    $securables = @((Send-Stage 'securables').Items)
+    Note "securables: $($securables.Count)"
+    $securables | Select-Object -First 12 | ForEach-Object { Note "  $_" }
+    if (-not $mine) { Skip-Check 'search: no civilians'; return }
+    [void](Move-Officers $player)
+    [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
+    $menu = Open-Order
+    $text = Use-Order $menu 34, 35
+    Close-Menu
+    if (-not $text) {
+        Note "no Search and Secure in the menu ($(Format-Menu $menu)); given to the manager instead"
+        [void](Send-Stage "order target=$($mine[0].id) kind=search")
+    }
+    else { Note "ordered: $text" }
+    $done = Watch-Search $mine
+    Assert-That ($done -eq $mine.Count) "Search and Secure restrains the civilians who gave up ($done of $($mine.Count))"
+    if ($Stock -and $done -ne $mine.Count) {
+        Set-Master $false
+        [void](Send-Stage "order target=$($mine[0].id) kind=search")
+        Note "master off: $(Watch-Search $mine) of $($mine.Count) restrained"
+        Set-Master $true
+    }
+    $left = @((Send-Stage 'securables').Items)
+    Note "securables afterwards: $($left.Count)"
+    $left | Select-Object -First 12 | ForEach-Object { Note "  $_" }
+}
+
+function Test-Shield {
+    Set-Master $true
+    # Alpha's, whose menu is member 0.
+    $alpha = @((Send-Stage 'squad').Items | ForEach-Object { ConvertFrom-StageText $_ } |
+            Where-Object { $_.codename -eq 'Alpha' })[0]
+    $id = (@($script:squad | Where-Object { $alpha.name -eq $_.name })[0]).id
+    if (-not $id) { Skip-Check 'shield: no Alpha'; return }
+    $given = Send-Stage "give who=$id item=BP_BallisticShield_FBI folder=equip" -AllowFail
+    if (-not $given.Ok) { Skip-Check "shield: could not give one ($($given.Message))"; return }
+    Start-Sleep -Seconds 2
+    [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
+    $menu = Open-Order 0
+    $equip = @($menu.Lines | Where-Object { $_.Text -eq 'Equip...' })[0]
+    if (-not $equip) { Skip-Check 'shield: no Equip in the menu'; return }
+    $first = @($menu.Lines | Where-Object { $_.Path -like "$($equip.Path).*" })[0]
+    foreach ($part in ($first.Path -split '\.')) { [void](Invoke-Menu 'line' "line=$part") }
+    Close-Menu
+    Start-Sleep -Seconds 3
+    Note "told to equip $($first.Text): $(Format-Officers (Get-Officers))"
+    $menu = Open-Order 0
+    $deploy = Use-Order $menu 104
+    Close-Menu
+    if (-not $deploy) {
+        Note "no Deploy Shield in the menu ($(Format-Menu $menu)); given to the manager instead"
+        [void](Send-Stage 'shield team=5')
+    }
+    $held = @()
+    foreach ($i in 1..10) {
+        Start-Sleep -Seconds 1
+        $held += @((Send-Stage 'officers').Items | ForEach-Object { ConvertFrom-StageText $_ } |
+                Where-Object { $_.held -match 'Shield' }).Count
+    }
+    Note "officers holding a shield, each second: $($held -join ' ')"
+    Note ((Get-Officers | ForEach-Object { "$($_.held) $($_.activity)" }) -join '; ')
+    if (-not (@($held | Where-Object { $_ -gt 0 }).Count)) { Skip-Check 'shield: nobody took it out'; return }
+    Assert-That ($held[-1] -gt 0) 'after Equip, the shield stays out when deployed'
+}
+
+# ---- The mission ------------------------------------------------------------------------------
+$script:master = $true
+try {
+    # What moves officers about stays as played: any of it could be what breaks an order.
+    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Movement' = 1; 'Features/Yield' = 1
+        'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1; 'Debug/Trace' = 1
+        'Officers/FallInSecures' = 0; 'Officers/FollowUps' = 1 }
+    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
+    [void](Send-Stage 'god on=1')
+    $characters = @(Get-Characters)
+    $script:squad = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
+    $script:civilians = @($characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' })
+    $script:suspects = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' })
+    # The stage's names for them.
+    $names = @((Send-Stage 'officers').Items | ForEach-Object { (ConvertFrom-StageText $_).name })
+    foreach ($officer in $script:squad) {
+        $state = ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message
+        $officer | Add-Member -NotePropertyName name -NotePropertyValue $state.name -Force
+    }
+    [void](Send-Stage "park keep=$(($script:squad | ForEach-Object { $_.id }) -join ',')")
+    Start-Sleep -Seconds 2
+    Note "$($script:squad.Count) officers ($($names -join ', ')), $($script:civilians.Count) civilians, $($script:suspects.Count) suspects"
+    $bad = @((Get-SessionLog) | Where-Object { $_ -match 'does not match its signature|Could not detour|order menus stay|not the expected build' })
+    Assert-That ($bad.Count -eq 0) "every hook went in $($bad -join ' / ')"
+
+    $checks = @{ fallin = { Test-FallIn }; moveto = { Test-MoveTo }; passage = { Test-Passage }
+        alone = { Test-Alone }; search = { Test-Search }; shield = { Test-Shield } }
+    foreach ($name in $Only) {
+        Write-Host "---- $name ----"
+        try { & $checks[$name] }
+        catch { Write-Host "FAIL $($name): $_"; Write-Host $_.ScriptStackTrace; $failures.Add("$($name): $_") }
+        Set-Master $true
+    }
+    $log = @((Get-SessionLog) | Where-Object { $_ -match '\] Officers:|a fault|disabled' } | Select-Object -Unique)
+    $log | Select-Object -First 30 | ForEach-Object { Note $_ }
+    Assert-That (@($log | Where-Object { $_ -match 'a fault|disabled' }).Count -eq 0) 'no fault in the mod'
+}
+finally {
+    $out = Join-Path $repo ('out\tests\officers-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force $out | Out-Null
+    try { Save-SessionLog $out; Note "log: $out" } catch { Write-Host "log not saved: $_" }
+    Stop-GameTest
+}
+if ($failures.Count) { Write-Host "$($failures.Count) failed"; exit 1 }
+Write-Host 'all passed'
+exit 0

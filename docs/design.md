@@ -763,6 +763,33 @@ used on `CommandTarget2` it crashed on the first member menu.
   nothing was checked with one.
 * BACK is Tab, which is also the game's tablet and scoreboard key.
 
+## SWAT officers
+
+`[Officers]`; `mod/src/officers.cpp`, whom a follow-up is for in `core/include/neoai/following.h`.
+Inert with the master switch off or `[General] Enabled=0`.
+
+**Falling in is not securing** (`FallInSecures=0`). This is the game's own behaviour: every so often
+it looks for people to restrain and evidence to collect and gives the job to the nearest officer who
+is falling in, holding or covering (`4DEEC20`). NeoAI declines the job for one who is falling in.
+Officers holding or covering still take it, and reports and call-outs are left alone.
+
+**Follow-ups stay with whoever was ordered** (`FollowUps=1`). The game's follow-ups go to whoever of
+`USWATManager::SwatAI` is on the team, so an order given to one officer pulled in the rest:
+
+| RVA | follow-up |
+| --- | --- |
+| `4E11910` | the search after a room is cleared |
+| `4E11D50` | the clear of the next room, after that search |
+| `4E06AC0` | disarming a trap found while breaching (`4D95E20`) or at a door (`4B32780`) |
+
+An officer who was last told something of their own keeps its follow-ups to themselves, and is left
+out of the team's until the team is given an order again. Their "Focus" lines and "Turn Around" do
+not count.
+
+**The shield and Equip.** This was NeoAI's fault. With a shield out the game leaves the rifle slung,
+but the weapon remembered from `Equip...` was drawn in its place, which put the shield away. The
+remembered weapon is now not drawn while a shield is in their hands.
+
 ## Movement and civilians
 
 The reasons and the evidence are in [design-movement-civilians.md](design-movement-civilians.md) and

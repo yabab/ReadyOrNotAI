@@ -50,6 +50,7 @@ add_library(NeoAI SHARED
     src/mind.cpp
     src/movement.cpp
     src/natives.cpp
+    src/officers.cpp
     src/orders.cpp
     src/overlay.cpp
     src/parts.cpp

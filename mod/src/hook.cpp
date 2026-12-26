@@ -10,6 +10,7 @@
 #include "events.h"
 #include "log.h"
 #include "natives.h"
+#include "officers.h"
 #include "orders.h"
 #include "sdk.h"
 
@@ -170,6 +171,7 @@ bool InstallHook() {
     Log("Hooked ProcessEvent, game thread %lu", g_gameThread);
     InstallNativeHooks();
     orders::InstallHooks();
+    officers::InstallHooks();
     return true;
 }
 
