@@ -66,7 +66,7 @@ function Press-Path([string]$Path) {
 }
 function Get-Squad {
     @((Send-Stage 'squad').Items | ForEach-Object {
-            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=(\d+) place=(-?\d+) line=(-?\d+) activity=(\S+) pos=(\S+) last=(.*?) held=(.*?) weapons=(.*)$') {
+            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=(\d+) place=(-?\d+) line=(-?\d+) activity=(\S+) pos=(\S+) look=\S+ last=(.*?) held=(.*?) weapons=(.*)$') {
                 [pscustomobject]@{ Name = $Matches[1]; Codename = $Matches[2]; Team = [int]$Matches[3]
                     Area = [int]$Matches[4]; Place = [int]$Matches[5]; Line = [int]$Matches[6]; Activity = $Matches[7]
                     Position = $Matches[8]; LastName = $Matches[9]; Held = $Matches[10]

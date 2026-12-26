@@ -8,8 +8,8 @@
 #   - a member's key has the player say the codename, not the team's name;
 #   - with the squad fallen in, "Swap With" reads "N. Codename" for who is N-th in the line;
 #   - an order to one officer flashes in [Orders] IndividualColour, a team's order does not;
-#   - Cover and Focus told to one officer are two different orders: Cover moves them to cover,
-#     Focus only turns them.
+#   - Cover and Focus told to one officer are two different orders: Cover takes them out of the
+#     line to watch the spot, Focus only turns them and they stay in it.
 # The log is kept in out\tests as it goes. Exit 1 on any failure.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -63,9 +63,9 @@ function Open-Member([int]$Position) {
 }
 function Get-Squad {
     @((Send-Stage 'squad').Items | ForEach-Object {
-            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=\d+ place=-?\d+ line=(-?\d+) activity=(\S+) pos=\S+ last=(.*?) held=') {
+            if ($_ -match '^name=(\S+) codename=(\S+) team=(\d+) area=\d+ place=-?\d+ line=(-?\d+) activity=(\S+) pos=\S+ look=(-?\d+) last=(.*?) held=') {
                 [pscustomobject]@{ Name = $Matches[1]; Codename = $Matches[2]; Team = [int]$Matches[3]
-                    Line = [int]$Matches[4]; Activity = $Matches[5]; LastName = $Matches[6] }
+                    Line = [int]$Matches[4]; Activity = $Matches[5]; Look = [int]$Matches[6]; LastName = $Matches[7] }
             }
         })
 }
@@ -106,6 +106,22 @@ function Set-LookingAtNothing {
     Start-Sleep -Milliseconds 500
 }
 
+function Set-Feature($Value) {
+    Set-IniValue -Path (Get-TestPaths).Ini -Section 'Features' -Key 'Orders' -Value $Value
+    Start-Sleep -Seconds 3   # the mod re-reads the ini every couple of seconds
+}
+# The player turns to look level towards `$Degrees` (the world's yaw).
+function Set-Looking([double]$Degrees) {
+    $at = @(At-Player)
+    $x = [double]$at[0] + 1000 * [math]::Cos($Degrees * [math]::PI / 180)
+    $y = [double]$at[1] + 1000 * [math]::Sin($Degrees * [math]::PI / 180)
+    [void](Send-Stage ('face who=player pos={0:0},{1:0},{2}' -f $x, $y, $at[2]))
+    Start-Sleep -Milliseconds 500
+}
+function Get-Officer([string]$Codename) { @(Get-Squad | Where-Object { $_.Codename -eq $Codename })[0] }
+# The smallest turn between two headings, in degrees.
+function Get-Turn([double]$From, [double]$To) { [math]::Abs((($To - $From) % 360 + 540) % 360 - 180) }
+
 $positions = @{ Alpha = 0; Bravo = 1; Charlie = 2; Delta = 3 }
 $individual = @(Get-IndividualColour)
 try {
@@ -118,6 +134,32 @@ try {
     $squad = @(Get-Squad)
     Assert-That ($squad.Count -eq 4 -and @($squad | Where-Object { $positions.ContainsKey($_.Codename) }).Count -eq 4) `
         "four officers with codenames ($(($squad | ForEach-Object { Get-Title $_ }) -join ', '))"
+
+    # ---- The team's name, when the game wants to say it ---------------------------------
+    # The game names the picked team as a menu opens, when the pick has changed. With the mod
+    # off a team key only picks, so the member's key that follows is the first menu of it.
+    Set-LookingAtNothing
+    Set-Feature 0
+    [void](Invoke-Menu 'team' 'team=1')
+    Set-Feature 1
+    $mark = (Get-SessionLog).Count
+    [void](Open-Member $positions.Charlie)
+    Start-Sleep -Seconds 1
+    Close-Menu
+    $heard = Get-LogSince $mark
+    $held = @($heard | Where-Object { $_ -match 'Orders: not said, one officer is addressed: \[CALL\]Prefix' })
+    Assert-That ($held.Count -ge 1) "the game's team line is held back at a member's key ($($held.Count))"
+    Assert-That (@($heard | Where-Object { $_ -match "Orders: the player says 'Charlie' " }).Count -eq 1) `
+        'and the codename is said instead'
+    Start-Sleep -Seconds 2
+    $mark = (Get-SessionLog).Count
+    [void](Invoke-Menu 'team' 'team=2')
+    Start-Sleep -Seconds 1
+    Close-Menu
+    Assert-That (@(Get-LogSince $mark | Where-Object { $_ -match 'The player says \[CALL\]Prefix' }).Count -ge 1) `
+        "a team key still says the team's name"
+    Start-Sleep -Seconds 1
+    Keep-Log
 
     # ---- Fall In, so that there is a queue to name ---------------------------------------
     Set-LookingAtNothing
@@ -161,28 +203,31 @@ try {
     Keep-Log
 
     # ---- One officer's order against the team's: the flash, Cover and Focus ------------
-    $before = @(Get-Squad)
-    $alpha = @($before | Where-Object { $_.Codename -eq 'Alpha' })[0]
-    $charlie = @($before | Where-Object { $_.Codename -eq 'Charlie' })[0]
-
+    # Each is told with the player looking the other way from where the officer looks. Cover
+    # is one of the team's orders given to them alone; Focus is their own.
+    $alpha = Get-Officer 'Alpha'
+    Set-Looking ($alpha.Look + 180)
     $menu = Open-Member $positions.Alpha
     Assert-That (Press-Order $menu 7) 'Alpha is told to cover'
     $flash = Get-Flash
     Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
     Close-Menu
+    $charlie = Get-Officer 'Charlie'
+    Set-Looking ($charlie.Look + 180)
     $menu = Open-Member $positions.Charlie
     Assert-That (Press-Order $menu 96) 'Charlie is told to focus here'
     $flash = Get-Flash
     Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
     Close-Menu
     Start-Sleep -Seconds 5
-    $after = @(Get-Squad)
-    $covering = @($after | Where-Object { $_.Codename -eq 'Alpha' })[0]
-    $focusing = @($after | Where-Object { $_.Codename -eq 'Charlie' })[0]
-    Assert-That ($covering.Activity -match 'Cover' -and $alpha.Activity -notmatch 'Cover') `
-        "Cover: Alpha goes to cover ($($alpha.Activity), then $($covering.Activity))"
-    Assert-That ($focusing.Activity -eq $charlie.Activity) `
-        "Focus: Charlie carries on and only turns ($($charlie.Activity), then $($focusing.Activity))"
+    $covering = Get-Officer 'Alpha'
+    $focusing = Get-Officer 'Charlie'
+    Assert-That ($covering.Activity -match 'Cover' -and $covering.Line -lt 0) `
+        "Cover: Alpha leaves the line and covers ($($alpha.Activity) line $($alpha.Line), then $($covering.Activity) line $($covering.Line))"
+    Assert-That ($focusing.Activity -eq $charlie.Activity -and $focusing.Line -ge 0) `
+        "Focus: Charlie stays in the line ($($charlie.Activity) line $($charlie.Line), then $($focusing.Activity) line $($focusing.Line))"
+    Assert-That ((Get-Turn $charlie.Look $focusing.Look) -gt 45) `
+        "and turns to the spot (looked $($charlie.Look), now $($focusing.Look))"
 
     Set-LookingAtNothing
     $menu = Invoke-Menu 'team' 'team=1'
@@ -212,6 +257,11 @@ try {
         Assert-That ($found.Heading -and $names -contains $found.Title) "it is headed by them ('$($found.Title)')"
         $generic = Invoke-Menu 'back'
         Assert-That ($generic.Heading -and $generic.Title -eq $found.Title) "TO GENERIC keeps the heading ('$($generic.Title)')"
+        # An order of their own from this menu, which the game itself flashes white.
+        $again = Invoke-Menu 'back'
+        Assert-That (Press-Order $again 98) 'their own order: unfocus'
+        $flash = Get-Flash
+        Assert-That ($flash -and (Test-Painted $flash $individual)) "it flashes in the individual colour ($($flash.Line))"
         Close-Menu
     }
 
