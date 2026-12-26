@@ -142,6 +142,8 @@ are under "Found in live play".
   - AP rounds defeat armor, but usually pass clean through flesh and deal less damage; thus more
     easily incapacitate rather than kill, something that should be even easier to achieve when
     placing AP shots in limbs as opposed to the torso.
+  - This is less about damage numbers and more about the result of shooting someone with AP or
+    JHP rounds. Damage doesn't need to change for this.
 - Add a secondary action to both peek and open commands for doors. Press acts as it does now:
   door is pushed in and swings away from the person. Hold is the new action that now pulls the
   door to swing towards the person. Close is still close, no change and the secondary action is
