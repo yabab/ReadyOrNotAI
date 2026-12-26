@@ -37,6 +37,7 @@ struct Config {
 
     // [Orders]: open the command menu for one SWAT member. Defaults F8..F11.
     std::array<int, 4> memberKeys{0x77, 0x78, 0x79, 0x7A};
+    bool codenameVoice = true;  // a member's key: the player says their codename, not the team's
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance

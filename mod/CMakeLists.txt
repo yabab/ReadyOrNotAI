@@ -62,6 +62,7 @@ add_library(NeoAI SHARED
     src/stage.cpp
     src/tactics.cpp
     src/targeting.cpp
+    src/voice.cpp
     src/weapons.cpp)
 target_include_directories(NeoAI PRIVATE src)
 target_compile_options(NeoAI PRIVATE /W3 /MP /bigobj)

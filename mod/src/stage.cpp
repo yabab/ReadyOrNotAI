@@ -1671,7 +1671,9 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         else if (act == "close") done = orders::CloseMenu(world);
         else if (act == "open") done = orders::PressOpen(world);  // the game's own button
         else if (act == "fault") orders::FaultNext();  // the next member page faults half-way
-        else if (act != "show") done = false;
+        else if (act == "flash") {
+            for (const std::string& line : orders::Flash(world)) Reply(c, "item", "%s", line.c_str());
+        } else if (act != "show") done = false;
         for (const std::string& line : orders::Menu(world)) Reply(c, "item", "%s", line.c_str());
         Reply(c, done ? "ok" : "fail", "%s", act.c_str());
         return true;

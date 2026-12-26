@@ -16,6 +16,7 @@
 #include "game.h"
 #include "hook.h"
 #include "log.h"
+#include "orders.h"
 #include "sdk.h"
 
 namespace mod {
@@ -508,12 +509,18 @@ struct Line {
 
 bool Spoken(void* context) {
     const auto* line = static_cast<const Line*>(context);
+    // What the player is heard to say, for the order menu test.
+    if (Cfg().trace && line->key->IsValid() && game::IsA(line->character, SDK::APlayerCharacter::StaticClass())) {
+        Log("The player says %s", line->key->ToString().c_str());
+    }
     director::Voice(line->character, *line->key);
     return true;
 }
 
 std::uint64_t __fastcall VoiceDetour(SDK::AActor* character, const SDK::FString* key, void* speaker,
                                      std::uint64_t ignoreIfPlaying) {
+    // The player addressing one officer: their codename is said, not their team's name.
+    if (character && key && key->IsValid() && orders::Swallows(character, key->ToString())) return 0;
     const std::uint64_t result = g_voice(character, key, speaker, ignoreIfPlaying);
     if (character && key && (result & 0xFF)) {  // it was said
         Line line{character, key};

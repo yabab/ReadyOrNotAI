@@ -95,9 +95,60 @@ TEST(orders, queue_places_name_who_holds_them) {
     CHECK(orders::NameThePlace("Bravo", 1, 3) == "2. Delta");
     CHECK(orders::NameThePlace("Alpha  (Other Side)", 0, 1) == "1. Bravo  (Other Side)");
     CHECK(orders::NameThePlace("MOVE TO CHARLIE", 2, 0) == "MOVE TO 3. Alpha");
-    CHECK(orders::NameThePlace("Move To Delta", 3, -1) == "Move To 4. (open)");
-    CHECK(orders::NameThePlace("Positionstausch", 1, 0) == "Positionstausch (2. Alpha)");
+    CHECK(orders::NameThePlace("Move To Delta", 3, -1) == "Move To 4. Open");
+    CHECK(orders::NameThePlace("Positionstausch", 1, 0) == "Positionstausch 2. Alpha");
     CHECK(orders::NameThePlace("Alpha", 7, 0) == "Alpha");
+}
+
+// The game's own words for a place, number, parentheses and all.
+TEST(orders, queue_places_lose_the_games_parentheses) {
+    CHECK(orders::NameThePlace("1. (Alpha)", 0, 2) == "1. Charlie");
+    CHECK(orders::NameThePlace("(Alpha)", 0, 3) == "1. Delta");
+    CHECK(orders::NameThePlace("2. (Open)", 1, 0) == "2. Alpha");
+    CHECK(orders::NameThePlace("3. (Open)", 2, -1) == "3. Open");
+    CHECK(orders::NameThePlace("Swap With 4. (OPEN)", 3, 1) == "Swap With 4. Bravo");
+    CHECK(orders::NameThePlace("Alpha (Other Side)", 0, 1) == "1. Bravo (Other Side)");
+}
+
+TEST(orders, a_member_menu_is_headed_with_codename_and_name) {
+    CHECK(orders::MemberTitle(2, "Tan") == "Charlie: Tan");
+    CHECK(orders::MemberTitle(0, "") == "Alpha");
+    CHECK(orders::MemberTitle(-1, "Tan") == "Tan");
+}
+
+TEST(orders, the_codename_is_cut_from_its_own_recordings) {
+    CHECK(orders::CodenameLine(3) == "[CALL]SwapPositionDelta");
+    CHECK(orders::CodenameLine(4).empty());
+    CHECK(orders::NamesTeam("[CALL]PrefixGoldTeam"));
+    CHECK(!orders::NamesTeam("[CALL]SwapPositionAlpha"));
+
+    const std::string folder = "../../../ReadyOrNot/Content/VO_PC/SWATJudge/";
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]SwapPositionAlpha_1.ogg", 0), ==, 400);
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]SwapPositionBravo_2.ogg", 1), ==, 910);
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]SwapPositionDeltaS_0.ogg", 3), ==, 440);
+    CHECK_OP(orders::CodenameStart("C:/x/vo_pc/swatjudge/[call]swappositioncharlie_0.ogg", 2), ==, 470);
+    // Somebody else's codename, another voice, another line.
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]SwapPositionAlpha_1.ogg", 1), ==, -1);
+    CHECK_OP(orders::CodenameStart("VO_PC/Other/[CALL]SwapPositionAlpha_1.ogg", 0), ==, -1);
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]PrefixRedTeam_1.ogg", 0), ==, -1);
+    CHECK_OP(orders::CodenameStart(folder + "[CALL]SwapPositionAlpha_7.ogg", 0), ==, -1);
+}
+
+TEST(orders, a_recording_is_cut_and_faded_in) {
+    // 1000 Hz mono: a sample a millisecond, all of them 1000.
+    std::vector<std::uint8_t> pcm;
+    for (int i = 0; i < 100; ++i) pcm.insert(pcm.end(), {0xE8, 0x03});
+    const auto wav = orders::WavFrom(pcm.data(), pcm.size(), 1000, 1, 40, 10);
+    CHECK_OP(wav.size(), ==, 44u + 60u * 2u);
+    CHECK(std::string(wav.begin(), wav.begin() + 4) == "RIFF");
+    CHECK_OP(wav[40] | wav[41] << 8, ==, 120);  // the data's length
+    const auto sample = [&](int i) { return static_cast<std::int16_t>(wav[44 + 2 * i] | wav[45 + 2 * i] << 8); };
+    CHECK_OP(sample(0), ==, 0);
+    CHECK_OP(sample(5), ==, 500);
+    CHECK_OP(sample(10), ==, 1000);
+    CHECK_OP(sample(59), ==, 1000);
+    CHECK(orders::WavFrom(pcm.data(), pcm.size(), 1000, 1, 100, 10).empty());
+    CHECK(orders::WavFrom(pcm.data(), pcm.size(), 0, 1, 0, 0).empty());
 }
 
 TEST(orders, a_member_gets_the_team_commands_their_own_and_equip) {

@@ -27,10 +27,16 @@ void Frame(SDK::UWorld* world, bool live);
 // keys go on it.
 void BeforeControlsScreen(SDK::UObject* screen);
 
+// Whether a line `character` is about to say is to go unsaid: a team's name, while the
+// player is addressing one officer.
+bool Swallows(const SDK::UObject* character, const std::string& line);
+
 // For the test stage (scripts/tests/orders.ps1). The presses go through the game's own
 // handlers, as the keys do; false when they could not be made.
 std::vector<std::string> Squad(SDK::UWorld* world);
 std::vector<std::string> Menu(SDK::UWorld* world);
+// The colours of the flash of the last order given, and what the menu says about its team.
+std::vector<std::string> Flash(SDK::UWorld* world);
 bool PressMember(SDK::UWorld* world, int position);  // 0..3
 bool PressTeam(SDK::UWorld* world, int team);        // 1 red, 2 blue, 5 gold
 bool PressBack(SDK::UWorld* world);
@@ -42,7 +48,8 @@ bool PressOpen(SDK::UWorld* world);
 // The settings screen and the squad list. `act`: "keys" (what each member's menu is bound
 // to), "controls" (open the game's controls screen and list its rows), "bind" (give
 // `member`'s first row the key named `key`), "shut" (close it and save the bindings),
-// "hud" (the names in the squad list).
+// "hud" (the names in the squad list), "said" (every text on screen that holds `key`, such
+// as a subtitle).
 std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int member, const std::string& key);
 // The next member page faults half-way, to check what that leaves behind.
 void FaultNext();

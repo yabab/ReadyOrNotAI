@@ -2,6 +2,8 @@
 // (docs/design.md, "SWAT orders").
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -40,9 +42,27 @@ struct Place {
 // False when `type` (an ESwatCommand) is not one of them.
 bool PlaceOfCommand(int type, Place& place);
 // The game writes "Alpha" for whoever is first in line, "Bravo" for the second, and so
-// on. That word of `text` becomes "N. Codename" of `occupant` (a codename's number), or
-// "N. (open)" when nobody holds the place (occupant -1).
+// on; in places as "1. (Alpha)", and "2. (Open)" for a place it finds nobody in. That part
+// of `text` becomes "N. Codename" of `occupant` (a codename's number), or "N. Open" when
+// nobody holds the place (occupant -1): no parentheses.
 std::string NameThePlace(const std::string& text, int position, int occupant);
+// The heading over a menu about one officer: "Alpha: Tan".
+std::string MemberTitle(int member, const std::string& name);
+
+// --- The codenames out loud -----------------------------------------------------------
+// The player has no line that is only a codename: each is the last word of the "Swap with
+// Alpha" recordings (VO_PC/SWATJudge).
+// The key of those lines, "[CALL]SwapPositionAlpha"; empty when there is no such member.
+std::string CodenameLine(int member);
+// A line that names a team instead ("[CALL]PrefixRedTeam" and the like).
+bool NamesTeam(const std::string& key);
+// Where the codename starts, in ms, in the recording at `path`; -1 when `path` is not one
+// of member's.
+int CodenameStart(const std::string& path, int member);
+// 16 bit PCM from `startMs` on as a WAV file, faded in over `fadeMs`. Empty when there is
+// nothing left, or the format makes no sense.
+std::vector<std::uint8_t> WavFrom(const std::uint8_t* pcm, std::size_t size, int rate, int channels, int startMs,
+                                  int fadeMs);
 
 // --- A member's menu ------------------------------------------------------------------
 // The ESwatCommand values the merge looks at.

@@ -318,6 +318,7 @@ void Load() {
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
     ReadKey(L"Orders", L"DeltaKey", c.memberKeys[3]);
+    Read(L"Orders", L"CodenameVoice", c.codenameVoice);
     CheckKeys(c);
     ReadKit(c);
     Read(L"Features", L"PlayerPenalties", c.playerPenalties);
