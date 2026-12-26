@@ -175,6 +175,8 @@ are under "Found in live play".
   stubborn in HARD. Mind you I still want surprise to work in all difficulties, but suspects
   should try to move away from SWAT, hesitate to give up and sometimes try something other than
   just giving up or outright open fire more frequently in STANDARD and a lot more in HARD.
+- Battle Rifle rounds need to damage limbs more, we should take inspiration from the damage
+  profile from shotguns; which seemingly deal a great deal of damage to limbs.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
