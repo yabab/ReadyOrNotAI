@@ -335,6 +335,7 @@ void Load() {
     Read(L"Wounds", L"ApTorsoSpares", c.woundRules.apTorsoSpares);
     Read(L"Wounds", L"ApLimbHitsToDown", c.woundRules.apLimbHitsToDown);
     Read(L"Wounds", L"ApFollowThrough", c.woundRules.apFollowThrough);
+    Read(L"Wounds", L"ApArteries", c.woundRules.apArteries);
     Read(L"Wounds", L"HollowPointKillShare", c.woundRules.hpKillShare);
     Read(L"Wounds", L"SparedHealth", c.woundRules.sparedShare);
     Read(L"Wounds", L"ArrestNeedsCuffs", c.incapArrestNeedsCuffs);

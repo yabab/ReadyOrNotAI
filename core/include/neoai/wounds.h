@@ -21,6 +21,7 @@ struct Rules {
                                     // 0: only as the damage adds up
     bool apTorsoSpares = true;      // an AP round in the torso does not kill somebody still up
     float apFollowThrough = 1.0f;   // seconds after going down in which torso AP cannot kill
+    bool apArteries = false;        // an AP round may open an artery, as the game has it
     float hpKillShare = 0.25f;      // a hollow point in the torso leaving no more than this
                                     // share of full health kills; 0: as the game has it
     float sparedShare = 0.25f;      // share of full health somebody spared is left with
@@ -45,6 +46,10 @@ float Damage(const Rules& rules, const Hit& hit);
 // up, and kills whoever runs out, whatever their health. How many of `amount` to take from a
 // limb that has `tickets`: an armour-piercing round that spares never takes the last.
 int TicketsTaken(const Rules& rules, Round round, int tickets, int amount);
+
+// The game also lets a round open an artery (by chance, on the ammunition), which kills some
+// seconds later whatever the health. Whether this round may.
+bool OpensArtery(const Rules& rules, Round round);
 
 // The share of a battle rifle's round each limb takes; the torso takes all of it.
 struct Limbs {

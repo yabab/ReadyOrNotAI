@@ -87,6 +87,15 @@ TEST(wounds, ap_in_the_head_is_the_games) {
     CHECK(Left(On(Round::ArmourPiercing, Area::Head, 900)) <= 0);
 }
 
+TEST(wounds, ap_opens_no_artery) {
+    Rules rules;
+    CHECK(!OpensArtery(rules, Round::ArmourPiercing));
+    CHECK(OpensArtery(rules, Round::HollowPoint));
+    CHECK(OpensArtery(rules, Round::Other));
+    rules.apArteries = true;
+    CHECK(OpensArtery(rules, Round::ArmourPiercing));
+}
+
 TEST(wounds, hollow_points_kill_the_badly_hurt_through_the_torso) {
     CHECK_NEAR(Left(On(Round::HollowPoint, Area::Torso, 132)), 0, 0.01);   // 28 would be left
     CHECK_NEAR(Left(On(Round::HollowPoint, Area::Torso, 100)), 60, 0.01);  // down, alive

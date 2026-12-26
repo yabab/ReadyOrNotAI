@@ -5,7 +5,8 @@
 // DecreaseHealth. NeoAI notes what hit whom in the first and changes the amount in the
 // second, so that armour, damage over range and everything else stay the game's. Apart from
 // health, each round in an arm or a leg uses up one of that limb's few "tickets"
-// (DecreaseLimbTickets, on the way to DecreaseHealth), and running out kills.
+// (DecreaseLimbTickets, on the way to DecreaseHealth). And a round can open an artery, which
+// kills some seconds later whatever the health.
 #include "wounds.h"
 
 #include <algorithm>
@@ -49,6 +50,14 @@ constexpr const char* kCiviliansBytes = "4C 8B DC 55 49 8D 6B A9 48 81 EC F0 00 
 constexpr std::uintptr_t kTicketsRva = 0x4BAADA0;
 constexpr const char* kTicketsBytes = "40 53 48 83 EC 20 48 8B D9 0F B6 0A 83 E9 01 0F 84";
 
+// void AReadyOrNotCharacter::OpenArtery(const FHitResult&, AActor* causer), by what it does (no
+// symbol): when the ammunition's ArteryHitChance comes up and the round struck near one of the
+// arteries in the character's UBloodData, they die that artery's DeathTime later.
+constexpr std::uintptr_t kArteryRva = 0x4E7F560;
+constexpr const char* kArteryBytes = "40 55 53 57 41 56 48 8D AC 24 38 FE FF FF 48 81 EC C8 02 00 00";
+// Of a character: the timer that is to do it, zero when there is none.
+constexpr std::ptrdiff_t kBleedTimerOffset = 0x17E0;
+
 constexpr std::ptrdiff_t kBoneOffset = 0x108;     // of a point damage event
 // Of a weapon: its ammunition's row name (SetAmmoType writes it). None: no multipliers.
 constexpr std::ptrdiff_t kAmmoRowOffset = 0xE68;
@@ -58,11 +67,14 @@ using TakeDamageFn = float(__fastcall*)(SDK::AReadyOrNotCharacter*, float, const
                                         SDK::AActor*);
 using DecreaseFn = void(__fastcall*)(SDK::AReadyOrNotCharacter*, float);
 using TicketsFn = void(__fastcall*)(SDK::UCharacterHealthComponent*, const std::uint8_t*, std::int32_t);
+using ArteryFn = void(__fastcall*)(SDK::AReadyOrNotCharacter*, const void*, SDK::AActor*);
 using SuspectsFn = void(__fastcall*)(std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*);
 using CiviliansFn = void(__fastcall*)(std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*, std::int32_t*);
 TakeDamageFn g_takeDamage = nullptr;
 DecreaseFn g_decrease = nullptr;
 TicketsFn g_tickets = nullptr;
+ArteryFn g_artery = nullptr;
+bool g_arteriesLogged = false;
 SuspectsFn g_suspects = nullptr;
 CiviliansFn g_civilians = nullptr;
 bool g_hooked = false;
@@ -305,6 +317,52 @@ void __fastcall TicketsDetour(SDK::UCharacterHealthComponent* self, const std::u
     if (tickets.amount > 0 || amount <= 0) g_tickets(self, limb, tickets.amount);
 }
 
+struct Artery {
+    SDK::AReadyOrNotCharacter* victim;
+    SDK::AActor* causer;
+    bool open = true;
+};
+
+bool WeighArtery(void* context) {
+    Artery& artery = *static_cast<Artery*>(context);
+    const Config& cfg = Cfg();
+    if (!director::Changing() || !cfg.wounds || !game::IsAlive(artery.victim) || !Ruled(artery.victim)) return false;
+    artery.open = neoai::wounds::OpensArtery(cfg.woundRules, ShotBy(artery.causer).round);
+    return true;
+}
+
+// What the game has for this character's arteries, once, and what became of this round.
+bool NoteArtery(void* context) {
+    const Artery& artery = *static_cast<const Artery*>(context);
+    if (!game::IsAlive(artery.victim)) return false;
+    const SDK::UBloodData* blood = artery.victim->Blood;
+    if (!g_arteriesLogged && game::IsAlive(blood)) {
+        g_arteriesLogged = true;
+        for (int i = 0; i < blood->Arteries.Num(); ++i) {
+            const SDK::FArteryData& a = blood->Arteries[i];
+            Log("wound: artery table bone=%s zone=%.1f offset=%.1f death=%.1f", a.BoneName.ToString().c_str(),
+                a.ZoneSize, a.ZoneOffset, a.DeathTime);
+        }
+    }
+    const Shot shot = ShotBy(artery.causer);
+    const bool bleeding = *reinterpret_cast<const std::uint64_t*>(
+                              reinterpret_cast<const std::uint8_t*>(artery.victim) + kBleedTimerOffset) != 0;
+    Log("wound: artery victim=%d row=%s chance=%.2f spared=%d bleeding=%d", artery.victim->Index,
+        shot.row.empty() ? "-" : shot.row.c_str(), shot.ammo ? shot.ammo->ArteryHitChance : -1.0f, !artery.open,
+        bleeding);
+    return true;
+}
+
+void __fastcall ArteryDetour(SDK::AReadyOrNotCharacter* self, const void* hit, SDK::AActor* causer) {
+    Artery artery{self, causer};
+    if (self) Guard(&WeighArtery, &artery);
+    if (artery.open) g_artery(self, hit, causer);
+    if (self && (Cfg().trace || Cfg().stage) && g_logged < 1500) {
+        ++g_logged;
+        Guard(&NoteArtery, &artery);
+    }
+}
+
 // The game's counts with those whose arrest NeoAI credited moved from killed to arrested.
 struct Counts {
     std::int32_t* killed;
@@ -369,6 +427,8 @@ void Install() {
     if (g_hooked) {
         Hook(kTicketsRva, kTicketsBytes, reinterpret_cast<void*>(&TicketsDetour),
              reinterpret_cast<void**>(&g_tickets), "DecreaseLimbTickets");
+        Hook(kArteryRva, kArteryBytes, reinterpret_cast<void*>(&ArteryDetour), reinterpret_cast<void**>(&g_artery),
+             "OpenArtery");
     }
     Hook(kSuspectsRva, kSuspectsBytes, reinterpret_cast<void*>(&SuspectsDetour), reinterpret_cast<void**>(&g_suspects),
          "GetSuspectCount");

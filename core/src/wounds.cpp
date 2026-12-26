@@ -39,6 +39,10 @@ int TicketsTaken(const Rules& rules, Round round, int tickets, int amount) {
     return std::min(amount, std::max(tickets - 1, 0));
 }
 
+bool OpensArtery(const Rules& rules, Round round) {
+    return round != Round::ArmourPiercing || rules.apArteries;
+}
+
 float BattleRifleDamage(const Limbs& limbs, Area area, float games, float damage) {
     const float wanted = area == Area::Arm    ? limbs.arm
                          : area == Area::Leg  ? limbs.leg
