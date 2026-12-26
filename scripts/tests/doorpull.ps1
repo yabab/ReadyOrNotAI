@@ -33,7 +33,11 @@ function Invoke-Part([string]$Name, [scriptblock]$Body) {
     if ($Parts -and -not ($Parts -split ',' | Where-Object { $Name -like "*$($_.Trim())*" })) { return }
     Say "-- $Name"
     # The game locks and unlocks doors of its own accord: said, so that a part can be read.
-    try { Say "      doors locked now: $(@((Send-Stage 'doors near=player range=1000000').Items | Where-Object { $_ -match ' locked=1 ' }).Count)" }
+    try {
+        Say ("      doors locked now: {0}; match: {1}" -f
+            @((Send-Stage 'doors near=player range=1000000').Items | Where-Object { $_ -match ' locked=1 ' }).Count,
+            (Send-Stage 'mission' -AllowFail).Message)
+    }
     catch { }
     try { & $Body }
     catch {
@@ -129,11 +133,12 @@ function Point([string]$Text) { , @($Text -split ',' | ForEach-Object { [double]
 function Get-Apart($A, $B) { [math]::Sqrt([math]::Pow($A[0] - $B[0], 2) + [math]::Pow($A[1] - $B[1], 2)) }
 # Stands `dist` cm off the door's panel and looks at one of its spots. The reading after it.
 function Stand([int]$Id, [int]$Side, [int]$Dist, [string]$Part) {
-    $there = Send-Stage "atdoor who=player id=$Id side=$Side dist=$Dist nav=1" -AllowFail
-    if (-not $there.Ok) { return $null }
-    Start-Sleep -Milliseconds 400
-    # Straight after a move across the level the game may not have the spot in view yet.
+    # Straight after a move across the level the game may not have the spot in view yet, and now
+    # and then only being put there again gets it there.
     foreach ($try in 1..3) {
+        $there = Send-Stage "atdoor who=player id=$Id side=$Side dist=$Dist nav=1" -AllowFail
+        if (-not $there.Ok) { return $null }
+        Start-Sleep -Milliseconds 400
         $look = Send-Stage "lookat id=$Id part=$Part" -AllowFail
         if (-not $look.Ok) { return $null }
         Start-Sleep -Milliseconds (600 * $try)
@@ -210,7 +215,15 @@ try {
     Say ("characters: {0} officers, {1} suspects" -f @($characters | Where-Object { $_.role -eq 'swat' }).Count,
         @($characters | Where-Object { $_.role -eq 'suspect' }).Count)
     $officer = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' }) | Select-Object -First 1
-    [void](Send-Stage "park keep=$($officer.id)")
+    # One suspect is left standing, far off and held: with every suspect parked the mission is as
+    # good as over, and the game may then take the locks off the doors.
+    $me = "$(@($characters | Where-Object { $_.role -eq 'player' })[0].pos)" -split ','
+    $spare = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' } | Sort-Object {
+            $p = $_.pos -split ','
+            [math]::Pow([double]$p[0] - [double]$me[0], 2) + [math]::Pow([double]$p[1] - [double]$me[1], 2)
+        }) | Select-Object -Last 1
+    [void](Send-Stage "park keep=$($officer.id),$($spare.id)")
+    if ($spare) { [void](Send-Stage "hold who=$($spare.id) on=1") }
     $officerHome = ''
     if ($officer) {
         [void](Send-Stage "hold who=$($officer.id) on=1")  # not trailing the player into a doorway
@@ -477,18 +490,38 @@ try {
     }
     # Locked, and nobody knows it: the same hold must not get past the lock.
     Invoke-Part 'an unknown lock that is locked' {
-        $door = $unknown | Select-Object -Skip 2 -First 1
-        if (-not (Find-Unchecked $door)) { return }
-        [void](Send-Stage "door id=$($door.Id) action=lock")
+        # The mission's own locked doors first, then one locked for the test: the first that shows
+        # a lock which stays on and which nobody has tried.
+        $door = $null; $mine = $false
+        foreach ($one in @($lockedDoors) + @($unknown | Select-Object -Skip 2)) {
+            $id = [int]$one.id
+            $side = $one.Side
+            if (-not $side) {
+                $stance = Find-Stance $id 'peek'
+                if (-not $stance) { continue }
+                $side = $stance.Side
+            }
+            $now = Stand $id $side 100 'peek'
+            if (-not ($now -and $now.spot -eq 'peek' -and $now.lockcheck -eq '1')) { continue }
+            $mine = $now.locked -ne '1'
+            if ($mine) {
+                [void](Send-Stage "door id=$id action=lock")
+                $now = Stand $id $side 100 'peek'
+            }
+            if ($now.locked -eq '1') { $door = $id; break }
+            Say "      the lock did not stay on door $id"
+            [void](Send-Stage "door id=$id action=unlock")
+        }
+        if (-not $door) { Say '      NOT STAGED: no locked door whose lock is untried'; return }
         Set-PullOverCheck 1
-        $now = Look $door.Id 'peek'; Show-Door 'locked, the setting on' $now
+        $now = Look $door 'peek'; Show-Door 'locked, the setting on' $now
         Assert-That ($now.locked -eq '1' -and $now.offered -eq '1') 'locked unbeknown to anyone, the pull is still offered'
         Send-Hold $key
-        $now = Get-Door $door.Id; Show-Door 'after a hold at the locked door' $now
+        $now = Get-Door $door; Show-Door 'after a hold at the locked door' $now
         Assert-That ((Get-Swung $now) -eq 0) 'and the door stays shut to it'
         Set-PullOverCheck 0
-        [void](Send-Stage "door id=$($door.Id) action=unlock")
-        Reset-Door $door.Id
+        if ($mine) { [void](Send-Stage "door id=$door action=unlock") }
+        Reset-Door $door
     }
 
     # ---- Locked doors ------------------------------------------------------------------------
