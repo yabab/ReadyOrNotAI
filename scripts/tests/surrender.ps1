@@ -7,10 +7,16 @@
 #   -Part stand: a suspect made to stand firm does not give up, backs away, or turns on you;
 #     wounding them ends it; with the chance at nothing they give up again.
 # The shouts are your own yell (the game's own key does the same). Exit 1 on any failure.
-# Each part is 3 to 6 minutes. The difficulty is chosen without writing it to your save.
+# Each part is 3 to 6 minutes; -Part takes several with commas. The difficulty is chosen
+# without writing it to your save.
+# Stalling, backing away and company go by the space around the suspect, so -Map (a level
+# name) is worth changing: corridors, big rooms and several floors behave differently.
 # Results are also added to out\tests\surrender.txt as they come.
-param([ValidateSet('all', 'company', 'difficulty', 'ambush', 'stand')][string]$Part = 'all')
+param([string]$Part = 'all', [string]$Map = 'RoN_Hospital_BarricadedSuspects_Core')
 $ErrorActionPreference = 'Stop'
+$parts = @($Part -split ',')
+$unknown = @($parts | Where-Object { $_ -notin 'all', 'company', 'difficulty', 'ambush', 'stand' })
+if ($unknown.Count) { throw "no such part: $unknown" }
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -32,15 +38,7 @@ $casual = 'Difficulty.Standard.Casual'; $standard = 'Difficulty.Standard'; $hard
 # A fresh level on a difficulty, with its armed suspects kept and everyone else gone.
 function Open-On([string]$Tag) {
     [void](Send-Stage "difficulty set=$Tag")
-    $from = Get-LogMark
-    [void](Send-Stage 'open map=RoN_Valley_BarricadedSuspects_Core')
-    Start-Sleep -Seconds 5
-    $until = (Get-Date).AddSeconds(240)
-    while (-not @(Get-Lines $from 'Level .*: \d+ characters').Count) {
-        if ((Get-Date) -gt $until) { throw 'the level did not load' }
-        Start-Sleep -Seconds 1
-    }
-    Start-Sleep -Seconds 8
+    Open-Mission $Map
     [void](Stage 'god on=1')
     [void](Stage 'navsample count=600 radius=7000' 120)
     $count = Initialize-Cast
@@ -117,13 +115,13 @@ function Measure-Level([string]$Tag, [int]$Suspects = 5, [int]$Shouts = 2) {
 }
 
 $out = Join-Path $repo ('out\tests\surrender-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-Note "== $Part, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+Note "== $Part on $Map, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 1; 'Features/Company' = 1
         'Features/Defiance' = 1 }
     [void](Wait-Log -Pattern '\] stage ready' -Seconds 240 -FromStart)
 
-    if ($Part -in 'all', 'difficulty') {
+    if ($parts -contains 'all' -or $parts -contains 'difficulty') {
         $list = Send-Stage 'difficulty'
         $tags = @($list.Items | ForEach-Object { (ConvertFrom-StageText $_).tag })
         Note "     the game lists: $($list.Items -join ' | ')"
@@ -143,7 +141,7 @@ try {
         Assert-That ($h.stood -ge 1) "  on HARD too ($($h.stood) of $($h.tried))"
     }
 
-    if ($Part -in 'all', 'ambush') {
+    if ($parts -contains 'all' -or $parts -contains 'ambush') {
         # Sneaking up and shouting still works on HARD.
         Open-On $hard
         $from = Get-LogMark
@@ -160,7 +158,7 @@ try {
         @(Get-Lines $from '\] (SURRENDER|DEFIES) ') | ForEach-Object { Note "     $($_ -replace '^.*?\] ', '')" }
     }
 
-    if ($Part -in 'all', 'stand') {
+    if ($parts -contains 'all' -or $parts -contains 'stand') {
         Open-On $hard
         # One way at a time, and nothing talks anyone out of it: the surprise surrender off,
         # every stand certain (all but 1 in 20) and long.
@@ -264,7 +262,7 @@ try {
         Assert-That $turned 'one told to give up turns on you'
     }
 
-    if ($Part -in 'all', 'company') {
+    if ($parts -contains 'all' -or $parts -contains 'company') {
         Open-On $standard
         Set-Setting 'Features' 'Defiance' 0
         Set-Setting 'Features' 'SurpriseSurrender' 0
@@ -273,7 +271,11 @@ try {
         Set-Setting 'company' 'contact_seconds' 120
         $lead = Get-Suspect; $a = Get-Suspect; $b = Get-Suspect
         Assert-That ($null -ne $b) 'three suspects to gather'
-        [void](Stage "place shooter=$lead target=player dist=700 covermin=0.95 seed=7" 120)
+        $placed = $false
+        foreach ($dist in 700, 550, 450, 350) {
+            if ((Stage "place shooter=$lead target=player dist=$dist covermin=0.95 seed=7" 120).Ok) { $placed = $true; break }
+        }
+        Assert-That $placed 'the first of them put where they see you'
         Remove-Suspect @($script:castInPlay | Where-Object { $_ -ne $lead -and $_ -ne $a -and $_ -ne $b })
         Start-Sleep -Seconds 2
         Assert-That (Stage "hide who=player from=$lead min=600 max=2500").Ok 'you get out of their sight'
@@ -293,11 +295,25 @@ try {
         $dx = $you[0] - $at[0]; $dy = $you[1] - $at[1]; $len = [math]::Sqrt($dx * $dx + $dy * $dy)
         $from = Get-LogMark
         $before = Fields "mind who=$lead"
-        foreach ($pair in @(@($a, 160), @($b, -160))) {
-            $p = @(($at[0] - $dy / $len * $pair[1]), ($at[1] + $dx / $len * $pair[1]), $at[2])
-            [void](Stage "hold who=$($pair[0])")
-            [void](Stage "teleport who=$($pair[0]) pos=$(Join-Point $p) nav=1")
-            [void](Stage "face who=$($pair[0]) at=$lead")
+        # Beside them, or wherever near there is floor in sight of them: try round them until
+        # the one watched counts one more.
+        $toYou = [math]::Atan2($dy / $len, $dx / $len)
+        $count = 0
+        foreach ($friend in $a, $b) {
+            [void](Stage "hold who=$friend")
+            $found = $false
+            foreach ($reach in 160, 120, 240) {
+                foreach ($turn in 90, -90, 180, 135, -135, 45, -45, 0) {
+                    $angle = $toYou + $turn * [math]::PI / 180
+                    $p = @(($at[0] + [math]::Cos($angle) * $reach), ($at[1] + [math]::Sin($angle) * $reach), $at[2])
+                    if (-not (Stage "teleport who=$friend pos=$(Join-Point $p) nav=1").Ok) { continue }
+                    [void](Stage "face who=$friend at=$lead")
+                    Start-Sleep -Milliseconds 400
+                    if ([int](Fields "mind who=$lead").company -gt $count) { $found = $true; break }
+                }
+                if ($found) { break }
+            }
+            if ($found) { $count++ }
         }
         Start-Sleep -Seconds 1
         $after = Fields "mind who=$lead"

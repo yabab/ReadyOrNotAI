@@ -404,7 +404,7 @@ the number of steps that failed:
 | `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
-| `surrender.ps1` | about 10 min | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty` or `stand` for one of them |
+| `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
 
