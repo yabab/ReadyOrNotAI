@@ -620,6 +620,11 @@ struct Trigger {
     int rounds = 0;
 } g_trigger;
 
+struct Use {
+    bool active = false, released = false;
+    double start = 0;
+} g_use;
+
 // The player fires for a moment, hands off the mouse: how far does the view climb?
 // The player's weapon near a wall. "facewall dist=X" puts the camera X cm from a wall,
 // looking straight at it; "lowready" says what the weapon's distances are and whether it is
@@ -694,6 +699,34 @@ bool Pull(SDK::UWorld* world, Roster& roster, const Command& c) {
     Reply(c, "ok", "climb=%.3f rounds=%d weapon=%s", g_trigger.peak, g_trigger.rounds - ammo,
           game::ClassName(weapon).c_str());
     g_trigger = {};
+    return true;
+}
+
+// Takes the zipcuffs out, and holds the use button, as the player does: "use secs=" holds it
+// that long. True when the command is finished.
+bool HoldUse(SDK::UWorld* world, Roster& roster, const Command& c) {
+    Agent* player = Player(roster);
+    if (!player) {
+        Reply(c, "fail", "no player");
+        g_use = {};
+        return true;
+    }
+    auto* who = static_cast<SDK::APlayerCharacter*>(player->actor);
+    const double now = game::Time(world);
+    if (!g_use.active) {
+        g_use = {true, false, now};
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->PrimaryUse(); }, who);
+        return false;
+    }
+    const float secs = c.Number("secs", 0.1f);
+    if (!g_use.released && now - g_use.start >= secs) {
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->EndPrimaryUse(); }, who);
+        g_use.released = true;
+    }
+    if (now - g_use.start < secs + 0.5) return false;
+    const SDK::UObject* held = who->GetEquippedItem();
+    Reply(c, "ok", "held=%s", game::IsAlive(held) ? game::ClassName(held).c_str() : "-");
+    g_use = {};
     return true;
 }
 
@@ -1457,12 +1490,24 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 if (game::IsAlive(a) && game::IsA(a, SDK::ACyberneticCharacter::StaticClass())) {
                     SDK::UScoringComponent* score = static_cast<SDK::ACyberneticCharacter*>(a)->ScoringComponent;
                     if (game::IsAlive(score)) {
-                        const auto& bonuses = score->ScoringData.Bonuses;
+                        // What has been given is kept in the manager's copy, not the character's.
+                        const SDK::FScoreData* data = &score->ScoringData;
+                        SDK::AScoringManager* manager = SDK::AScoringManager::Get();
+                        const auto groups = game::IsAlive(manager) ? manager->GetScoreGroups()
+                                                                   : SDK::TArray<SDK::FScoreGroup>{};
+                        for (int i = 0; i < groups.Num(); ++i) {
+                            for (const auto* list : {&groups[i].Scores, &groups[i].InactiveScores}) {
+                                for (int j = 0; j < list->Num(); ++j) {
+                                    if ((*list)[j].FromScoringComponent == score) data = &(*list)[j];
+                                }
+                            }
+                        }
+                        const auto& bonuses = data->Bonuses;
                         for (int i = 0; i < bonuses.Num(); ++i) {
                             Reply(c, "item", "bonus=%s score=%d given=%d", Words(bonuses[i].ScoreName).c_str(),
                                   bonuses[i].Score, static_cast<int>(bonuses[i].bGiven));
                         }
-                        const auto& penalties = score->ScoringData.Penalties;
+                        const auto& penalties = data->Penalties;
                         for (int i = 0; i < penalties.Num(); ++i) {
                             Reply(c, "item", "penalty=%s score=%d given=%d", Words(penalties[i].ScoreName).c_str(),
                                   penalties[i].Score, static_cast<int>(penalties[i].bGiven));
@@ -1498,6 +1543,10 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 } cuffing{who->actor, by->actor};
                 AsTheGame([](void* context) {
                     const auto* c2 = static_cast<Cuffing*>(context);
+                    // As the zipcuffs mark somebody they lift off the floor.
+                    if (c2->who->IsIncapacitated() || c2->who->IsDeadOrUnconscious() || c2->who->IsInRagdoll()) {
+                        c2->who->bArrestedAsRagdoll = true;
+                    }
                     c2->who->ArrestComplete(c2->by, nullptr);
                 }, &cuffing);
                 Reply(c, "ok", "arrested=%d complete=%d", static_cast<int>(who->actor->IsArrested()),
@@ -1805,6 +1854,18 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         return true;
     }
     if (c.verb == "trigger") return Pull(world, *roster, c);
+    if (c.verb == "use") return HoldUse(world, *roster, c);
+    if (c.verb == "zipcuffs") {
+        Agent* player = Player(*roster);
+        if (!player) {
+            Reply(c, "fail", "no player");
+            return true;
+        }
+        AsTheGame([](void* context) { static_cast<SDK::APlayerCharacter*>(context)->EquipZipcuffs(); },
+                  player->actor);
+        Reply(c, "ok", "taken out");
+        return true;
+    }
     if (c.verb == "status") {
         Agent* who = Named(*roster, c.Text("who", "player"));
         if (!who) {
