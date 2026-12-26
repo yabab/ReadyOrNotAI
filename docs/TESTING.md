@@ -293,8 +293,9 @@ everyone. Placement pauses while it is set; clear it to resume.
 
 What should happen is in [design.md](design.md), "SWAT orders". `scripts\tests\orders.ps1` checks
 most of it, and the shorter `scripts\tests\order-menus.ps1` what the menus say about one officer
-(headings, the codename said, "Swap With" while fallen in, the flash colour, Cover against Focus).
-To look for yourself:
+(headings, the codename said, "Swap With" fallen in and stacked up, the flash colour, Cover
+against Focus). Both take `-Map RoN_<Name>_BarricadedSuspects_Core`; levels differ in their doors
+and stairs, so run them on more than one. To look for yourself:
 
 1. Look at a door and open the command menu (middle mouse button, or F5 to F7). The bottom line
    reads `TO GENERIC`; press **Tab**: the team page, `TO CONTEXTUAL`. Watch whether Tab also brings
