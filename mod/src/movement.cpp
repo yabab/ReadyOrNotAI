@@ -575,8 +575,10 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
     }
     // An officer's order says which side, also while they wait behind someone and after they
     // have arrived: stepping back the way they came would undo a Move To.
-    if (s.sent.x != 0 || s.sent.y != 0) goal = s.sent;
-    if (Step(world, roster, agent, neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal), now,
+    const bool ordered = s.sent.x != 0 || s.sent.y != 0;
+    if (ordered) goal = s.sent;
+    if (Step(world, roster, agent,
+             neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal, ordered), now,
              "out of a doorway")) {
         s.doorSince = -1;
         ++g_tally.doorways;

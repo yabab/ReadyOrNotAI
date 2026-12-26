@@ -215,6 +215,13 @@ function Write-Looked([string]$When) { Note "$($When) looks $((Send-Stage 'looke
 # Move To across a way: the squad's (from the generic page at a door, as after Tab), or with
 # -Member that officer's own "Move... Here". Returns the order's text.
 function Invoke-Move($Way, [int]$Member = -1) {
+    if ($Member -ge 0) {
+        # "Here" is whatever the look meets, an officer in the way included: they all hold,
+        # behind the player.
+        [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
+        [void](Use-Order (Open-Order) 8)
+        Close-Menu
+    }
     Set-View $Way.From $Way.Beyond
     $menu = Open-Order $Member
     $type = if ($Member -ge 0) { 91 } else { 1 }

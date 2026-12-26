@@ -147,7 +147,8 @@ std::vector<Vec3> SidestepCandidates(const Vec3& at, const Vec3& from, const Vec
     return out;
 }
 
-std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Vec3& across, const Vec3& goal) {
+std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Vec3& across, const Vec3& goal,
+                                    bool sent) {
     const Flat through = Unit(Of(across));
     if (through.x == 0 && through.y == 0) return {};
     const Flat along{-through.y, through.x};
@@ -157,7 +158,7 @@ std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Ve
     const float off = GetTuning().movement.doorDepth + 90.0f;
     const Vec3 centre{middle.x, middle.y, at.z};
     std::vector<Vec3> out;
-    for (const float to : {side, -side}) {
+    for (const float to : {side, sent ? side * 2 : -side}) {
         const Vec3 straight = Offset(centre, through, to * off);
         // Beside the frame before straight out, which would be the next in line's way.
         out.push_back(Offset(straight, along, 90.0f));
