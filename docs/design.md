@@ -812,6 +812,7 @@ crouch or cower the game started itself is not taken over.
   shooter; one standing in it steps out.
 * A wait is a multiplier of 0, a step is a move activity of NeoAI's own that the order under way
   resumes after. Nothing is cancelled. Placement keeps 90 cm from others and out of doorways.
+* None of these for an officer stacking up or clearing on your order: the order says where they go.
 
 **Civilians** (`Civilians`). Each has one temperament for the level, from the archetype (non-compliant
 ones are mostly defiant) and their seed: complier, freezer, hider, runner, defiant. Inputs come only

@@ -333,9 +333,18 @@ function Invoke-Clear($Way, [int]$Member = -1) {
     if (-not $text) { Note "no clear order offered: $(Format-Menu $menu)" }
     return $text
 }
+# The player follows them in: up in the doorway they went through, sights up, looking on to the
+# next one.
+function Follow-In($Passage) {
+    $mid = $Passage.In.Mid; $from = $Passage.In.From
+    $at = Get-Back $from $mid (80 - (Get-Flat $from $mid))
+    [void](Send-Stage "teleport who=player pos=$(Format-Vec $at)" -AllowFail)
+    [void](Send-Stage "face who=player pos=$(Format-Vec $Passage.Out.Mid) pitch=0")
+    [void](Send-Stage 'set who=player aim=1')
+}
 # Watches a clear and what follows it until nobody has been clearing or searching for 12 s.
 # Returns who has been in the room `$Behind`, and what the follow-ups gave to whom.
-function Watch-Clear([int]$Behind, [int]$From, [int]$Seconds = 120) {
+function Watch-Clear([int]$Behind, [int]$From, [int]$Seconds = 120, [scriptblock]$Meanwhile = $null) {
     $visited = @{}
     $idle = 0
     $next = 0
@@ -344,6 +353,7 @@ function Watch-Clear([int]$Behind, [int]$From, [int]$Seconds = 120) {
         Start-Sleep -Seconds 2
         $now = Get-Officers
         foreach ($officer in $now) { if ([int]$officer.room -eq $Behind) { $visited[$officer.name] = 1 } }
+        if ($Meanwhile) { & $Meanwhile $now }
         if (@($now | Where-Object { $_.activity -match 'BreachAndClear|Search|DisarmTrap' }).Count) { $idle = 0 } else { $idle += 2 }
         if (($next++ % 5) -eq 0) { Note "  $(Format-Officers $now)" }
     } while ($idle -lt 12 -and (Get-Date) -lt $until)
@@ -373,7 +383,19 @@ function Test-Passage {
         if (-not (Invoke-Clear $in)) { continue }
         $tried++; $rooms[$in.Other] = 1
         Note "door $($in.Door), room $($in.Room) -> room $($in.Other) -> door $($passage.Out.Door) -> room $($passage.Out.Other) ($([int]$passage.Length) cm, $($passage.Ways) ways)"
-        $seen = Watch-Clear $passage.Out.Other $from
+        $script:following = $false
+        $seen = Watch-Clear $passage.Out.Other $from -Meanwhile {
+            param($now)
+            if (-not $script:following -and @($now | Where-Object { [int]$_.room -eq $in.Other }).Count) {
+                Follow-In $passage; $script:following = $true
+            }
+        }
+        if ($script:following) {
+            [void](Send-Stage 'set who=player aim=0')
+            $moved = @(@(Get-SessionLog) | Select-Object -Skip $from | Where-Object {
+                    $_ -match 'movement: CyberneticsSwat\S+ steps to .*\((out of your way|going behind the shooter|out of a line of fire)\)' })
+            Assert-That ($moved.Count -eq 0) "following them in moves nobody off the clear ($($moved.Count) steps)"
+        }
         if (-not $seen.NextRoom.Count) { Note 'the clear did not go on to another room'; continue }
         $went++; $rooms[$passage.Out.Other] = 1
         $on = @($seen.NextRoom.Name | Sort-Object -Unique)

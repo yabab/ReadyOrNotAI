@@ -330,6 +330,12 @@ bool OnAJob(const Agent& agent, bool doorsOnly) {
     if (!game::IsAlive(activity)) return false;
     // Breaching, kicking, opening: hands on the door.
     if (game::IsA(activity, SDK::UDoorInteractionActivity::StaticClass())) return true;
+    // Stacking up and clearing on your order: the order says where they go. Stepped out of your
+    // way or held for your line of fire, the rest of the team waited behind in the doorways.
+    if (game::IsA(activity, SDK::UTeamStackUpActivity::StaticClass()) ||
+        game::IsA(activity, SDK::UBreachAndClearActivity::StaticClass())) {
+        return true;
+    }
     if (doorsOnly) return false;
     const auto found = g_jobs.find(activity->Class);
     if (found != g_jobs.end()) return found->second;
