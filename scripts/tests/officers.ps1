@@ -419,11 +419,15 @@ function Test-Alone {
     $passages = Get-Passages (Get-Ways)
     $tried = 0; $went = 0; $rooms = @{}
     foreach ($passage in $passages) {
-        if ($went -ge 1 -or $tried -ge 5) { break }
+        if ($went -ge 1 -or $tried -ge 8) { break }
         $in = $passage.In
         if ($rooms[$in.Other] -or $rooms[$passage.Out.Other]) { continue }
         Open-Way $in
         Set-AtWay $in
+        # The team told to hold well back, out of the way of the one who is sent.
+        [void](Move-Officers (Get-Back $in.From $in.Mid 450))
+        [void](Use-Order (Open-Order) 8)
+        Close-Menu
         Set-View $in.From $in.Mid
         $menu = Open-Order 0
         if (-not @($menu.Lines | Where-Object { @(37, 43, 49) -contains $_.Type }).Count) { Close-Menu; continue }
