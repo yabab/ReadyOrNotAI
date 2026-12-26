@@ -167,7 +167,9 @@ $positions = @{ Alpha = 0; Bravo = 1; Charlie = 2; Delta = 3 }
 $individual = @(Get-IndividualColour)
 try {
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
-    if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
+    # Without the game mode some levels open with nobody in them.
+    if ($Map) { Open-Mission -Map $(if ($Map -match '\?game=') { $Map } else { "$($Map)?game=coop" }) }
+    else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $officers = @(Get-Characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
     [void](Send-Stage "park keep=$(($officers | ForEach-Object { $_.id }) -join ',')")
