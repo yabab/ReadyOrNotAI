@@ -20,7 +20,9 @@ $script:Session = $null
 # Valley of the Dolls unless NEOAI_TEST_MAP names another. It does not have every kind of level
 # design (no one-way doors, few double doors), so a change that depends on the layout is also run
 # on maps that do.
-$script:DefaultMission = if ($env:NEOAI_TEST_MAP) { $env:NEOAI_TEST_MAP } else { 'RoN_Valley_BarricadedSuspects_Core' }
+# Another map is opened as co-op: some (Hospital) otherwise load as free play with no AI.
+$script:DefaultMission = if (-not $env:NEOAI_TEST_MAP) { 'RoN_Valley_BarricadedSuspects_Core' }
+    elseif ($env:NEOAI_TEST_MAP -match '\?') { $env:NEOAI_TEST_MAP } else { "$($env:NEOAI_TEST_MAP)?game=coop" }
 
 $script:InputIni = Join-Path $env:LOCALAPPDATA 'ReadyOrNot\Saved\Config\Windows\Input.ini'
 # The name an interrupted run is restored from.

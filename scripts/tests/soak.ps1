@@ -90,7 +90,8 @@ foreach ($mission in $Map) {
     try {
         Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/CoverFire' = 1; 'Features/Tactics' = 1
             'Features/Throwables' = 1; 'Features/Movement' = 1; 'Features/Yield' = 1
-            'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1 }
+            'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1; 'Features/Company' = 1
+            'Features/Defiance' = 1 }
         Open-Mission $mission
         [void](Stage 'god on=1')
         $all = Get-Everyone
