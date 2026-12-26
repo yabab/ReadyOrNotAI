@@ -368,6 +368,7 @@ void Load() {
     Read(L"Wounds", L"BattleRifleFoot", c.limbs.foot);
     Read(L"Officers", L"FallInSecures", c.fallInSecures);
     Read(L"Officers", L"FollowUps", c.followUps);
+    Read(L"Officers", L"MoveThroughDoorways", c.moveThroughDoorways);
     Read(L"Suspects", L"SuspectCoverCap", c.suspectCoverCap);
     Read(L"Suspects", L"UseActivities", c.useActivities);
     Read(L"Suspects", L"VetoStockMoves", c.vetoStockMoves);

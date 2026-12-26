@@ -2324,9 +2324,10 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
 // What each officer is at, what there is to secure, the ways between rooms with no door, and
 // the Deploy Shield order. False: not one of these.
 bool OfficerVerb(SDK::UWorld* world, const Command& c) {
-    if (c.verb == "officers" || c.verb == "securables" || c.verb == "openings") {
+    if (c.verb == "officers" || c.verb == "securables" || c.verb == "openings" || c.verb == "looked") {
         const std::vector<std::string> lines = c.verb == "officers"     ? officers::Report(world)
                                                : c.verb == "securables" ? officers::Securables(world)
+                                               : c.verb == "looked"     ? officers::Looked(world)
                                                                         : officers::Openings(world);
         for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
         Reply(c, "ok", "count=%zu", lines.size());

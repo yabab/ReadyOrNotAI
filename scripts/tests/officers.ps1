@@ -154,28 +154,36 @@ function Open-Way($Way) {
 
 # ---- The checks -----------------------------------------------------------------------------
 function Test-FallIn {
-    $civilian = $script:civilians[0]
-    if (-not $civilian) { Skip-Check 'fallin: no civilian'; return }
+    # One to be left alone, one for the game's own way, so that neither is already restrained.
+    $mine = @($script:civilians | Select-Object -First 2)
+    if ($mine.Count -lt 2) { Skip-Check 'fallin: two civilians needed'; return }
+    Write-Officers 'before any order'
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     [void](Move-Officers $player)
-    $near = $false
-    foreach ($offset in @(@(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180))) {
-        $to = Format-Vec @(($player[0] + $offset[0]), ($player[1] + $offset[1]), $player[2])
-        if ((Send-Stage "teleport who=$($civilian.id) pos=$to nav=1" -AllowFail).Ok) { $near = $true; break }
-    }
-    if (-not $near) { Skip-Check 'fallin: no floor for the civilian'; return }
-    [void](Send-Stage "surrender who=$($civilian.id)")
+    $offsets = @(@(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180), @(-180, -180))
+    $next = 0
     foreach ($secures in 0, 1) {
+        $civilian = $mine[$secures]
         Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'FallInSecures' -Value $secures
         Start-Sleep -Seconds 3
         [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
         $menu = Open-Order
         [void](Use-Order $menu 2, 3, 4, 5, 6)
         Close-Menu
+        Start-Sleep -Seconds 3
+        # Gives up beside them only now that they are falling in.
+        $near = $false
+        while (-not $near -and $next -lt $offsets.Count) {
+            $to = Format-Vec @(($player[0] + $offsets[$next][0]), ($player[1] + $offsets[$next][1]), $player[2])
+            $next++
+            $near = (Send-Stage "teleport who=$($civilian.id) pos=$to nav=1" -AllowFail).Ok
+        }
+        if (-not $near) { Skip-Check 'fallin: no floor for the civilian'; return }
+        [void](Send-Stage "surrender who=$($civilian.id)")
         $took = @{}
         $until = (Get-Date).AddSeconds($(if ($secures) { 30 } else { 18 }))
         do {
-            Start-Sleep -Seconds 2
+            Start-Sleep -Seconds 1
             foreach ($officer in Get-Officers) {
                 if ($officer.activity -match 'ArrestTarget|CollectEvidence') { $took[$officer.name] = $officer.activity }
             }
@@ -191,6 +199,7 @@ function Test-FallIn {
         }
     }
     Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'FallInSecures' -Value 0
+    Get-SessionLog | Where-Object { $_ -match 'Officers: .* (takes|is kept from) ' } | ForEach-Object { Note $_ }
 }
 
 # The ways to try: from the player's part of the map, one without a door and one with.
@@ -198,35 +207,79 @@ function Get-NearWays {
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     @(Get-Ways | Where-Object { [Math]::Abs($_.Mid[2] - $player[2]) -lt 200 } | Sort-Object { Get-Flat $_.Mid $player })
 }
+# What the open menu was built for, and where the last order given from it went.
+function Write-Looked([string]$When) { Note "$($When) looks $((Send-Stage 'looked').Items)" }
+# Move To across a way: the squad's (from the generic page at a door, as after Tab), or with
+# -Member that officer's own "Move... Here". Returns the order's text.
+function Invoke-Move($Way, [int]$Member = -1) {
+    Set-View $Way.From $Way.Beyond
+    $menu = Open-Order $Member
+    $type = if ($Member -ge 0) { 91 } else { 1 }
+    if ($script:master -and -not @($menu.Lines | Where-Object { $_.Type -eq $type }).Count) { $menu = Invoke-Menu 'back' }
+    Write-Looked 'menu'
+    $text = Use-Order $menu $type
+    Close-Menu
+    return $text
+}
+# The player out of the doorway line, so that nobody is stopped behind them.
+function Step-Aside($Way) {
+    $back = Get-Vec (Format-Vec $Way.From)
+    foreach ($cm in 600, 450, 350, 250) {
+        if ((Send-Stage "teleport who=player pos=$(Format-Vec (Get-Back $back $Way.Mid $cm)) nav=1" -AllowFail).Ok) { return }
+    }
+}
+# The officers once they have stopped moving, or after `$Seconds`.
+function Wait-Still([int]$Seconds = 30) {
+    $last = ''
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
+        Start-Sleep -Seconds 3
+        $now = Get-Officers
+        $places = ($now | ForEach-Object { $_.pos }) -join ' '
+        if ($places -eq $last) { break }
+        $last = $places
+    } while ((Get-Date) -lt $until)
+    return $now
+}
 function Test-MoveTo {
     $ways = Get-NearWays
-    $chosen = @(@($ways | Where-Object { $_.Door -lt 0 })[0]) + @(@($ways | Where-Object { $_.Door -ge 0 })[0]) |
-        Where-Object { $_ }
+    $chosen = @(@($ways | Where-Object { $_.Door -lt 0 } | Select-Object -First 1)) +
+        @(@($ways | Where-Object { $_.Door -ge 0 } | Select-Object -First 2)) | Where-Object { $_ }
     if (-not $chosen) { Skip-Check 'moveto: no ways between rooms'; return }
+    $first = $true
     foreach ($way in $chosen) {
-        $kind = if ($way.Door -ge 0) { "door $($way.Door)" } else { 'an opening' }
-        foreach ($on in @($true) + $(if ($Stock) { @($false) } else { @() })) {
+        $kind = if ($way.Door -ge 0) { "door $($way.Door)" } else { "an opening at $(Format-Vec $way.Mid)" }
+        $runs = @(@{ On = $true; Member = -1; Through = 1 }, @{ On = $true; Member = 0; Through = 1 })
+        # Once, the game's way, to show what the fix changes.
+        if ($first -or $way.Door -lt 0) { $runs += @{ On = $true; Member = -1; Through = 0 } }
+        # Off, the game offers no Move To at a door.
+        if ($Stock -and $way.Door -lt 0) { $runs += @{ On = $false; Member = -1; Through = 1 } }
+        $first = $false
+        foreach ($run in $runs) {
             Set-Master $true
+            Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'MoveThroughDoorways' -Value $run.Through
             Open-Way $way
             Set-AtWay $way
-            Set-Master $on
-            Set-View $way.From $way.Beyond
-            $menu = Open-Order
-            $text = Use-Order $menu 1
-            Close-Menu
-            if (-not $text) { Skip-Check "moveto: no Move To at $kind ($(Format-Menu $menu))"; continue }
+            Set-Master $run.On
+            $label = "$(if ($run.On) { 'NeoAI on' } else { 'master off' }), $(if ($run.Member -ge 0) { 'one officer' } else { 'the squad' }), $kind$(if (-not $run.Through) { ', MoveThroughDoorways=0' })"
+            $text = Invoke-Move $way $run.Member
+            if (-not $text) { Skip-Check "moveto: no Move To ($label)"; continue }
             Start-Sleep -Seconds 1
             $goals = @(Get-Officers | ForEach-Object { if ($_.goal -ne '-') { [int](Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) } })
-            Start-Sleep -Seconds 9
-            $officers = Get-Officers
-            $past = @($officers | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
-            $there = @($past | Where-Object { $_ -gt 20 }).Count
-            $label = if ($on) { 'NeoAI on' } else { 'master off' }
-            Note "$label, ${kind}: rooms $($way.Room)->$($way.Other), sent $($goals -join '/') cm past, now $($past -join '/')"
+            Write-Looked $label
+            Step-Aside $way
+            $officers = Wait-Still
+            Note "$($label): rooms $($way.Room)->$($way.Other), goals $($goals -join '/') cm past"
             Write-Officers $label
-            if ($on) { Assert-That ($there -ge $officers.Count - 1) "Move To beyond $kind takes the squad there ($there of $($officers.Count))" }
+            $sent = @($officers | Where-Object { $run.Member -lt 0 -or $_.alone -eq '1' })
+            $past = @($sent | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
+            $there = @($past | Where-Object { $_ -gt 20 }).Count
+            if (-not $run.On -or -not $run.Through) { Note "$($label): $there of $($sent.Count) beyond ($($past -join '/') cm past)"; continue }
+            $wanted = if ($run.Member -ge 0) { 1 } else { $officers.Count - 1 }
+            Assert-That ($there -ge $wanted) "Move To beyond takes them there ($label; $($past -join '/') cm past)"
         }
     }
+    Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'MoveThroughDoorways' -Value 1
     Set-Master $true
 }
 
@@ -341,7 +394,7 @@ function Test-Search {
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     $ring = @(@(300, 0), @(-300, 0), @(0, 300), @(0, -300), @(220, 220), @(-220, -220), @(220, -220), @(-220, 220))
     $next = 0
-    $mine = @($script:civilians | Select-Object -Skip 1 -First 2)
+    $mine = @($script:civilians | Select-Object -Skip 2 -First 2)
     $dead = @($script:suspects | Select-Object -First 1)
     foreach ($one in $mine + $dead) {
         while ($next -lt $ring.Count) {
@@ -424,7 +477,8 @@ try {
     # What moves officers about stays as played: any of it could be what breaks an order.
     Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Movement' = 1; 'Features/Yield' = 1
         'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1; 'Debug/Trace' = 1
-        'Officers/FallInSecures' = 0; 'Officers/FollowUps' = 1 }
+        'Officers/FallInSecures' = 0; 'Officers/FollowUps' = 1
+        'Officers/MoveThroughDoorways' = 1 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
@@ -437,7 +491,9 @@ try {
         $state = ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message
         $officer | Add-Member -NotePropertyName name -NotePropertyValue $state.name -Force
     }
-    [void](Send-Stage "park keep=$(($script:squad | ForEach-Object { $_.id }) -join ',')")
+    # Some civilians and a suspect stay in play, for what there is to secure.
+    $keep = $script:squad + @($script:civilians | Select-Object -First 4) + @($script:suspects | Select-Object -First 1)
+    [void](Send-Stage "park keep=$(($keep | ForEach-Object { $_.id }) -join ',')")
     Start-Sleep -Seconds 2
     Note "$($script:squad.Count) officers ($($names -join ', ')), $($script:civilians.Count) civilians, $($script:suspects.Count) suspects"
     $bad = @((Get-SessionLog) | Where-Object { $_ -match 'does not match its signature|Could not detour|order menus stay|not the expected build' })
@@ -451,9 +507,9 @@ try {
         catch { Write-Host "FAIL $($name): $_"; Write-Host $_.ScriptStackTrace; $failures.Add("$($name): $_") }
         Set-Master $true
     }
-    $log = @((Get-SessionLog) | Where-Object { $_ -match '\] Officers:|a fault|disabled' } | Select-Object -Unique)
-    $log | Select-Object -First 30 | ForEach-Object { Note $_ }
-    Assert-That (@($log | Where-Object { $_ -match 'a fault|disabled' }).Count -eq 0) 'no fault in the mod'
+    @((Get-SessionLog) | Where-Object { $_ -match '\] (Officers:|Order:)' }) | Select-Object -First 30 | ForEach-Object { Note $_ }
+    $faults = @((Get-SessionLog) | Where-Object { $_ -match '\] (FAULT in |Officers: a fault|NeoAI disabled)' })
+    Assert-That ($faults.Count -eq 0) "no fault in the mod $($faults -join ' / ')"
 }
 finally {
     $out = Join-Path $repo ('out\tests\officers-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))

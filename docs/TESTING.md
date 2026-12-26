@@ -346,7 +346,9 @@ compare). To look for yourself:
    name (`Restrain`) and they do.
 2. Send one officer alone (their key) to clear a room that opens into another: the others stay where
    they are through the whole of it, the next room included.
-3. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
+3. Look through an open door or a passageway at the floor beyond it and order `Move To` (at a
+   door, `Tab` or BACK gets the page that has it): they go through, not to your side of it.
+4. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
 
 `[Officers] FallInSecures=1` and `FollowUps=0` give the game its own ways back. If the log says
 `Officers: a fault`, send it.
