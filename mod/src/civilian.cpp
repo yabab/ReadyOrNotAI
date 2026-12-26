@@ -20,6 +20,7 @@
 #include "log.h"
 #include "mind.h"
 #include "placement.h"
+#include "rooms.h"
 
 namespace mod::civilian {
 namespace {
@@ -38,9 +39,12 @@ constexpr double kRetrySeconds = 5.0;     // after finding none
 constexpr float kEyeAbove = 60.0f;        // a gunman's eyes above where they are
 constexpr float kSeenAt = 100.0f;         // the part of someone crouched-to-standing that shows
 constexpr float kForgotten = 120.0f;      // s: older news is none
+constexpr float kDoorSide = 100.0f;       // where to stand to kick a door
+constexpr double kKickSeconds = 6.0;      // ...and how long it may take
+constexpr double kExitAgain = 10.0;       // before looking for a way out again
 
 struct Tally {
-    int froze = 0, cowered = 0, hid = 0, fled = 0, nowhere = 0, gaveUp = 0;
+    int froze = 0, cowered = 0, hid = 0, fled = 0, nowhere = 0, gaveUp = 0, brokeOut = 0;
 } g_tally;
 std::size_t g_turn = 0;
 std::unordered_map<const SDK::UClass*, std::pair<bool, bool>> g_kinds;  // {moves them, roams}
@@ -318,9 +322,109 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
     }
 }
 
+// The way of their room to get out by: a locked door, when every other way out of it is
+// locked too or takes them toward the danger. -1: none, or there is a way without a boot.
+int LockedExit(SDK::UWorld* world, const Agent& agent, int room) {
+    const rooms::Building& building = rooms::Get(world);
+    std::vector<Vec3> open, barred;
+    std::vector<int> ways;
+    for (std::size_t i = 0; i < building.ways.size() && i < building.portals.size(); ++i) {
+        const neoai::Portal& portal = building.portals[i];
+        if (portal.a != room && portal.b != room) continue;
+        const rooms::Way& way = building.ways[i];
+        if (way.door && game::IsAlive(way.door, way.doorIndex) && way.door->IsLocked() && !way.door->IsOpen() &&
+            !way.door->IsDoorBroken()) {
+            barred.push_back(way.middle);
+            ways.push_back(static_cast<int>(i));
+        } else {
+            open.push_back(way.middle);
+        }
+    }
+    if (neoai::ChooseExit(agent.location, agent.civ.danger, open) >= 0) return -1;
+    const int best = neoai::ChooseExit(agent.location, agent.civ.danger, barred);
+    return best < 0 ? -1 : ways[static_cast<std::size_t>(best)];
+}
+
+void EndExit(Agent& agent) {
+    State& s = agent.civ;
+    StopWalk(agent);
+    if (s.kicking) activities::Finish(agent, s.walk);
+    Unfocus(agent);
+    s.exit = -1;
+    s.kicking = false;
+    s.refuge = Refuge::None;
+    s.urgency = Urgency::None;
+}
+
+// Frightened enough, of a kind and temper to do it, and not just tried.
+bool MayBreakOut(const Config& cfg, const Agent& agent, double now) {
+    const State& s = agent.civ;
+    const bool frightened = s.decision.rule == 5 || s.decision.rule == 6;  // shots or a gunman
+    return frightened && s.exit < 0 && now - s.exitTriedAt > kExitAgain && neoai::BreaksOut(s.temperament) &&
+           Listed(cfg.civilianKickers, agent.archetype);
+}
+
+void StartExit(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.civ;
+    s.exitTriedAt = now;
+    const int room = rooms::RoomOf(world, agent.location);
+    if (room < 0) return;
+    const int exit = LockedExit(world, agent, room);
+    if (exit < 0) return;
+    const Vec3 side = rooms::SideOf(rooms::Get(world), exit, room, kDoorSide);
+    StopWalk(agent);
+    s.spot = {side.x, side.y, agent.location.z - Half(agent)};
+    s.bestWalk = Flat(agent.location, s.spot);
+    s.refuge = Refuge::None;
+    s.exit = exit;
+    s.kicking = false;
+    StartWalk(world, agent, now);
+    if (Cfg().trace || Cfg().stage) {
+        Log("civilian %s: the only way out is locked, going to kick it", game::Name(agent.actor).c_str());
+    }
+}
+
+// On the way to the locked door, or at it.
+void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.civ;
+    const rooms::Building& building = rooms::Get(world);
+    const rooms::Way* way = static_cast<std::size_t>(s.exit) < building.ways.size()
+                                ? &building.ways[static_cast<std::size_t>(s.exit)]
+                                : nullptr;
+    if (!way || !way->door || !game::IsAlive(way->door, way->doorIndex)) return EndExit(agent);
+    s.still = s.crouch = false;
+    s.urgency = Urgency::None;
+    const bool open = way->door->IsOpen() || way->door->IsDoorBroken();
+    if (open && (!s.kicking || activities::Done(s.walk) || now - s.exitAt > 3.0)) {
+        if (s.kicking) ++g_tally.brokeOut;
+        if (Cfg().trace || Cfg().stage) Log("civilian %s: the way out is open", game::Name(agent.actor).c_str());
+        return EndExit(agent);  // what they are about finds its way through from here
+    }
+    if (!s.kicking) {
+        if (Flat(agent.location, s.spot) < kArrived * 1.5f) {
+            StopWalk(agent);
+            s.kicking = true;
+            s.exitAt = now;
+            s.walk = activities::Kick(world, agent, way->door, s.spot);
+            if (!s.walk.Any()) EndExit(agent);
+            return;
+        }
+        s.urgency = Urgency::Run;
+        if (Speed2d(agent.velocity) > 20) s.movedAt = now;
+        if (now > s.deadline || now - s.movedAt > 2.5) EndExit(agent);
+        return;
+    }
+    Focus(agent, way->middle);
+    if (now - s.exitAt > kKickSeconds) EndExit(agent);
+}
+
 // Takes up a new state.
 void Enter(Agent& agent) {
     State& s = agent.civ;
+    if (s.exit >= 0) {  // a new state: what it asks comes first
+        EndExit(agent);
+        s.exitTriedAt = -1000;
+    }
     StopWalk(agent);
     Unfocus(agent);
     s.refuge = Refuge::None;
@@ -487,7 +591,8 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
             static_cast<int>(action.ActionType), type ? game::Name(type).c_str() : "");
     }
     const CivilianState state = agent.civ.decision.state;
-    if (state == CivilianState::Stock) return true;
+    const bool leaving = agent.civ.exit >= 0;  // nothing of the game's walks them off it
+    if (state == CivilianState::Stock && !leaving) return true;
 
     bool moves = false, roams = false;
     switch (action.ActionType) {
@@ -508,6 +613,7 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
             break;
         default: break;
     }
+    if (leaving) return !moves;
     if (state == CivilianState::Shaken) return !roams;
     if (!moves) return true;
     return state == CivilianState::Addressed && agent.civ.decision.mayRun;
@@ -516,17 +622,19 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
 bool MayPlace(const Agent& agent) {
     if (!Cfg().civilians || agent.role != neoai::Role::Civilian) return true;
     const CivilianState state = agent.civ.decision.state;
+    if (agent.civ.exit >= 0) return false;
     return state == CivilianState::Stock || state == CivilianState::Watch ||
            (state == CivilianState::Hide && agent.civ.refuge == Refuge::There);
 }
 
 void Release(Agent& agent, const char* why) {
     State& s = agent.civ;
-    if (s.decision.state == CivilianState::Stock && !s.still && !s.crouch && !s.walking) return;
+    if (s.decision.state == CivilianState::Stock && !s.still && !s.crouch && !s.walking && s.exit < 0) return;
     if (Cfg().trace || Cfg().stage) {
         Log("civilian %s: %s -> stock (%s)", game::Name(agent.actor).c_str(),
             neoai::CivilianStateName(s.decision.state), why);
     }
+    if (s.exit >= 0) EndExit(agent);
     StopWalk(agent);
     Unfocus(agent);
     s.decision = {};
@@ -581,7 +689,9 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             Release(*agent, "gave up");
             continue;
         }
-        if (s.decision.state != CivilianState::Stock) Carry(world, *agent, now);
+        if (MayBreakOut(cfg, *agent, now)) StartExit(world, *agent, now);
+        if (s.exit >= 0) BreakOut(world, *agent, now);
+        else if (s.decision.state != CivilianState::Stock) Carry(world, *agent, now);
     }
     // One path a frame, taking those who are looking in turn.
     if (!seeking.empty()) {
@@ -603,7 +713,9 @@ std::string Describe(const Agent& agent) {
     static constexpr const char* kRefuges[] = {"", ", looking for somewhere", ", making for it", ", there",
                                                ", nowhere to go"};
     char line[200];
-    if (s.decision.state == CivilianState::Stock) {
+    if (s.exit >= 0) {
+        std::snprintf(line, sizeof line, "temperament: %s, breaking out", neoai::TemperamentName(s.temperament));
+    } else if (s.decision.state == CivilianState::Stock) {
         std::snprintf(line, sizeof line, "temperament: %s", neoai::TemperamentName(s.temperament));
     } else {
         std::snprintf(line, sizeof line, "temperament: %s, %s (%s)%s", neoai::TemperamentName(s.temperament),
@@ -620,7 +732,7 @@ std::string Status(const Agent& agent) {
     std::snprintf(line, sizeof line,
                   "temperament=%s state=%s rule=%d surrender=%d mayrun=%d stress=%.2f shout=%.1f police=%.1f@%.0f "
                   "aiming=%d gunman=%.1f@%.0f gunaimed=%d gunfire=%.1f@%.0f refuge=%s spot=%.0f,%.0f,%.0f "
-                  "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d",
+                  "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d exit=%d kicking=%d",
                   neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state), s.decision.rule,
                   static_cast<int>(s.decision.surrender), static_cast<int>(s.decision.mayRun), agent.stress,
                   s.inputs.shoutAge, s.inputs.policeAge, s.inputs.policeDistance,
@@ -628,16 +740,21 @@ std::string Status(const Agent& agent) {
                   static_cast<int>(s.inputs.gunmanAiming), s.inputs.gunfireAge, s.inputs.gunfireDistance,
                   kRefuges[static_cast<int>(s.refuge)], s.spot.x, s.spot.y, s.spot.z, s.danger.x, s.danger.y,
                   s.danger.z, static_cast<int>(s.still), static_cast<int>(s.crouch), static_cast<int>(s.walking),
-                  static_cast<int>(s.inputs.untouchable));
+                  static_cast<int>(s.inputs.untouchable), s.exit, static_cast<int>(s.kicking));
     return line;
 }
 
 std::string Report() {
-    if (!g_tally.froze && !g_tally.cowered && !g_tally.hid && !g_tally.fled && !g_tally.gaveUp) return {};
+    if (!g_tally.froze && !g_tally.cowered && !g_tally.hid && !g_tally.fled && !g_tally.gaveUp &&
+        !g_tally.brokeOut) {
+        return {};
+    }
     char text[200];
     std::snprintf(text, sizeof text,
-                  "civilians: %d froze, %d cowered, %d hid, %d fled, %d times nowhere to go, %d gave up", g_tally.froze,
-                  g_tally.cowered, g_tally.hid, g_tally.fled, g_tally.nowhere, g_tally.gaveUp);
+                  "civilians: %d froze, %d cowered, %d hid, %d fled, %d times nowhere to go, %d gave up, %d broke "
+                  "out",
+                  g_tally.froze, g_tally.cowered, g_tally.hid, g_tally.fled, g_tally.nowhere, g_tally.gaveUp,
+                  g_tally.brokeOut);
     g_tally = {};
     return text;
 }
