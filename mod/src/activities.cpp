@@ -72,6 +72,17 @@ Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, con
     return Hand(agent, activity);
 }
 
+Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADoor* door, const neoai::Vec3& from,
+             SDK::ABaseItem* item) {
+    if (!ControllerOf(agent) || !game::IsAlive(door) || !game::IsAlive(item)) return {};
+    SDK::UBaseActivity* activity = Create(world, type);
+    if (!activity || !game::IsA(activity, SDK::UDoorBreachActivity::StaticClass())) return {};
+    auto* breach = static_cast<SDK::UDoorBreachActivity*>(activity);
+    DoorFields(breach, agent, door, from);
+    breach->BreachItem = item;
+    return Hand(agent, activity);
+}
+
 void Mend(const Agent& agent) {
     SDK::ACyberneticController* controller = ControllerOf(agent);
     if (!controller) return;

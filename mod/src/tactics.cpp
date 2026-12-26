@@ -39,7 +39,7 @@ constexpr float kMoved = 300.0f;          // the enemy thought this much elsewhe
 constexpr float kLeaderMoved = 150.0f;
 constexpr float kFacing = 0.7f;           // cosine: facing the way in, near enough
 constexpr double kDoorWait = 8.0;         // for whoever got to the door first
-constexpr double kPeekSeconds = 1.2;
+constexpr double kPeekSeconds = 1.2, kShootSeconds = 9.0;
 constexpr double kAskSeconds = 2.0, kEquipSeconds = 4.0, kReleaseSeconds = 2.0, kRecoverSeconds = 0.8, kBangSeconds = 3.0;
 constexpr double kSquadEvery = 1.0;
 constexpr int kProbesPerFrame = 2;        // cover measurements
@@ -47,7 +47,7 @@ constexpr int kLogLines = 80;             // without [Debug] Trace, per level
 
 struct Tally {
     int advance = 0, flank = 0, fallBack = 0, follow = 0, hold = 0;
-    int doors = 0, open = 0, peek = 0, kick = 0, flash = 0, doorHold = 0;
+    int doors = 0, open = 0, peek = 0, kick = 0, shot = 0, flash = 0, doorHold = 0;
     int throws = 0, thrown = 0, lost = 0, launches = 0;
     int probes = 0, cover = 0, unreachable = 0;
 } g_tally;
@@ -725,6 +725,10 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
     input.skill = agent.skill;
     input.drive = s.decision.drive;
     input.locked = door->IsLocked();
+    input.kicker = Listed(cfg.kickers, agent.archetype);
+    SDK::ABaseMagazineWeapon* held = agent.actor->GetEquippedWeapon();
+    input.shooter = cfg.kickActivity && Listed(cfg.shooters, agent.archetype) &&
+                    game::IsA(held, SDK::AShotgun::StaticClass());
     input.contactAge = known.any ? known.age : -1;
     Carried carried;
     if (attacking && cfg.throwables) {
@@ -771,6 +775,17 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             s.doorStage = DoorStage::Act;
             s.doorJob = cfg.kickActivity ? activities::Kick(world, agent, door, side) : activities::Given{};
             if (!s.doorJob.Any()) door->KickDoor(agent.actor, true, false);
+            return;
+        case neoai::Entry::Shoot:
+            parts::At("shooting a lock out");
+            ++g_tally.shot;
+            s.doorStage = DoorStage::Act;
+            s.doorJob = activities::Breach(world, agent, SDK::UShotgunDoorActivity::StaticClass(), door, side, held);
+            if (!s.doorJob.Any()) {
+                if (!input.kicker) return HoldAtDoor(agent, way, now);
+                s.entry = neoai::Entry::Kick;
+                door->KickDoor(agent.actor, true, false);
+            }
             return;
         case neoai::Entry::FlashThenEnter:
             ++g_tally.flash;
@@ -880,15 +895,16 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         return;
     }
     if (Passable(door)) return Onward(world, agent, now);
-    const bool kicked = s.entry == neoai::Entry::Kick;
-    const bool over = kicked && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
-    if (!over && now - s.stageAt < (kicked ? 6.0 : 2.5)) return;
+    const bool forced = s.entry == neoai::Entry::Kick || s.entry == neoai::Entry::Shoot;
+    const bool over = forced && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
+    const double allowed = s.entry == neoai::Entry::Shoot ? kShootSeconds : forced ? 6.0 : 2.5;
+    if (!over && now - s.stageAt < allowed) return;
     activities::Finish(agent, s.doorJob);
     if (!door->IsLocked()) {
         if (++s.doorTries > 2) return GiveUp(agent, "the door will not open");
         door->OpenDoor(agent.actor, false, true, false);
     } else {
-        if (++s.doorTries > 2) return HoldAtDoor(agent, way, now);
+        if (++s.doorTries > 2 || !Listed(Cfg().kickers, agent.archetype)) return HoldAtDoor(agent, way, now);
         door->KickDoor(agent.actor, true, false);
     }
     s.stageAt = now;
@@ -1423,9 +1439,9 @@ std::string Report() {
     char text[400];
     std::snprintf(text, sizeof text,
                   "tactics: %d advanced, %d went round, %d gave ground, %d followed, %d held; %d doors (%d opened, "
-                  "%d peeked, %d kicked, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
+                  "%d peeked, %d kicked, %d shot open, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
                   "%d cover probes, %d strings; %d times unreachable",
-                  t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.flash,
+                  t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.shot, t.flash,
                   t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.unreachable);
     return text;
 }

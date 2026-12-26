@@ -1183,8 +1183,25 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
             }
             if (!item) return Reply(c, "fail", "they carry no grenade: give one first"), true;
             given = activities::ThrowThrough(world, *who, door, who->location, item);
+        } else if ((kind == "shotgun" || kind == "charge") && door) {
+            // With what they hold, or with item= spawned for them (a charge nobody carries).
+            SDK::ABaseItem* item = who->actor->GetEquippedItem();
+            const std::string wanted = c.Text("item");
+            if (!wanted.empty()) {
+                std::string why;
+                SDK::AActor* made = kit::SpawnItem(world, who->actor, c.Text("folder", "revised"), wanted, why);
+                if (!made || !game::IsAlive(who->actor->InventoryComp)) {
+                    return Reply(c, "fail", "%s", why.empty() ? "no inventory" : why.c_str()), true;
+                }
+                item = static_cast<SDK::ABaseItem*>(made);
+                who->actor->InventoryComp->AddInventoryItem(item);
+            }
+            given = activities::Breach(world, *who,
+                                       kind == "shotgun" ? SDK::UShotgunDoorActivity::StaticClass()
+                                                         : SDK::UC2DoorActivity::StaticClass(),
+                                       door, who->location, item);
         } else {
-            return Reply(c, "fail", "kind=move|kick|flash, the last two with id=<door>"), true;
+            return Reply(c, "fail", "kind=move|kick|flash|shotgun|charge, all but move with id=<door>"), true;
         }
         Reply(c, given.Any() ? "ok" : "fail", "%s", given.Any() ? "given" : "the game would not take it");
     }
@@ -1210,8 +1227,9 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             const neoai::Vec3 at = game::Location(door);
             const float distance = who ? game::Distance(at, who->location) : 0.0f;
             if (distance > range) continue;
-            Reply(c, "item", "id=%d dist=%.0f open=%d locked=%d pos=%.0f,%.0f,%.0f", door->Index, distance,
-                  static_cast<int>(door->IsOpen()), static_cast<int>(door->IsLocked()), at.x, at.y, at.z);
+            Reply(c, "item", "id=%d dist=%.0f open=%d locked=%d broken=%d pos=%.0f,%.0f,%.0f", door->Index, distance,
+                  static_cast<int>(door->IsOpen()), static_cast<int>(door->IsLocked()),
+                  static_cast<int>(door->IsDoorBroken()), at.x, at.y, at.z);
             ++count;
         }
         Reply(c, "ok", "doors=%d", count);
@@ -1229,7 +1247,9 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             AsTheGame(
                 [](void* context) {
                     auto* b = static_cast<Breaking*>(context);
-                    if (*b->action == "open") b->door->OpenDoor(b->by, true, false, false);
+                    if (*b->action == "lock") b->door->SetLocked(true);
+                    else if (*b->action == "unlock") b->door->SetLocked(false);
+                    else if (*b->action == "open") b->door->OpenDoor(b->by, true, false, false);
                     else if (*b->action == "close") b->door->CloseDoor(b->by, true, false);
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
