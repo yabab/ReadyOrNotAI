@@ -158,6 +158,9 @@ function Test-FallIn {
     $mine = @($script:civilians | Select-Object -First 2)
     if ($mine.Count -lt 2) { Skip-Check 'fallin: two civilians needed'; return }
     Write-Officers 'before any order'
+    # Indoors, beside a way between rooms: the game secures nothing by itself in the open.
+    $way = @(Get-NearWays | Where-Object { $_.Room -ge 0 })[0]
+    if ($way) { Set-View $way.From $way.Mid }
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     [void](Move-Officers $player)
     $offsets = @(@(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180), @(-180, -180))
