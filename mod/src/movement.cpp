@@ -561,7 +561,18 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     const float along = agent.velocity.x * heading.x + agent.velocity.y * heading.y;
     // Already leaving as fast as they are coming.
     if (g_player.speed > kMovingSpeed && along >= g_player.speed - 30) return false;
-    if (OnTheirWay(agent)) return false;
+    if (OnTheirWay(agent)) {
+        static double told = -10;
+        if (Cfg().trace && std::fabs(now - told) > 1) {
+            told = now;
+            auto* brain = static_cast<SDK::ACyberneticController*>(ControllerOf(agent));
+            const SDK::UBaseActivity* order = MoveOrder(brain);
+            Log("movement: %s stays in the player's way: on their way (now %s, order %s to %.0f,%.0f)",
+                game::Name(agent.actor).c_str(), game::ClassName(brain->CurrentActivity).c_str(),
+                game::ClassName(order).c_str(), order->Location.X, order->Location.Y);
+        }
+        return false;
+    }
     if (Step(world, roster, agent,
              neoai::SidestepCandidates(agent.location, g_player.agent->location, g_player.heading), now,
              "out of your way")) {

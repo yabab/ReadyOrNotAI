@@ -901,6 +901,15 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     const bool over = forced && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
     const double allowed = s.entry == neoai::Entry::Shoot ? kShootSeconds : forced ? 6.0 : 2.5;
     if (!over && now - s.stageAt < allowed) return;
+    if (Cfg().trace) {
+        const Vec3 leaf = game::Location(door);
+        Log("tactics: %s still at a shut door after %.1f s (%s, try %d, activity %s): %.0f cm off, locked %d, "
+            "kick chance %.2f, never %d",
+            game::Name(agent.actor).c_str(), now - s.stageAt, neoai::EntryName(s.entry), s.doorTries,
+            s.doorJob.Any() ? "given" : "none", game::Distance(agent.location, leaf),
+            static_cast<int>(door->IsLocked()), door->DoorKickSuccessChance,
+            static_cast<int>(door->bKickAlwaysFails));
+    }
     activities::Finish(agent, s.doorJob);
     if (!door->IsLocked()) {
         if (++s.doorTries > 2) return GiveUp(agent, "the door will not open");
