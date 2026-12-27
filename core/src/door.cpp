@@ -53,14 +53,30 @@ bool Crosses(const std::vector<Leaf>& leaves, const Vec3& from, const Vec3& to, 
 }  // namespace
 
 bool Offered(const Offering& o) {
-    return o.enabled && o.pressOpens && !o.oneWay && !o.bandageDue && (!o.lockCheck || o.overLockCheck);
+    return o.enabled && o.pressOpens && !o.oneWay && !o.bandageDue;
 }
 
-Use HoldStep(bool keyDown, bool stillThere, float heldSeconds, float holdSeconds) {
-    // A press is done wherever the player has looked since: the game acts on the way down.
-    if (!keyDown) return Use::Press;
+Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds, double now, const StrokeTimes& times) {
+    // The second press is the rest of the double tap, however long it stays down.
+    if (stroke.again) return keyDown && heldSeconds < times.hold ? Use::Waiting : Use::DoubleTap;
+    if (stroke.released) {
+        if (keyDown) {
+            // Pressed again at something else: the first press stands on its own.
+            if (!stillThere) return Use::Press;
+            stroke.again = true;
+            return Use::Waiting;
+        }
+        return now - stroke.since >= times.gap ? Use::Press : Use::Waiting;
+    }
+    if (!keyDown) {
+        // A press is done wherever the player has looked since: the game acts on the way down.
+        if (times.gap <= 0) return Use::Press;
+        stroke.released = true;
+        stroke.since = now;
+        return Use::Waiting;
+    }
     if (!stillThere) return Use::Dropped;
-    return heldSeconds >= holdSeconds ? Use::Hold : Use::Waiting;
+    return heldSeconds >= times.hold ? Use::Hold : Use::Waiting;
 }
 
 float Towards(float before, float after) {

@@ -1,5 +1,6 @@
-// Pulling a door towards oneself (docs/design-doors.md): what a press and a hold of the use
-// key mean, when the hold is on offer, and keeping the player clear of the leaf as it comes.
+// Pulling a door towards oneself (docs/design-doors.md): what a press, a hold and a double tap
+// of the use key mean, when the hold is on offer, and keeping the player clear of the leaf as it
+// comes.
 // Engine-free: the mod reads the door and the player and carries out what comes back. cm,
 // degrees and seconds; only the level plane counts.
 #pragma once
@@ -17,22 +18,31 @@ struct Offering {
     bool enabled = false;       // the feature and the master switch
     bool pressOpens = false;    // the game's own prompt is to open or peek, not to close
     bool oneWay = false;        // the frame lets it swing one way only
-    bool lockCheck = false;     // a hold of the key already checks the lock
     bool bandageDue = false;    // a hold of the key already dresses a wound
-    bool overLockCheck = false;  // setting: the pull takes the hold from the lock check
 };
 // Whether the hold that pulls is on offer.
 bool Offered(const Offering& offering);
 
-// Where one press of the key stands while the hold is on offer: a press shorter than the hold
-// is the game's own press, done when the key comes up.
+// Where one use of the key stands while the mod answers it. A press shorter than the hold is done
+// when the key comes up or, where a double tap means something of its own, once no second press
+// has come in time.
 enum class Use {
-    Waiting,  // still down, not long enough
-    Press,    // came up in time: do what the press does
-    Hold,     // down long enough: pull
-    Dropped,  // the player turned to something else before either: nothing
+    Waiting,    // not told apart yet
+    Press,      // do what a press does
+    Hold,       // down long enough: pull
+    DoubleTap,  // pressed twice: check the lock
+    Dropped,    // the player turned to something else with the key still down: nothing
 };
-Use HoldStep(bool keyDown, bool stillThere, float heldSeconds, float holdSeconds);
+struct Stroke {
+    bool released = false;  // the first press has come up
+    bool again = false;     // and a second has gone down
+    double since = 0;       // when the first came up
+};
+struct StrokeTimes {
+    float hold = 0.45f;  // down this long is a hold
+    float gap = 0;       // the longest from the first tap up to the second down; 0: no double tap here
+};
+Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds, double now, const StrokeTimes& times);
 
 // The game picks the target angle of an opening door away from the player: the same opening
 // towards them. `before` and `after` are the target around the game's own call; a target it

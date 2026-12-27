@@ -1415,6 +1415,18 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
                     else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
+                    else if (*b->action == "lock") b->door->LockDoor(false);
+                    else if (*b->action == "unlock") b->door->UnlockDoor(false);
+                    else if (*b->action == "forget") {  // as a door nobody has tried or moved
+                        b->door->bSWATKnowsLockState = false;
+                        b->door->bSuspectKnowsLockState = false;
+                        // ADoor, unnamed in the SDK: the yaw the leaf last started to move from,
+                        // which the game's lock check animates from.
+                        if (game::IsAlive(b->door->DoorStatic)) {
+                            *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(b->door) + 0x878) =
+                                static_cast<float>(b->door->DoorStatic->RelativeRotation.Yaw);
+                        }
+                    }
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);
@@ -1498,14 +1510,28 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         // The way an AI would walk from= one point to= another, on the game's own navmesh;
         // who= names the one whose size picks that navmesh.
         neoai::Vec3 from, to;
+        // Both put on the floor first: a character's own position is well above it.
+        const auto ground = [world](neoai::Vec3& at) {
+            SDK::FVector floor{}, reach{};
+            reach.X = reach.Y = 75;
+            reach.Z = 250;
+            if (!SDK::UNavigationSystemV1::K2_ProjectPointToNavigation(world, game::ToGame(at), &floor, nullptr, {},
+                                                                       reach)) {
+                return false;
+            }
+            at = game::ToCore(floor);
+            return true;
+        };
         if (!ReadPoint(c, "from", from) || !ReadPoint(c, "to", to)) Reply(c, "fail", "need from= and to=");
+        else if (!ground(from) || !ground(to)) Reply(c, "ok", "found=0 partial=0 length=0 points=0 floor=0");
         else {
             Agent* walker = Named(roster, c.Text("who", "player"));
             SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
                 world, game::ToGame(from), game::ToGame(to), walker ? walker->actor : nullptr, {});
-            const bool found = game::IsAlive(path) && path->IsValid();
-            Reply(c, "ok", "found=%d partial=%d length=%.0f", static_cast<int>(found),
-                  static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0);
+            const int points = game::IsAlive(path) ? path->PathPoints.Num() : 0;
+            const bool found = points >= 2;
+            Reply(c, "ok", "found=%d partial=%d length=%.0f points=%d", static_cast<int>(found),
+                  static_cast<int>(found && path->IsPartial()), found ? path->GetPathLength() : 0.0, points);
         }
     } else if (c.verb == "senses") {
         const std::string report = targeting::Report();
@@ -1860,6 +1886,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 const SDK::FVector at = game::ToGame(target->location);
                 if (kind == "restrain") manager->GiveRestrainCommand(target->actor, SDK::ETeamType::TT_SQUAD, at);
                 else if (kind == "move") manager->GiveMoveCommand(SDK::ETeamType::TT_SQUAD, at);
+                else if (kind == "hold") manager->GiveHoldCommand(SDK::ETeamType::TT_SQUAD);
                 else manager->GiveSearchAndSecureCommand(SDK::ETeamType::TT_SQUAD, at, false);
                 Reply(c, "ok", "ordered %s", kind.c_str());
             }

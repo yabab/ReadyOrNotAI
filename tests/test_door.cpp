@@ -38,21 +38,64 @@ TEST(door, hold_is_offered_only_where_the_key_is_free_and_the_door_can_come) {
     o = Ordinary();
     o.bandageDue = true;
     CHECK(!Offered(o));
-    o = Ordinary();
-    o.lockCheck = true;
-    CHECK(!Offered(o));
-    o.overLockCheck = true;
-    CHECK(Offered(o));
 }
 
+namespace {
+
+// One step of a stroke taken afresh, where a double tap means nothing.
+Use Plain(bool keyDown, bool stillThere, float held) {
+    Stroke stroke;
+    return StrokeStep(stroke, keyDown, stillThere, held, 10.0, {0.45f, 0});
+}
+
+constexpr StrokeTimes kTaps{0.45f, 0.25f};
+
+}  // namespace
+
 TEST(door, press_on_release_hold_when_long_enough) {
-    CHECK(HoldStep(true, true, 0.0f, 0.45f) == Use::Waiting);
-    CHECK(HoldStep(true, true, 0.44f, 0.45f) == Use::Waiting);
-    CHECK(HoldStep(true, true, 0.45f, 0.45f) == Use::Hold);
-    CHECK(HoldStep(false, true, 0.1f, 0.45f) == Use::Press);
-    CHECK(HoldStep(false, false, 0.1f, 0.45f) == Use::Press);  // a flick of the view as it comes up
-    CHECK(HoldStep(true, false, 0.2f, 0.45f) == Use::Dropped);
-    CHECK(HoldStep(true, false, 0.9f, 0.45f) == Use::Dropped);
+    CHECK(Plain(true, true, 0.0f) == Use::Waiting);
+    CHECK(Plain(true, true, 0.44f) == Use::Waiting);
+    CHECK(Plain(true, true, 0.45f) == Use::Hold);
+    CHECK(Plain(false, true, 0.1f) == Use::Press);
+    CHECK(Plain(false, false, 0.1f) == Use::Press);  // a flick of the view as it comes up
+    CHECK(Plain(true, false, 0.2f) == Use::Dropped);
+    CHECK(Plain(true, false, 0.9f) == Use::Dropped);
+}
+
+TEST(door, where_a_double_tap_counts_a_press_waits_for_a_second) {
+    Stroke s;
+    CHECK(StrokeStep(s, true, true, 0.05f, 1.00, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(s, false, true, 0.0f, 1.10, kTaps) == Use::Waiting);  // up: the wait begins
+    CHECK(StrokeStep(s, false, true, 0.0f, 1.34, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(s, false, true, 0.0f, 1.36, kTaps) == Use::Press);
+    // Looked away while waiting: still the press it was.
+    Stroke away;
+    StrokeStep(away, false, true, 0.0f, 1.00, kTaps);
+    CHECK(StrokeStep(away, false, false, 0.0f, 1.10, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(away, false, false, 0.0f, 1.30, kTaps) == Use::Press);
+}
+
+TEST(door, a_second_press_in_time_is_a_double_tap_and_no_press) {
+    Stroke s;
+    CHECK(StrokeStep(s, false, true, 0.0f, 1.00, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(s, true, true, 0.0f, 1.20, kTaps) == Use::Waiting);  // second down
+    CHECK(StrokeStep(s, true, true, 0.08f, 1.28, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(s, false, true, 0.0f, 1.30, kTaps) == Use::DoubleTap);  // done as it comes up
+    // Kept down, it is still the double tap: never the hold.
+    Stroke kept;
+    StrokeStep(kept, false, true, 0.0f, 1.00, kTaps);
+    StrokeStep(kept, true, true, 0.0f, 1.10, kTaps);
+    CHECK(StrokeStep(kept, true, true, 0.45f, 1.55, kTaps) == Use::DoubleTap);
+    // Pressed again at something else: the first press is done, and no double tap.
+    Stroke other;
+    StrokeStep(other, false, true, 0.0f, 1.00, kTaps);
+    CHECK(StrokeStep(other, true, false, 0.0f, 1.10, kTaps) == Use::Press);
+}
+
+TEST(door, a_hold_stays_a_hold_where_a_double_tap_counts) {
+    Stroke s;
+    CHECK(StrokeStep(s, true, true, 0.2f, 1.00, kTaps) == Use::Waiting);
+    CHECK(StrokeStep(s, true, true, 0.45f, 1.25, kTaps) == Use::Hold);
 }
 
 TEST(door, target_is_turned_only_when_the_game_opened) {
