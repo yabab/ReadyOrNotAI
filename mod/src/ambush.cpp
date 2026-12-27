@@ -30,6 +30,7 @@ constexpr float kBodyHeight = 90.0f;  // an actor's location above the floor it 
 constexpr float kEye = 160.0f;        // cm above the floor: standing eyes
 constexpr float kChest = 100.0f;      // ...and the height they watch
 constexpr float kGun = 135.0f;        // ...and that of a gun held up,
+constexpr float kGunHunched = 105.0f;  // ...or aimed hunched, as suspects do,
 constexpr float kGunSide = 18.0f;     // at the right shoulder,
 constexpr float kGunRoom = 90.0f;     // wanting this much clear before it
 constexpr float kLookFor = 1.5f;      // s of the game's scripted look, renewed while they wait
@@ -420,10 +421,12 @@ void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& p
     if (!spot.sees) return;
     // With a wall right before the muzzle the game lowers the gun or turns it aside.
     const Vec3 ahead = Unit({s.watch.x - point.x, s.watch.y - point.y, 0});
-    const Vec3 grip{point.x - ahead.y * kGunSide, point.y + ahead.x * kGunSide, point.z + kGun};
-    spot.cramped = !game::ClearLine(world, grip, {grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z},
-                                    agent.actor, nullptr);
-    if (spot.cramped) return;
+    for (const float height : {kGun, kGunHunched}) {
+        const Vec3 grip{point.x - ahead.y * kGunSide, point.y + ahead.x * kGunSide, point.z + height};
+        spot.cramped = !game::ClearLine(world, grip, {grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z},
+                                        agent.actor, nullptr);
+        if (spot.cramped) return;
+    }
     const Vec3 view{way.middle.x + into.x * kStepIn, way.middle.y + into.y * kStepIn, s.watch.z - kChest + kEye};
     spot.shown = Shown(world, agent, view, point);
     spot.walk = Flat(agent.location, point);
