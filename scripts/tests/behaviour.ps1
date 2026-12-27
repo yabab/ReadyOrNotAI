@@ -59,7 +59,7 @@ function Get-Subject([double]$Dist = 700, [switch]$Fresh) {
 }
 # The player steps into the spot; returns as soon as a second has passed (or a shot).
 function Show-Player($Subject) {
-    [void](Send-Stage "react who=$($Subject.id) target=player at=$($Subject.at) timeout=1" -Seconds 30 -AllowFail)
+    $script:shown = (Send-Stage "react who=$($Subject.id) target=player at=$($Subject.at) timeout=1" -Seconds 30 -AllowFail).Message
 }
 function Send-Gunshot($Id) {
     $p = (Get-State $Id).pos -split ','
@@ -143,14 +143,17 @@ try {
     [void](Send-Stage 'release')
 
     # ---- surprise and the muster time --------------------------------------------------
-    # The game makes some give up as they are moved: one still standing for it.
+    # The game makes some give up as they are moved, and now and then the player cannot be seen
+    # from the spot after all: one still standing who the game says can see them (can=).
     foreach ($try in 1..4) {
         $s = Get-Subject -Fresh
         Start-Sleep -Seconds 10             # whatever alarm the staging raised has lapsed
         $state = Get-State $s.id
-        if ($state.compliant -eq '0' -and $state.surrendered -eq '0') { break }
+        if ($state.compliant -ne '0' -or $state.surrendered -ne '0') { continue }
+        Show-Player $s
+        if ($script:shown -notmatch 'can=-1') { break }
+        Write-Host "     (suspect $($s.id) could not see the player there: another one)"
     }
-    Show-Player $s
     $m = Get-Mind $s.id
     Assert-That ([double]$m.surprise -ge 0.4) "appearing with no warning surprises (surprise $($m.surprise))"
     Assert-That ([double]$m.noticed -ge 0 -and [double]$m.noticed -lt 2.5) "  and starts the reaction clock ($($m.noticed) s ago)"
