@@ -99,7 +99,7 @@ struct Blow {
     Round round = Round::Other;
     SDK::FName bone{};
     std::string row;
-    int rounds = 0, limbRounds = 0;  // of an armour-piercing round that counts
+    int rounds = 0, limbRounds = 0;  // of a round that counts towards the kill
     float roll = -1;
 };
 
@@ -107,7 +107,7 @@ struct Credit {
     SDK::AReadyOrNotCharacter* actor = nullptr;
     bool suspect = false;
 };
-// The armour-piercing rounds somebody has taken, and the one that last struck them.
+// The armour-piercing and hollow point rounds somebody has taken, and the one that last struck them.
 struct Struck {
     int rounds = 0, limbRounds = 0;
     const SDK::AActor* weapon = nullptr;
@@ -210,7 +210,7 @@ Shot ShotBy(SDK::AActor* causer) {
     return shot;
 }
 
-// The armour-piercing round this hit is part of, counted against whoever took it: a new one,
+// The counted round this hit is part of, counted against whoever took it: a new one,
 // or another part of them struck by one already counted (`later`). Nothing when it is no
 // round just fired or armour stopped it.
 Struck* Strike(const Blow& blow, bool& later) {
@@ -258,7 +258,7 @@ bool Weigh(void* context) {
         blow.applied = neoai::wounds::BattleRifleDamage(cfg.limbs, blow.area, blow.games, blow.applied);
     }
     const bool ruled = cfg.wounds && Ruled(victim);
-    if (ruled || (cfg.wounds && blow.round == Round::ArmourPiercing && Person(victim))) {
+    if (ruled || (cfg.wounds && blow.round != Round::Other && Person(victim))) {
         neoai::wounds::Hit hit;
         hit.round = blow.round;
         hit.area = blow.area;
@@ -267,9 +267,14 @@ bool Weigh(void* context) {
         hit.damage = blow.applied;
         hit.downShare = ruled ? 1.0f / health->IncapacitationHealthMultiplier : 0;
         Struck* struck = nullptr;
-        if (blow.round == Round::ArmourPiercing) {
+        hit.rounds = 0;
+        if (blow.round != Round::Other) {
             struck = Strike(blow, hit.later);
-            if (!struck) return true;
+            // An armour-piercing round that armour stopped is the game's; a stopped hollow
+            // point is not counted, and otherwise weighed as any.
+            if (!struck && blow.round == Round::ArmourPiercing) return true;
+        }
+        if (struck) {
             blow.rounds = hit.rounds = struck->rounds;
             blow.limbRounds = hit.limbRounds = struck->limbRounds;
             blow.roll = hit.roll = struck->roll;

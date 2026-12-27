@@ -934,8 +934,8 @@ alone:
   chance of `ApLimbSurvives` (0.75); and it keeps only `ApArteryShare` (0.2) of the game's chance
   of an artery. Put down, they have `SparedHealth` of full left.
 * A JHP round in the torso that would leave them with `HollowPointKillShare` of full or less kills.
-  JHP has no killing count, so in the limbs it can take more rounds than AP: by damage alone five
-  M4A1 JHP rounds (93 each) to AP's three, on a suspect.
+* The third JHP round to get through to flesh kills too (`HollowPointRoundsToKill`), wherever it
+  strikes, and AP and JHP rounds count together: JHP is never the harder of the two to kill with.
 * Buckshot, slugs, blasts and everything else are the game's.
 
 The chances of putting down and surviving are for those the game can leave incapacitated.

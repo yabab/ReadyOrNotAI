@@ -27,6 +27,8 @@ struct Rules {
     float apArteryShare = 0.2f;     // how much is left of the ammunition's chance of an artery
     float hpKillShare = 0.25f;      // a hollow point in the torso leaving no more than this
                                     // share of full health kills; 0: as the game has it
+    int hpRoundsToKill = 3;         // this hollow point to get through to flesh kills too, so it is
+                                    // never harder to kill with than armour-piercing; 0: none does
     float sparedShare = 0.25f;      // share of full health somebody put down is left with
 };
 

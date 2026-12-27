@@ -356,6 +356,11 @@ try {
     $fatal = $hits | Where-Object { $_.area -eq 'torso' -and $_.status -eq 4 } | Select-Object -First 1
     Assert-That ($fatal -and $fatal.before - $fatal.damage -gt 0) "a JHP round in the torso that leaves little kills, where the game would leave them alive ($(Show $hits))"
     Remove-Target $g
+    $j = Get-Fresh 100000   # a pool only the count can empty
+    Set-Weapon 'Primary_M4A1' '556x45JHP'
+    $burst = @(foreach ($n in 1..3) { Get-Shot $j $leg 'leg' })
+    Assert-That ($burst -and $burst[-1].status -eq 4) "a third JHP round kills in the legs, as AP's does ($(Show $burst))"
+    Remove-Target $j
 
     if ($script:clad.Count) {
         Write-Host '--- armour, as the game has it'

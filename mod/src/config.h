@@ -65,7 +65,7 @@ struct Config {
     bool tactics = true;          // push, hold, give ground, take doors, stay together
     bool throwables = true;       // grenades and launchers a suspect carries, used by choice
     // Wounds (docs/design.md, "Wounds"): these change your own rounds too.
-    bool wounds = true;           // the third armour-piercing round kills, hollow points kill sooner
+    bool wounds = true;           // the third round to flesh kills, hollow points kill sooner
     bool battleRifleLimbs = true; // battle rifle rounds hurt limbs as they do the torso
     bool incapArrest = true;      // somebody incapacitated counts as arrested for the score
 

@@ -168,10 +168,17 @@ TEST(wounds, hollow_points_kill_the_badly_hurt_through_the_torso) {
     // Limbs, the head and a round stopped by armour are left alone.
     CHECK_NEAR(Left(On(Round::HollowPoint, Area::Leg, 132)), 28, 0.01);
     CHECK_NEAR(Left(On(Round::HollowPoint, Area::Torso, 20)), 140, 0.01);
-    // As many as have hit them makes no difference to these.
-    Hit third = On(Round::HollowPoint, Area::Leg, 36);
-    third.rounds = third.limbRounds = 3;
-    CHECK_NEAR(Left(third), 124, 0.01);
+}
+
+TEST(wounds, a_burst_of_hollow_points_kills_as_one_of_ap_does) {
+    Hit hit = On(Round::HollowPoint, Area::Leg, 36);
+    hit.rounds = hit.limbRounds = 2;
+    CHECK_NEAR(Left(hit), 124, 0.01);
+    hit.rounds = hit.limbRounds = 3;
+    CHECK_NEAR(Left(hit), 0, 0.01);
+    Rules off;
+    off.hpRoundsToKill = 0;
+    CHECK_NEAR(Left(hit, off), 124, 0.01);
 }
 
 TEST(wounds, other_rounds_and_switched_off_rules_are_the_games) {

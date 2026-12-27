@@ -38,9 +38,10 @@ float Damage(const Rules& rules, const Hit& hit) {
         const bool up = left > hit.full * hit.downShare;
         return up && hit.roll < chance ? std::max(hit.damage, down) : hit.damage;
     }
-    if (hit.round == Round::HollowPoint && hit.area == Area::Torso && rules.hpKillShare > 0 &&
-        left <= hit.full * rules.hpKillShare) {
-        return std::max(hit.damage, hit.health);
+    if (hit.round == Round::HollowPoint) {
+        const bool burst = rules.hpRoundsToKill > 0 && hit.rounds >= rules.hpRoundsToKill;
+        const bool torso = hit.area == Area::Torso && rules.hpKillShare > 0 && left <= hit.full * rules.hpKillShare;
+        if (burst || torso) return std::max(hit.damage, hit.health);
     }
     return hit.damage;
 }
