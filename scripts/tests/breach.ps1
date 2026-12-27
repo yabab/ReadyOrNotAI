@@ -63,7 +63,7 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     Start-Sleep -Milliseconds 1800   # the game wakes those the player is near
     [void](Stage 'trigger secs=0.05' 30)
     $went = $false; $gave = $false
-    $until = (Get-Date).AddSeconds($(if ($Expect) { 16 } else { 8 }))
+    $until = (Get-Date).AddSeconds($(if ($Expect) { 24 } else { 8 }))   # up to three kicks
     while ((Get-Date) -lt $until) {
         $s = Fields "civ who=$($Civilian.id)"
         if ([int]$s.exit -ge 0) { $went = $true }
@@ -105,7 +105,7 @@ function Hear-Locked([int]$Who, $Door, [double]$Seconds = 14) {
     return $result
 }
 
-$short = $Map -replace '^RoN_|_BarricadedSuspects_Core$', ''
+$short = ($Map -split '\?')[0] -replace '^RoN_|_BarricadedSuspects_Core$', ''   # without ?game=coop
 $out = Join-Path $repo ("out\tests\breach-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Tactics' = 1; 'Features/Civilians' = 1
