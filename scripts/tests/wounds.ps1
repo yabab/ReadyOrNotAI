@@ -49,20 +49,16 @@ function Set-Weapon([string]$Name, [string]$Row) {
     Start-Sleep -Seconds 1
 }
 
-# How far somebody is turned from facing the player for a shot: an arm side-on, so that it is
-# between the gun and the chest.
-$script:armTurn = 90   # for the left arm, its opposite for the right
-function Get-Turn([string]$Bone, [switch]$FromBehind) {
-    if ($FromBehind) { return 180 }
-    if ($Bone -match 'arm_LE') { return $script:armTurn }
-    if ($Bone -match 'arm_RI') { return -$script:armTurn }
-    return 0
+# Hands up, their arms are clear of the body from the front.
+function Set-HandsUp([int]$Id) {
+    [void](Stage "surrender who=$Id")
+    Start-Sleep -Seconds 5
 }
 
 # One pull of the trigger at a bone, and the rounds the game says struck: what part, what the
 # round would have done, what it did, and the victim's health and status after.
 function Invoke-Shot([int]$Id, [string]$Bone, [switch]$FromBehind, [int]$Drop = 0) {
-    [void](Stage "face who=$Id at=player turn=$(Get-Turn $Bone -FromBehind:$FromBehind)")
+    [void](Stage "face who=$Id at=player turn=$(if ($FromBehind) { 180 } else { 0 })")
     Start-Sleep -Milliseconds 400
     [void](Stage "aimat who=$Id bone=$Bone dz=$(-$Drop)")
     Start-Sleep -Milliseconds 400
@@ -88,7 +84,7 @@ function ConvertFrom-Wound([string]$Line) {
 
 # The trigger held down at a bone: what every round of the burst did, and how many left.
 function Invoke-Burst([int]$Id, [string]$Bone, [double]$Secs) {
-    [void](Stage "face who=$Id at=player turn=$(Get-Turn $Bone)")
+    [void](Stage "face who=$Id at=player turn=0")
     Start-Sleep -Milliseconds 400
     [void](Stage "aimat who=$Id bone=$Bone")
     Start-Sleep -Milliseconds 400
@@ -275,14 +271,6 @@ try {
     Assert-That ($other -and [math]::Abs($other.applied - $other.damage) -lt 0.1) "an assault rifle's limbs are left alone ($(Show $hits))"
     Remove-Target $b
 
-    Write-Host '--- which way shows which arm'
-    Set-Chances 0 0 0 0 0
-    $p = Get-Fresh 100000 -AnyArmour
-    $hits = @(Get-Struck $p @('lowerarm_LE'))
-    if (-not $hits -or $hits[0].area -notmatch 'arm|hand') { $script:armTurn = -90 }
-    Write-Host "note the left arm: turned $script:armTurn ($(Show $hits))"
-    Remove-Target $p
-
     Write-Host '--- bursts of armour-piercing rounds, from full health'
     # Nobody put down and no artery: what kills here is the count, and they stay standing.
     Set-Chances 3 0 0 0.75 0
@@ -295,6 +283,7 @@ try {
         # Another try when one of the three went into the body first.
         foreach ($try in 1..3) {
             $c = Get-Fresh -AnyArmour
+            if ($part.what -eq 'arms') { Set-HandsUp $c }
             $hits = @(Invoke-Kill $c $part.bones)
             Remove-Target $c
             $fatal = $hits | Where-Object { $_.status -eq 4 } | Select-Object -First 1
@@ -312,8 +301,8 @@ try {
     Assert-That ($one -and $one[-1].status -eq 1 -and -not (@($one) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a first battle rifle round in the torso wounds, as the game has it ($(Show $one))"
     $two = @(Get-Shot $e $chest 'torso' -FromBehind)
     Assert-That ($two -and $two[-1].status -eq 3 -and -not (@($two) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a second incapacitates, as the game has it ($(Show $two))"
-    $three = @(Get-Shot $e $chest 'torso' -FromBehind)
-    Assert-That ($three -and $three[-1].status -eq 4) "and the third kills them where they lie ($(Show $three))"
+    $three = @(Get-Struck $e $chest)
+    Assert-That ($three -and $three[-1].status -eq 4 -and $three[0].ap -eq 3) "and the third kills them where they lie ($(Show $three))"
     Remove-Target $e
 
     Write-Host '--- limbs with no tickets left'
@@ -424,6 +413,7 @@ try {
     foreach ($n in $rest) {
         Set-Range $n
         $bones = if ($trials.Count % 2) { 'calf_RI', 'calf_LE' } else { 'lowerarm_LE', 'lowerarm_RI' }
+        if ($bones[0] -match 'arm') { Set-HandsUp $n }
         $trial = [pscustomobject]@{ id = $n; where = $bones[0] -replace '_(RI|LE)$', ''; one = $null; two = $null }
         $bled = $false
         foreach ($round in 1, 2) {
