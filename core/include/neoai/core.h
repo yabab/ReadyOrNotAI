@@ -245,6 +245,12 @@ struct TargetView {
 // The shot is assumed to be pointed where SolveAim says.
 float TrueHitChance(const ShooterState& shooter, const TargetView& target);
 
+// The chance a shooter goes by (before their own misjudgement): a shaken one does not allow
+// for their own hands, and the more stressed, the nearer to what it would be with steady
+// ones. Without this, stress costs more accuracy than it takes off what they ask of a shot,
+// and the stressed hold their fire where the calm shoot.
+float JudgedHitChance(const ShooterState& shooter, const TargetView& target);
+
 struct AimSolution {
     float hitChance = 0;                // of one shot at this point; TrueHitChance
     float yawDegrees = 0;               // aim point, from the line to the chest: right positive

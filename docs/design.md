@@ -219,6 +219,12 @@ five call it even odds or better; nobody trained and calm puts it above 20%.
 For a burst or string the single-shot misjudgement carries over as the same log-odds bias, and the
 inexperienced also lean toward counting each round as a fresh chance (`naive_belief`).
 
+**What the misjudgement starts from** (`JudgedHitChance`) is not the true chance for a shaken
+shooter. They do not allow for their own hands: it is moved from the true chance toward the chance
+the same shot would have with no stress, by the stress itself. Stress costs more accuracy at range
+than it takes off the minimum (section 6), so judged from the true chance the badly stressed held
+their fire where the calm shot (seen in the game at 36 m: none against 24 rounds).
+
 ## 4. Senses, memory, surprise
 `Observe` keeps one contact per source. Uncertainty starts at the radius for that sense or noise (plus
 `hearing_distance_error` × distance), then grows by `uncertainty_growth` per second up to

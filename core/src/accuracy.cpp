@@ -725,6 +725,15 @@ int SilhouetteHit(const TargetView& target, AimOffset at) {
     return -1;
 }
 
+float JudgedHitChance(const ShooterState& shooter, const TargetView& target) {
+    const float chance = TrueHitChance(shooter, target);
+    const float stress = Clamp01(shooter.stress);
+    if (stress <= 0) return chance;
+    ShooterState steady = shooter;
+    steady.stress = 0;
+    return chance + (TrueHitChance(steady, target) - chance) * stress;
+}
+
 float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint64_t seed) {
     const auto& p = GetTuning().perception;
     const float chance = Clamp01(trueChance);

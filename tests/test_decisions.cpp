@@ -1,8 +1,10 @@
 #include <functional>
 
 #include "harness.h"
+#include "scenes.h"
 
 using namespace neoai;
+using namespace scenes;
 
 namespace {
 
@@ -218,6 +220,31 @@ TEST(decisions, stress_makes_poor_shots_likelier) {
             }
         }
         CHECK_OP(panicked, >, calm);
+    }
+}
+
+// At a range where stress costs most of the accuracy, the stressed still fire more often than
+// the calm, at poorer true odds: they judge the shot as if their hands were steadier.
+TEST(decisions, stress_makes_long_pistol_shots_likelier) {
+    for (const float metres : {25.0f, 36.0f}) {
+        const TargetView target = WholeBody(metres);
+        int calm = 0, stressed = 0;
+        float calmTruth = 0, stressedTruth = 0;
+        for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+            for (const float stress : {0.0f, 0.95f}) {
+                FireInput in;
+                in.shooter = Shooter(Pistol(), Skill::Trained);
+                in.shooter.stress = stress;
+                in.target = target;
+                in.perceivedChance =
+                    PerceivedHitChance(JudgedHitChance(in.shooter, target), Skill::Trained, stress, seed);
+                if (DecideFire(in) != FireDecision::Fire) continue;
+                (stress > 0 ? stressed : calm) += 1;
+                (stress > 0 ? stressedTruth : calmTruth) += TrueHitChance(in.shooter, target);
+            }
+        }
+        CHECK_OP(stressed, >, calm);
+        if (calm) CHECK_OP(stressedTruth / stressed, <, calmTruth / calm);
     }
 }
 

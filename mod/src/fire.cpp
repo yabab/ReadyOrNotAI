@@ -589,8 +589,8 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     shooter.secondsOnTarget = static_cast<float>(now - agent.targetSince);
     shooter.clearanceCm = Ahead(world, agent, eyes, chest, view.body, gun.profile.handling.blockedCm);
     const float trueChance = neoai::TrueHitChance(shooter, view);
-    const float perceived = neoai::PerceivedHitChance(trueChance, agent.skill, agent.stress,
-                                                      neoai::MixSeed(agent.id, target.id));
+    const float perceived = neoai::PerceivedHitChance(neoai::JudgedHitChance(shooter, view), agent.skill,
+                                                      agent.stress, neoai::MixSeed(agent.id, target.id));
     agent.trueChance = trueChance;
     agent.perceivedChance = perceived;
     agent.chanceAt = now;
