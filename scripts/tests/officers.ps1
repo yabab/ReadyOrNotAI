@@ -102,7 +102,23 @@ function Format-Officers($Officers) {
 function Write-Officers([string]$When) { Note "$($When): $(Format-Officers (Get-Officers))" }
 # Stands the officers round a point, on floor they can walk from. Nobody inside anybody else:
 # the snap to the floor can bring two places to one.
-function Move-Officers($At) {
+# Whether the navmesh gives `$Who` a whole way from where they are to `$To` (where a character
+# stands). Teleported onto a patch of it with no way off, they would stand there for good.
+function Test-Reaches($Who, $To) {
+    $way = Send-Stage "path who=$Who pos=$(Format-Vec $To)" -AllowFail
+    return $way.Ok -and $way.Message -match 'partial=0'
+}
+# What the navmesh gives an officer towards the goal they have, for one who is not getting there.
+function Format-Way($Officer) {
+    if ($Officer.goal -eq '-' -or $Officer.goal -eq '0,0,0') { return 'no goal' }
+    $id = @($script:squad | Where-Object { $_.name -eq $Officer.name })[0].id
+    $goal = Get-Vec $Officer.goal
+    $way = Send-Stage "path who=$id pos=$(Format-Vec @($goal[0], $goal[1], ($goal[2] + 90)))" -AllowFail
+    return "way to it: $($way.Message), $(@($way.Items).Count) points"
+}
+# The officers round `$At`, each where they can walk from to `$Reach` (the player, else).
+function Move-Officers($At, $Reach = $null) {
+    if ($null -eq $Reach) { $Reach = Get-Player }
     $offsets = @(@(0, 0), @(90, 0), @(-90, 0), @(0, 90), @(0, -90), @(90, 90), @(-90, -90), @(90, -90),
         @(-90, 90), @(170, 0), @(-170, 0), @(0, 170), @(0, -170), @(180, 90), @(-180, 90), @(180, -90), @(-180, -90),
         @(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180), @(-180, 180), @(180, -180), @(-180, -180))
@@ -117,6 +133,7 @@ function Move-Officers($At) {
             if (-not $reply.Ok) { continue }
             $there = Get-Vec (ConvertFrom-StageText $reply.Message).pos
             if (@($taken | Where-Object { (Get-Flat $_ $there) -lt 75 }).Count) { continue }
+            if (-not (Test-Reaches $officer.id $Reach)) { Note "  no way off $(Format-Vec $there): another place"; continue }
             [void]$taken.Add($there); $placed++; break
         }
     }
@@ -238,14 +255,18 @@ function Release-All {
     Start-Sleep -Seconds 2
 }
 # The squad stands falling in at the near side of a way, the player in front of them.
-function Set-AtWay($Way) {
-    [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
+function Set-AtWay($Way, [switch]$Walked) {
+    [void](Move-Officers (Get-Back $Way.From $Way.Mid $(if ($Walked) { 400 } else { 220 })) $Way.From)
     Set-View $Way.From $Way.Beyond
     $menu = Open-Order
     [void](Use-Order $menu 2, 3, 4, 5, 6)
     Close-Menu
-    Start-Sleep -Seconds 4
-    [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
+    # -Walked: they are left where they walked to themselves, as with a player.
+    if ($Walked) { [void](Wait-Still 15) }
+    else {
+        Start-Sleep -Seconds 4
+        [void](Move-Officers (Get-Back $Way.From $Way.Mid 220) $Way.From)
+    }
     Set-View $Way.From $Way.Beyond
 }
 # Opens a shut door of a way, so that what is beyond can be looked at and walked to.
@@ -319,12 +340,9 @@ function Write-Looked([string]$When) { Note "$($When) looks $((Send-Stage 'looke
 # Move To across a way: the squad's (from the generic page at a door, as after Tab), or with
 # -Member that officer's own "Move... Here". Returns the order's text.
 function Invoke-Move($Way, [int]$Member = -1) {
-    if ($Member -ge 0) {
-        # "Here" is whatever the look meets, an officer in the way included: they all hold,
-        # behind the player.
-        [void](Move-Officers (Get-Back $Way.From $Way.Mid 220))
-        Hold-All
-    }
+    # "Here" is whatever the look meets, an officer in the way included: they all hold, where
+    # they formed up behind the player.
+    if ($Member -ge 0) { Hold-All }
     Set-View $Way.From $Way.Beyond
     $menu = Open-Order $Member
     $type = if ($Member -ge 0) { 91 } else { 1 }
@@ -383,10 +401,11 @@ function Test-MoveTo {
             Set-Master $true
             Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'MoveThroughDoorways' -Value $run.Through
             Open-Way $way
-            Set-AtWay $way
+            Set-AtWay $way -Walked
             Set-Master $run.On
             $label = "$(if ($run.On) { 'NeoAI on' } else { 'master off' }), $(if ($run.Member -ge 0) { 'one officer' } else { 'the squad' }), $kind$(if (-not $run.Through) { ', MoveThroughDoorways=0' })"
             Reset-Player
+            $from = @(Get-SessionLog).Count
             $text = Invoke-Move $way $run.Member
             if (-not $text) { Skip-Check "moveto: no Move To ($label)"; continue }
             Step-Back $way
@@ -406,9 +425,15 @@ function Test-MoveTo {
                     (Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) -le 0 -and
                     -not ([int]$_.speed -gt 20 -and $_.goal -ne '-' -and (Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) -gt 0) })
             foreach ($one in $left) {
-                Note "  left behind: $($one.name -replace '.*_C_', '') $($one.activity) at $($one.pos) to $($one.goal), path status $($one.move), speed $($one.speed), inside $($one.inside)"
+                Note "  left behind: $($one.name -replace '.*_C_', '') $($one.activity) at $($one.pos) to $($one.goal), path status $($one.move), speed $($one.speed), inside $($one.inside), $(Format-Way $one)"
             }
             Assert-That ($left.Count -eq 0) "Move To beyond takes them there ($label; $($past -join '/') cm past, $($left.Count) left behind)"
+            # Nor is anyone stepped out of the doorway back to the side they were sent from.
+            $back = @(@(Get-SessionLog) | Select-Object -Skip $from | Where-Object {
+                    $_ -match 'movement: CyberneticsSwat\S+ steps to (-?\d+),(-?\d+) \(out of a doorway\)' -and
+                    (Get-Past @([double]$Matches[1], [double]$Matches[2], $way.Mid[2]) $way.Mid $way.Beyond) -lt 0 })
+            foreach ($line in $back) { Note "  $line" }
+            Assert-That ($back.Count -eq 0) "nobody is turned back out of the doorway ($label; $($back.Count) steps back)"
             Assert-Out-Of-Way $label
         }
     }
@@ -555,7 +580,7 @@ function Test-Alone {
         Open-Way $in
         Set-AtWay $in
         # The team told to hold well back, out of the way of the one who is sent.
-        [void](Move-Officers (Get-Back $in.From $in.Mid 450))
+        [void](Move-Officers (Get-Back $in.From $in.Mid 450) $in.From)
         Hold-All
         Set-View $in.From $in.Mid
         $menu = Open-Order 0
@@ -617,7 +642,13 @@ function Watch-Roam([int]$Seconds) {
 }
 function Test-Search {
     Set-Master $true
-    $way = @(Get-NearWays | Where-Object { $_.Room -ge 0 })[0]
+    # Somewhere the level can be walked to from: a way to where several of its people began.
+    $way = $null
+    foreach ($try in @(Get-NearWays | Where-Object { $_.Room -ge 0 } | Select-Object -First 12)) {
+        Set-View $try.From $try.Mid
+        if (@($script:homes | Where-Object { Test-Reaches 'player' $_ }).Count -ge 3) { $way = $try; break }
+        Note "  no way from $(Format-Vec $try.From) into the level: another place"
+    }
     if (-not $way) { Skip-Check 'search: no way between rooms near'; return }
     Set-View $way.From $way.Mid
     Release-All
@@ -629,7 +660,7 @@ function Test-Search {
     if (-not $mine) { Skip-Check 'search: no civilians'; return }
     # The officers behind the player and the others round them, all in the one room: only the
     # room looked into is searched.
-    [void](Move-Officers (Get-Back $way.From $way.Mid 150))
+    [void](Move-Officers (Get-Back $way.From $way.Mid 150) $way.From)
     $room = @(Get-Officers)[0].room
     foreach ($one in $mine + $dead) {
         $name = (ConvertFrom-StageText (Send-Stage "state who=$($one.id)").Message).name
@@ -661,6 +692,7 @@ function Test-Search {
         Write-Officers "after $text"
         $searching = @(Get-Officers | Where-Object { $_.activity -match 'Search|ArrestTarget|CollectEvidence|ReportTarget' }).Count
         Assert-That ($searching -gt 0) "$text sets them to work ($searching of $($script:squad.Count))"
+        if (-not $searching) { foreach ($one in Get-Officers) { Note "  $($one.name -replace '.*_C_', '') at $($one.pos) to $($one.goal), path status $($one.move), $(Format-Way $one)" } }
         $done = Watch-Search $mine
         Assert-That ($done -eq $mine.Count) "$text restrains the civilians who gave up ($done of $($mine.Count))"
         Assert-Out-Of-Way $text
@@ -778,6 +810,9 @@ try {
         $state = ConvertFrom-StageText (Send-Stage "state who=$($officer.id)").Message
         $officer | Add-Member -NotePropertyName name -NotePropertyValue $state.name -Force
     }
+    # Where some of the level's people began: places surely on its navmesh.
+    $script:homes = @($script:civilians + $script:suspects | Select-Object -First 8 | ForEach-Object {
+            , (Get-Vec (ConvertFrom-StageText (Send-Stage "state who=$($_.id)").Message).pos) })
     # Some civilians and a suspect stay in play, for what there is to secure.
     $keep = $script:squad + @($script:civilians | Select-Object -First 4) + @($script:suspects | Select-Object -First 1)
     [void](Send-Stage "park keep=$(($keep | ForEach-Object { $_.id }) -join ',')")

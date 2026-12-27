@@ -541,20 +541,36 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
 
 // Where their order takes an officer, remembered: it is over by the time they have got there,
 // and the doorway they may have ended in still has a side they were sent to.
-void Remember(Agent& agent) {
+void Remember(SDK::UWorld* world, Agent& agent) {
     State& s = agent.move;
     auto* controller = ControllerOf(agent);
     if (s.stepping || agent.role != neoai::Role::Swat || !controller ||
         !game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
         return;
     }
-    const SDK::UBaseActivity* activity = static_cast<SDK::ACyberneticController*>(controller)->CurrentActivity;
+    const auto* cybernetic = static_cast<SDK::ACyberneticController*>(controller);
+    const SDK::UBaseActivity* activity = cybernetic->CurrentActivity;
     if (!game::IsAlive(activity)) return;  // nothing new: what they had stands
-    s.sent = {};
-    if (game::IsA(activity, SDK::UMoveActivity::StaticClass()) ||
-        game::IsA(activity, SDK::UMoveToActivity::StaticClass())) {
-        s.sent = game::ToCore(activity->Location);
+    // The team's Move, also while the game has them on a detour of its own on the way; else the
+    // plain move under way (one officer's "Move... Here").
+    const SDK::UBaseActivity* order = game::IsA(activity, SDK::UMoveActivity::StaticClass()) ? activity : nullptr;
+    for (int i = 0; !order && i < std::min(cybernetic->ActivityQueue.Num(), 32); ++i) {
+        const SDK::UBaseActivity* queued = cybernetic->ActivityQueue[i];
+        if (game::IsAlive(queued) && game::IsA(queued, SDK::UMoveActivity::StaticClass())) order = queued;
     }
+    if (!order && game::IsA(activity, SDK::UMoveToActivity::StaticClass())) order = activity;
+    if (!order) {
+        s.sent = {};
+        return;
+    }
+    // An end in the doorway itself names no side (the game's detours end there): taken for
+    // theirs, it turned officers back through the door they had been sent through.
+    const Vec3 end = game::ToCore(order->Location);
+    const Vec3 standing{end.x, end.y, end.z + Half(agent)};
+    for (const placement::Doorway& door : placement::Doorways(world)) {
+        if (neoai::InDoorway(standing, door.middle, door.across, door.width)) return;
+    }
+    s.sent = end;
 }
 
 // Nobody stands about in a doorway.
@@ -593,7 +609,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 }
 
 void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bool free) {
-    Remember(agent);
+    Remember(world, agent);
     // Their feet belong to someone else just now.
     if (!free || agent.Impairment() > 0 || agent.civ.still || OnAJob(agent, true) || tactics::Busy(agent) ||
         game::IsAlive(agent.actor->EscortedCharacter)) {
