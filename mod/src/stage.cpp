@@ -1498,10 +1498,102 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             SDK::UKismetSystemLibrary::Conv_SoftObjPathToSoftObjRef(soft));
         if (!who || !game::IsA(asset, SDK::UAnimMontage::StaticClass())) Reply(c, "fail", "no such character or montage");
         else {
-            const float seconds =
-                who->actor->PlayAnimMontage(static_cast<SDK::UAnimMontage*>(asset), 1.0f, SDK::FName{});
-            Reply(c, "ok", "seconds=%.2f", seconds);
+            auto* montage = static_cast<SDK::UAnimMontage*>(asset);
+            const float seconds = who->actor->PlayAnimMontage(montage, 1.0f, SDK::FName{});
+            std::string notes;  // what it tells the game, and when
+            for (int i = 0; i < montage->Notifies.Num(); ++i) {
+                const SDK::FAnimNotifyEvent& event = montage->Notifies[i];
+                char note[120];
+                std::snprintf(note, sizeof note, " %s@%.2f", event.NotifyName.ToString().c_str(),
+                              static_cast<double>(event.LinkValue + event.TriggerTimeOffset));
+                notes += note;
+            }
+            Reply(c, "ok", "seconds=%.2f%s", seconds, notes.c_str());
         }
+    } else if (c.verb == "feet") {
+        // Where their feet are, ahead of them and off the floor, and how far the animation
+        // playing has got: for the probes that time a kick.
+        Agent* who = Named(roster, c.Text("who", "player"));
+        auto* mesh = who ? static_cast<SDK::ACharacter*>(who->actor)->Mesh : nullptr;
+        if (!game::IsAlive(mesh)) {
+            Reply(c, "fail", "no such character");
+            return true;
+        }
+        auto* anim = mesh->GetAnimInstance();
+        SDK::UAnimMontage* playing = game::IsAlive(anim) ? anim->GetCurrentActiveMontage() : nullptr;
+        const neoai::Vec3 ahead = game::Forward(who->actor);
+        float out[4];
+        static const wchar_t* kFeet[] = {L"foot_l", L"foot_r"};
+        const std::string left = c.Text("left"), right = c.Text("right");  // the skeleton's own names
+        const std::wstring names[] = {left.empty() ? kFeet[0] : std::wstring(left.begin(), left.end()),
+                                      right.empty() ? kFeet[1] : std::wstring(right.begin(), right.end())};
+        for (int i = 0; i < 2; ++i) {
+            const neoai::Vec3 foot = game::ToCore(mesh->GetSocketLocation(game::MakeName(names[i].c_str())));
+            out[2 * i] = (foot.x - who->location.x) * ahead.x + (foot.y - who->location.y) * ahead.y;
+            out[2 * i + 1] = foot.z - who->location.z;
+        }
+        std::string bones;  // list=1: those of the legs
+        for (int i = 0; c.Number("list", 0) > 0 && i < mesh->GetNumBones(); ++i) {
+            const std::string name = mesh->GetBoneName(i).ToString();
+            for (const char* part : {"oot", "nkle", "oe", "alf", "eg"}) {
+                if (name.find(part) == std::string::npos) continue;
+                bones += " " + name;
+                break;
+            }
+        }
+        Reply(c, "ok", "at=%.2f left=%.0f,%.0f right=%.0f,%.0f%s",
+              game::IsAlive(playing) ? anim->Montage_GetPosition(playing) : -1.0f, out[0], out[1], out[2], out[3],
+              bones.c_str());
+    } else if (c.verb == "ticks") {
+        // What of them the game is running, for the probes: it stops much of it far from the
+        // player. on=1 starts it all again.
+        Agent* who = Named(roster, c.Text("who", "player"));
+        auto* controller = who ? who->actor->Controller : nullptr;
+        if (!who || !game::IsA(controller, SDK::AAIController::StaticClass())) {
+            Reply(c, "fail", "no such character, or not the game's own");
+            return true;
+        }
+        auto* character = static_cast<SDK::ACharacter*>(who->actor);
+        auto* ai = static_cast<SDK::AAIController*>(controller);
+        auto* movement = character->CharacterMovement;
+        if (!game::IsAlive(movement)) {
+            Reply(c, "fail", "no movement component");
+            return true;
+        }
+        SDK::UActorComponent* parts[] = {movement, character->Mesh, ai->GetPathFollowingComponent(),
+                                         ai->BrainComponent};
+        if (c.Number("on", 0) > 0) {
+            who->actor->SetActorTickEnabled(true);
+            who->actor->SetActorTickInterval(0);
+            ai->SetActorTickEnabled(true);
+            ai->SetActorTickInterval(0);
+            for (SDK::UActorComponent* part : parts) {
+                if (!game::IsAlive(part)) continue;
+                part->SetComponentTickEnabled(true);
+                part->SetComponentTickInterval(0);
+            }
+            movement->Activate(false);
+            movement->bUpdateOnlyIfRendered = false;
+        }
+        std::string line;
+        for (SDK::UActorComponent* part : parts) {
+            line += !game::IsAlive(part) ? '-' : part->IsComponentTickEnabled() ? '1' : '0';
+        }
+        int order = -1;  // go= walks them with a plain move order
+        neoai::Vec3 goal;
+        if (ReadPoint(c, "go", goal)) {
+            order = static_cast<int>(
+                ai->MoveToLocation(game::ToGame(goal), 30.0f, false, true, false, true, {}, true));
+        }
+        Reply(c, "ok",
+              "actor=%d controller=%d movement/mesh/path/brain=%s every=%.2f,%.2f,%.2f active=%d rendered=%d mode=%d "
+              "speed=%.0f max=%.0f status=%d order=%d awake=%d",
+              static_cast<int>(who->actor->IsActorTickEnabled()), static_cast<int>(ai->IsActorTickEnabled()),
+              line.c_str(), who->actor->GetActorTickInterval(), ai->GetActorTickInterval(),
+              movement->GetComponentTickInterval(), static_cast<int>(movement->IsActive()),
+              static_cast<int>(movement->bUpdateOnlyIfRendered), static_cast<int>(movement->MovementMode),
+              std::hypot(who->velocity.x, who->velocity.y), movement->GetMaxSpeed(),
+              static_cast<int>(ai->GetMoveStatus()), order, static_cast<int>(game::Awake(world, who->actor)));
     } else if (c.verb == "ambush") {
         Agent* who = Named(roster, c.Text("who", "player"));
         if (!who) Reply(c, "fail", "no such character");
@@ -1523,9 +1615,22 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                                         ? &building.ways[static_cast<std::size_t>(index)]
                                         : nullptr;
             const neoai::Vec3 middle = way ? way->middle : neoai::Vec3{};
-            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f", ambush::Status(*who).c_str(), off,
-                  rooms::RoomOf(world, who->location), way && way->door ? way->doorIndex : -1, middle.x, middle.y,
-                  middle.z);
+            // focus: the same, for where the game has them looking; -1 with no controller.
+            float looked = -1;
+            neoai::Vec3 at;  // ...and that point
+            auto* brain = who->actor->Controller;
+            if (game::IsAlive(brain) && game::IsA(brain, SDK::AAIController::StaticClass())) {
+                at = game::ToCore(static_cast<SDK::AAIController*>(brain)->GetFocalPoint());
+                const neoai::Vec3& from = who->location;
+                const neoai::Vec3& watch = who->ambush.watch;
+                const float between =
+                    std::atan2(at.y - from.y, at.x - from.x) - std::atan2(watch.y - from.y, watch.x - from.x);
+                looked = std::fabs(std::remainder(between, 6.2831853f)) * 57.29578f;
+            }
+            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f look=%.0f,%.0f,%.0f place=%d",
+                  ambush::Status(*who).c_str(), off, rooms::RoomOf(world, who->location),
+                  way && way->door ? way->doorIndex : -1, middle.x, middle.y, middle.z, looked, at.x, at.y, at.z,
+                  static_cast<int>(who->place.phase));
         }
     } else if (c.verb == "doorinfo" || c.verb == "lookat") {
         // The door pull (doors.h): what the prompt and the door are doing; or turns the player

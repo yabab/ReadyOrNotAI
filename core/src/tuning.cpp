@@ -424,6 +424,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("ambush", "spot_max_shown", trap.spotMaxShown, 0, 1);
     one("ambush", "give_up_seconds", trap.giveUpSeconds, 0, 3600);
     one("ambush", "sprung_seconds", trap.sprungSeconds, 0, 600);
+    one("ambush", "move_unseen", trap.moveUnseen, 0, 1);
 }
 
 std::string_view Trim(std::string_view text) {

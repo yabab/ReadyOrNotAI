@@ -124,6 +124,9 @@ TEST(ambush, a_protected_spot_off_the_line_of_the_door) {
     bad.taken = true;
     CHECK_OP(AmbushSpotScore(bad), <, 0.0f);
     bad = Behind(0.2f);
+    bad.cramped = true;
+    CHECK_OP(AmbushSpotScore(bad), <, 0.0f);  // nowhere to hold the gun
+    bad = Behind(0.2f);
     bad.distance = 150;
     CHECK_OP(AmbushSpotScore(bad), <, 0.0f);
     bad.distance = 1500;

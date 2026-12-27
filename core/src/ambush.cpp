@@ -103,7 +103,7 @@ int ChooseChoke(const std::vector<Choke>& chokes, std::uint64_t seed) {
 
 float AmbushSpotScore(const AmbushSpot& spot) {
     const auto& a = GetTuning().ambush;
-    if (!spot.sees || spot.inDoorway || spot.taken) return -1;
+    if (!spot.sees || spot.inDoorway || spot.taken || spot.cramped) return -1;
     if (spot.distance < a.spotMinCm || spot.distance > a.spotMaxCm) return -1;
     if (spot.shown > a.spotMaxShown || spot.walk > a.walkMaxCm) return -1;
     // Behind something first; then off to one side, out of where a gun comes through the

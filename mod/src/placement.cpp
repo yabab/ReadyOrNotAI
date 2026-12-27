@@ -181,6 +181,13 @@ float DoorsAt(const Vec3& at) {
     return sum;
 }
 
+// Whether they have an enemy to answer. One lying in ambush has not until one is in view:
+// what they only hear does not take their sights off the way they chose.
+bool Knows(const Agent& agent, double now) {
+    Vec3 watched;
+    return now - agent.threatAt <= kThreatSeconds && !ambush::Watching(agent, watched);
+}
+
 // The threat this character would watch: the nearest it knows of, freshest first.
 bool Believe(Roster& roster, const Agent& self, double now, Belief& out) {
     static const SDK::FName kHead = game::MakeName(L"head"), kChest = game::MakeName(L"spine_3");
@@ -819,9 +826,9 @@ void Drive(Roster& roster, Agent& agent, double now) {
     const Agent* threat = s.approach ? nullptr : roster.ById(s.threat);
     // A real threat ends the waiting: the ordinary rules then take over.
     Vec3 watched;
-    const bool over = s.approach ? (!Cfg().beforeContact && !ambush::Watching(agent, watched)) ||
-                                       now - agent.threatAt <= kThreatSeconds
-                                 : !threat || threat->down || now - agent.threatAt > kThreatSeconds;
+    const bool lying = ambush::Watching(agent, watched);
+    const bool over = s.approach ? (!Cfg().beforeContact && !lying) || Knows(agent, now)
+                                 : lying || !threat || threat->down || now - agent.threatAt > kThreatSeconds;
     if (!Able(agent, gun, now) || over) {
         Stop(agent, now, s.approach ? 0 : kSearchEvery);
         return;
@@ -907,7 +914,7 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
         const bool lying = ambush::Watching(*agent, watched);
         if (ambush::Owns(*agent) && !lying && agent->ambush.phase != ambush::Phase::Sprung) continue;
         State& s = agent->place;
-        const bool knows = now - agent->threatAt <= kThreatSeconds;
+        const bool knows = Knows(*agent, now);
         if (!knows && !lying && !MayAmbush(*agent, now)) continue;
         // A holding character is looked at again early when what it rests on has moved.
         const bool due = now >= s.nextSearch || (s.phase == Phase::Holding && now - s.decidedAt > 0.5 &&
@@ -926,7 +933,7 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     const Gun gun = ReadGun(agent, now);
     Belief belief;
     const float speed = std::hypot(agent.velocity.x, agent.velocity.y);
-    const bool known = now - agent.threatAt <= kThreatSeconds;
+    const bool known = Knows(agent, now);
     if (!g_gathered) Gather(world);
     if (!Able(agent, gun, now) || speed > 60 ||
         !(known ? Believe(roster, agent, now, belief) : Approach(world, roster, agent, now, belief)) ||
@@ -974,7 +981,7 @@ bool Step(SDK::UWorld* world, Roster& roster, double now) {
     Agent* agent = roster.ById(g_job.agent);
     Belief& belief = g_job.belief;
     belief.actor = belief.approach ? nullptr : roster.ById(belief.id);
-    const bool gone = belief.approach ? !agent || now - agent->threatAt <= kThreatSeconds
+    const bool gone = belief.approach ? !agent || Knows(*agent, now)
                                       : !belief.actor || belief.actor->down;
     if (!agent || !agent->Active() || gone || agent->search.phase != search::Phase::Idle || tactics::Busy(*agent) ||
         ambush::Going(*agent) ||

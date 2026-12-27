@@ -454,6 +454,8 @@ the number of steps that failed:
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `wounds.ps1` | not timed | your own rounds at suspects and civilians: the third AP round kills (bursts in the torso, legs, arms), one or two in a limb put down or not by the set chances (with a tally), JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off; `-Map` picks a level with 18 suspects or more (`<level>?game=coop` if it comes up with none) |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
+| `ambush.ps1` | about 4 min | suspects who hear a fight set up off a doorway, those far off are placed unseen, coming through is taken on, none with `Ambush=0` (`-Map` picks the mission). All passed on Tower. WetMarket and Pier ran an older build, with 1 and 2 failures on where an ambusher aimed, not rerun since. The step that wakes far-placed suspects has not run |
+| `breach.ps1` | about 5 min | a shut-in civilian kicks a locked door; suspects force single and double doors; with nobody listed they hold (`-Map`). All passed on Tower; on WetMarket all but an assertion corrected since. Shotgun entry has not come up |
 
 The in-game ones need the game closed (they refuse otherwise) and the computer left alone. Each
 launches through `test-game.ps1` and puts saves, game settings and `NeoAI.ini` back even when it

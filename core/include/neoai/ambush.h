@@ -69,6 +69,7 @@ struct AmbushSpot {
     bool sees = false;            // the sights can be trained on the opening from there
     bool inDoorway = false;
     bool taken = false;           // someone else is at, or going to, that place
+    bool cramped = false;         // a wall right before the gun: it would be lowered or turned
 };
 // The higher the better; negative: will not do.
 float AmbushSpotScore(const AmbushSpot& spot);

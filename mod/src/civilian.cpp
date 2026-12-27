@@ -41,7 +41,11 @@ constexpr float kEyeAbove = 60.0f;        // a gunman's eyes above where they ar
 constexpr float kSeenAt = 100.0f;         // the part of someone crouched-to-standing that shows
 constexpr float kForgotten = 120.0f;      // s: older news is none
 constexpr float kDoorSide = 100.0f;       // where to stand to kick a door
-constexpr double kKickSeconds = 6.0;      // ...and how long it may take
+constexpr double kTurnSeconds = 0.7;      // ...after turning to face it
+// Into the animation, when the door takes the boot. A fixed guess: the protester kick names no
+// moment, and its bones could not be read to measure one.
+constexpr double kKickLands = 1.2;
+constexpr int kKicks = 3;                 // tries before giving it up
 constexpr double kExitAgain = 10.0;       // before looking for a way out again
 
 struct Tally {
@@ -371,13 +375,34 @@ int LockedExit(SDK::UWorld* world, const Agent& agent, int room) {
     return best < 0 ? -1 : ways[static_cast<std::size_t>(best)];
 }
 
+// The kick a protester has: the game's own, and empty-handed. Its kick activity, which the
+// suspects use, plays nothing for a civilian.
+SDK::UAnimMontage* KickMontage() {
+    static constexpr const wchar_t* kPath =
+        L"/ReadyOrNotDLC4/Animation/TP/WorldActions/Protest/montages/tp_protester_kick_01_Montage."
+        L"tp_protester_kick_01_Montage";
+    const auto soft = SDK::UKismetSystemLibrary::MakeSoftObjectPath(SDK::FString(kPath));
+    SDK::UObject* asset = SDK::UKismetSystemLibrary::LoadAsset_Blocking(
+        SDK::UKismetSystemLibrary::Conv_SoftObjPathToSoftObjRef(soft));
+    return game::IsA(asset, SDK::UAnimMontage::StaticClass()) ? static_cast<SDK::UAnimMontage*>(asset) : nullptr;
+}
+
+// Stops a kick half way, and nothing else the game may have put on them since.
+void StopKick(const Agent& agent) {
+    SDK::UAnimMontage* playing = agent.actor->GetCurrentMontage();
+    if (game::IsAlive(playing) && game::Name(playing).find("kick") != std::string::npos) {
+        agent.actor->StopAnimMontage(playing);
+    }
+}
+
 void EndExit(Agent& agent) {
     State& s = agent.civ;
     StopWalk(agent);
-    if (s.kicking) activities::Finish(agent, s.walk);
+    if (s.kicks) StopKick(agent);
     Unfocus(agent);
     s.exit = -1;
     s.kicking = false;
+    s.kicks = 0;
     s.refuge = Refuge::None;
     s.urgency = Urgency::None;
 }
@@ -404,6 +429,7 @@ void StartExit(SDK::UWorld* world, Agent& agent, double now) {
     s.refuge = Refuge::None;
     s.exit = exit;
     s.kicking = false;
+    s.kicks = 0;
     StartWalk(world, agent, now);
     if (Cfg().trace || Cfg().stage) {
         Log("civilian %s: the only way out is locked, going to kick it", game::Name(agent.actor).c_str());
@@ -420,9 +446,10 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
     if (!way || !way->door || !game::IsAlive(way->door, way->doorIndex)) return EndExit(agent);
     s.still = s.crouch = false;
     s.urgency = Urgency::None;
-    const bool open = way->door->IsOpen() || way->door->IsDoorBroken();
-    if (open && (!s.kicking || activities::Done(s.walk) || now - s.exitAt > 3.0)) {
-        if (s.kicking) ++g_tally.brokeOut;
+    // A kick in progress is seen through before they walk off.
+    const bool recovered = !s.kicks || now - s.exitAt >= s.kickSeconds;
+    if ((way->door->IsOpen() || way->door->IsDoorBroken()) && recovered) {
+        if (s.kicks) ++g_tally.brokeOut;
         if (Cfg().trace || Cfg().stage) Log("civilian %s: the way out is open", game::Name(agent.actor).c_str());
         return EndExit(agent);  // what they are about finds its way through from here
     }
@@ -431,8 +458,7 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
             StopWalk(agent);
             s.kicking = true;
             s.exitAt = now;
-            s.walk = activities::Kick(world, agent, way->door, s.spot);
-            if (!s.walk.Any()) EndExit(agent);
+            Focus(agent, way->middle);
             return;
         }
         s.urgency = Urgency::Run;
@@ -441,7 +467,22 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
         return;
     }
     Focus(agent, way->middle);
-    if (now - s.exitAt > kKickSeconds) EndExit(agent);
+    if (s.kicks && !s.landed && now - s.exitAt >= kKickLands) {
+        s.landed = true;
+        way->door->KickDoor(agent.actor, true, false);
+        return;
+    }
+    if (now - s.exitAt < (s.kicks ? s.kickSeconds : kTurnSeconds)) return;
+    if (s.kicks >= kKicks) return EndExit(agent);  // it will not give; they may try again later
+    SDK::UAnimMontage* kick = KickMontage();
+    s.kickSeconds = kick ? agent.actor->PlayAnimMontage(kick, 1.0f, SDK::FName{}) : 0.0;
+    if (s.kickSeconds <= 0) {
+        Log("civilian %s: the kick animation would not play", game::Name(agent.actor).c_str());
+        return EndExit(agent);
+    }
+    ++s.kicks;
+    s.landed = false;
+    s.exitAt = now;
 }
 
 // Takes up a new state.

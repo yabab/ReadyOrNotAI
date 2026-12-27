@@ -62,8 +62,11 @@ struct State {
 
     // Breaking out through a locked door ([Breach] Civilians): that way of rooms.h, or -1.
     int exit = -1;
-    bool kicking = false;
-    double exitAt = 0;            // when the kicking began
+    bool kicking = false;         // at the door
+    int kicks = 0;                // tries begun
+    bool landed = false;          // this try's boot has met the door
+    double exitAt = 0;            // when they got to it, then when this try began
+    double kickSeconds = 0;       // how long this try's animation runs
     double exitTriedAt = -1000;
 };
 
