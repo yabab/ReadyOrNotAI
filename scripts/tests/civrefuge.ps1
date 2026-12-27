@@ -28,6 +28,11 @@ function Hide-Gunman($From) {
         foreach ($range in @(@(1500, 3000), @(800, 1500))) {
             if ((Stage "hide who=$id from=$From min=$($range[0]) max=$($range[1])" 120).Ok) {
                 [void](Stage "hold who=$id on=1")
+                # The others too: one wandering up to the civilian freezes them where they are.
+                foreach ($other in $script:gunmen | Where-Object { $_ -ne $id }) {
+                    [void](Stage "hide who=$other from=$From min=1500 max=3500" 120)
+                    [void](Stage "hold who=$other on=1")
+                }
                 return $id
             }
         }

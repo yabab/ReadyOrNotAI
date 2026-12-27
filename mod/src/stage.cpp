@@ -2375,10 +2375,23 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         const neoai::Vec3 v = game::Velocity(who->actor);
         const bool cowering = who->role == neoai::Role::Civilian &&
                               who->actor->IsTableMontagePlayingByName(game::MakeName(L"tp_civ_cower"));
-        Reply(c, "ok", "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f",
+        // How the game holds their gun: lowered or raised for what is near it, and where it points.
+        auto* gun = who->actor->GetEquippedWeapon();
+        float lowRange = -1, pitch = 0;
+        if (game::IsAlive(gun)) {
+            lowRange = gun->GetLowReadyRange();
+            if (game::IsAlive(gun->BulletSpawn)) {
+                const neoai::Vec3 ahead = game::ToCore(gun->BulletSpawn->GetForwardVector());
+                pitch = std::atan2(ahead.z, std::hypot(ahead.x, ahead.y)) * 57.29578f;
+            }
+        }
+        Reply(c, "ok",
+              "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f "
+              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
               who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)),
-              who->actor->K2_GetActorRotation().Yaw);
+              who->actor->K2_GetActorRotation().Yaw, static_cast<int>(who->actor->bLowReadyPointDown),
+              static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch);
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is

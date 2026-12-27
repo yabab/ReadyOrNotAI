@@ -342,12 +342,20 @@ function Write-Looked([string]$When) { Note "$($When) looks $((Send-Stage 'looke
 function Invoke-Move($Way, [int]$Member = -1) {
     # "Here" is whatever the look meets, an officer in the way included: they all hold, where
     # they formed up behind the player.
-    if ($Member -ge 0) { Hold-All }
-    Set-View $Way.From $Way.Beyond
-    $menu = Open-Order $Member
     $type = if ($Member -ge 0) { 91 } else { 1 }
-    if ($script:master -and -not @($menu.Lines | Where-Object { $_.Type -eq $type }).Count) { $menu = Invoke-Menu 'back' }
-    Write-Looked 'menu'
+    foreach ($try in 1..3) {
+        if ($Member -ge 0) { Hold-All }
+        Set-View $Way.From $Way.Beyond
+        $menu = Open-Order $Member
+        if ($script:master -and -not @($menu.Lines | Where-Object { $_.Type -eq $type }).Count) { $menu = Invoke-Menu 'back' }
+        $looked = (Send-Stage 'looked').Items -join ' '
+        Note "menu looks $looked"
+        if ($looked -notmatch 'what=CyberneticsSwat') { break }
+        # Looking through the way met an officer: the game would send them to that officer.
+        Close-Menu
+        if ($try -eq 3) { Note 'an officer stayed in the line of sight'; return $null }
+        Set-AtWay $Way
+    }
     $text = Use-Order $menu $type
     Close-Menu
     return $text
@@ -642,7 +650,9 @@ function Watch-Roam([int]$Seconds) {
 }
 function Test-Search {
     Set-Master $true
-    # Somewhere the level can be walked to from: a way to where several of its people began.
+    # Somewhere the level can be walked to from: a way to where several of its people began,
+    # looked for from the mission's start, not from wherever the check before this one ended.
+    [void](Send-Stage "teleport who=player pos=$($script:start)")
     $way = $null
     foreach ($try in @(Get-NearWays | Where-Object { $_.Room -ge 0 } | Select-Object -First 12)) {
         Set-View $try.From $try.Mid
@@ -800,6 +810,7 @@ try {
         'Officers/MoveThroughDoorways' = 1; 'Officers/SearchPassesOver' = 1 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
+    $script:start = (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     $characters = @(Get-Characters)
     $script:squad = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' })
     $script:civilians = @($characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' })

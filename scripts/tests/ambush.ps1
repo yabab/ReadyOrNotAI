@@ -114,6 +114,7 @@ try {
             $(if ($awake) { 'awake' } else { 'asleep' }))
         if ($awake -and [double]$a.off -gt 25) {
             Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch), player at $(Join-Point $from)), placing $($a.place); $((Stage "doing who=$id").Message)"
+            Write-Host "    $((Stage "status who=$id").Message); from the muzzle: $((Stage "cover who=$id at=$($a.watch)").Message)"
         }
         # The game poses nobody it holds still: their gun is checked when they are woken below.
         if ($awake) {
@@ -137,16 +138,21 @@ try {
         if ((Get-Ambush $one.id).phase -ne '4') { continue }
         $dx = $one.mid[0] - $one.watch[0]; $dy = $one.mid[1] - $one.watch[1]
         $long = [math]::Max(1.0, [math]::Sqrt($dx * $dx + $dy * $dy))
-        $beyond = @(($one.mid[0] + $dx / $long * 400), ($one.mid[1] + $dy / $long * 400), ($one.watch[2] - 4))
         [void](Stage "door id=$($one.door) action=close")
-        [void](Stage "teleport who=player pos=$(Join-Point $beyond)")
-        $until = (Get-Date).AddSeconds(7)
-        do {
-            Start-Sleep -Milliseconds 500
-            $a = Get-Ambush $one.id
-            $awake = (Fields "status who=$($one.id)").relevant -eq '1'
-        } while ((Get-Date) -lt $until -and $a.phase -eq '4' -and
-            (-not $awake -or [double]$a.off -lt 0 -or [double]$a.off -gt 25))
+        $awake = $false
+        # Nearer when there is no floor that far beyond the door, or it wakes nobody from there.
+        foreach ($back in 400, 250, 150) {
+            $beyond = @(($one.mid[0] + $dx / $long * $back), ($one.mid[1] + $dy / $long * $back), ($one.watch[2] - 4))
+            if (-not (Stage "teleport who=player nav=1 pos=$(Join-Point $beyond)").Ok) { continue }
+            $until = (Get-Date).AddSeconds(7)
+            do {
+                Start-Sleep -Milliseconds 500
+                $a = Get-Ambush $one.id
+                $awake = (Fields "status who=$($one.id)").relevant -eq '1'
+            } while ((Get-Date) -lt $until -and $a.phase -eq '4' -and
+                (-not $awake -or [double]$a.off -lt 0 -or [double]$a.off -gt 25))
+            if ($awake -or $a.phase -ne '4') { break }
+        }
         if ($a.phase -ne '4' -or -not $awake) { continue }   # saw the player, or not woken from there
         $woken++
         if ([double]$a.off -gt 25) {

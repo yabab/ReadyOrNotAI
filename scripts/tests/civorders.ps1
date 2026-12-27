@@ -93,7 +93,8 @@ function Get-Surrendered([string]$At) {
 
 # The command menu opened on them and the line of this type pressed.
 function Invoke-Order($Who, [int]$Type) {
-    foreach ($pitch in -22, -12, -32, -4) {
+    # The shallow ones too: somebody kneeling 8 m off is passed over by the rest.
+    foreach ($pitch in -22, -12, -32, -4, -8, -6, -2) {
         [void](Stage 'menu do=close')
         [void](Stage "face who=player at=$Who pitch=$pitch")
         Start-Sleep -Milliseconds 300

@@ -91,7 +91,8 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
 
 # A suspect on one side of a locked door, hearing the player fire on the other. What they
 # decided at it is read from the log.
-function Hear-Locked([int]$Who, $Door, [double]$Seconds = 14) {
+# Long enough for the three kicks the mod gives a door, as for the civilians above.
+function Hear-Locked([int]$Who, $Door, [double]$Seconds = 24) {
     [void](Stage 'release')
     if (-not (Lock-Door $Door.id)) { return $null }
     if (-not (Stage "atdoor who=$Who id=$($Door.id) side=1 dist=130 nav=1").Ok) { return $null }
