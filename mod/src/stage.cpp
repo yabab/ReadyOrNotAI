@@ -1394,18 +1394,19 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             const neoai::Vec3 middle = way ? way->middle : neoai::Vec3{};
             // focus: the same, for where the game has them looking; -1 with no controller.
             float looked = -1;
+            neoai::Vec3 at;  // ...and that point
             auto* brain = who->actor->Controller;
             if (game::IsAlive(brain) && game::IsA(brain, SDK::AAIController::StaticClass())) {
-                const neoai::Vec3 at = game::ToCore(static_cast<SDK::AAIController*>(brain)->GetFocalPoint());
+                at = game::ToCore(static_cast<SDK::AAIController*>(brain)->GetFocalPoint());
                 const neoai::Vec3& from = who->location;
                 const neoai::Vec3& watch = who->ambush.watch;
                 const float between =
                     std::atan2(at.y - from.y, at.x - from.x) - std::atan2(watch.y - from.y, watch.x - from.x);
                 looked = std::fabs(std::remainder(between, 6.2831853f)) * 57.29578f;
             }
-            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f place=%d",
+            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f look=%.0f,%.0f,%.0f place=%d",
                   ambush::Status(*who).c_str(), off, rooms::RoomOf(world, who->location),
-                  way && way->door ? way->doorIndex : -1, middle.x, middle.y, middle.z, looked,
+                  way && way->door ? way->doorIndex : -1, middle.x, middle.y, middle.z, looked, at.x, at.y, at.z,
                   static_cast<int>(who->place.phase));
         }
     } else if (c.verb == "senses") {

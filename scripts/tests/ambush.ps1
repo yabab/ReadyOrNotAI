@@ -107,7 +107,7 @@ try {
             $id, $gap, $(if ([int]$a.doorid -ge 0) { 'door' } else { 'passageway' }), $a.off, $a.shown, $mind.aiming, $spot[2],
             $(if ($awake) { 'awake' } else { 'asleep' }))
         if ($awake -and [double]$a.off -gt 25) {
-            Write-Host "    looks $($a.focus) deg off it, placing $($a.place); $((Stage "doing who=$id").Message)"
+            Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch), player at $(Join-Point $from)), placing $($a.place); $((Stage "doing who=$id").Message)"
         }
         # The game poses nobody it holds still: their gun is checked when they are woken below.
         if ($awake) {

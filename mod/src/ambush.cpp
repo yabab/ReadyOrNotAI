@@ -34,6 +34,7 @@ constexpr float kArrived = 60.0f;
 constexpr float kAdrift = 250.0f;     // taken this far from their place while waiting
 constexpr float kClose = 300.0f;      // an enemy this near, from whatever side, ends the waiting
 constexpr float kOpening = 120.0f;    // cm: the width taken for a passageway with no door
+constexpr float kSameAim = 50.0f;     // cm: a focal point this near what they watch is on it
 constexpr int kPerFrame = 3;          // places weighed in a frame, all told
 constexpr float kAngles[] = {25, -25, 45, -45, 65, -65, 80, -80};  // off straight out of a doorway
 constexpr float kReach[] = {250, 400, 600, 850};
@@ -108,7 +109,7 @@ void Unfocus(Agent& agent) {
     if (!s.focused) return;
     s.focused = false;
     auto* controller = ControllerOf(agent);
-    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) < 1) {
+    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) <= kSameAim) {
         controller->K2_ClearFocus();
     }
 }
@@ -547,12 +548,12 @@ void Hold(Agent& agent, double now) {
         return Leave(agent, "taken elsewhere");
     }
     agent.aimUntil = std::max(agent.aimUntil, now + 0.6);  // the gun stays up
-    if (agent.place.phase != placement::Phase::Holding) {
-        if (auto* controller = ControllerOf(agent)) {
-            if (!s.focused || game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) > 1) {
-                s.focused = true;
-                controller->K2_SetFocalPoint(game::ToGame(s.watch));
-            }
+    // Held on the way every frame: the game turns them to whatever it makes of each noise. The
+    // slack leaves placement's own point, a little above this one, alone.
+    if (auto* controller = ControllerOf(agent)) {
+        if (!s.focused || game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) > kSameAim) {
+            s.focused = true;
+            controller->K2_SetFocalPoint(game::ToGame(s.watch));
         }
     }
 }
