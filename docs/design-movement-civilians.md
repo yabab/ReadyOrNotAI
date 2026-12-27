@@ -125,6 +125,21 @@ to allow no more than 1 m of that however far off the danger was, which left now
 room on the Valley's upper floor (of 150 spots: 0 or 1 to run to). A way that goes towards the danger
 still scores lower than one that does not.
 
+A door opened on the way can take the move off them. They are told to walk on each time they have
+got somewhere, and once from any one place before the spot is given up.
+
+**Given up** (your orders: "Move To Exit", "Move To", "Stop", "Turn Around"):
+
+- NeoAI's surrender is the game's `Surrender()` called from outside its decision system. Whatever of
+  that system held them just then (their hesitation at your shout, usually) was never ended: walk
+  speed 0, and no order moved them, with NeoAI on or off. So once their hands are up, the game's
+  actions that set a gait are asked to give way.
+- From then on they are yours. The game stops counting them as surrendered once they are on an
+  order; NeoAI does not, and its civilian states, movement (stepping aside, crouching, speed) and
+  peeking leave them alone for the rest of the mission.
+- The game itself, with NeoAI or without: an order given while their hands are still going up is
+  ignored, and an officer may restrain them before you can order them.
+
 **Carrying it out** (NeoAI decides, the game animates):
 
 - *Flee / Hide*: veto the stock Flee, Hide, Hard Cover and Hesitate actions in `GateDetour`, then move
