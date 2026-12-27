@@ -6,13 +6,14 @@
 # line pressed.
 #   1 Move To Exit, and you walking straight at them, then following: they go on to the exit,
 #     and nothing of NeoAI's steps them out of your way, moves them or takes them up again;
-#   2 the same for one who gave up in a doorway, with you gone;
+#   2 the same for one who gave up in a doorway;
 #   3 Move To (where you stand), then Stop;
 #   4 Turn Around.
 # The officers are parked (they would restrain whoever gives up). The game itself ignores an
-# order given while the hands are still going up, so each is given after. A case that cannot
-# be staged fails, and says what was missing. Exit 1 on any failure. About four minutes (an
-# estimate).
+# order given while the hands are still going up, so each is given after. The game also puts
+# those far from you to sleep, ordered or not, so you stay with them while they walk. A case
+# that cannot be staged fails, and says what was missing. Exit 1 on any failure. About four
+# minutes (an estimate).
 param([string]$Map = 'RoN_Valley_BarricadedSuspects_Core')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -41,34 +42,51 @@ function Test-WayOut($Who) {
     @((Stage "exitpath who=$Who" 60).Items) -match '^filter=exit points=\d+ partial=0 '
 }
 
-# A civilian made to give up by your shout from 2.5 m, down and settled: its id, or nothing
-# and why. -At: moved there first.
+# A civilian made to give up by your shout from 2.5 m, down and settled, with a whole way to
+# the exit from where they are: its id, or nothing and why. -At: a doorway they give up in.
+# (`place` moves both of you, so for a doorway only you are moved, to one side of it.)
 function Get-Surrendered([string]$At) {
     $why = 'no civilian left'
+    $sides = @(@(250, 0), @(-250, 0), @(0, 250), @(0, -250))   # of a doorway
     foreach ($try in 1..6) {
         $who = Get-Civilian
         if ($null -eq $who) { break }
         [void](Stage 'release')
         [void](Stage "civ who=$who temper=complier reset=1")
-        if ($At -and -not (Stage "teleport who=$who nav=1 pos=$At").Ok) { $why = "could not be put at $At"; continue }
-        Start-Sleep -Milliseconds 500
-        if (-not (Test-WayOut $who)) { $why = 'the game has no way to the exit from there'; continue }
-        $placed = Stage "place shooter=player target=$who dist=250 covermin=0.95 seed=$try" 120
-        if (-not $placed.Ok) { $why = $placed.Message; continue }
-        [void](Stage 'release')
-        [void](Stage "face who=$who at=player")
-        foreach ($shout in 1..8) {
-            [void](Stage "face who=player at=$who")
-            [void](Stage 'yell who=player')
-            Start-Sleep -Seconds 2
+        foreach ($k in 0..$(if ($At) { 3 } else { 0 })) {
+            if ($At) {
+                $door = Point $At
+                $beside = Join-Point @(($door[0] + $sides[$k][0]), ($door[1] + $sides[$k][1]), $door[2])
+                if (-not (Stage "teleport who=$who nav=1 pos=$At").Ok) { $why = "could not be put at $At"; break }
+                if (-not (Stage "teleport who=player nav=1 pos=$beside").Ok) { $why = "no floor beside $At"; continue }
+            }
+            else {
+                $placed = Stage "place shooter=player target=$who dist=250 covermin=0.95 seed=$try" 120
+                if (-not $placed.Ok) { $why = $placed.Message; continue }
+                [void](Stage 'release')
+            }
+            [void](Stage "face who=$who at=player")
+            foreach ($shout in 1..8) {
+                [void](Stage "face who=player at=$who")
+                [void](Stage 'yell who=player')
+                Start-Sleep -Seconds 2
+                if ((Fields "state who=$who").surrendered -eq '1') { break }
+            }
             if ((Fields "state who=$who").surrendered -eq '1') { break }
+            $why = 'no shout of yours made one give up'
         }
         foreach ($poll in 1..30) {
             $doing = Fields "doing who=$who"
-            if ($doing.surr -eq '1' -and $doing.complete -eq '1') { return [pscustomobject]@{ who = $who; why = '' } }
+            if ($doing.surr -ne '1') { break }
+            if ($doing.complete -eq '1') {
+                $pos = Point (Fields "status who=$who").pos
+                if ($At -and (Gap $pos (Point $At)) -gt 150) { $why = "they gave up away from the doorway $At" }
+                elseif (-not (Test-WayOut $who)) { $why = 'the game has no way to the exit from there' }
+                else { return [pscustomobject]@{ who = $who; why = '' } }
+                break
+            }
             Start-Sleep -Milliseconds 500
         }
-        $why = 'no shout of yours made one give up'
     }
     return [pscustomobject]@{ who = $null; why = $why }
 }
@@ -106,11 +124,13 @@ function Watch-Order($Who, [double]$Seconds, [switch]$Follow) {
     $walked = 0.0
     $peak = 0.0
     $walks = [System.Collections.Generic.List[string]]::new()
+    $asleep = 0
     $before = Get-Date
     $until = $first.AddSeconds($Seconds)
     while ((Get-Date) -lt $until) {
         $status = Fields "status who=$Who"
         $doing = Fields "doing who=$Who"
+        if ($status.relevant -eq '0') { $asleep++ }
         $now = Point $status.pos
         $step = Gap $last $now
         $walked += $step
@@ -130,7 +150,7 @@ function Watch-Order($Who, [double]$Seconds, [switch]$Follow) {
         Start-Sleep -Milliseconds 300
     }
     if ($Follow) { [void](Stage 'motion who=player mode=stop') }
-    return [pscustomobject]@{ walked = $walked; at = $last; peak = $peak
+    return [pscustomobject]@{ walked = $walked; at = $last; peak = $peak; asleep = $asleep
         activities = @($walks | Select-Object -Unique) }
 }
 
@@ -141,7 +161,7 @@ function Get-Meddling($Who, [int]$From) {
 }
 
 # 1 and 2: told to leave, they leave.
-function Test-Exit([string]$What, [string]$At, [switch]$Follow) {
+function Test-Exit([string]$What, [string]$At) {
     $made = Get-Surrendered $At
     if ($null -eq $made.who) { Fail-Unstaged "${What}: $($made.why)"; return }
     $who = $made.who
@@ -149,17 +169,14 @@ function Test-Exit([string]$What, [string]$At, [switch]$Follow) {
     if ((Stage "exitpath who=$who" 60).Message -match 'goal=(\S+)') { $goal = Point $Matches[1] }
     $mark = Get-LogMark
     if (-not (Invoke-Order $who 94)) { Fail-Unstaged "${What}: no Move To Exit in the menu on them"; return }
-    if (-not $Follow) { Move-To 'player' $script:base }
-    $seen = Watch-Order $who 22 -Follow:$Follow
+    $seen = Watch-Order $who 22 -Follow
     $left = if ($goal) { Gap $seen.at $goal } else { [double]::MaxValue }
     $meddled = @(Get-Meddling $who $mark)
     Assert-That ($seen.walked -gt 900 -or $left -lt 300) `
-        ("${What}: they walk off to the exit ({0:0} cm walked, up to {1:0} cm/s, {2:0} cm still to go, speed multiplier {3}, {4})" -f `
-            $seen.walked, $seen.peak, $left, (Fields "pace who=$who").mult, ($seen.activities -join ','))
+        ("${What}: they walk off to the exit ({0:0} cm walked, up to {1:0} cm/s, {2:0} cm still to go, speed multiplier {3}, asleep in {4} looks, {5})" -f `
+            $seen.walked, $seen.peak, $left, (Fields "pace who=$who").mult, $seen.asleep, ($seen.activities -join ','))
     Assert-That ($meddled.Count -eq 0) "${What}: NeoAI leaves them to it ($($meddled.Count) log lines$(if ($meddled.Count) { ": $($meddled[0])" }))"
 }
-
-function Move-To($Who, $P) { [void](Stage "teleport who=$Who pos=$(Join-Point $P)") }
 
 # The middle of an open door out of the room one of them is in.
 function Find-Doorway($Civilians) {
@@ -184,10 +201,8 @@ try {
     Assert-That ($civilians.Count -ge 4) "civilians to use ($($civilians.Count))"
     [void](Stage "park keep=$($civilians -join ',')")
     foreach ($id in $civilians) { $script:turns.Enqueue($id) }
-    $script:base = Point (Fields 'status who=player').pos
 
-    Test-Exit '1: Move To Exit, you in the way and then following' '' -Follow
-    Move-To 'player' $script:base
+    Test-Exit '1: Move To Exit, you in the way and then following' ''
     $door = Find-Doorway $civilians
     if (-not $door) { Fail-Unstaged '2: Move To Exit from a doorway: no open door found' }
     else { Test-Exit '2: Move To Exit from a doorway' $door }
