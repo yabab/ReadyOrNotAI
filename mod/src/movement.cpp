@@ -50,6 +50,7 @@ constexpr double kShotLineSeconds = 1.0;
 constexpr float kArrived = 40.0f;
 constexpr float kMovingSpeed = 30.0f;
 constexpr float kDoorAimReach = 150.0f;  // aiming this near a doorway is aiming through it
+constexpr float kThere = 150.0f;         // this near an order's end, they have arrived
 
 struct Line {
     const Agent* shooter;
@@ -469,6 +470,31 @@ void LookRoom(SDK::UWorld* world, const Roster& roster, double now) {
     }
 }
 
+// The move an officer's order has them on: the team's Move, also while the game has them on a
+// detour of its own on the way; else the plain move under way (one officer's "Move... Here").
+// Null when they have neither.
+const SDK::UBaseActivity* MoveOrder(const SDK::ACyberneticController* brain) {
+    const SDK::UBaseActivity* activity = brain->CurrentActivity;
+    if (!game::IsAlive(activity)) return nullptr;
+    if (game::IsA(activity, SDK::UMoveActivity::StaticClass())) return activity;
+    for (int i = 0; i < std::min(brain->ActivityQueue.Num(), 32); ++i) {
+        const SDK::UBaseActivity* queued = brain->ActivityQueue[i];
+        if (game::IsAlive(queued) && game::IsA(queued, SDK::UMoveActivity::StaticClass())) return queued;
+    }
+    return game::IsA(activity, SDK::UMoveToActivity::StaticClass()) ? activity : nullptr;
+}
+
+// Still on the way an order sends them: a step aside would take the order's place.
+bool OnTheirWay(const Agent& agent) {
+    auto* controller = ControllerOf(agent);
+    if (agent.role != neoai::Role::Swat || agent.move.stepping || !controller ||
+        !game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
+        return false;
+    }
+    const SDK::UBaseActivity* order = MoveOrder(static_cast<SDK::ACyberneticController*>(controller));
+    return order && Flat(agent.location, game::ToCore(order->Location)) > kThere;
+}
+
 // Waits for, or gets out of, somebody's line of fire. True when that is what they are doing.
 bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.move;
@@ -519,8 +545,8 @@ bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     } else {
         s.waitUntil = -100;
         s.lineSince = -1;
-        if (Step(world, roster, agent, {neoai::Behind(crossing->from, crossing->to)}, now,
-                 "going behind the shooter")) {
+        if (!OnTheirWay(agent) && Step(world, roster, agent, {neoai::Behind(crossing->from, crossing->to)}, now,
+                                       "going behind the shooter")) {
             ++g_tally.behind;
         }
     }
@@ -535,6 +561,7 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     const float along = agent.velocity.x * heading.x + agent.velocity.y * heading.y;
     // Already leaving as fast as they are coming.
     if (g_player.speed > kMovingSpeed && along >= g_player.speed - 30) return false;
+    if (OnTheirWay(agent)) return false;
     if (Step(world, roster, agent,
              neoai::SidestepCandidates(agent.location, g_player.agent->location, g_player.heading), now,
              "out of your way")) {
@@ -553,16 +580,8 @@ void Remember(SDK::UWorld* world, Agent& agent) {
         return;
     }
     const auto* cybernetic = static_cast<SDK::ACyberneticController*>(controller);
-    const SDK::UBaseActivity* activity = cybernetic->CurrentActivity;
-    if (!game::IsAlive(activity)) return;  // nothing new: what they had stands
-    // The team's Move, also while the game has them on a detour of its own on the way; else the
-    // plain move under way (one officer's "Move... Here").
-    const SDK::UBaseActivity* order = game::IsA(activity, SDK::UMoveActivity::StaticClass()) ? activity : nullptr;
-    for (int i = 0; !order && i < std::min(cybernetic->ActivityQueue.Num(), 32); ++i) {
-        const SDK::UBaseActivity* queued = cybernetic->ActivityQueue[i];
-        if (game::IsAlive(queued) && game::IsA(queued, SDK::UMoveActivity::StaticClass())) order = queued;
-    }
-    if (!order && game::IsA(activity, SDK::UMoveToActivity::StaticClass())) order = activity;
+    if (!game::IsAlive(cybernetic->CurrentActivity)) return;  // nothing new: what they had stands
+    const SDK::UBaseActivity* order = MoveOrder(cybernetic);
     if (!order) {
         s.sent = {};
         return;
@@ -612,6 +631,11 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
              "out of a doorway")) {
         s.doorSince = -1;
         ++g_tally.doorways;
+        if (Cfg().trace) {
+            Log("movement: %s was at %.0f,%.0f in the doorway at %.0f,%.0f (through %.2f,%.2f), %s %.0f,%.0f",
+                game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, door->middle.x, door->middle.y,
+                door->across.x, door->across.y, ordered ? "sent to" : "making for", goal.x, goal.y);
+        }
     }
 }
 

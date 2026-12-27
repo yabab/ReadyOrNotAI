@@ -105,7 +105,7 @@ function Write-Officers([string]$When) { Note "$($When): $(Format-Officers (Get-
 # Whether the navmesh gives `$Who` a whole way from where they are to `$To` (where a character
 # stands). Teleported onto a patch of it with no way off, they would stand there for good.
 function Test-Reaches($Who, $To) {
-    $way = Send-Stage "path who=$Who pos=$(Format-Vec $To)" -AllowFail
+    $way = Send-Stage "wayto who=$Who pos=$(Format-Vec $To)" -AllowFail
     return $way.Ok -and $way.Message -match 'partial=0'
 }
 # What the navmesh gives an officer towards the goal they have, for one who is not getting there.
@@ -113,7 +113,7 @@ function Format-Way($Officer) {
     if ($Officer.goal -eq '-' -or $Officer.goal -eq '0,0,0') { return 'no goal' }
     $id = @($script:squad | Where-Object { $_.name -eq $Officer.name })[0].id
     $goal = Get-Vec $Officer.goal
-    $way = Send-Stage "path who=$id pos=$(Format-Vec @($goal[0], $goal[1], ($goal[2] + 90)))" -AllowFail
+    $way = Send-Stage "wayto who=$id pos=$(Format-Vec @($goal[0], $goal[1], ($goal[2] + 90)))" -AllowFail
     return "way to it: $($way.Message), $(@($way.Items).Count) points"
 }
 # The officers round `$At`, each where they can walk from to `$Reach` (the player, else).

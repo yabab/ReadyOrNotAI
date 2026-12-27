@@ -41,6 +41,7 @@ constexpr double kRetrySeconds = 5.0;     // after finding none
 constexpr float kEyeAbove = 60.0f;        // a gunman's eyes above where they are
 constexpr float kSeenAt = 100.0f;         // the part of someone crouched-to-standing that shows
 constexpr float kForgotten = 120.0f;      // s: older news is none
+constexpr float kAtShutDoor = 150.0f;     // a door this near the one who has stopped is in their way
 constexpr float kDoorSide = 100.0f;       // where to stand to kick a door
 constexpr double kTurnSeconds = 0.7;      // ...after turning to face it
 // Into the animation, when the door takes the boot. A fixed guess: the protester kick names no
@@ -546,6 +547,24 @@ void LogStuck(SDK::UWorld* world, const Agent& agent) {
         static_cast<int>(activity->bPauseIfTrackingEnemy));
 }
 
+// Their walk takes them up to a shut door and no further: one that is not locked they open.
+bool OpenDoorAhead(SDK::UWorld* world, const Agent& agent) {
+    const Vec3 facing = game::Forward(agent.actor);
+    for (const rooms::Way& way : rooms::Get(world).ways) {
+        SDK::ADoor* door = way.door;
+        if (!door || !game::IsAlive(door, way.doorIndex) || door->IsOpen() || door->IsLocked() ||
+            door->IsDoorBroken()) {
+            continue;
+        }
+        if (Flat(agent.location, way.middle) > kAtShutDoor || std::fabs(way.middle.z - agent.location.z) > 150) continue;
+        if ((way.middle.x - agent.location.x) * facing.x + (way.middle.y - agent.location.y) * facing.y <= 0) continue;
+        door->OpenDoor(agent.actor, false, true, false);
+        if (Cfg().trace || Cfg().stage) Log("civilian %s: opens the door in their way", game::Name(agent.actor).c_str());
+        return true;
+    }
+    return false;
+}
+
 // What the state asks of them now, and how their walk is getting on.
 void Carry(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.civ;
@@ -592,7 +611,8 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
             if (Speed2d(agent.velocity) > 20) s.movedAt = now;
             if (now > s.deadline || now - s.movedAt > 2.0) {
                 if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
-                if (now <= s.deadline && neoai::WalkOn(s.reissues, game::Distance(agent.location, s.toldAt))) {
+                if (now <= s.deadline && (OpenDoorAhead(world, agent) ||
+                                          neoai::WalkOn(s.reissues, game::Distance(agent.location, s.toldAt)))) {
                     // Once more, with nothing around the move.
                     s.toldAt = agent.location;
                     activities::Finish(agent, s.walk);

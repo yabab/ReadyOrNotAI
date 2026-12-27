@@ -604,7 +604,9 @@ void Frame() {
         if (!g_change) weapons::RestoreTuned();  // Insert: the game's own recoil again
         wounds::Tick(g_roster, now);
         const bool fitting = g_change && Cfg().lowReadyByLength;
-        if (!fitting) lowready::Restore();
+        if (!fitting) lowready::RestoreFitted();
+        const bool unpadding = g_change && !Cfg().g3a3LowReady;
+        if (!unpadding) lowready::RestoreUnpadded();
         for (Agent* agent : g_roster.All()) {
             if (g_change && agent->ai) activities::Mend(*agent);
             if (g_change && Cfg().throwables && parts::On(parts::Part::Throwing)) {
@@ -620,6 +622,7 @@ void Frame() {
             // So that every weapon's numbers are read, and logged, as soon as it is held.
             auto* weapon = agent->actor->GetEquippedWeapon();
             if (game::IsAlive(weapon)) {
+                if (unpadding && agent->ai) lowready::Unpad(weapon);
                 weapons::Read(weapon, now);
                 if (g_change) {
                     weapons::Tune(weapon);

@@ -34,8 +34,38 @@ constexpr const char* kDoubled[] = {
 struct Changed {
     int index;                 // tells a recycled pointer from the original
     float lowReady, pushback;  // the game's own
+    bool fitted;               // set from its length; otherwise only unpadded
 };
 std::unordered_map<SDK::ABaseMagazineWeapon*, Changed> g_changed;
+
+// What the game had on `weapon`, remembered before it is first changed.
+Changed& Keep(SDK::ABaseMagazineWeapon* weapon) {
+    auto saved = g_changed.find(weapon);
+    if (saved != g_changed.end() && saved->second.index != weapon->Index) {
+        g_changed.erase(saved);
+        saved = g_changed.end();
+    }
+    if (saved == g_changed.end()) {
+        saved = g_changed.emplace(weapon, Changed{weapon->Index, weapon->LowReadyRangeOffset,
+                                                  weapon->PushbackRangeOffset, false}).first;
+    }
+    return saved->second;
+}
+
+void GiveBack(bool fitted) {
+    for (auto it = g_changed.begin(); it != g_changed.end();) {
+        const auto& [weapon, was] = *it;
+        if (was.fitted != fitted) {
+            ++it;
+            continue;
+        }
+        if (game::IsAlive(weapon, was.index)) {
+            weapon->LowReadyRangeOffset = was.lowReady;
+            weapon->PushbackRangeOffset = was.pushback;
+        }
+        it = g_changed.erase(it);
+    }
+}
 
 struct Point {
     double x, y, z;
@@ -129,15 +159,7 @@ void Fit(SDK::ABaseMagazineWeapon* weapon) {
     const float now = weapon->GetLowReadyRange();
     if (!std::isfinite(now) || std::fabs(now - want) < 2.0f) return;
 
-    auto saved = g_changed.find(weapon);
-    if (saved != g_changed.end() && saved->second.index != weapon->Index) {
-        g_changed.erase(saved);
-        saved = g_changed.end();
-    }
-    if (saved == g_changed.end()) {
-        saved = g_changed.emplace(weapon, Changed{weapon->Index, weapon->LowReadyRangeOffset,
-                                                  weapon->PushbackRangeOffset}).first;
-    }
+    Keep(weapon).fitted = true;
     weapon->LowReadyRangeOffset += want - now;
     // Where the gun starts to slide back is set by hand the same way.
     if (!pistol && weapon->PushbackRangeOffset > 0) weapon->PushbackRangeOffset = 0;
@@ -145,13 +167,21 @@ void Fit(SDK::ABaseMagazineWeapon* weapon) {
         game::ClassName(weapon).c_str(), want, pistol ? " and an arm" : "", now);
 }
 
-void Restore() {
-    for (const auto& [weapon, was] : g_changed) {
-        if (!game::IsAlive(weapon, was.index)) continue;
-        weapon->LowReadyRangeOffset = was.lowReady;
-        weapon->PushbackRangeOffset = was.pushback;
-    }
-    g_changed.clear();
+void Unpad(SDK::ABaseMagazineWeapon* weapon) {
+    if (!(weapon->LowReadyRangeOffset >= kLongOffsetCm)) return;
+    const float had = weapon->GetLowReadyRange();
+    Keep(weapon);
+    weapon->LowReadyRangeOffset = 0;
+    Log("low ready: an AI's %s is lowered within %.0f cm (the game had %.0f)", game::ClassName(weapon).c_str(),
+        weapon->GetLowReadyRange(), had);
+}
+
+void RestoreFitted() {
+    GiveBack(true);
+}
+
+void RestoreUnpadded() {
+    GiveBack(false);
 }
 
 void Clear() {

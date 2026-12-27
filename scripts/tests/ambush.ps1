@@ -81,6 +81,9 @@ try {
         if ($holding.Count -ge 2 -and -not $going) { break }
         Start-Sleep -Seconds 2
     }
+    # The game leaves the pose of one off screen as it was, gun and all: what a player would
+    # see of them is measured with their pose kept up.
+    foreach ($id in @($holding.Keys)) { [void](Stage "pose who=$id") }
     Start-Sleep -Seconds 3   # the gun comes up
     foreach ($line in @(Get-Lines $mark '\] ambush')) { Write-Host "  $($line -replace '^.*?\] ', '')" }
     Assert-That ($seen.Count -ge 1) "some who heard it set out ($($seen.Count) of $($ids.Count))"
@@ -153,7 +156,10 @@ try {
                 (-not $awake -or [double]$a.off -lt 0 -or [double]$a.off -gt 25))
             if ($awake -or $a.phase -ne '4') { break }
         }
-        if ($a.phase -ne '4' -or -not $awake) { continue }   # saw the player, or not woken from there
+        if ($a.phase -ne '4' -or -not $awake) {   # saw the player, or not woken from there
+            Write-Host "  suspect $($one.id): not checked (phase $($a.phase), awake $awake)"
+            continue
+        }
         $woken++
         if ([double]$a.off -gt 25) {
             Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch)), placing $($a.place); $((Stage "doing who=$($one.id)").Message)"

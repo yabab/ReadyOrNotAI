@@ -680,7 +680,8 @@ for anything else.
 * The M249 and RPD have no recoil in the game's data, so neither does the player, nor the AI here:
   their automatic fire is very accurate. Add kick from heft anyway?
 * `LowReadyRangeOffset` is 200 on the G3A3, which would stop an AI holding it from firing within
-  about 2.7 m of a wall: it is left out (`[Features] G3A3LowReady=1` obeys it). The player's own
+  about 2.7 m of a wall: it is left out (`[Features] G3A3LowReady=1` obeys it), and taken off the
+  gun an AI holds so that the game does not point it at the floor where they may fire. The player's own
   weapons are set from their length (`LowReadyByLength`, docs/stock-ai/weapon-handling.md).
 * Keep the weight term (`weight_exponent`), given that the game ignores weight?
 * A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
@@ -876,6 +877,8 @@ crouch or cower the game started itself is not taken over.
 * A wait is a multiplier of 0, a step is a move activity of NeoAI's own that the order under way
   resumes after. Nothing is cancelled. Placement keeps 90 cm from others and out of doorways.
 * None of these for an officer stacking up or clearing on your order: the order says where they go.
+* No step aside either for one still on the way a Move order sends them: in game the step took the
+  order's place and they never arrived.
 
 **Civilians** (`Civilians`). Each has one temperament for the level, from the archetype (non-compliant
 ones are mostly defiant) and their seed: complier, freezer, hider, runner, defiant. Inputs come only
@@ -898,7 +901,8 @@ Where a civilian is to get down, this is the cower montage above, and only while
 
 A refuge is a point on the navmesh, weighed one path a frame over 16 tries: hidden from where the
 danger was sensed (required to hide), farther from it than here, on a way that never comes within
-3 m of it, out of doorways and 90 cm from others. None found: they get down where they are. While a
+3 m of it, out of doorways and 90 cm from others. None found: they get down where they are. One
+stopped by a shut door that is not locked opens it and goes on. While a
 state holds, the game's own move actions for them are vetoed (`GateDetour`), except that
 surrender and arrest never are.
 

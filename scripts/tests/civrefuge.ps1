@@ -46,11 +46,15 @@ function Test-Refuge([int]$Who, [string]$Temper, $Bang, [string]$What) {
     [void](Stage 'release')
     [void](Stage "civ who=$Who temper=$Temper reset=1")
     [void](Stage "set who=$Who stress=0.1")
-    if (-not (Stage "hide who=player from=$Who min=600 max=1500" 120).Ok) {
-        Write-Host "skip ${What}: you could not get near out of their sight"; return $false
+    # The game wakes those near the player: nearer if the first place out of sight does not.
+    $awake = $false
+    foreach ($range in @(@(600, 1500), @(300, 900), @(200, 600))) {
+        if (-not (Stage "hide who=player from=$Who min=$($range[0]) max=$($range[1])" 120).Ok) { continue }
+        Start-Sleep -Seconds 1
+        $awake = (Fields "status who=$Who").relevant -eq '1'
+        if ($awake) { break }
     }
-    Start-Sleep -Seconds 1
-    if ((Fields "status who=$Who").relevant -ne '1') { Write-Host "skip ${What}: asleep"; return $false }
+    if (-not $awake) { Write-Host "skip ${What}: you could not get near out of their sight, or they sleep on"; return $false }
     $gunman = Hide-Gunman $Who
     if ($null -eq $gunman) { Write-Host "skip ${What}: the gunman could not be hidden"; return $false }
     [void](Stage "civ who=$Who reset=1")

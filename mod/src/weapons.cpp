@@ -8,6 +8,7 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "lowready.h"
 #include <neoai/names.h>
 
 namespace mod::weapons {
@@ -16,7 +17,6 @@ namespace {
 constexpr double kReadAgainSeconds = 2.0;
 // A wall distance this far beyond the gun itself is not its size: only the player's G3A3, with
 // 200 cm, has one. (The Superbnova's 70 stands in for a muzzle it has no bone for.)
-constexpr float kLongOffsetCm = 100.0f;
 
 struct Entry {
     Info info;
@@ -167,7 +167,7 @@ neoai::WeaponData Data(SDK::ABaseMagazineWeapon* w) {
     d.lowReadyCm = w->GetLowReadyRange();
     const float reach = d.lowReadyCm - w->LowReadyRangeOffset - lowReadyOffset;
     d.reachCm = reach > 5.0f && reach < 200.0f ? reach : 0.0f;
-    if (!Cfg().g3a3LowReady && w->LowReadyRangeOffset >= kLongOffsetCm) d.lowReadyCm -= w->LowReadyRangeOffset;
+    if (!Cfg().g3a3LowReady && w->LowReadyRangeOffset >= lowready::kLongOffsetCm) d.lowReadyCm -= w->LowReadyRangeOffset;
     return d;
 }
 

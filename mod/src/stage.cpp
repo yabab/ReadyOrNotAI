@@ -2361,6 +2361,18 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         Reply(c, "ok", "taken out");
         return true;
     }
+    if (c.verb == "pose") {  // who=: kept posed off screen too, so their gun can be measured there
+        Agent* who = Named(*roster, c.Text("who", "player"));
+        if (!who || !game::IsAlive(who->actor->Mesh)) {
+            Reply(c, "fail", "no such character");
+            return true;
+        }
+        who->actor->Mesh->VisibilityBasedAnimTickOption =
+            SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        who->actor->Mesh->bEnableUpdateRateOptimizations = false;
+        Reply(c, "ok", "posed");
+        return true;
+    }
     if (c.verb == "status") {
         Agent* who = Named(*roster, c.Text("who", "player"));
         if (!who) {
@@ -2385,13 +2397,23 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                 pitch = std::atan2(ahead.z, std::hypot(ahead.x, ahead.y)) * 57.29578f;
             }
         }
+        // What is in front of their right shoulder, at a standing gun's height and lower down.
+        const float yaw = static_cast<float>(who->actor->K2_GetActorRotation().Yaw) * kRadians;
+        const neoai::Vec3 facing{std::cos(yaw), std::sin(yaw), 0};
+        const auto clear = [&](float height) {
+            const neoai::Vec3 from{who->location.x - facing.y * 18, who->location.y + facing.x * 18,
+                                   who->location.z - kHalfHeight + height};
+            SDK::FHitResult hit{};
+            const neoai::Vec3 to{from.x + facing.x * 200, from.y + facing.y * 200, from.z};
+            return game::LineHit(world, from, to, who->actor, nullptr, hit) ? hit.Distance : 200.0f;
+        };
         Reply(c, "ok",
               "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f "
-              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f",
+              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f clear135=%.0f clear105=%.0f",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
               who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)),
               who->actor->K2_GetActorRotation().Yaw, static_cast<int>(who->actor->bLowReadyPointDown),
-              static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch);
+              static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch, clear(135), clear(105));
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is
@@ -2621,7 +2643,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         if (c.Text("how", "kill") == "incap") who->actor->Incapacitate();
         else who->actor->Kill();
         Reply(c, "ok", "down");
-    } else if (c.verb == "path") {  // who= pos=: the way the navmesh gives them there
+    } else if (c.verb == "wayto") {  // who= pos=: the way the navmesh gives them there
         neoai::Vec3 to;
         if (!who || !ReadPoint(c, "pos", to)) {
             Reply(c, "fail", "need who= and pos=x,y,z");
