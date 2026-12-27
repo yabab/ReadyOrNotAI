@@ -155,8 +155,8 @@ Regroup do share; they are left alone.
 | Condition, in order | Choice |
 |---|---|
 | has a grenade, throw rules (section 6) pass for a point behind the door | **FlashThenEnter** |
-| locked: drive >= 0.5 | **Kick**, else **Hold** at the door |
-| Untrained/Amateur, drive >= 0.6 | **Kick** |
+| locked: drive >= 0.5 | **Shoot** the lock or **Kick**, else **Hold** at the door (section 13) |
+| Untrained/Amateur, drive >= 0.6, may kick | **Kick** |
 | Professional+, contact older than 5 s | **Peek**, then open |
 | otherwise | **Open** (stock path following) |
 
@@ -316,3 +316,66 @@ Differences from the above:
   each run under their own handler, which logs the step it was at, switches that part off and lets
   the rest of NeoAI go on. What the part had under way is put down as far as the game still
   allows; anything the game had half done when it faulted stays so.
+
+## 12. Ambushes
+
+Suspects who hear a fight break out somewhere else may go and lie in wait for whoever comes
+(`[Features] Ambush`, numbers under `[ambush]`). Decisions are in `core/src/ambush.cpp` (tests
+`test_ambush.cpp`), the doing in `mod/src/ambush.cpp`. The stock game has nothing like it: it has
+cover and hiding actions and a shot through a door after its own kick.
+
+"On a way in" (`[Placement] BeforeContact`, above) is the smaller thing that was there before: a
+suspect already standing still watches the nearest doorway on the way from a noise the game's
+hearing carries to them (about 20 m), leans there if a spot is within 4 m, and forgets in a minute.
+
+**What sets it off.** Gunfire (less far if suppressed), explosions, a door kicked or blown,
+officers shouting, screams. Each carries its own distance, and 1.5 times less far with something
+in the way. Where it came from is placed only as well as hearing places it. The first such noise
+starts an episode; two quiet minutes end it.
+
+**Who goes.** Once an episode, a suspect who heard it rolls a chance by skill (0.3 for the
+untrained to 0.7 for the elite). Only those who are not already in the fight: more than 8 m from the
+noise and not in the same room, armed, unhurt, and not having seen an enemy or been shot at lately.
+
+**Where.** A doorway or open passageway between the noise and them, or one of their own room or the
+rooms next to it; the ones on the way in first, and not all on the same one. Then a place off it:
+2 to 12 m back, reachable in 18 m of walking, clear line to the way, and at most three quarters of
+them visible to someone stepping through. Nowhere like that, and they try the next way, then give up.
+
+**There.** The gun stays up on the way (leaning and crouching as placement does), and neither the
+game's combat moves nor the mod's tactics or search march them off. It ends when:
+
+* someone comes into sight: they fight from where they are for 8 s, unless the enemy is behind them or
+  on top of them, and then the game and the tactics have them again;
+* they are hit, or shot at from somewhere else;
+* four quiet minutes have passed;
+* they surrender, are stunned, or are otherwise out of it.
+
+**Far from the player.** From about 19 m the game stops running a suspect (its significance
+manager): the mesh stops, movement ticks once a second, and neither a move activity nor a plain
+move order took them anywhere when tried, even with the ticks started again. With `move_unseen` (on) such a suspect's walk is counted off at 1.5 m/s and they are put at
+their place at the end of it, only while neither the player nor an officer is within 10 m of, or has
+a line to, where they were or where they go. If someone comes near enough to wake them first, they
+walk the rest. With `move_unseen = 0` they wait until woken. Their gun is not raised until the game
+poses them again.
+
+The log gets `ambush <name>:` lines (the first 300, or all with `Trace=1`) and an `ambush:` count.
+
+## 13. Forcing locked doors
+
+The stock game lets one kind of suspect kick a locked door (`Suspect_Tactical`), and squads breach.
+`[Breach]` says who else does, by archetype:
+
+* **Kick** (all armed suspect kinds): the game's kick activity, or the door's own kick if the game
+  will not take it. Up to three tries.
+* **Shotgun** (`Tactical`, `Terrorist`, `Professional`, `Common`, `Irrational`): holding a shotgun,
+  they shoot the lock out with the game's shotgun door activity. If that cannot be given they kick,
+  if they may.
+* **Civilians** (`Civilian_Noncompliant`, the one kind whose temper makes it plausible): only to get
+  away. They must be frightened by shots or a gunman, be one who runs or fights back rather than
+  freezing, and have no way out of the room that is neither locked nor toward the danger. The game's
+  kick activity plays nothing for a civilian, so they are given the protester's kick animation
+  (empty-handed) and the door's own kick as the boot lands. Up to three tries.
+
+No suspect carries a charge or a ram in the game's data, so neither is used. Anyone not listed holds
+at a locked door.
