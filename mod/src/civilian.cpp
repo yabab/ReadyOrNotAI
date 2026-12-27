@@ -41,7 +41,9 @@ constexpr float kSeenAt = 100.0f;         // the part of someone crouched-to-sta
 constexpr float kForgotten = 120.0f;      // s: older news is none
 constexpr float kDoorSide = 100.0f;       // where to stand to kick a door
 constexpr double kTurnSeconds = 0.7;      // ...after turning to face it
-constexpr double kKickLands = 1.2;        // into the animation, when the boot meets the door
+// Into the animation, when the door takes the boot. A fixed guess: the protester kick names no
+// moment, and its bones could not be read to measure one.
+constexpr double kKickLands = 1.2;
 constexpr int kKicks = 3;                 // tries before giving it up
 constexpr double kExitAgain = 10.0;       // before looking for a way out again
 
