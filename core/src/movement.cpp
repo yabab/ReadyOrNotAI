@@ -171,13 +171,17 @@ std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Ve
     const float off = GetTuning().movement.doorDepth + 90.0f;
     const Vec3 centre{middle.x, middle.y, at.z};
     std::vector<Vec3> out;
-    for (const float to : {side, sent ? side * 2 : -side}) {
+    const auto ring = [&](float to) {
         const Vec3 straight = Offset(centre, through, to * off);
         // Beside the frame before straight out, which would be the next in line's way.
         out.push_back(Offset(straight, along, 90.0f));
         out.push_back(Offset(straight, along, -90.0f));
         out.push_back(straight);
-    }
+    };
+    ring(side);
+    ring(sent ? side * 2 : -side);
+    // The squad that went in ahead of them can fill both.
+    if (sent) ring(side * 3);
     return out;
 }
 

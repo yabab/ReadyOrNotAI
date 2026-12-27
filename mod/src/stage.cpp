@@ -1156,12 +1156,21 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
             const neoai::Vec3 b = standing(rooms::SideOf(building, static_cast<int>(i), portal.b, 150));
             const bool door = way.door && game::IsAlive(way.door, way.doorIndex);
             // With all=1 every way, its a= and b= sides telling which room is which.
+            const auto named = [&](int room) {
+                std::string name = room >= 0 && static_cast<std::size_t>(room) < building.names.size()
+                                       ? building.names[static_cast<std::size_t>(room)] : "-";
+                for (char& letter : name) {
+                    if (letter == ' ' || letter == ',') letter = '_';
+                }
+                return name.empty() ? std::string("-") : name;
+            };
             Reply(c, "item", "way=%zu door=%d open=%d rooms=%d,%d mid=%.0f,%.0f,%.0f mine=%.0f,%.0f,%.0f "
-                  "beyond=%.0f,%.0f,%.0f a=%.0f,%.0f,%.0f b=%.0f,%.0f,%.0f",
+                  "beyond=%.0f,%.0f,%.0f a=%.0f,%.0f,%.0f b=%.0f,%.0f,%.0f names=%s,%s",
                   i, door ? way.doorIndex : -1, door && way.door->IsOpen() ? 1 : 0, portal.a, portal.b, way.middle.x,
                   way.middle.y, way.middle.z, (portal.a == mine ? a : b).x, (portal.a == mine ? a : b).y,
                   (portal.a == mine ? a : b).z, (portal.a == mine ? b : a).x, (portal.a == mine ? b : a).y,
-                  (portal.a == mine ? b : a).z, a.x, a.y, a.z, b.x, b.y, b.z);
+                  (portal.a == mine ? b : a).z, a.x, a.y, a.z, b.x, b.y, b.z, named(portal.a).c_str(),
+                  named(portal.b).c_str());
         }
         Reply(c, "ok", "rooms=%zu ways=%zu mine=%d", building.points.size(), building.ways.size(), mine);
         return true;
@@ -2432,14 +2441,29 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                 read(static_cast<SDK::URoNAnimInstance_HumanBase*>(body));
             }
         }
+        // With at=: how many degrees their gun is from pointing at it, up and down as well.
+        float gunOff = -1;
+        neoai::Vec3 aimedAt;
+        if (!c.Text("at").empty() && ReadTarget(*roster, c, "at", aimedAt) && game::IsAlive(gun) &&
+            game::IsAlive(gun->BulletSpawn)) {
+            const neoai::Vec3 from = game::ToCore(gun->BulletSpawn->K2_GetComponentLocation());
+            const neoai::Vec3 ahead = game::ToCore(gun->BulletSpawn->GetForwardVector());
+            const float x = aimedAt.x - from.x, y = aimedAt.y - from.y, z = aimedAt.z - from.z;
+            const float length = std::sqrt(x * x + y * y + z * z);
+            if (length > 1.0f) {
+                const float cosine = (x * ahead.x + y * ahead.y + z * ahead.z) / length;
+                gunOff = std::acos(std::clamp(cosine, -1.0f, 1.0f)) * 57.29578f;
+            }
+        }
         Reply(c, "ok",
               "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f "
-              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f clear135=%.0f clear105=%.0f strafing=%d anim=%s",
+              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f clear135=%.0f clear105=%.0f strafing=%d anim=%s gunoff=%.0f",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
               who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)),
               who->actor->K2_GetActorRotation().Yaw, static_cast<int>(who->actor->bLowReadyPointDown),
               static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch, clear(135), clear(105),
-              static_cast<int>(static_cast<SDK::ACyberneticCharacter*>(who->actor)->bIsStrafing), anim.c_str());
+              static_cast<int>(static_cast<SDK::ACyberneticCharacter*>(who->actor)->bIsStrafing), anim.c_str(),
+              gunOff);
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is
@@ -2704,6 +2728,21 @@ bool OfficerVerb(SDK::UWorld* world, const Command& c) {
                                                                         : officers::Openings(world);
         for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());
         Reply(c, "ok", "count=%zu", lines.size());
+    } else if (c.verb == "things") {  // the meshes standing in room= (an id of "rooms"), to tell which room it is
+        const int wanted = static_cast<int>(c.Number("room", -1));
+        SDK::TArray<SDK::AActor*> found;
+        SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::AStaticMeshActor::StaticClass(), &found);
+        std::map<std::string, int> meshes;
+        for (SDK::AActor* actor : found) {
+            if (!game::IsAlive(actor)) continue;
+            auto* component = static_cast<SDK::AStaticMeshActor*>(actor)->StaticMeshComponent;
+            if (!game::IsAlive(component) || !game::IsAlive(component->StaticMesh)) continue;
+            neoai::Vec3 at = game::ToCore(actor->K2_GetActorLocation());
+            at.z += kHalfHeight;
+            if (rooms::RoomOf(world, at) == wanted) ++meshes[game::Name(component->StaticMesh)];
+        }
+        for (const auto& [name, count] : meshes) Reply(c, "item", "%dx%s", count, name.c_str());
+        Reply(c, "ok", "kinds=%zu", meshes.size());
     } else if (c.verb == "clearpoints") {  // of door id=
         const std::vector<std::string> lines = officers::ClearPoints(world, static_cast<int>(c.Number("id", -1)));
         for (const std::string& line : lines) Reply(c, "item", "%s", line.c_str());

@@ -247,7 +247,11 @@ try {
     $tied = @($civilians | Where-Object { (Get-Sheet $_).complete -eq '1' })
     Assert-That ($free.Count -ge 1) "a civilian who is not tied up yet ($($free.Count) free, $($tied.Count) tied)"
     Write-Host "suspects: $($script:bare.Count) without armour, $($script:clad.Count) with"
-    $arena = Send-Stage 'arena radius=350'
+    # The points it looks among are picked at random: now and then none is quite that open.
+    foreach ($radius in 350, 300, 250) {
+        $arena = Send-Stage "arena radius=$radius" -AllowFail
+        if ($arena.Ok) { break }
+    }
     if (-not $arena.Ok) { throw 'no open spot' }
     $script:spot = Point (ConvertFrom-StageText $arena.Message).pos
 

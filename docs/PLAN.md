@@ -211,7 +211,7 @@ the level design features the game has").
 | 6 | Fall In secures nothing | Seen on Meth, Hospital, Dealer |
 | 7 | Shield after Equip | Seen on Valley, Meth, Dealer |
 | 8 | Move To past a threshold | Seen on Hospital, Dealer. The last Meth run failed (one officer turned back); its fix has never run |
-| 9 | Codename voice lines | Built, switched off (`CodenameVoice=0`), English only, nobody has heard it |
+| 9 | Codename voice lines | Done and on (`CodenameVoice=1`): you have heard it. English only |
 | 10 | AP and JHP | Third AP round kills, seen in torso and legs (arm only: not shown). One or two in limbs put down more often than they kill (tallied). The same third-round rule for JHP has not run |
 | 11 | Hold to pull, and double tap to check a lock | Seen on Tower (71/0), Hospital; Wet Market and Port with 2 failures each from the check's own door reset, since fixed |
 | 12 | Move, Clear through a passageway | Clears on Meth, Dealer, Hospital finished once the officers stopped stepping aside. Your exact case (three waiting) was not reproduced |

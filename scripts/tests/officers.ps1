@@ -14,7 +14,7 @@
 # switch off, to tell the mod's faults from the game's. Exit 1 on any failure; what could not
 # be staged is said so and is not a pass.
 param([string[]]$Only = @('fallin', 'yield', 'moveto', 'passage', 'alone', 'search', 'shield'), [switch]$Stock,
-    [string]$Map = '')
+    [string]$Map = '', [string]$Into = '', [double]$Above = 0, [switch]$Follow, [switch]$FromBehind)
 $ErrorActionPreference = 'Stop'
 $Only = @($Only -split ',' | Where-Object { $_ })   # "a,b" also arrives as one string with -File
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -590,6 +590,77 @@ function Test-Passage {
     elseif (-not $went) { Note "passage: the game went on to a further room after none of $tried clears, so that part was not exercised" }
 }
 
+# -Into <name>, with -Only into: the squad told to clear a room named so from each room that
+# leads into it, the player standing there. All of them have to get in.
+function Test-Into {
+    $names = @{}
+    foreach ($item in (Send-Stage 'rooms who=player all=1').Items) {
+        $way = ConvertFrom-StageText $item
+        $ids = $way.rooms -split ','; $called = $way.names -split ','
+        foreach ($i in 0, 1) { $names[[int]$ids[$i]] = $called[$i] }
+    }
+    $target = @($names.Keys | Where-Object { $names[$_] -match $Into })
+    Note "rooms: $(($names.Keys | Sort-Object | ForEach-Object { "$_=$($names[$_])" }) -join ' ')"
+    if (-not $target) { Skip-Check "into: no room named like $Into"; return }
+    $ways = @(Get-Ways | Where-Object { $_.Other -in $target -and $_.Room -notin $target })
+    if (-not $ways) { Skip-Check "into: no way into $Into"; return }
+    # -FromBehind: ordered from each room one step further back, at its door into the room that
+    # leads in. They have to clear that one and go on.
+    if ($FromBehind) {
+        $next = @($ways.Room | Sort-Object -Unique)
+        $ways = @(Get-Ways | Where-Object { $_.Other -in $next -and $_.Room -notin $next -and $_.Room -notin $target })
+        if (-not $ways) { Skip-Check "into: no room behind the one that leads into $Into"; return }
+    }
+    foreach ($way in $ways) {
+        $label = "$($names[$way.Room]) -> $($names[$way.Other]) ($(if ($way.Door -ge 0) { "door $($way.Door)" } else { 'no door' }), from $(Format-Vec $way.From))"
+        Set-Master $true
+        Open-Way $way
+        Set-AtWay $way -Walked
+        $from = @(Get-SessionLog).Count
+        Reset-Player
+        if (-not (Invoke-Clear $way)) { Note "into $($label): no clear order there"; continue }
+        Step-Back $way
+        $script:highest = @{}; $script:trail = @{}; $script:walks = 0
+        $seen = Watch-Clear $way.Other $from -Seconds 180 -Meanwhile {
+            param($now)
+            foreach ($one in $now) {
+                $z = (Get-Vec $one.pos)[2]
+                if (-not $script:highest.ContainsKey($one.name) -or $z -gt $script:highest[$one.name]) { $script:highest[$one.name] = $z }
+                if (-not $script:trail.ContainsKey($one.name)) { $script:trail[$one.name] = [System.Collections.Generic.List[object]]::new() }
+                $script:trail[$one.name].Add((Get-Vec $one.pos))
+            }
+            # -Follow: the player right behind them, where the lowest of them has just been.
+            if ($Follow) {
+                $last = @($now | Sort-Object { (Get-Vec $_.pos)[2] })[0]
+                $points = $script:trail[$last.name]
+                for ($i = $points.Count - 1; $i -ge 0; $i--) {
+                    $p = $points[$i]
+                    if (@($now | Where-Object { $v = Get-Vec $_.pos; (Get-Flat $v $p) -lt 150 -and [Math]::Abs($v[2] - $p[2]) -lt 120 }).Count) { continue }
+                    if ((Send-Stage "teleport who=player pos=$(Format-Vec $p) nav=1" -AllowFail).Ok) { $script:walks++ }
+                    break
+                }
+            }
+        }
+        $in = @($seen.Officers | Where-Object { $who = $_.name; @($seen.Rooms[$who].Keys | Where-Object { $_ -in $target }).Count })
+        $where = ($seen.Officers | ForEach-Object { $who = $_.name; "$($who -replace '.*_C_', '') were in $(($seen.Rooms[$who].Keys | Sort-Object | ForEach-Object { $names[$_] }) -join '+'), ends at $($_.pos) doing $($_.activity)" }) -join '; '
+        Note "into $($label): $where"
+        if ($Follow) {
+            $aside = @(@(Get-SessionLog) | Select-Object -Skip $from | Where-Object { $_ -match 'movement: CyberneticsSwat\S+ (steps to|waits for a line of fire)' })
+            Note "the player followed: $($script:walks) moves, ending at $(Format-Vec (Get-Player)); steps aside or holds: $($aside.Count)"
+            foreach ($line in $aside | Select-Object -First 4) { Note "  $line" }
+        }
+        Assert-That ($in.Count -eq $seen.Officers.Count) "all of them get into $($(if ($FromBehind) { 'the far room' } else { 'it' })): $label ($($in.Count) of $($seen.Officers.Count))"
+        # -Above: a place reached by stairs is only got to once that high.
+        if ($Above) {
+            $up = @($seen.Officers | Where-Object { $script:highest[$_.name] -gt $Above })
+            Note "highest each stood: $(($seen.Officers | ForEach-Object { "$($_.name -replace '.*_C_', '') $([int]$script:highest[$_.name])" }) -join ', ')"
+            Assert-That ($up.Count -eq $seen.Officers.Count) "all of them get up there ($($up.Count) of $($seen.Officers.Count) above $Above)"
+        }
+        if (-not $FromBehind) { break }
+        Release-All
+    }
+}
+
 # One officer sent: everything that follows is theirs. Doors are tried until one clear goes on
 # to a next room, which is the follow-up reported.
 function Test-Alone {
@@ -850,7 +921,8 @@ try {
     Assert-That ($bad.Count -eq 0) "every hook went in $($bad -join ' / ')"
 
     $checks = @{ fallin = { Test-FallIn }; moveto = { Test-MoveTo }; passage = { Test-Passage }
-        alone = { Test-Alone }; search = { Test-Search }; shield = { Test-Shield }; yield = { Test-Yield } }
+        alone = { Test-Alone }; search = { Test-Search }; shield = { Test-Shield }; yield = { Test-Yield }
+        into = { Test-Into } }
     foreach ($name in $Only) {
         Write-Host "---- $name ----"
         try { & $checks[$name] }

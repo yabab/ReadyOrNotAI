@@ -201,9 +201,10 @@ TEST(movement, out_of_a_doorway_towards_where_they_were_going) {
     CHECK_OP(own[0].x, >, 0.0f);
     // Ordered to a side: never back to the other, further in when the near places are taken.
     const std::vector<Vec3> ordered = DoorwayCandidates({10, 0, 90}, middle, across, {-500, 0, 90}, true);
-    CHECK_OP(ordered.size(), ==, std::size_t{6});
+    CHECK_OP(ordered.size(), ==, std::size_t{9});
     for (const Vec3& spot : ordered) CHECK_OP(spot.x, <, 0.0f);
     CHECK_OP(ordered[5].x, <, ordered[2].x);
+    CHECK_OP(ordered[8].x, <, ordered[5].x);
 }
 
 TEST(movement, behind_the_shooter) {

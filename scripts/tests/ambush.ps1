@@ -173,9 +173,11 @@ try {
     }
     if ($sleepers.Count) { Assert-That ($woken -ge 1) "some put in place far off are woken and looked at ($woken)" }
 
-    # Through their way: just inside it, where someone coming in would be.
-    $took = $false
+    # Through their way: just inside it, where someone coming in would be. Several of them, and
+    # where each gun points once the player is in sight.
+    $took = $false; $walked = 0; $raised = 0
     foreach ($one in @($checked | Sort-Object { -not $_.far })) {   # the far ones first
+        if ($walked -ge 5) { break }
         if ((Get-Ambush $one.id).phase -ne '4') { continue }
         $dx = $one.watch[0] - $one.mid[0]; $dy = $one.watch[1] - $one.mid[1]
         $long = [math]::Max(1.0, [math]::Sqrt($dx * $dx + $dy * $dy))
@@ -186,16 +188,31 @@ try {
         }
         $firedBefore = [int](Fields "state who=$($one.id)").fired
         [void](Stage "teleport who=player pos=$(Join-Point $inside)")
-        $sprung = $false; $fired = $false
+        $sprung = $false; $fired = $false; $since = $null; $gun = @()
         $until = (Get-Date).AddSeconds(8)
-        while ((Get-Date) -lt $until -and -not ($sprung -and $fired)) {
-            if ((Get-Ambush $one.id).phase -eq '5') { $sprung = $true }
+        while ((Get-Date) -lt $until -and -not ($sprung -and $fired -and ((Get-Date) - $since).TotalSeconds -gt 3)) {
+            if (-not $sprung -and (Get-Ambush $one.id).phase -eq '5') { $sprung = $true; $since = Get-Date }
             if ([int](Fields "state who=$($one.id)").fired -gt $firedBefore) { $fired = $true }
+            if ($sprung) {
+                $s = Fields "status who=$($one.id) at=player"
+                $gun += '{0:0.0}s {1} deg (pitch {2})' -f ((Get-Date) - $since).TotalSeconds, $s.gunoff, $s.pitch
+            }
             Start-Sleep -Milliseconds 400
         }
         Write-Host "  walked in on suspect $($one.id)$(if ($one.far) { ' (was far off)' }): sprung $sprung, fired $fired"
-        if ($sprung -or $fired) { $took = $true; break }
+        if ($gun.Count) {
+            Write-Host "    gun off the player: $($gun -join '; ')"
+            $walked++
+            $best = @($gun | ForEach-Object { [double]($_ -replace '^\S+ (-?\d+) deg.*$', '$1') } | Where-Object { $_ -ge 0 } |
+                    Sort-Object | Select-Object -First 1)
+            if ($best.Count -and $best[0] -le 25) { $raised++ }
+        }
+        if ($sprung -or $fired) { $took = $true }
+        [void](Stage "teleport who=player pos=$(Join-Point $from)")
+        Start-Sleep -Seconds 1
     }
+    if ($walked) { Assert-That ($raised -eq $walked) "with the player in sight the gun comes onto them ($raised of $walked)" }
+    else { Write-Host '  nobody who noticed the player could be watched' }
     Assert-That $took 'coming through the way they watch, the player is taken on'
 
     Set-Setting 'Features' 'Ambush' 0

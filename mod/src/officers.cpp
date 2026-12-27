@@ -550,6 +550,18 @@ void InstallHooks() {
 // ---------------------------------------------------------------------------------------
 // The test stage
 
+// What a Move To was aimed at, for the log. Apart from LookThrough, whose __try allows no strings.
+void LogAim(int type, const SDK::FHitResult& hit) {
+    auto* part = hit.Component.Get();
+    auto* owner = game::IsAlive(part) ? part->GetOwner() : nullptr;
+    const bool door = game::IsAlive(owner) && game::IsA(owner, SDK::ADoor::StaticClass());
+    Log("Officers: Move To (order %d) is aimed at %s of %s, open %d, at %.0f,%.0f,%.0f", type,
+        game::IsAlive(part) ? game::ClassName(part).c_str() : "-",
+        game::IsAlive(owner) ? game::ClassName(owner).c_str() : "-",
+        door ? static_cast<int>(static_cast<SDK::ADoor*>(owner)->IsOpen()) : -1, hit.Location.X, hit.Location.Y,
+        hit.Location.Z);
+}
+
 void* LookThrough(int type, void* looked, SDK::FHitResult& beyond) {
     const bool moves = type == static_cast<int>(SDK::ESwatCommand::SC_MoveTo) ||
                        type == static_cast<int>(SDK::ESwatCommand::SC_MoveTo_Individual) ||
@@ -559,6 +571,7 @@ void* LookThrough(int type, void* looked, SDK::FHitResult& beyond) {
     __try {
         SDK::UWorld* world = SDK::UWorld::GetWorld();
         std::memcpy(&beyond, looked, sizeof beyond);
+        if (world && Cfg().trace) LogAim(type, beyond);
         through = world && Beyond(world, beyond);
         if (through && Cfg().trace) Log("Officers: Move To looks through the doorway");
     } __except (EXCEPTION_EXECUTE_HANDLER) {

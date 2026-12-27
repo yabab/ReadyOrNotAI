@@ -66,7 +66,8 @@ The rule for when:
 ### 3. Room for others
 
 - **Doorway**: standing (under 20 cm/s) within a door opening for 1.5 s, and not acting on that door
-  (breach, stack, open, peek order): step out, to the side nearer to where they were going. An
+  (breach, stack, open, peek order): step out, to the side nearer to where they were going. A Hold
+  given while they stood there moves with them, or it would walk them straight back. An
   officer sent beyond the door who has stopped at its frame, short of getting through, counts as in
   it: the next one cannot get by them. (The game's own make-way task does that to them, and ends
   their Move with it.)

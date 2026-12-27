@@ -752,16 +752,31 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
     // have arrived: stepping back the way they came would undo a Move To.
     const bool ordered = s.sent.x != 0 || s.sent.y != 0;
     if (ordered) goal = s.sent;
+    // A Hold given while they were in it would walk them straight back: it goes with them.
+    SDK::UBaseActivity* held = nullptr;
+    if (auto* controller = ControllerOf(agent);
+        controller && game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
+        held = static_cast<SDK::ACyberneticController*>(controller)->CurrentActivity;
+        if (!game::IsAlive(held) || !game::IsA(held, SDK::UHoldActivity::StaticClass())) held = nullptr;
+    }
     if (Step(world, roster, agent,
              neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal, ordered), now,
              "out of a doorway")) {
         s.doorSince = -1;
         ++g_tally.doorways;
+        if (held) {
+            SDK::FVector extent{};
+            extent.X = 100, extent.Y = 100, extent.Z = 150;
+            held->SetLocation(game::ToGame(s.stepTo), true, extent);
+        }
         if (Cfg().trace) {
             Log("movement: %s was at %.0f,%.0f in the doorway at %.0f,%.0f (through %.2f,%.2f), %s %.0f,%.0f",
                 game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, door->middle.x, door->middle.y,
                 door->across.x, door->across.y, ordered ? "sent to" : "making for", goal.x, goal.y);
         }
+    } else if (s.stepAt == now && Cfg().trace) {  // tried just now, and found no place
+        Log("movement: %s stands in the doorway at %.0f,%.0f with nowhere free to step to",
+            game::Name(agent.actor).c_str(), door->middle.x, door->middle.y);
     }
 }
 

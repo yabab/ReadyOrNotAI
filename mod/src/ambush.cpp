@@ -160,7 +160,13 @@ void End(Agent& agent) {
     if (s.phase == Phase::Going) StopWalk(agent);
     // Sprung, the fight is the game's: its stance is left as it has it.
     if (s.strafed && s.phase != Phase::Sprung) {
-        static_cast<SDK::ACyberneticCharacter*>(agent.actor)->bIsStrafing = false;
+        auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+        character->bIsStrafing = false;
+        SDK::URoNMoveStyleComponent* style = character->MoveStyle;
+        if (game::IsAlive(style)) {
+            style->bIsStrafing = false;
+            style->OnRep_IsStrafing();
+        }
     }
     s.strafed = false;
     Unfocus(agent);
@@ -618,6 +624,12 @@ void Hold(Agent& agent, double now) {
     // taken to be in a fight, and some it has let put the gun away.
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (!character->bIsStrafing) character->bIsStrafing = s.strafed = true;
+    // The animation goes by the movement style's own flag, not the character's.
+    SDK::URoNMoveStyleComponent* style = character->MoveStyle;
+    if (game::IsAlive(style) && !style->bIsStrafing) {
+        style->bIsStrafing = s.strafed = true;
+        style->OnRep_IsStrafing();
+    }
     if (now - s.armedAt > kRearm && !game::IsAlive(agent.actor->GetEquippedItem())) {
         s.armedAt = now;
         SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
