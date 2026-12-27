@@ -2069,6 +2069,12 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
             held.crouch = crouch == "1";
             if (!held.crouchSet && game::IsAlive(who->actor)) who->actor->bIsCrouching = false;
         }
+        // selector=auto or single: the fire selector of the weapon in hand.
+        if (const std::string selector = c.Text("selector"); !selector.empty() && game::IsAlive(who->actor)) {
+            if (SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon(); game::IsAlive(weapon)) {
+                weapon->CurrentFireMode = selector == "auto" ? SDK::EFireMode::FM_Auto : SDK::EFireMode::FM_Single;
+            }
+        }
         // cower=1 or 0: the montage the game has for a cowering civilian.
         if (const std::string cower = c.Text("cower"); !cower.empty() && game::IsAlive(who->actor)) {
             static const SDK::FName name = game::MakeName(L"tp_civ_cower");

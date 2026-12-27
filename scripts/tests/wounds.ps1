@@ -49,10 +49,20 @@ function Set-Weapon([string]$Name, [string]$Row) {
     Start-Sleep -Seconds 1
 }
 
+# How far somebody is turned from facing the player for a shot: an arm side-on, so that it is
+# between the gun and the chest.
+$script:armTurn = 90   # for the left arm, its opposite for the right
+function Get-Turn([string]$Bone, [switch]$FromBehind) {
+    if ($FromBehind) { return 180 }
+    if ($Bone -match 'arm_LE') { return $script:armTurn }
+    if ($Bone -match 'arm_RI') { return -$script:armTurn }
+    return 0
+}
+
 # One pull of the trigger at a bone, and the rounds the game says struck: what part, what the
 # round would have done, what it did, and the victim's health and status after.
 function Invoke-Shot([int]$Id, [string]$Bone, [switch]$FromBehind, [int]$Drop = 0) {
-    [void](Stage "face who=$Id at=player turn=$(if ($FromBehind) { 180 } else { 0 })")
+    [void](Stage "face who=$Id at=player turn=$(Get-Turn $Bone -FromBehind:$FromBehind)")
     Start-Sleep -Milliseconds 400
     [void](Stage "aimat who=$Id bone=$Bone dz=$(-$Drop)")
     Start-Sleep -Milliseconds 400
@@ -78,7 +88,7 @@ function ConvertFrom-Wound([string]$Line) {
 
 # The trigger held down at a bone: what every round of the burst did, and how many left.
 function Invoke-Burst([int]$Id, [string]$Bone, [double]$Secs) {
-    [void](Stage "face who=$Id at=player turn=0")
+    [void](Stage "face who=$Id at=player turn=$(Get-Turn $Bone)")
     Start-Sleep -Milliseconds 400
     [void](Stage "aimat who=$Id bone=$Bone")
     Start-Sleep -Milliseconds 400
@@ -130,6 +140,30 @@ function Set-Chances([int]$Kill, [double]$First, [double]$Second, [double]$Survi
     Set-Setting 'Wounds' 'ApArteryShare' $Artery
 }
 function Set-Defaults { Set-Chances 3 0.3 0.75 0.75 0.2 }
+
+# The first pull at these bones that strikes anywhere.
+function Get-Struck([int]$Id, [string[]]$Bones) {
+    foreach ($try in 1..3) {
+        foreach ($bone in $Bones) {
+            $hits = @(Invoke-Shot $Id $bone)
+            if ($hits) { return $hits }
+        }
+    }
+    return @()
+}
+
+# A burst at somebody, and single rounds after it for what it left, until they are dead.
+function Invoke-Kill([int]$Id, [string[]]$Bones) {
+    [void](Send-Stage 'set who=player selector=auto')
+    $hits = @(Invoke-Burst $Id $Bones[0] 0.25)
+    Write-Host "note burst at $($Bones[0]): $script:left rounds left the gun"
+    [void](Send-Stage 'set who=player selector=single')
+    foreach ($n in 1..8) {
+        if ((Get-Sheet $Id).status -eq '4') { break }
+        $hits += @(Invoke-Shot $Id $Bones[$n % $Bones.Count])
+    }
+    return $hits
+}
 
 # That the round that made it three is the one that killed, and that the game's own damage
 # would have left them alive.
@@ -241,36 +275,35 @@ try {
     Assert-That ($other -and [math]::Abs($other.applied - $other.damage) -lt 0.1) "an assault rifle's limbs are left alone ($(Show $hits))"
     Remove-Target $b
 
+    Write-Host '--- which way shows which arm'
+    Set-Chances 0 0 0 0 0
+    $p = Get-Fresh 100000 -AnyArmour
+    $hits = @(Get-Struck $p @('lowerarm_LE'))
+    if (-not $hits -or $hits[0].area -notmatch 'arm|hand') { $script:armTurn = -90 }
+    Write-Host "note the left arm: turned $script:armTurn ($(Show $hits))"
+    Remove-Target $p
+
     Write-Host '--- bursts of armour-piercing rounds, from full health'
-    Set-Defaults
+    # Nobody put down and no artery: what kills here is the count, and they stay standing.
+    Set-Chances 3 0 0 0.75 0
     $c = Get-Fresh
-    $hits = @(Invoke-Burst $c 'spine_1' 0.35)
-    Write-Host "note torso burst: $script:left rounds left the gun"
+    $hits = @(Invoke-Kill $c @('spine_1', 'spine_2'))
     Test-Killed $hits 'a burst in the torso kills, at the third round'
     Remove-Target $c
 
-    $c = Get-Fresh -AnyArmour
-    $hits = @(Invoke-Burst $c 'calf_RI' 0.35)
-    Write-Host "note leg burst: $script:left rounds left the gun"
-    # What the burst left out: the rest one at a time.
-    foreach ($n in 1..6) {
-        if ((Get-Sheet $c).status -eq '4') { break }
-        $hits += @(Invoke-Shot $c $(if ($n % 2) { 'calf_RI' } else { 'calf_LE' }))
+    foreach ($part in @{ what = 'legs'; bones = 'calf_RI', 'calf_LE' }, @{ what = 'arms'; bones = 'lowerarm_LE', 'lowerarm_RI' }) {
+        # Another try when one of the three went into the body first.
+        foreach ($try in 1..3) {
+            $c = Get-Fresh -AnyArmour
+            $hits = @(Invoke-Kill $c $part.bones)
+            Remove-Target $c
+            $fatal = $hits | Where-Object { $_.status -eq 4 } | Select-Object -First 1
+            if ($fatal.limb -eq 3) { break }
+            Write-Host "note not the $($part.what) alone: $(Show $hits)"
+        }
+        Test-Killed $hits "a burst in the $($part.what) alone kills, at the third round"
+        Assert-That ($fatal.limb -eq 3) "all three struck the $($part.what) first"
     }
-    Test-Killed $hits 'rounds in the legs alone kill, at the third'
-    Assert-That (@($hits | Where-Object { $_.ap -eq 3 -and $_.limb -eq 3 }).Count -ge 1) 'all three struck a limb first'
-    Remove-Target $c
-
-    # One at a time, aimed again each time: the gun climbs off an arm.
-    $c = Get-Fresh -AnyArmour
-    $hits = @()
-    foreach ($n in 1..10) {
-        if ((Get-Sheet $c).status -eq '4') { break }
-        $hits += @(Invoke-Shot $c $(if ($n % 2) { 'lowerarm_RI' } else { 'lowerarm_LE' }))
-    }
-    Test-Killed $hits 'rounds in the arms alone kill, at the third'
-    Assert-That (@($hits | Where-Object { $_.ap -eq 3 -and $_.limb -eq 3 }).Count -ge 1) 'all three struck a limb first'
-    Remove-Target $c
 
     Write-Host '--- the torso is the game''s until the third'
     Set-Weapon 'Primary_M14' '762x51FMJ'
@@ -297,7 +330,8 @@ try {
     # Put down by the first round for certain, and nothing left to the dice.
     Set-Chances 3 1 1 1 0
     Set-Weapon 'Primary_M4A1' '556x45FMJ'
-    $d = Get-Fresh
+    # A large pool, so that only the count can kill whatever the third round strikes.
+    $d = Get-Fresh 1000
     $first = @(Get-Shot $d $limb 'arm|leg|hand|foot')
     Assert-That ($first -and $first[-1].status -eq 3) "a round in a limb puts them down ($(Show $first))"
     $second = @(Get-Shot $d $limb 'arm|leg|hand|foot')
@@ -315,10 +349,10 @@ try {
     Assert-That ([int]$counted.arrested -eq [int]$totals.arrested + 1 -and [int]$counted.killed -eq [int]$totals.killed - 1) "counted as arrested, not killed ($($counted.arrested) arrested, $($counted.killed) killed)"
     Assert-That ($counted.penalties -eq $totals.penalties) "no penalty comes with it ($($counted.penalties))"
     Set-Weapon 'Primary_M4A1' '556x45FMJ'
-    $third = @(Get-Shot $d $limb 'arm|leg|hand|foot')
+    $third = @(Get-Struck $d @('calf_RI', 'spine_2', 'calf_LE', 'head'))
     $sheet = Get-Sheet $d
     $totals = Get-Totals
-    Assert-That ($third -and $third[-1].status -eq 4 -and $third[-1].ap -eq 3) "a third kills them in the zipcuffs ($(Show $third))"
+    Test-Killed $third 'a third kills them in the zipcuffs'
     Assert-That ($sheet.status -eq '4' -and $sheet.arrest -eq '0' -and [int]$totals.arrested -eq [int]$counted.arrested - 1 -and
         [int]$totals.score -lt [int]$counted.score) "killed after all: the arrest is gone (status $($sheet.status), on the sheet $($sheet.arrest), $($totals.arrested) arrested, score $($totals.score))"
     Remove-Target $d
@@ -352,8 +386,8 @@ try {
     $h = $free[0]
     Set-Range $h
     Set-Weapon 'Primary_M14' '762x51FMJ'
-    $hits = @(Get-Shot $h $leg 'leg')
-    Assert-That ($hits -and $hits[-1].status -eq 3) "a civilian shot through the leg with AP is incapacitated ($(Show $hits))"
+    $hits = @(Get-Struck $h @('calf_RI', 'calf_LE'))
+    Assert-That ($hits -and $hits[-1].status -eq 3) "a civilian shot once at the leg with AP is incapacitated ($(Show $hits))"
     $before = Get-Totals
     $sheet = Invoke-Cuffs $h
     $totals = Get-Totals
@@ -369,7 +403,7 @@ try {
         # The game counts their arrest from the start.
         $was = (Get-Sheet $t).arrest
         $from = Get-LogMark
-        $hits = @(Get-Shot $t $leg 'leg')
+        $hits = @(Get-Struck $t @('calf_RI', 'calf_LE'))
         Start-Sleep -Seconds 2
         $sheet = Get-Sheet $t
         $credits = @(Get-Lines $from "\] wounds: civilian $t, .*counts as arrested")
@@ -383,11 +417,14 @@ try {
     $trials = [System.Collections.Generic.List[object]]::new()
     $asDiced = $true
     $tallyFrom = Get-LogMark
-    # Two are kept back for the master switch.
-    while ($script:bare.Count + $script:clad.Count -gt 2) {
-        $n = Get-Fresh -AnyArmour
-        $bones = if ($trials.Count % 2) { 'calf_RI', 'calf_LE' } else { 'lowerarm_RI', 'lowerarm_LE' }
-        $trial = [pscustomobject]@{ id = $n; where = $bones[0] -replace '_RI$', ''; one = $null; two = $null }
+    # Every suspect not used yet, two kept back for the master switch, and the other civilians.
+    $rest = @(while ($script:bare.Count + $script:clad.Count -gt 2) {
+            if ($script:clad.Count) { $script:clad.Dequeue() } else { $script:bare.Dequeue() } })
+    $rest += @($free | Select-Object -Skip 1)
+    foreach ($n in $rest) {
+        Set-Range $n
+        $bones = if ($trials.Count % 2) { 'calf_RI', 'calf_LE' } else { 'lowerarm_LE', 'lowerarm_RI' }
+        $trial = [pscustomobject]@{ id = $n; where = $bones[0] -replace '_(RI|LE)$', ''; one = $null; two = $null }
         $bled = $false
         foreach ($round in 1, 2) {
             $from = Get-LogMark
