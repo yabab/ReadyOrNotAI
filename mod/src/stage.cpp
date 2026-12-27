@@ -1262,9 +1262,15 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
                     else if (*b->action == "lock") b->door->LockDoor(false);
                     else if (*b->action == "unlock") b->door->UnlockDoor(false);
-                    else if (*b->action == "forget") {  // the lock is one nobody knows again
+                    else if (*b->action == "forget") {  // as a door nobody has tried or moved
                         b->door->bSWATKnowsLockState = false;
                         b->door->bSuspectKnowsLockState = false;
+                        // ADoor, unnamed in the SDK: the yaw the leaf last started to move from,
+                        // which the game's lock check animates from.
+                        if (game::IsAlive(b->door->DoorStatic)) {
+                            *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(b->door) + 0x878) =
+                                static_cast<float>(b->door->DoorStatic->RelativeRotation.Yaw);
+                        }
                     }
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
