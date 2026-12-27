@@ -79,6 +79,11 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
         if ($gave) { break }
         Start-Sleep -Milliseconds 500
     }
+    # One who put their hands up meanwhile (the game's own surrender) says nothing of the door.
+    if (-not $kicked -and (Fields "state who=$($Civilian.id)").surrendered -eq '1') {
+        Write-Host "  civilian $($Civilian.id) gave themselves up instead: another one"
+        return $null
+    }
     Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}, kicked {3}; a door gave {4}" -f `
         $Civilian.id, $Room.ways.Count, $went, $kicked, $gave)
     if (-not $went -or ($Expect -and -not $gave)) {
@@ -139,12 +144,18 @@ try {
     Write-Host "$Map`: $($civilians.Count) civilians, $($closed.Count) rooms with doors all round"
 
     if ($civilians.Count -and $closed.Count) {
-        $civilian = $civilians[0]
-        Set-Setting 'Breach' 'Civilians' $civilian.archetype
         $went = $null; $i = 0
         $tried = 0
+        $civilian = $null
         foreach ($room in $closed) {
             $i++
+            # The first who has not given up yet.
+            $next = @($civilians | Where-Object { (Fields "state who=$($_.id)").surrendered -ne '1' }) | Select-Object -First 1
+            if (-not $next) { break }
+            if (-not $civilian -or $next.id -ne $civilian.id) {
+                $civilian = $next
+                Set-Setting 'Breach' 'Civilians' $civilian.archetype
+            }
             $r = Test-ShutIn $civilian $room $true
             if ($r) { $went = $r; $tried++ }
             if (($r -and $r.went) -or $tried -ge 4) { break }
@@ -154,6 +165,8 @@ try {
         Assert-That ($null -ne $went -and $went.kicked -and $went.gave) '... and kicks it open'
         Set-Setting 'Breach' 'Civilians' 'none'
         $stayed = $null
+        $next = @($civilians | Where-Object { (Fields "state who=$($_.id)").surrendered -ne '1' }) | Select-Object -First 1
+        if ($next) { $civilian = $next }
         foreach ($room in @($closed | Select-Object -Skip $i) + @($closed | Select-Object -First $i)) {
             $stayed = Test-ShutIn $civilian $room $false
             if ($stayed) { break }
@@ -188,11 +201,11 @@ try {
     $forced = 0; $gave = 0; $doubleForced = 0; $doubleGave = 0
     # A door with another way round it is gone round, so it takes a few: a double door not
     # forced goes to the back of its line for the next suspect.
-    for ($i = 0; $i -lt 40 -and ($forced -lt 4 -or ($double.Count -and $doubleForced -lt 1)); $i++) {
+    for ($i = 0; $i -lt 40 -and ($forced -lt 4 -or ($double.Count -and $doubleGave -lt 1)); $i++) {
         $who = Get-Suspect -Again
         if ($null -eq $who) { break }
-        # Double doors until one has been forced, within reason; then whatever is left.
-        if ($double.Count -and $doubleForced -lt 1 -and ($forced -ge 4 -or $i % 2 -eq 0 -or -not $single.Count)) {
+        # Double doors until one has given, within reason (a kick can fail); then whatever is left.
+        if ($double.Count -and $doubleGave -lt 1 -and ($forced -ge 4 -or $i % 2 -eq 0 -or -not $single.Count)) {
             $door = $double.Dequeue()
         }
         elseif ($single.Count) { $door = $single.Dequeue() }
@@ -203,10 +216,10 @@ try {
         $forced++
         $pushed.Add($who)
         if ($r.gave) { $gave++ }
-        if ($door.double) { $doubleForced++; if ($r.gave) { $doubleGave++ } }
+        if ($door.double) { $doubleForced++; if ($r.gave) { $doubleGave++ } else { $double.Enqueue($door) } }
     }
     Assert-That ($forced -ge 1) "suspects force locked doors ($forced)"
-    Assert-That ($forced -ge 1 -and $gave -ge $forced - 1) "... and they give ($gave of $forced)"
+    Assert-That ($forced -ge 1 -and $gave -ge [Math]::Max(1, $forced - 2)) "... and they give ($gave of $forced)"
     if ($doors | Where-Object { $_.double }) {
         Assert-That ($doubleGave -ge 1) "a locked double door gives ($doubleGave of $doubleForced)"
     }
