@@ -339,11 +339,13 @@ noise and not in the same room, armed, unhurt, and not having seen an enemy or b
 
 **Where.** A doorway or open passageway between the noise and them, or one of their own room or the
 rooms next to it; the ones on the way in first, and not all on the same one. Then a place off it:
-2 to 12 m back, reachable in 18 m of walking, clear line to the way, and at most three quarters of
-them visible to someone stepping through. Nowhere like that, and they try the next way, then give up.
+2 to 12 m back, reachable in 18 m of walking, clear line to the way, room for the gun (no wall within
+90 cm before it, or the game lowers it or turns it aside), and at most three quarters of them visible
+to someone stepping through. Nowhere like that, and they try the next way, then give up.
 
-**There.** The gun stays up on the way (leaning and crouching as placement does), and neither the
-game's combat moves nor the mod's tactics or search march them off. It ends when:
+**There.** The gun stays up on the way (leaning and crouching as placement does), their eyes are
+held on it (the focal point, and the game's own scripted look, dropped as they spring), and neither
+the game's combat moves nor the mod's tactics or search march them off. It ends when:
 
 * someone comes into sight: they fight from where they are for 8 s, unless the enemy is behind them or
   on top of them, and then the game and the tactics have them again;

@@ -29,6 +29,10 @@ constexpr double kLookAgain = 1.0;    // s between looks at what the walls let t
 constexpr float kBodyHeight = 90.0f;  // an actor's location above the floor it stands on
 constexpr float kEye = 160.0f;        // cm above the floor: standing eyes
 constexpr float kChest = 100.0f;      // ...and the height they watch
+constexpr float kGun = 135.0f;        // ...and that of a gun held up,
+constexpr float kGunSide = 18.0f;     // at the right shoulder,
+constexpr float kGunRoom = 90.0f;     // wanting this much clear before it
+constexpr float kLookFor = 1.5f;      // s of the game's scripted look, renewed while they wait
 constexpr float kStepIn = 40.0f;      // cm into the room from an opening: who steps through it
 constexpr float kArrived = 60.0f;
 constexpr float kAdrift = 250.0f;     // taken this far from their place while waiting
@@ -104,10 +108,32 @@ neoai::Noise NoiseOf(neoai::Commotion what) {
     }
 }
 
+// The game's own scripted look, which what it makes of each noise does not override.
+void Look(SDK::ACyberneticController* controller, const Vec3& at) {
+    SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+    if (!game::IsAlive(combat)) return;
+    const auto& look = combat->CurrentScriptedLookAt;
+    if (look.TimeRemaining > kLookFor / 2 && game::Distance(game::ToCore(look.LookAtLocation), at) < 1) return;
+    combat->ScriptedLookAtLocation(game::ToGame(at), kLookFor);
+}
+
+// Takes it back, if it is still ours.
+void Unlook(const Agent& agent) {
+    auto* controller = ControllerOf(agent);
+    if (!controller) return;
+    SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+    if (!game::IsAlive(combat)) return;
+    const auto& look = combat->CurrentScriptedLookAt;
+    if (look.TimeRemaining > 0 && game::Distance(game::ToCore(look.LookAtLocation), agent.ambush.watch) < 1) {
+        combat->StopScriptedLook();
+    }
+}
+
 void Unfocus(Agent& agent) {
     State& s = agent.ambush;
     if (!s.focused) return;
     s.focused = false;
+    Unlook(agent);
     auto* controller = ControllerOf(agent);
     if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) <= kSameAim) {
         controller->K2_ClearFocus();
@@ -392,6 +418,12 @@ void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& p
     if (spot.inDoorway || spot.taken) return;
     spot.sees = game::ClearLine(world, Up(point, kEye), s.watch, agent.actor, nullptr);
     if (!spot.sees) return;
+    // With a wall right before the muzzle the game lowers the gun or turns it aside.
+    const Vec3 ahead = Unit({s.watch.x - point.x, s.watch.y - point.y, 0});
+    const Vec3 grip{point.x - ahead.y * kGunSide, point.y + ahead.x * kGunSide, point.z + kGun};
+    spot.cramped = !game::ClearLine(world, grip, {grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z},
+                                    agent.actor, nullptr);
+    if (spot.cramped) return;
     const Vec3 view{way.middle.x + into.x * kStepIn, way.middle.y + into.y * kStepIn, s.watch.z - kChest + kEye};
     spot.shown = Shown(world, agent, view, point);
     spot.walk = Flat(agent.location, point);
@@ -552,6 +584,7 @@ void Hold(Agent& agent, double now) {
     // Held on the way every frame: the game turns them to whatever it makes of each noise. The
     // slack leaves placement's own point, a little above this one, alone.
     if (auto* controller = ControllerOf(agent)) {
+        Look(controller, s.watch);
         const Vec3 looking = game::ToCore(controller->GetFocalPoint());
         if (s.focused && game::Distance(looking, s.watch) <= kSameAim) return;
         if (s.focused && !s.strayed) {  // once a wait: what took them off it, for the log
@@ -587,6 +620,7 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
         if (sighted >= 0) {
             Note(agent, "sprung: enemy in view %.0f cm off after %.1f s waiting", sighted, now - s.since);
             ++g_tally.sprung;
+            Unlook(agent);  // the gun is the game's to aim now
             Enter(agent, Phase::Sprung, now);
             return;
         }
