@@ -138,7 +138,8 @@ got somewhere, and once from any one place before the spot is given up.
   order; NeoAI does not, and its civilian states, movement (stepping aside, crouching, speed) and
   peeking leave them alone for the rest of the mission.
 - The game itself, with NeoAI or without: an order given while their hands are still going up is
-  ignored, and an officer may restrain them before you can order them.
+  ignored; an officer may restrain them before you can order them; and one on their way stands
+  still while you are far from them (the game puts them to sleep), then walks on as you come near.
 
 **Carrying it out** (NeoAI decides, the game animates):
 
