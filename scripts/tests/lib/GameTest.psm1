@@ -46,10 +46,11 @@ function Test-GameRunning {
 }
 
 # The game reads the file every second; a write that collides with that read is tried again.
+# PowerShell 5 reports the collision as an IOException or as "Stream was not readable".
 function Write-IniLines([string]$Path, $Lines) {
     for ($try = 1; ; $try++) {
         try { Set-Content -LiteralPath $Path -Value $Lines -Encoding ascii -ErrorAction Stop; return }
-        catch [System.IO.IOException] { if ($try -ge 20) { throw } ; Start-Sleep -Milliseconds 100 }
+        catch { if ($try -ge 20) { throw } ; Start-Sleep -Milliseconds 100 }
     }
 }
 

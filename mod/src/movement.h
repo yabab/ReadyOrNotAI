@@ -49,6 +49,10 @@ struct State {
     double noteAt = -100;
     double nextThink = 0;
     neoai::Vec3 sent;  // where an officer's last move order took them, kept after they arrive
+    double stalledSince = -1;  // standing still with a move order that is not being walked
+    int pushes = 0;            // times the game moved them aside on their way to `sent`
+    bool pushed = false;       // ...and they have not been set going again since
+    bool followed = false;     // given no place by a team Move, and walked up to the others
 };
 
 // Once a frame, after whatever else moves them.
@@ -56,6 +60,10 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // Once a game frame: an officer's crouch flag, which the game takes back unless rewritten.
 void Tick(Roster& roster);
 void Reset();  // a new level
+// Where the squad or a team was last told to Move To.
+void TeamMoved(int team, const neoai::Vec3& at);
+// An officer has been given an order, of whatever kind: what they were about before is over.
+void Ordered(const void* officer);
 
 // Whether a gun can be fired: not while running, nor just after. True when Movement is off.
 bool MayFire(Agent& agent, double now);

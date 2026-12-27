@@ -143,7 +143,8 @@ ThrowDecision DecideThrow(const ThrowInput& input) {
 
     if (input.now - input.lastThrow < m.throwCooldown) return no("threw lately");
     if (input.contactAge < 0 || input.contactAge > m.throwAge[skill]) return no("no fresh contact");
-    if (input.uncertaintyRadius > m.throwUncertaintyCm) return no("not sure enough where");
+    const float doubt = input.throughDoor ? m.throwRoomUncertaintyCm : m.throwUncertaintyCm;
+    if (input.uncertaintyRadius > doubt) return no("not sure enough where");
     const float nearest = input.launcher ? m.launcherMinCm
                           : input.skill == Skill::Untrained ? m.throwMinUntrainedCm
                                                             : m.throwMinCm;

@@ -1339,7 +1339,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         std::string why;
         if (!ReadTarget(roster, c, "at", to)) return Reply(c, "fail", "need at="), true;
         const bool done = c.verb == "throwat"
-                              ? tactics::ForceThrow(world, *who, to, now, why)
+                              ? tactics::ForceThrow(world, *who, to, c.Text("with", "") == "launcher", now, why)
                               : tactics::ForceFire(world, *who, to, static_cast<int>(c.Number("rounds", 3)), now, why);
         Reply(c, done ? "ok" : "fail", "%s", done ? "started" : why.c_str());
     } else {
@@ -1628,10 +1628,17 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     std::atan2(at.y - from.y, at.x - from.x) - std::atan2(watch.y - from.y, watch.x - from.x);
                 looked = std::fabs(std::remainder(between, 6.2831853f)) * 57.29578f;
             }
-            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f look=%.0f,%.0f,%.0f place=%d",
+            // aware: the game's own state, which decides how the gun is carried.
+            const int aware = game::IsAlive(brain) && game::IsA(brain, SDK::ACyberneticController::StaticClass())
+                                  ? static_cast<int>(static_cast<SDK::ACyberneticController*>(brain)->GetAwarenessState())
+                                  : -1;
+            const SDK::UObject* held = who->actor->GetEquippedItem();
+            Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f look=%.0f,%.0f,%.0f place=%d "
+                  "aware=%d held=%s",
                   ambush::Status(*who).c_str(), off, rooms::RoomOf(world, who->location),
                   way && way->door ? way->doorIndex : -1, middle.x, middle.y, middle.z, looked, at.x, at.y, at.z,
-                  static_cast<int>(who->place.phase));
+                  static_cast<int>(who->place.phase), aware,
+                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-");
         }
     } else if (c.verb == "doorinfo" || c.verb == "lookat") {
         // The door pull (doors.h): what the prompt and the door are doing; or turns the player
@@ -2407,13 +2414,32 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
             const neoai::Vec3 to{from.x + facing.x * 200, from.y + facing.y * 200, from.z};
             return game::LineHit(world, from, to, who->actor, nullptr, hit) ? hit.Distance : 200.0f;
         };
+        // What the animation makes of it: whether it holds the gun down, and how much it aims.
+        std::string anim = "-";
+        const auto read = [&](auto* body) {
+            char text[120];
+            snprintf(text, sizeof text, "down:%d,lowered:%d,offset:%d,alpha:%.1f/%.1f,pose:%.1f,strafe:%d",
+                     static_cast<int>(body->bWeaponDown), static_cast<int>(body->bIsLoweredSet),
+                     static_cast<int>(body->bEnableAimOffset), body->AimOffsetAlpha, body->FinalAimOffsetAlpha,
+                     body->WeaponOverridePoseAlpha, static_cast<int>(body->bIsStrafing));
+            anim = text;
+        };
+        if (game::IsAlive(who->actor->Mesh)) {
+            SDK::UAnimInstance* body = who->actor->Mesh->GetAnimInstance();
+            if (game::IsAlive(body) && body->IsA(SDK::URoNAnimInstance_HumanBase_V2::StaticClass())) {
+                read(static_cast<SDK::URoNAnimInstance_HumanBase_V2*>(body));
+            } else if (game::IsAlive(body) && body->IsA(SDK::URoNAnimInstance_HumanBase::StaticClass())) {
+                read(static_cast<SDK::URoNAnimInstance_HumanBase*>(body));
+            }
+        }
         Reply(c, "ok",
               "crouch=%d cower=%d speed=%.0f tall=%.0f pos=%.0f,%.0f,%.0f relevant=%d yaw=%.0f "
-              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f clear135=%.0f clear105=%.0f",
+              "lowdown=%d lowup=%d lowrange=%.0f pitch=%.0f clear135=%.0f clear105=%.0f strafing=%d anim=%s",
               static_cast<int>(game::Crouched(who->actor)), static_cast<int>(cowering), std::hypot(v.x, v.y), tall,
               who->location.x, who->location.y, who->location.z, static_cast<int>(game::Awake(world, who->actor)),
               who->actor->K2_GetActorRotation().Yaw, static_cast<int>(who->actor->bLowReadyPointDown),
-              static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch, clear(135), clear(105));
+              static_cast<int>(who->actor->bLowReadyPointUp), lowRange, pitch, clear(135), clear(105),
+              static_cast<int>(static_cast<SDK::ACyberneticCharacter*>(who->actor)->bIsStrafing), anim.c_str());
         return true;
     }
     // The game's own clock and frame count: a game in the background runs slowly, and what is

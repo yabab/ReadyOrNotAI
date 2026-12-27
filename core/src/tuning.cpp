@@ -335,6 +335,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("tactics", "throw_age", mv.throwAge, 0, 600);
     many("tactics", "throw_chance", mv.throwChance, 0, 1);
     one("tactics", "throw_uncertainty_cm", mv.throwUncertaintyCm, 0, 10000);
+    one("tactics", "throw_room_uncertainty_cm", mv.throwRoomUncertaintyCm, 0, 10000);
     one("tactics", "throw_min_cm", mv.throwMinCm, 0, 100000);
     one("tactics", "throw_min_untrained_cm", mv.throwMinUntrainedCm, 0, 100000);
     one("tactics", "throw_max_cm", mv.throwMaxCm, 0, 100000);

@@ -794,11 +794,8 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             s.doorStage = DoorStage::Act;
             s.lastThrow = now;
             if (parts::Run(Part::Throwing, "throwing through a door", [&] {
-                    if (cfg.flashActivity) {
-                        s.doorJob = activities::ThrowThrough(world, agent, door, side, carried.grenade->Class);
-                    }
-                    if (s.doorJob.Any()) return;
-                    // Open it and throw from here, then in after the bang.
+                    // Open it and throw from here, then in after the bang. Not the game's
+                    // throw-through-door activity: handed to a suspect it never lets go.
                     door->OpenDoor(agent.actor, false, true, false);
                     if (!BeginThrow(world, agent, carried.grenade, false, behind, now, true)) {
                         s.doorStage = DoorStage::Bang;
@@ -884,18 +881,7 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     }
     parts::At("going through an opened door");
 
-    // In after the kick, the bang or the door swinging, at once.
-    if (s.entry == neoai::Entry::FlashThenEnter) {
-        if (s.banged || (!s.doorJob.Any() && now - s.stageAt > kBangSeconds) ||
-            (s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0) || now - s.stageAt > 9.0) {
-            if (!Passable(door)) {
-                if (door->IsLocked()) return HoldAtDoor(agent, way, now);
-                door->OpenDoor(agent.actor, false, true, false);
-            }
-            return Onward(world, agent, now);
-        }
-        return;
-    }
+    // In after the kick or the door swinging, at once.
     if (Passable(door)) return Onward(world, agent, now);
     const bool forced = s.entry == neoai::Entry::Kick || s.entry == neoai::Entry::Shoot;
     const bool over = forced && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
@@ -1345,6 +1331,11 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         State& s = agent->tactic;
         ++order;
         if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
+        // A throw lets go on an event in its animation, which never comes to a frozen skeleton.
+        if (game::IsAlive(agent->actor, agent->index)) {
+            if (s.task == Task::Throw) pose::Keep(agent->actor, agent->pose, pose::Throwing);
+            else pose::Release(agent->actor, agent->pose, pose::Throwing);
+        }
         if (!Eligible(*agent) || !change || (!s.forced && !on)) {
             Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of the fight");
             continue;
@@ -1525,10 +1516,10 @@ bool GiveGround(SDK::UWorld* world, Agent& agent, const Vec3& from, double until
     return true;
 }
 
-bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, double now, std::string& why) {
+bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, bool launcherOnly, double now, std::string& why) {
     if (!Eligible(agent)) return why = "not someone who can", false;
     const Carried carried = Carries(agent);
-    SDK::ABaseItem* item = carried.grenade ? carried.grenade : carried.launcher;
+    SDK::ABaseItem* item = carried.grenade && !launcherOnly ? carried.grenade : carried.launcher;
     if (!item) return why = "carries nothing to throw", false;
     bool begun = false;
     parts::Run(Part::Throwing, "a staged throw",

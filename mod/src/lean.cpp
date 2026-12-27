@@ -300,48 +300,22 @@ void WriteFields(SDK::AReadyOrNotCharacter* c, float x, float z) {
     c->bLeaningDown = z < 0;
 }
 
-// The game freezes the skeletons of characters that are far off or unseen, partly or
-// wholly; a leaning one has to stay posed for the lean to move its eyes, gun and hitboxes.
-void KeepPosed(SDK::USkeletalMeshComponent* mesh) {
-    mesh->VisibilityBasedAnimTickOption = SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-    mesh->bEnableUpdateRateOptimizations = false;
-    mesh->bNoSkeletonUpdate = false;
-    if (!mesh->IsComponentTickEnabled()) mesh->SetComponentTickEnabled(true);
-    if (mesh->GetComponentTickInterval() > 0) mesh->SetComponentTickInterval(0);
-}
-
+// A leaning one has to stay posed for the lean to move its eyes, gun and hitboxes (pose.h).
 void Take(Agent& agent) {
-    State& s = agent.lean;
-    auto* mesh = agent.actor->Mesh;
-    s.held = true;
+    agent.lean.held = true;
     // While free leaning, the stock quick lean leaves the body alone.
     agent.actor->bFreeLeaning = true;
     agent.actor->QuickLeanAmount = 0;
-    if (!game::IsAlive(mesh)) return;
-    s.savedTickOption = static_cast<std::uint8_t>(mesh->VisibilityBasedAnimTickOption);
-    s.savedRateOptimisation = mesh->bEnableUpdateRateOptimizations;
-    s.savedTickEnabled = mesh->IsComponentTickEnabled();
-    s.savedTickInterval = mesh->GetComponentTickInterval();
-    KeepPosed(mesh);
+    pose::Keep(agent.actor, agent.pose, pose::Leaning);
 }
 
 void Release(Agent& agent) {
     State& s = agent.lean;
-    auto* mesh = agent.actor->Mesh;
     s.held = false;
     s.x = s.z = 0;
     WriteFields(agent.actor, 0, 0);
     agent.actor->bFreeLeaning = false;
-    if (!game::IsAlive(mesh)) return;
-    mesh->VisibilityBasedAnimTickOption = static_cast<SDK::EVisibilityBasedAnimTickOption>(s.savedTickOption);
-    mesh->bEnableUpdateRateOptimizations = s.savedRateOptimisation;
-    // Stop it ticking again only if it was stopped and is still far from the player: the
-    // game does not start it again by itself, so a near one is better left running.
-    const auto* player = SDK::UGameplayStatics::GetPlayerPawn(agent.actor, 0);
-    if (!s.savedTickEnabled && player && game::Distance(game::Location(player), agent.location) > 3000) {
-        mesh->SetComponentTickInterval(s.savedTickInterval);
-        mesh->SetComponentTickEnabled(false);
-    }
+    pose::Release(agent.actor, agent.pose, pose::Leaning);
 }
 
 }  // namespace
@@ -503,7 +477,7 @@ void Update(Agent& agent, double now) {
         Release(agent);
         return;
     }
-    if (auto* mesh = agent.actor->Mesh; game::IsAlive(mesh)) KeepPosed(mesh);
+    pose::Keep(agent.actor, agent.pose, pose::Leaning);
     agent.actor->bFreeLeaning = true;
     WriteFields(agent.actor, s.x, s.z);
 }

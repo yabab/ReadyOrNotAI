@@ -22,8 +22,8 @@ function Get-LowReady {
     Write-Host "     $($at.weapon): lowered within $($at.range) cm (wall $($at.wall), down $($at.down)/$($at.up))"
     $at
 }
-function Get-Range([string]$Weapon, [string]$Part = '') {
-    [void](Send-Stage "arm who=player weapon=$Weapon folder=revised")
+function Get-Range([string]$Weapon, [string]$Part = '', [string]$Folder = 'revised') {
+    [void](Send-Stage "arm who=player weapon=$Weapon folder=$Folder")
     if ($Part) { [void](Send-Stage "fit who=player part=$Part" -AllowFail) }
     $at = Get-LowReady
     if ($at) { [double]$at.range } else { 0 }
@@ -46,8 +46,9 @@ try {
     Assert-That ($short -gt 30 -and $short -lt $long - 5) "a short barrel takes some off ($short, was $long)"
     $pistol = Get-Range 'Secondary_G19_V2'
     Assert-That ($pistol -ge 26 -and $pistol -le 36) "a pistol, its length and an arm ($pistol)"
+    # The sawn-off is one of the suspects' own, so it is kept with theirs.
     foreach ($boneless in 'Primary_Superbnova', 'Primary_SawnOff') {
-        $range = Get-Range $boneless
+        $range = Get-Range $boneless '' $(if ($boneless -eq 'Primary_SawnOff') { 'suspect' } else { 'revised' })
         Assert-That ($range -ge 30 -and $range -le 80) "$boneless, which has no muzzle bone ($range)"
     }
 

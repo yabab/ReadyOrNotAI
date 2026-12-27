@@ -110,6 +110,19 @@ bool InDoorway(const Vec3& at, const Vec3& middle, const Vec3& across, float wid
            std::fabs(Dot(through, off)) <= GetTuning().movement.doorDepth;
 }
 
+bool HeldAtJamb(const Vec3& at, const Vec3& middle, const Vec3& across, float width, const Vec3& sent) {
+    const float height = at.z - middle.z;
+    if (height < -60.0f || height > kStorey) return false;
+    const Flat through = Unit(Of(across));
+    if (through.x == 0 && through.y == 0) return false;
+    constexpr float kBody = 30.0f;  // half a body: this far past the frame's line it still narrows the way
+    const Flat off = Of(at) - Of(middle);
+    const float depth = GetTuning().movement.doorDepth;
+    if (std::fabs(Cross(through, off)) > width / 2 + kBody || std::fabs(Dot(through, off)) > depth) return false;
+    const float goal = Dot(through, Of(sent) - Of(middle));
+    return std::fabs(goal) > depth && Dot(through, off) * (goal > 0 ? 1.0f : -1.0f) < 10.0f;
+}
+
 bool AheadInCorridor(const Vec3& from, const Vec3& heading, const Vec3& other) {
     const auto& m = GetTuning().movement;
     const Flat way = Unit(Of(heading));

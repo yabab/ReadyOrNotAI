@@ -5,8 +5,9 @@
 #     and does not with Search=0;
 #   - a suspect who has only heard something takes up a position on a way in, and does not
 #     with BeforeContact=0;
-#   - the G3A3's 200 cm low-ready offset is left out, and is obeyed with G3A3LowReady=1 (read
-#     off one put in the player's hands).
+#   - the G3A3's 200 cm low-ready offset is left out of an AI's gun, and is obeyed with
+#     G3A3LowReady=1 (read off one put in a suspect's hands; the player's own gun is lowered
+#     by its length whatever this says, which lowready.ps1 checks).
 # Reads the mod's state through the stage (tactics, mind, beliefs). Who goes to look and who
 # waits is each character's own, so several get the chance. The session log is kept however
 # the run ends. Exit 1 on any failure. About ten minutes.
@@ -98,7 +99,9 @@ function Watch-Loss($Id, [double]$Seconds = 22) {
 $out = Join-Path $repo ('out\tests\tactics-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 1
-        'Features/Search' = 1; 'Features/ThreatChoice' = 1; 'Placement/BeforeContact' = 1 }
+        'Features/Search' = 1; 'Features/ThreatChoice' = 1; 'Placement/BeforeContact' = 1
+        # Lying in wait also sets suspects up on a way in, from a shot heard: ambush.ps1 checks it.
+        'Features/Ambush' = 0 }
     Open-Mission
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)
@@ -109,14 +112,14 @@ try {
         "characters to use ($($suspects.Count) armed suspects, $($officers.Count) SWAT)"
 
     # ---- the G3A3's offset -------------------------------------------------------------
-    # One in the player's hands: the figure is read the same way whoever holds the gun, and
-    # no suspect is spent or changed.
+    # A new one each time, in the hands of a suspect who is then left out of what follows.
     $pattern = "weapon G3A3 .*low ready \d at ([\d.]+) cm \(the game's offset ([\d.]+)"
+    $armedOnes = @($suspects | Select-Object -Last 2 | ForEach-Object { [int]$_.id })
     foreach ($obey in 0, 1) {
         Set-Setting 'Features' 'G3A3LowReady' $obey
         $from = (Get-SessionLog).Count
-        $armed = Send-Stage 'arm who=player folder=revised weapon=Primary_G3A3' -AllowFail
-        if (-not $armed.Ok) { Assert-That $false "a G3A3 for the player ($($armed.Message))"; continue }
+        $armed = Send-Stage "arm who=$($armedOnes[$obey]) folder=revised weapon=Primary_G3A3" -AllowFail
+        if (-not $armed.Ok) { Assert-That $false "a G3A3 for a suspect ($($armed.Message))"; continue }
         $line = $null
         foreach ($i in 1..20) {
             Start-Sleep -Milliseconds 500
@@ -132,12 +135,13 @@ try {
         if ($obey) {
             Assert-That ($offset -ge 100 -and $at -ge $offset) "obeyed with G3A3LowReady=1 (low ready at $at cm, offset $offset)"
         }
-        else { Assert-That ($offset -ge 100 -and $at -lt 150) "left out by default (low ready at $at cm, offset $offset)" }
+        else { Assert-That ($offset -lt 100 -and $at -lt 150) "left out by default (low ready at $at cm, offset $offset)" }
     }
     Set-Setting 'Features' 'G3A3LowReady' 0
 
     [void](Send-Stage 'navsample count=600 radius=7000' -Seconds 120)
-    $script:pool = [System.Collections.Generic.List[int]]@($suspects | ForEach-Object { [int]$_.id })
+    $script:pool = [System.Collections.Generic.List[int]]@($suspects | ForEach-Object { [int]$_.id } |
+            Where-Object { $armedOnes -notcontains $_ })
     $script:keep = @($officers[0])
     [void](Send-Stage "park keep=$((@($script:pool) + $script:keep) -join ',')")
     foreach ($id in $script:pool) { $script:queue.Enqueue($id) }

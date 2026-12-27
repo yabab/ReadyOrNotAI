@@ -121,7 +121,8 @@ void Reset();
 bool GiveGround(SDK::UWorld* world, Agent& agent, const neoai::Vec3& from, double until, double now);
 
 // Test staging: carry these out whatever the decisions say.
-bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, double now, std::string& why);
+bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, bool launcherOnly, double now,
+                std::string& why);
 bool ForceFire(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, int rounds, double now, std::string& why);
 
 }  // namespace mod::tactics

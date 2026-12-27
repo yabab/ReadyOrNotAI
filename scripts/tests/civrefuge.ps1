@@ -109,11 +109,11 @@ try {
     $suspects = @($characters | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' -and $_.down -eq '0' } |
             ForEach-Object { [int]$_.id })
     $people = @($characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
-    $officers = @($characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     Assert-That ($people.Count -ge 4 -and $suspects.Count -ge 1) `
         "characters to use ($($people.Count) civilians, $($suspects.Count) armed suspects)"
     $script:gunmen = @($suspects | Select-Object -First 3)
-    [void](Stage "park keep=$((@($people) + $script:gunmen + @($officers)) -join ',')")
+    # The officers are put away too: one who comes on a civilian aims, and they stop for it.
+    [void](Stage "park keep=$((@($people) + $script:gunmen) -join ',')")
     [void](Stage 'navsample count=600 radius=7000' 120)
 
     if ($Map -like '*_Valley_*') {

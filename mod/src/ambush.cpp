@@ -30,23 +30,27 @@ constexpr float kBodyHeight = 90.0f;  // an actor's location above the floor it 
 constexpr float kEye = 160.0f;        // cm above the floor: standing eyes
 constexpr float kChest = 100.0f;      // ...and the height they watch
 constexpr float kGun = 135.0f;        // ...and that of a gun held up,
-constexpr float kGunHunched = 105.0f;  // ...or aimed hunched, as suspects do,
+constexpr float kGunHunched = 95.0f;   // ...or aimed hunched, as suspects do (the floor found for a
+                                       // spot can lie some cm above the one stood on),
 constexpr float kGunSide = 18.0f;     // at the right shoulder,
 constexpr float kGunRoom = 90.0f;     // wanting this much clear before it
 constexpr float kLookFor = 1.5f;      // s of the game's scripted look, renewed while they wait
 constexpr float kStepIn = 40.0f;      // cm into the room from an opening: who steps through it
 constexpr float kArrived = 60.0f;
+constexpr float kOnSpot = 20.0f;      // as near as a walk can be asked to end
 constexpr float kAdrift = 250.0f;     // taken this far from their place while waiting
 constexpr float kClose = 300.0f;      // an enemy this near, from whatever side, ends the waiting
 constexpr float kOpening = 120.0f;    // cm: the width taken for a passageway with no door
 constexpr float kSameAim = 50.0f;     // cm: a focal point this near what they watch is on it
 constexpr int kPerFrame = 3;          // places weighed in a frame, all told
+constexpr double kRearm = 3.0;        // s between asking one with nothing in hand to draw
 constexpr float kAngles[] = {25, -25, 45, -45, 65, -65, 80, -80};  // off straight out of a doorway
 constexpr float kReach[] = {250, 400, 600, 850};
 constexpr std::size_t kCoverPoints = 16;
 constexpr int kLogLines = 300;
 constexpr float kUnseenPace = 150.0f;      // cm/s: the walk counted off for those the game holds still
 constexpr float kUnseenNearest = 1000.0f;  // no officer this near either end of it
+constexpr float kPosedNear = 2000.0f;      // cm from the player: waiting this near, kept posed
 constexpr double kWatchedFor = 60.0;       // s past its end that someone may go on looking
 
 struct Tally {
@@ -154,6 +158,11 @@ void StopWalk(Agent& agent) {
 void End(Agent& agent) {
     State& s = agent.ambush;
     if (s.phase == Phase::Going) StopWalk(agent);
+    // Sprung, the fight is the game's: its stance is left as it has it.
+    if (s.strafed && s.phase != Phase::Sprung) {
+        static_cast<SDK::ACyberneticCharacter*>(agent.actor)->bIsStrafing = false;
+    }
+    s.strafed = false;
     Unfocus(agent);
     s.phase = Phase::Idle;
     s.unseen = false;
@@ -393,6 +402,17 @@ float Shown(SDK::UWorld* world, const Agent& agent, const Vec3& view, const Vec3
     return shown;
 }
 
+// With a wall right before the muzzle the game lowers the gun or turns it aside.
+bool Cramped(SDK::UWorld* world, const Agent& agent, const Vec3& point, const Vec3& watch) {
+    const Vec3 ahead = Unit({watch.x - point.x, watch.y - point.y, 0});
+    for (const float height : {kGun, kGunHunched}) {
+        const Vec3 grip{point.x - ahead.y * kGunSide, point.y + ahead.x * kGunSide, point.z + height};
+        const Vec3 muzzle{grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z};
+        if (!game::ClearLine(world, grip, muzzle, agent.actor, nullptr)) return true;
+    }
+    return false;
+}
+
 void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& point) {
     State& s = agent.ambush;
     const rooms::Building& building = rooms::Get(world);
@@ -419,14 +439,8 @@ void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& p
     if (spot.inDoorway || spot.taken) return;
     spot.sees = game::ClearLine(world, Up(point, kEye), s.watch, agent.actor, nullptr);
     if (!spot.sees) return;
-    // With a wall right before the muzzle the game lowers the gun or turns it aside.
-    const Vec3 ahead = Unit({s.watch.x - point.x, s.watch.y - point.y, 0});
-    for (const float height : {kGun, kGunHunched}) {
-        const Vec3 grip{point.x - ahead.y * kGunSide, point.y + ahead.x * kGunSide, point.z + height};
-        spot.cramped = !game::ClearLine(world, grip, {grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z},
-                                        agent.actor, nullptr);
-        if (spot.cramped) return;
-    }
+    spot.cramped = Cramped(world, agent, point, s.watch);
+    if (spot.cramped) return;
     const Vec3 view{way.middle.x + into.x * kStepIn, way.middle.y + into.y * kStepIn, s.watch.z - kChest + kEye};
     spot.shown = Shown(world, agent, view, point);
     spot.walk = Flat(agent.location, point);
@@ -484,6 +498,7 @@ void SetOff(SDK::UWorld* world, Agent& agent, double now) {
     s.deadline = now + 8.0 + s.bestWalk / 120.0;
     s.movedAt = now;
     s.reissues = 0;
+    s.squared = false;
     Note(agent, "going to set up, %.0f cm on foot", s.bestWalk);
     Order(world, agent, false);
 }
@@ -555,9 +570,24 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         if (now > s.deadline + kWatchedFor) Leave(agent, "watched all along");
         return;
     }
-    if (Flat(agent.location, s.spot) < kArrived && std::fabs(Feet(agent).z - s.spot.z) < 150) return Arrive(agent, now);
     if (std::hypot(agent.velocity.x, agent.velocity.y) > 20) s.movedAt = now;
     const bool stopped = now - s.movedAt > 2.0;
+    const float off = Flat(agent.location, s.spot);
+    if (off < kArrived && std::fabs(Feet(agent).z - s.spot.z) < 150) {
+        // A step short of the spot a wall can be right before the gun, where on it there is room.
+        if (off < kOnSpot || (s.squared && stopped) || !Cramped(world, agent, Feet(agent), s.watch)) {
+            return Arrive(agent, now);
+        }
+        if (!s.squared) {
+            s.squared = true;
+            s.movedAt = now;
+            activities::Finish(agent, s.walk);
+            if (auto* controller = ControllerOf(agent)) {
+                controller->MoveToLocation(game::ToGame(s.spot), 5.0f, false, true, false, true, {}, false);
+            }
+        }
+        return;
+    }
     const bool taken = s.walk.Any() && now - s.since > 1.0 && !activities::Ours(agent, s.walk);
     if (now <= s.deadline && !stopped && !taken) return;
     if (now <= s.deadline && s.reissues++ < 1) {
@@ -584,6 +614,15 @@ void Hold(Agent& agent, double now) {
         return Leave(agent, "taken elsewhere");
     }
     agent.aimUntil = std::max(agent.aimUntil, now + 0.6);  // the gun stays up
+    // Aiming alone leaves many holding it at the floor: the game raises it for those it has
+    // taken to be in a fight, and some it has let put the gun away.
+    auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+    if (!character->bIsStrafing) character->bIsStrafing = s.strafed = true;
+    if (now - s.armedAt > kRearm && !game::IsAlive(agent.actor->GetEquippedItem())) {
+        s.armedAt = now;
+        SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
+        if (game::IsAlive(inventory)) inventory->EquipLastEquippedWeapon(false, true);
+    }
     // Held on the way every frame: the game turns them to whatever it makes of each noise. The
     // slack leaves placement's own point, a little above this one, alone.
     if (auto* controller = ControllerOf(agent)) {
@@ -697,6 +736,17 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         Agent& agent = *all[(i + g_turn) % all.size()];
         if (!Suspect(agent)) continue;
         State& s = agent.ambush;
+        // The game freezes the body of one it is not drawing: an ambusher behind a shut door
+        // would be seen raising the gun only once the door is open.
+        if (game::IsAlive(agent.actor, agent.index)) {
+            const auto* player = SDK::UGameplayStatics::GetPlayerPawn(agent.actor, 0);
+            if (on && (s.phase == Phase::Holding || s.phase == Phase::Sprung) && player &&
+                game::Distance(game::Location(player), agent.location) < kPosedNear) {
+                pose::Keep(agent.actor, agent.pose, pose::Ambushing);
+            } else {
+                pose::Release(agent.actor, agent.pose, pose::Ambushing);
+            }
+        }
         if (!on) {
             if (s.phase != Phase::Idle) {
                 parts::Cleanup(Part::Ambush, "standing down", [&] { End(agent); });

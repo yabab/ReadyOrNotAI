@@ -55,6 +55,11 @@ bool CrouchUnderFire(float suppression, bool down, float secondsInPose, float se
 // character's own position (about 90 cm up).
 bool InDoorway(const Vec3& at, const Vec3& middle, const Vec3& across, float width);
 
+// Whether someone sent to `sent`, on the far side of this doorway, has stopped at its frame
+// short of getting through: not in it by InDoorway's measure, but whoever follows cannot get
+// by them.
+bool HeldAtJamb(const Vec3& at, const Vec3& middle, const Vec3& across, float width, const Vec3& sent);
+
 // Whether `other` is ahead of someone at `from` going `heading`, near enough to be in the
 // way.
 bool AheadInCorridor(const Vec3& from, const Vec3& heading, const Vec3& other);

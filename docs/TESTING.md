@@ -153,7 +153,7 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   player's rules. `[Suspects] SuspectCoverCap=1` puts it back.
 
 `[Suspects]` in the ini says how each is carried out; each switches one piece for another way of
-doing it, or off: `UseActivities`, `VetoStockMoves`, `KickActivity`, `FlashActivity`,
+doing it, or off: `UseActivities`, `VetoStockMoves`, `KickActivity`,
 `Launchers`, `RoomMoves`. Numbers are under `[tactics]` and `[penetration]`.
 The overlay adds a `tactics:` line, and the log `TACTICS` lines and a `tactics:` count.
 
@@ -175,7 +175,7 @@ an answer from the run of 2026-12-24, so every switch is on:
 | P1 | which squads breach with a flash, on which maps | only the Tower mission's, of the two looked at |
 | P2 | does the cover figure match a real round | yes where tried: a round through a wooden door (factor 0.84) took the player from 1.00 to 0.76 health; a solid armoured door stopped it |
 | P3 | do alerted AI open doors on a move order | sometimes (one of three got through in time); NeoAI opens them itself |
-| P4 | can suspects run the game's kick and flash activities | yes: three of three kicked the door open, and both took the flash activity |
+| P4 | can suspects run the game's kick and flash activities | yes: three of three kicked the door open, and both took the flash activity (which never let go in play: the mod opens the door and throws) |
 | P5 | does the throw animation let go, and where does it land | yes, 0.7 to 4.2 m from the aim; a grenade thrown straight from the hand never goes off, so that way was taken out. A suspect the game starts complying mid-throw never lets go |
 | P6 | whom a suspect's own flashbang stuns | the thrower and a friend beside it, not a player further off |
 | P7 | does scripted fire send rounds through cover | yes: 3 of 3 from 3 m behind a door, 1 of 3 from 0.5 m |

@@ -112,15 +112,16 @@ try {
             $a = Get-Ambush $id
             $mind = Fields "mind who=$id"
         }
-        Write-Host ("  suspect {0}: {1:0} cm from the {2} it watches, muzzle {3} deg off, shows {4}, aiming {5}, floor height {6:0}, {7}" -f `
+        Write-Host ("  suspect {0}: {1:0} cm from the {2} it watches, muzzle {3} deg off, shows {4}, aiming {5}, floor height {6:0}, {7}, aware {8}" -f `
             $id, $gap, $(if ([int]$a.doorid -ge 0) { 'door' } else { 'passageway' }), $a.off, $a.shown, $mind.aiming, $spot[2],
-            $(if ($awake) { 'awake' } else { 'asleep' }))
+            $(if ($awake) { 'awake' } else { 'asleep' }), $a.aware)
         if ($awake -and [double]$a.off -gt 25) {
             Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch), player at $(Join-Point $from)), placing $($a.place); $((Stage "doing who=$id").Message)"
             Write-Host "    $((Stage "status who=$id").Message); from the muzzle: $((Stage "cover who=$id at=$($a.watch)").Message)"
         }
         # The game poses nobody it holds still: their gun is checked when they are woken below.
         if ($awake) {
+            Write-Host "    $((Stage "status who=$id").Message -replace '^.*(pitch=\S+).*(anim=\S+).*$', '$1 $2') off=$($a.off)"
             Assert-That ($mind.aiming -eq '1') "suspect $id has the gun up"
             Assert-That ([double]$a.off -ge 0 -and [double]$a.off -le 25) "suspect $id has it on the way in ($($a.off) deg off)"
         }
@@ -161,8 +162,11 @@ try {
             continue
         }
         $woken++
-        if ([double]$a.off -gt 25) {
+        Write-Host "    $((Stage "status who=$($one.id)").Message -replace '^.*(pitch=\S+).*(anim=\S+).*$', '$1 $2')"
+        Write-Host "  suspect $($one.id), woken: muzzle $($a.off) deg off, aware $($a.aware), holding $($a.held)"
+        if ([double]$a.off -gt 25 -or [double]$a.off -lt 0) {
             Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch)), placing $($a.place); $((Stage "doing who=$($one.id)").Message)"
+            Write-Host "    $((Stage "status who=$($one.id)").Message)"
         }
         Assert-That ((Fields "mind who=$($one.id)").aiming -eq '1') "suspect $($one.id), woken, has the gun up"
         Assert-That ([double]$a.off -ge 0 -and [double]$a.off -le 25) "suspect $($one.id), woken, has it on the way in ($($a.off) deg off)"

@@ -379,7 +379,6 @@ void Load() {
     Read(L"Suspects", L"UseActivities", c.useActivities);
     Read(L"Suspects", L"VetoStockMoves", c.vetoStockMoves);
     Read(L"Suspects", L"KickActivity", c.kickActivity);
-    Read(L"Suspects", L"FlashActivity", c.flashActivity);
     Read(L"Suspects", L"Launchers", c.launchers);
     Read(L"Suspects", L"RoomMoves", c.roomMoves);
     Read(L"Lean", L"SideDegrees", c.leanSideDegrees);

@@ -66,7 +66,19 @@ The rule for when:
 ### 3. Room for others
 
 - **Doorway**: standing (under 20 cm/s) within a door opening for 1.5 s, and not acting on that door
-  (breach, stack, open, peek order): step out, to the side nearer to where they were going.
+  (breach, stack, open, peek order): step out, to the side nearer to where they were going. An
+  officer sent beyond the door who has stopped at its frame, short of getting through, counts as in
+  it: the next one cannot get by them. (The game's own make-way task does that to them, and ends
+  their Move with it.)
+- **A walk that stopped** (SWAT): a team Move that still stands, with nobody walking it, short of its
+  end for 3 s: asked for again. The game drops the walk when two officers run into each other. Its
+  own make-way (a short `MoveToActivity` that no order asked for, with the team Move queued behind
+  it or already gone) can end the whole order short of a door: an officer it moved aside, left with
+  no order, is walked on to where they were sent (four times an order at most). Any order given to them
+  forgets where they were sent before.
+- **No place given** (SWAT): the game's team Move sometimes finds one officer no place at the point
+  (their order carries 0,0,0, mostly when two are overlapping). Still so after 6 s, they walk up to
+  the point the order was given at, once.
 - **Player's way** (SWAT; calm civilians too): the player is moving, or aiming through a doorway, and
   somebody is within 250 cm ahead in a corridor 60 cm each side of the player's heading: step
   sideways; where there is no room, keep going ahead until there is.

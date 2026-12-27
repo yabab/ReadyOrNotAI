@@ -26,6 +26,7 @@
 #include "log.h"
 #include "natives.h"
 #include "placement.h"
+#include "rooms.h"
 #include "tactics.h"
 #include <neoai/names.h>
 
@@ -51,6 +52,11 @@ constexpr float kArrived = 40.0f;
 constexpr float kMovingSpeed = 30.0f;
 constexpr float kDoorAimReach = 150.0f;  // aiming this near a doorway is aiming through it
 constexpr float kThere = 150.0f;         // this near an order's end, they have arrived
+constexpr float kShuffle = 200.0f;       // a move of the game's to make room goes no farther than this
+constexpr double kNewOrder = 1.5;        // s after an order, what an officer does is what was asked
+constexpr double kStalled = 3.0;         // a walk stopped this long is asked for again
+constexpr int kPushes = 4;               // ...and after being moved aside, this often for one order
+constexpr double kNoPlace = 6.0;         // a team Move that has given someone no place by now will not
 
 struct Line {
     const Agent* shooter;
@@ -66,7 +72,7 @@ struct PlayerView {
 };
 
 struct Tally {
-    int aside = 0, doorways = 0, waits = 0, behind = 0, ducked = 0;
+    int aside = 0, doorways = 0, waits = 0, behind = 0, ducked = 0, resumed = 0;
 } g_tally;
 
 neoai::PlayerPace g_pace;
@@ -75,6 +81,12 @@ double g_roomAt = -100;
 PlayerView g_player;
 std::vector<Line> g_lines;
 std::unordered_map<const SDK::UClass*, bool> g_jobs;  // activity classes that are a job
+struct {
+    int team = 0;
+    Vec3 at{};  // 0,0,0: none yet on this level
+} g_moved;      // the last Move To given to the squad or a team
+// Officers given an order, and when it was first seen (-1: not yet).
+std::unordered_map<const void*, double> g_ordered;
 
 bool SpeedCodeOk() {
     static const bool ok = Code(0x4AFAA90, "48 8B 01 F3 0F 11 89 B4 01 00 00 F3 0F 10 89 AC 01 00 00",
@@ -484,6 +496,14 @@ const SDK::UBaseActivity* MoveOrder(const SDK::ACyberneticController* brain) {
     return game::IsA(activity, SDK::UMoveToActivity::StaticClass()) ? activity : nullptr;
 }
 
+// The game's own make-way: a short move that no order asked for. It can take the order with it
+// (the team's Move may still be queued behind, or be gone already).
+bool MakingWay(const SDK::ACyberneticController* brain, const Vec3& at) {
+    const SDK::UBaseActivity* activity = brain->CurrentActivity;
+    return game::IsAlive(activity) && game::IsA(activity, SDK::UMoveToActivity::StaticClass()) &&
+           Flat(at, game::ToCore(activity->Location)) <= kShuffle;
+}
+
 // Still on the way an order sends them: a step aside would take the order's place.
 bool OnTheirWay(const Agent& agent) {
     auto* controller = ControllerOf(agent);
@@ -583,7 +603,7 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
 
 // Where their order takes an officer, remembered: it is over by the time they have got there,
 // and the doorway they may have ended in still has a side they were sent to.
-void Remember(SDK::UWorld* world, Agent& agent) {
+void Remember(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.move;
     auto* controller = ControllerOf(agent);
     if (s.stepping || agent.role != neoai::Role::Swat || !controller ||
@@ -591,10 +611,35 @@ void Remember(SDK::UWorld* world, Agent& agent) {
         return;
     }
     const auto* cybernetic = static_cast<SDK::ACyberneticController*>(controller);
+    // A new order: nothing of the one before stands.
+    bool fresh = false;
+    if (const auto given = g_ordered.find(agent.actor); given != g_ordered.end()) {
+        if (given->second < 0 || given->second > now) {
+            given->second = now;
+            s.sent = {};
+            s.pushed = false;
+            s.pushes = 0;
+        }
+        fresh = now - given->second < kNewOrder;
+        if (!fresh) g_ordered.erase(given);
+    }
     if (!game::IsAlive(cybernetic->CurrentActivity)) return;  // nothing new: what they had stands
+    const bool sent = s.sent.x != 0 || s.sent.y != 0;
+    if (!fresh && sent && MakingWay(cybernetic, agent.location)) {  // where they were sent stands too
+        if (!s.pushed) {
+            s.pushed = true;
+            ++s.pushes;
+            if (Cfg().trace) {
+                Log("movement: %s makes way, sent to %.0f,%.0f", game::Name(agent.actor).c_str(), s.sent.x, s.sent.y);
+            }
+        }
+        return;
+    }
     const SDK::UBaseActivity* order = MoveOrder(cybernetic);
     if (!order) {
         s.sent = {};
+        s.pushed = false;
+        s.pushes = 0;
         return;
     }
     const Vec3 end = game::ToCore(order->Location);
@@ -607,7 +652,73 @@ void Remember(SDK::UWorld* world, Agent& agent) {
             if (neoai::InDoorway(standing, door.middle, door.across, door.width)) return;
         }
     }
+    if (Flat(end, s.sent) > kArrived) {  // another order
+        s.pushed = false;
+        s.pushes = 0;
+    }
     s.sent = end;
+}
+
+// An officer who has stopped short of where their order sends them, with nothing about to move
+// them on. The game drops the walk when two of them run into each other and does not ask for it
+// again; and its own make-way can take the whole order with it.
+void Resume(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.move;
+    auto* controller = ControllerOf(agent);
+    Vec3 to{};
+    bool stopped = false, orderGone = false, noPlace = false;
+    if (agent.role == neoai::Role::Swat && !s.stepping && controller &&
+        game::IsA(controller, SDK::ACyberneticController::StaticClass()) &&
+        controller->GetMoveStatus() == SDK::EPathFollowingStatus::Idle &&
+        Speed2d(agent.velocity) < neoai::GetTuning().movement.stillSpeed) {
+        const auto* brain = static_cast<SDK::ACyberneticController*>(controller);
+        const SDK::UBaseActivity* order = brain->CurrentActivity;
+        if (game::IsAlive(order)) {
+            if (game::IsA(order, SDK::UMoveActivity::StaticClass())) {
+                to = game::ToCore(order->Location);
+                if (to.x != 0 || to.y != 0) {
+                    s.followed = false;
+                    stopped = Flat(agent.location, to) > kThere;
+                } else if (!s.followed && (g_moved.at.x != 0 || g_moved.at.y != 0) &&
+                           (g_moved.team == static_cast<int>(SDK::ETeamType::TT_SQUAD) ||
+                            g_moved.team == static_cast<int>(
+                                                static_cast<SDK::AReadyOrNotCharacter*>(agent.actor)->GetTeam()))) {
+                    // The game found them no place at the point: they go where the others went.
+                    to = g_moved.at;
+                    stopped = noPlace = Flat(agent.location, to) > kThere;
+                }
+            }
+        } else if (s.pushed && s.pushes <= kPushes && brain->ActivityQueue.Num() == 0) {
+            to = s.sent;
+            // Nearer than "there": stopping a step short can still be the wrong side of a door,
+            // and their own spot may be only just past it.
+            const float off = Flat(agent.location, to);
+            stopped = orderGone =
+                off > kArrived * 1.5f ||
+                (off > kArrived / 2 &&
+                 rooms::RoomOf(world, agent.location) != rooms::RoomOf(world, {to.x, to.y, to.z + Half(agent)}));
+        }
+    }
+    if (!stopped) {
+        s.stalledSince = -1;
+        return;
+    }
+    if (s.stalledSince < 0 || s.stalledSince > now) s.stalledSince = now;
+    if (now - s.stalledSince < (orderGone ? kStalled / 2 : noPlace ? kNoPlace : kStalled)) return;
+    s.stalledSince = now;  // and not again for as long
+    s.pushed = false;
+    s.followed = s.followed || noPlace;
+    ++g_tally.resumed;
+    // Onto the spot itself when a threshold may lie right beside it.
+    controller->MoveToLocation(game::ToGame(to), noPlace ? kThere : orderGone ? 10.0f : 40.0f, false, true, false,
+                               true, {}, true);
+    if (Cfg().trace) {
+        Log("movement: %s %s, on to %.0f,%.0f", game::Name(agent.actor).c_str(),
+            orderGone   ? "had stopped short of their order, which is gone"
+            : noPlace   ? "was given no place by the order"
+                        : "had stopped short of their order",
+            to.x, to.y);
+    }
 }
 
 // Nobody stands about in a doorway.
@@ -616,8 +727,12 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
     const auto& m = neoai::GetTuning().movement;
     const placement::Doorway* door = nullptr;
     if (Speed2d(agent.velocity) < m.stillSpeed) {
+        const bool officer = agent.role == neoai::Role::Swat && (s.sent.x != 0 || s.sent.y != 0);
         for (const placement::Doorway& each : placement::Doorways(world)) {
-            if (neoai::InDoorway(agent.location, each.middle, each.across, each.width)) door = &each;
+            if (neoai::InDoorway(agent.location, each.middle, each.across, each.width) ||
+                (officer && neoai::HeldAtJamb(agent.location, each.middle, each.across, each.width, s.sent))) {
+                door = &each;
+            }
         }
     }
     if (!door || Engaged(agent, now) || tactics::Busy(agent) || ambush::Owns(agent) || OnAJob(agent, false)) {
@@ -651,7 +766,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 }
 
 void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bool free) {
-    Remember(world, agent);
+    Remember(world, agent, now);
     // Their feet belong to someone else just now.
     if (!free || agent.Impairment() > 0 || agent.civ.still || OnAJob(agent, true) || tactics::Busy(agent) ||
         ambush::Owns(agent) ||
@@ -660,6 +775,7 @@ void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bo
         agent.move.waitUntil = -100;
         return;
     }
+    Resume(world, agent, now);
     if (agent.role == neoai::Role::Swat && LineOfFire(world, roster, agent, now)) return;
     // A civilian with something on their mind stays where that has them.
     if (agent.role == neoai::Role::Civilian && !Calm(agent, now)) {
@@ -731,6 +847,15 @@ void Reset() {
     g_player = {};
     g_lines.clear();
     g_jobs.clear();
+    g_moved = {};
+    g_ordered.clear();
+}
+
+void Ordered(const void* officer) { g_ordered[officer] = -1; }
+
+void TeamMoved(int team, const neoai::Vec3& at) {
+    g_moved.team = team;
+    g_moved.at = at;
 }
 
 bool MayFire(Agent& agent, double now) {
@@ -796,12 +921,15 @@ bool Force(Agent& agent, float multiplier) {
 }
 
 std::string Report() {
-    if (!g_tally.aside && !g_tally.doorways && !g_tally.waits && !g_tally.behind && !g_tally.ducked) return {};
-    char text[200];
+    if (!g_tally.aside && !g_tally.doorways && !g_tally.waits && !g_tally.behind && !g_tally.ducked &&
+        !g_tally.resumed) {
+        return {};
+    }
+    char text[240];
     std::snprintf(text, sizeof text,
                   "movement: %d stepped aside, %d out of doorways, %d waits for a line of fire, %d went behind, "
-                  "%d got down",
-                  g_tally.aside, g_tally.doorways, g_tally.waits, g_tally.behind, g_tally.ducked);
+                  "%d got down, %d set walking again",
+                  g_tally.aside, g_tally.doorways, g_tally.waits, g_tally.behind, g_tally.ducked, g_tally.resumed);
     g_tally = {};
     return text;
 }

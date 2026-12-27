@@ -225,6 +225,10 @@ TEST(maneuver, throws_only_with_reason_and_range) {
     in = ReadyToThrow(Skill::Trained);
     in.uncertaintyRadius = 400;
     CHECK_NEAR(ThrowShare(in), 0, 0);
+    in.throughDoor = true;
+    CHECK_OP(ThrowShare(in), >, 0.5f);  // a room to flash is a bigger mark
+    in.uncertaintyRadius = 600;
+    CHECK_NEAR(ThrowShare(in), 0, 0);
     in = ReadyToThrow(Skill::Amateur);
     in.contactAge = 6;
     CHECK_NEAR(ThrowShare(in), 0, 0);  // stale for them, not for the trained

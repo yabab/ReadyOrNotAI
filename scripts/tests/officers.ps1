@@ -350,15 +350,18 @@ function Invoke-Move($Way, [int]$Member = -1) {
         if ($script:master -and -not @($menu.Lines | Where-Object { $_.Type -eq $type }).Count) { $menu = Invoke-Menu 'back' }
         $looked = (Send-Stage 'looked').Items -join ' '
         Note "menu looks $looked"
-        if ($looked -notmatch 'what=CyberneticsSwat') { break }
         # Looking through the way met an officer: the game would send them to that officer.
+        if ($looked -notmatch 'what=CyberneticsSwat') {
+            $text = Use-Order $menu $type
+            Close-Menu
+            # ...and as it was given: one can walk into the line while the menu is up.
+            if (((Send-Stage 'looked').Items -join ' ') -notmatch 'what=CyberneticsSwat') { return $text }
+        }
         Close-Menu
-        if ($try -eq 3) { Note 'an officer stayed in the line of sight'; return $null }
-        Set-AtWay $Way
+        if ($try -lt 3) { Set-AtWay $Way }
     }
-    $text = Use-Order $menu $type
-    Close-Menu
-    return $text
+    Note 'an officer stayed in the line of sight'
+    return $null
 }
 # The officers once they have stopped moving, or after `$Seconds`.
 function Wait-Still([int]$Seconds = 30) {

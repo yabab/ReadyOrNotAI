@@ -80,7 +80,6 @@ struct Config {
     bool useActivities = true;     // movement by the game's own move activity; false: a plain order
     bool vetoStockMoves = true;    // no stock combat move is picked while NeoAI is moving them
     bool kickActivity = true;      // the game's kick-door activity; false: just open
-    bool flashActivity = true;     // the game's throw-through-door activity; false: open, then throw
     bool launchers = true;         // fire a launcher a suspect carries
     bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
 

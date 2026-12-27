@@ -158,8 +158,10 @@ try {
     # goes after them, and a flash that is weighed is not always used.
     Set-Setting 'Features' 'Throwables' 1
     Set-Setting 'Features' 'Tactics' 1
-    $flashed = 0; $weighed = 0; $bangs = 0; $tried = 0
-    foreach ($attempt in 1..10) {
+    # Only a few get as far as the door with something to weigh: the odds are not what is asked.
+    Set-Setting 'tactics' 'throw_chance' '1, 1, 1, 1, 1'
+    $flashed = 0; $weighed = 0; $bangs = 0; $tried = 0; $missed = @{}
+    foreach ($attempt in 1..16) {
         if ($flashed -ge 1 -or $doors -lt 1) { break }
         $at = Get-AtDoor -Skill 2
         if (-not $at) { $at = Get-AtDoor }
@@ -179,7 +181,12 @@ try {
             $b = Fields "beliefs who=$who about=player"
             if ($b.sightAge -and [double]$b.sightAge -ge 0 -and [double]$b.sightAge -lt 0.5) { $seen = $true; break }
         }
-        if (-not $seen) { Write-Host "  suspect $who at door $($at.door) never saw the player"; Remove-Suspect $who; continue }
+        if (-not $seen) {
+            # A door that gave no line to the player, mostly: one more go at another.
+            Write-Host "  suspect $who at door $($at.door) never saw the player"
+            if ($missed[$who]) { Remove-Suspect $who } else { $missed[$who] = $true; Restore-Suspect $who }
+            continue
+        }
         $tried++
         $from = Get-LogMark
         [void](Stage "door id=$($at.door) action=close")
@@ -189,7 +196,11 @@ try {
         if ($asked.Count) { $weighed++ }
         if ($entries -match 'at a door: flash') {
             $flashed++
-            if (@(Get-Lines $from 'Grenade type \d+ went off at').Count) { $bangs++ }
+            # The walk to the door comes out of the wait: the throw and the fuse may still be to come.
+            foreach ($i in 1..20) {
+                if (@(Get-Lines $from 'Grenade type \d+ went off at').Count) { $bangs++; break }
+                Start-Sleep -Milliseconds 500
+            }
         }
         Write-Host "  suspect $who at door $($at.door): $(($entries + $asked | ForEach-Object { $_ -replace '^.*?(at a door|flash at a door \S+):', '$1:' }) -join '; ')"
         Remove-Suspect $who

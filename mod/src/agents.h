@@ -18,6 +18,7 @@
 #include "lean.h"
 #include "movement.h"
 #include "placement.h"
+#include "pose.h"
 #include "resolve.h"
 #include "sdk.h"
 #include "search.h"
@@ -52,6 +53,7 @@ struct BlindString {
     neoai::ShooterState shooter;
     std::uint64_t seed = 0;
     int planned = 0, fired = 0;
+    int claims = 0, aims = 0;  // times the game took up a round, and got as far as aiming it
     int magazineBefore = 0;
     double startedAt = 0, roundAt = 0;
     const SDK::UObject* activity = nullptr;
@@ -167,6 +169,7 @@ struct Agent {
     neoai::ActorId heldQuarry = 0;
 
     lean::State lean;
+    pose::Kept pose;  // held posed while the game would have them frozen
     placement::State place;
     search::State search;
     tactics::State tactic;

@@ -153,9 +153,12 @@ function Get-Struck([int]$Id, [string[]]$Bones) {
 }
 
 # A burst at somebody, and single rounds after it for what it left, until they are dead.
-function Invoke-Kill([int]$Id, [string[]]$Bones) {
-    $hits = @(Invoke-Burst $Id $Bones[0] 0.25)
-    Write-Host "note burst at $($Bones[0]): $script:left rounds left the gun"
+function Invoke-Kill([int]$Id, [string[]]$Bones, [switch]$Singly) {
+    if ($Singly) { $hits = @(Invoke-Shot $Id $Bones[0]) }
+    else {
+        $hits = @(Invoke-Burst $Id $Bones[0] 0.25)
+        Write-Host "note burst at $($Bones[0]): $script:left rounds left the gun"
+    }
     foreach ($n in 1..8) {
         if ((Get-Sheet $Id).status -eq '4') { break }
         $hits += @(Invoke-Shot $Id $Bones[$n % $Bones.Count])
@@ -231,7 +234,8 @@ try {
     foreach ($one in $all) { $script:found[[int]$one.id] = $one.pos }
     $suspects = @($all | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     $civilians = @($all | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
-    Assert-That ($suspects.Count -ge 18 -and $civilians.Count -ge 1) "enough people: $($suspects.Count) suspects, $($civilians.Count) civilians"
+    # How many a level spawns varies; one that runs short stops at the shot that needed them.
+    Assert-That ($suspects.Count -ge 14 -and $civilians.Count -ge 1) "enough people: $($suspects.Count) suspects, $($civilians.Count) civilians"
     # Everyone to be shot later stays on the floor plan; the rest are sent out of the way.
     [void](Send-Stage "park keep=$(($suspects + $civilians) -join ',')")
     foreach ($id in $suspects + $civilians) { [void](Stage "hold who=$id") }
@@ -282,23 +286,29 @@ try {
     Write-Host '--- bursts of armour-piercing rounds, from full health'
     # Nobody put down and no artery: what kills here is the count, and they stay standing.
     Set-Chances 3 0 0 0.75 0
-    $c = Get-Fresh
-    $hits = @(Invoke-Kill $c @('spine_1', 'spine_2'))
+    # Another try when something in the room stood between, and nothing struck them.
+    foreach ($try in 1..3) {
+        $c = Get-Fresh
+        $hits = @(Invoke-Kill $c @('spine_1', 'spine_2'))
+        Remove-Target $c
+        if ($hits) { break }
+        Write-Host 'note the burst at the torso struck nothing'
+    }
     Test-Killed $hits 'a burst in the torso kills, at the third round'
-    Remove-Target $c
 
     foreach ($part in @{ what = 'legs'; bones = 'calf_RI', 'calf_LE' }, @{ what = 'arms'; bones = 'lowerarm_LE', 'lowerarm_RI' }) {
-        # Another try when one of the three went into the body first.
+        # Another try when one of the three went into the body first. The arms one round at a
+        # time: a burst climbs from raised arms into the head.
         foreach ($try in 1..3) {
             $c = Get-Fresh -AnyArmour
             if ($part.what -eq 'arms') { Set-HandsUp $c }
-            $hits = @(Invoke-Kill $c $part.bones)
+            $hits = @(Invoke-Kill $c $part.bones -Singly:($part.what -eq 'arms'))
             Remove-Target $c
             $fatal = $hits | Where-Object { $_.status -eq 4 } | Select-Object -First 1
             if ($fatal.limb -eq 3) { break }
             Write-Host "note not the $($part.what) alone: $(Show $hits)"
         }
-        Test-Killed $hits "a burst in the $($part.what) alone kills, at the third round"
+        Test-Killed $hits "rounds in the $($part.what) alone kill, at the third"
         Assert-That ($fatal.limb -eq 3) "all three struck the $($part.what) first"
     }
 
@@ -326,12 +336,22 @@ try {
     Remove-Target $e
 
     Write-Host '--- limbs with no tickets left'
-    Set-Chances 0 0 0 0 0
-    $t2 = Get-Fresh 100000 -AnyArmour
-    foreach ($n in 1..6) { [void](Get-Shot $t2 'calf_RI' 'leg') }
-    $spent = (Get-Sheet $t2).tickets
-    Set-Setting 'Wounds' 'ApRoundsToKill' 3
-    $hits = @(Get-Shot $t2 'calf_RI' 'leg')
+    # Another try when an arm hanging in front of the leg took the killing round.
+    foreach ($try in 1..3) {
+        Set-Chances 0 0 0 0 0
+        $t2 = Get-Fresh 100000 -AnyArmour
+        # Some pulls miss the leg, or go to the other one: until one of the two is spent.
+        foreach ($n in 1..12) {
+            [void](Get-Shot $t2 'calf_RI' 'leg')
+            $spent = (Get-Sheet $t2).tickets
+            if ($spent.rleg -eq 0 -or $spent.lleg -eq 0) { break }
+        }
+        Set-Setting 'Wounds' 'ApRoundsToKill' 3
+        $hits = @(Get-Shot $t2 'calf_RI' 'leg|arm')
+        if ($hits -and $hits[0].area -eq 'leg') { break }
+        Write-Host "note not the leg: $(Show $hits)"
+        if ($try -lt 3) { Remove-Target $t2 }
+    }
     Assert-That (($spent.rleg -eq 0 -or $spent.lleg -eq 0) -and $hits -and $hits[-1].status -eq 4) "a round past the third kills through a leg with none left, whatever the health (tickets $($spent.rleg)/$($spent.lleg); $(Show $hits))"
     Remove-Target $t2
 
@@ -368,11 +388,16 @@ try {
     Set-Defaults
 
     Write-Host '--- hollow points'
-    $g = Get-Fresh
     Set-Weapon 'Primary_M14' '762x51JHP'
-    $hits = @(Get-Shot $g $chest 'torso' -FromBehind)
-    # An arm in the way of the first can be enough.
-    if ($hits -and $hits[-1].status -ne 4) { $hits += @(Get-Shot $g $chest 'torso' -FromBehind) }
+    # Another try when an arm was in the way: that leaves too little for the next to spare.
+    foreach ($try in 1..3) {
+        $g = Get-Fresh
+        $hits = @(Get-Shot $g $chest 'torso' -FromBehind)
+        if ($hits -and $hits[-1].status -ne 4) { $hits += @(Get-Shot $g $chest 'torso' -FromBehind) }
+        if ($hits -and -not ($hits | Where-Object { $_.area -ne 'torso' })) { break }
+        Write-Host "note not the torso alone: $(Show $hits)"
+        if ($try -lt 3) { Remove-Target $g }
+    }
     $fatal = $hits | Where-Object { $_.area -eq 'torso' -and $_.status -eq 4 } | Select-Object -First 1
     Assert-That ($fatal -and $fatal.before - $fatal.damage -gt 0) "a JHP round in the torso that leaves little kills, where the game would leave them alive ($(Show $hits))"
     Remove-Target $g
@@ -442,7 +467,8 @@ try {
         Set-Range $n
         $bones = if ($trials.Count % 2) { 'calf_RI', 'calf_LE' } else { 'lowerarm_LE', 'lowerarm_RI' }
         if ($bones[0] -match 'arm') { Set-HandsUp $n }
-        $trial = [pscustomobject]@{ id = $n; where = $bones[0] -replace '_(RI|LE)$', ''; one = $null; two = $null }
+        $trial = [pscustomobject]@{ id = $n; where = $bones[0] -replace '_(RI|LE)$', ''; one = $null; two = $null
+            stray = $false }
         $bled = $false
         foreach ($round in 1, 2) {
             $from = Get-LogMark
@@ -451,7 +477,9 @@ try {
                 $hits = @(Invoke-Shot $n $bones[($try - 1) % 2])
                 if ($hits) { break }
             }
-            if (-not $hits -or $hits[0].limb -ne $round) { break }  # missed, or into the body first
+            if (-not $hits) { break }
+            # Into the head or body instead: what it did there is not what is being tallied.
+            if ($hits[0].limb -ne $round) { $trial.stray = $true; break }
             $hit = $hits[0]
             # On their feet and left so by the game: put down exactly when the dice say.
             if ($hit.before - $hit.damage -gt $hit.full / 2) {
@@ -474,7 +502,7 @@ try {
         $trials = @($trials | Where-Object { $spoilt.id -notcontains $_.id })
     }
     # An artery takes the health and leaves the status until the next round.
-    $wrong = @($trials | Where-Object { $_.one } | Where-Object {
+    $wrong = @($trials | Where-Object { $_.one -and -not $_.stray } | Where-Object {
             $last = if ($_.two) { $_.two } else { $_.one }
             $sheet = Get-Sheet $_.id
             ($sheet.status -eq '4' -or [double]$sheet.health -le 0) -ne ($last -eq 'dead') })

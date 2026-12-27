@@ -164,7 +164,8 @@ Regroup do share; they are left alone.
 * Entry follows the kick or the bang at once (within 0.3 s of detonation): the surprise is spent
   after a few seconds, for them as for the player.
 * Kick: `UKickDoorActivity` with `Door`, `CommandLocation` (door mid + 1 m on own side). Flash:
-  `UThrowGrenadeThroughDoorActivity` (`ThrowItemClass`), then the kick or walk in.
+  open the door, throw from where they stand, then walk in after the bang. (The game's
+  `UThrowGrenadeThroughDoorActivity` takes a suspect but never lets go.)
 * Two or more together: the one first at the door does the entry, others that see it wait 2 m
   back and go in on the bang or the open door.
 * The stock squad breach stays for squads that have it (it picks its grenade use from a true SWAT
@@ -178,7 +179,8 @@ Tower MLO rows with three flashbangs; nobody else, and no launchers.
 
 `DecideThrow`, on each posture tick:
 * requires: not thrown in 8 s; hostile contact aged at most 2 / 4 / 8 / 8 / 8 s by skill;
-  uncertainty at most 2.5 m; distance to the point 6 to 20 m (Untrained from 3 m); arc clear.
+  uncertainty at most 2.5 m (5 m ahead of going through a door: a flash fills the room); distance
+  to the point 6 to 20 m (Untrained from 3 m); arc clear.
 * reason needed: the enemy is out of sight, or two contacts within 5 m of each other, or own ammo
   under 25 % (Untrained may also throw at someone in view).
 * Trained+: no friend or civilian sensed within 5 m of the point.
@@ -191,6 +193,11 @@ Verify the item left within 2 s, else clear the pending item and re-equip the gu
 three segments, hand -> apex -> point, traced by the mod. There is no direct throw to fall back
 on: `ABaseGrenade::Throw` sends the grenade but never starts its fuse (**P5**), so without the
 montage nothing is thrown.
+
+The game freezes the skeleton of a character nobody is drawing, and the notify then never comes:
+for as long as a throw or a string through cover lasts, the character is kept posed (`pose.h`,
+shared with leaning). So is a suspect lying in ambush within 20 m of the player, who would
+otherwise be seen raising the gun only once the door is open.
 
 Launchers: same decision with range 8 to 40 m and a straighter arc; equip, one `TryFireWeapon` at
 the point (**P8**). Never put a launcher through the ballistic aim model. Build only if a carrier

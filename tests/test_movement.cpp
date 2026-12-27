@@ -138,6 +138,20 @@ TEST(movement, doorway_edges) {
     CHECK(!InDoorway({0, 0, 90}, middle, {0, 0, 0}, 100));
 }
 
+TEST(movement, stopped_at_the_frame_short_of_getting_through) {
+    const Vec3 middle{0, 0, 0}, across{1, 0, 0}, sent{300, 0, 90};
+    // Just short of the doorway's line and beside its opening: the next one cannot get by.
+    CHECK(!InDoorway({-20, 62, 90}, middle, across, 120));
+    CHECK(HeldAtJamb({-20, 62, 90}, middle, across, 120, sent));
+    CHECK(!HeldAtJamb({-20, 95, 90}, middle, across, 120, sent));   // well clear of the frame
+    CHECK(!HeldAtJamb({-60, 62, 90}, middle, across, 120, sent));   // still on their way up to it
+    CHECK(!HeldAtJamb({30, 62, 90}, middle, across, 120, sent));    // through it
+    CHECK(!HeldAtJamb({-20, 62, 90}, middle, across, 120, {-300, 0, 90}));  // sent nowhere beyond
+    CHECK(!HeldAtJamb({-20, 62, 90}, middle, across, 120, {20, 300, 90}));  // sent to the doorway itself
+    CHECK(!HeldAtJamb({-20, 62, 400}, middle, across, 120, sent));  // the floor above
+    CHECK(!HeldAtJamb({-20, 62, 90}, middle, {0, 0, 0}, 120, sent));
+}
+
 TEST(movement, the_way_ahead) {
     const Vec3 from{0, 0, 90}, heading{1, 0, 0};
     CHECK(AheadInCorridor(from, heading, {100, 0, 90}));

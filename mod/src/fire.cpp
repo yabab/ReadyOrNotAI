@@ -430,6 +430,26 @@ bool ScriptedAt(const SDK::UObject* combat, const neoai::Vec3& aim) {
     return *reinterpret_cast<const float*>(bytes + 0x270) > 0 && game::Distance(game::ToCore(*at), aim) < 1;
 }
 
+// What the game's own gates read, when it fired none of a string (docs/stock-ai/hooks.md).
+void LogGates(const Agent& agent, const BlindString& blind) {
+    const auto* combat = reinterpret_cast<const std::uint8_t*>(blind.activity);
+    const auto* character = static_cast<const SDK::AReadyOrNotCharacter*>(agent.actor);
+    auto* weapon = agent.actor->GetEquippedWeapon();
+    if (!game::IsAlive(blind.activity, blind.activityIndex) || !game::IsAlive(weapon)) return;
+    // The game's aim check comes before ours: asked for and never aimed means it refused there
+    // (the gun not round yet, or a friend in the way, the bit at +0x2620).
+    const auto* body = reinterpret_cast<const std::uint8_t*>(agent.actor);
+    Log("  the game's gates for %s: strafing %d, low ready up %d down %d, cooldown %.2f, weapon up %.2f of %.2f s, "
+        "scripted fire %.1f s left; asked %d times, aimed %d, friend in line %d, gun %.0f degrees off, %.0f cm away",
+        Who(agent), static_cast<int>(character->bIsStrafing), static_cast<int>(character->bLowReadyPointUp),
+        static_cast<int>(character->bLowReadyPointDown), Cooldown(weapon),
+        *reinterpret_cast<const float*>(combat + 0x2B0), *reinterpret_cast<const float*>(combat + 0x32C),
+        *reinterpret_cast<const float*>(combat + 0x270), blind.claims, blind.aims,
+        static_cast<int>((body[0x2620] & 0x80) != 0),
+        game::AngleDegrees(game::WeaponDirection(agent.actor), Between(game::Eyes(agent.actor), blind.aim)),
+        game::Distance(game::Eyes(agent.actor), blind.aim));
+}
+
 // Whose a string is: a launcher's shot is a throw.
 parts::Part PartOf(const BlindString& blind) {
     return blind.launcher ? parts::Part::Throwing : parts::Part::CoverFire;
@@ -458,6 +478,8 @@ bool StartBlind(Agent& agent, const neoai::Vec3& aim, int rounds, neoai::CoverFi
     blind.activity = combat;
     blind.activityIndex = combat->Index;
     blind.weapon = weapon;
+    // Left to itself the game swaps back to the sidearm before the launcher is brought round.
+    if (launcher) combat->DisableWeaponSwitching(true);
     const float seconds = 5.0f + rounds * 0.5f;  // past the time-out below; stopped at the end
     combat->ScriptedFireAtLocation(game::ToGame(aim), seconds, true, 1.0f, false);
     if (auto* controller = static_cast<SDK::ACyberneticCharacter*>(agent.actor)->GetCyberneticsController();
@@ -475,8 +497,10 @@ void EndBlind(Agent& agent, const char* why) {
     // Tried with the part off too: it is what stops the game's scripted fire.
     parts::Cleanup(PartOf(blind), "ending a string through cover", [&] {
         if (!game::IsAlive(agent.actor, agent.index)) return;
-        if (game::IsAlive(blind.activity, blind.activityIndex) && ScriptedAt(blind.activity, blind.aim)) {
-            static_cast<SDK::UBaseCombatActivity*>(const_cast<SDK::UObject*>(blind.activity))->StopScriptedFire();
+        if (game::IsAlive(blind.activity, blind.activityIndex)) {
+            auto* combat = static_cast<SDK::UBaseCombatActivity*>(const_cast<SDK::UObject*>(blind.activity));
+            if (blind.launcher) combat->DisableWeaponSwitching(false);
+            if (ScriptedAt(blind.activity, blind.aim)) combat->StopScriptedFire();
         }
         if (auto* controller = static_cast<SDK::ACyberneticCharacter*>(agent.actor)->GetCyberneticsController();
             game::IsAlive(controller) && game::Distance(game::ToCore(controller->GetFocalPoint()), blind.aim) < 1) {
@@ -503,14 +527,16 @@ bool BlindPull(Agent& agent, Pull& pull) {
         pull.tracked = true;
         pull.magazine = Loaded(weapon);
         pull.shots = agent.fired;
+        ++blind.claims;
         ours = true;
     });
     return ours;
 }
 
 bool AimBlind(Agent& agent) {
-    const BlindString& blind = agent.blind;
+    BlindString& blind = agent.blind;
     if (!blind.active) return false;
+    ++blind.aims;
     bool aimed = false;  // not aimed, the game holds the round
     parts::Run(PartOf(blind), "aiming a shot through cover", [&] {
         Ray ray{};
@@ -760,6 +786,11 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
     int count = 0;
     for (Agent* agent : roster.All()) {
         BlindString& blind = agent->blind;
+        // Often behind a wall from whoever is looking, where the game would not turn their gun.
+        if (game::IsAlive(agent->actor, agent->index)) {
+            if (blind.active) pose::Keep(agent->actor, agent->pose, pose::Firing);
+            else pose::Release(agent->actor, agent->pose, pose::Firing);
+        }
         if (blind.active) {
             if (!game::IsAlive(agent->actor, agent->index)) {
                 blind.active = false;
@@ -770,6 +801,9 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
                 continue;
             }
             parts::Run(PartOf(blind), "keeping up a string through cover", [&] {
+                // The gun is up for it: one who was not already in a fight carries it down, and
+                // the game fires nothing that way.
+                agent->aimUntil = std::max(agent->aimUntil, now + 0.6);
                 auto* weapon = agent->actor->GetEquippedWeapon();
                 if (!change) EndBlind(*agent, "NeoAI switched off");
                 else if (!agent->Active() || agent->surrenderLatched) EndBlind(*agent, "shooter out of the fight");
@@ -781,7 +815,10 @@ int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity) {
                 } else if (weapon->bReloading) EndBlind(*agent, "reloading");
                 else if (Loaded(weapon) <= 0) EndBlind(*agent, "magazine empty");
                 else if (!movement::MayFire(*agent, now)) EndBlind(*agent, "running");
-                else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) EndBlind(*agent, "the game would not fire");
+                else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) {
+                    if (Cfg().trace && !blind.fired) LogGates(*agent, blind);
+                    EndBlind(*agent, "the game would not fire");
+                }
                 else if (now >= blind.roundAt && Cooldown(weapon) <= 0.0f && count < capacity) {
                     out[count++] = {blind.activity, nullptr};
                 }

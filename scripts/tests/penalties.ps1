@@ -49,14 +49,14 @@ try {
     $hurt = @(Get-Penalties 30 'stress=1 health=0.3 crouch=0')
     Assert-That ($hurt.Count -ge 25) "on, stressed and hurt: rounds are thrown off ($($hurt.Count) of 30)"
     if ($hurt.Count) {
-        $error = ($hurt | Measure-Object error -Average).Average
+        $asked = ($hurt | Measure-Object error -Average).Average
         $mean = ($hurt | Measure-Object off -Average).Average
         $most = ($hurt | Measure-Object off -Maximum).Maximum
         Write-Host ('info penalty {0:0.00} deg; rounds left {1:0.00} deg off on average, {2:0.00} at most' -f
-            $error, $mean, $most)
-        Assert-That ($error -gt 0.3 -and $error -lt 5) 'the penalty is of a believable size'
-        Assert-That ($mean -gt 0.5 * $error -and $mean -lt 2.5 * $error) 'and the rounds leave by about that'
-        Assert-That ($most -lt 6 * $error) 'none wildly'
+            $asked, $mean, $most)
+        Assert-That ($asked -gt 0.3 -and $asked -lt 5) 'the penalty is of a believable size'
+        Assert-That ($mean -gt 0.5 * $asked -and $mean -lt 2.5 * $asked) 'and the rounds leave by about that'
+        Assert-That ($most -lt 6 * $asked) 'none wildly'
     }
 
     Set-Setting 'Features' 'PlayerPenalties' 0

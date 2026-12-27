@@ -47,13 +47,21 @@ foreach ($mission in $Map) {
         Write-Host "info $name holds $($holders[0].weapon); carries $($holders[0].carries)"
         Assert-That ($holders[0].armed -eq '1' -and $holders[0].weapon -notmatch 'Launcher') 'with a sidearm in hand'
 
-        $shot = Send-Stage "throwat who=$who at=player" -AllowFail
+        # Fired as in a fight, from some rooms off and out of their sight: at the far end of the
+        # mission they are not posed, and the game never brings the gun round to fire.
+        [void](Send-Stage "pose who=$who")
+        $hidden = Send-Stage "hide who=player from=$who min=900 max=3000" -AllowFail
+        Write-Host "info the player waits out of their sight ($($hidden.Message))"
+        Start-Sleep -Seconds 2
+        # Some of them have flashbangs of their own, which they would throw before this.
+        $shot = Send-Stage "throwat who=$who at=player with=launcher" -AllowFail
         Assert-That $shot.Ok "they can be told to fire it ($($shot.Message))"
         Start-Sleep -Seconds 12
         $log = @(Get-SessionLog)
         $log -match 'TACTICS .*(fires a launcher|the launcher fired|does not get it away)|went off at' |
             Select-Object -First 6 | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
-        Assert-That (@($log -match 'TACTICS .*the launcher fired').Count -ge 1) 'the launcher fires'
+        # The round itself: a suspect whom their own flashbang catches is never noted as done.
+        Assert-That (@($log -match 'TACTICS .*the launcher fired|through cover .*: aimed, 1 of 1 rounds').Count -ge 1) 'the launcher fires'
         Assert-That (@($log -match 'TACTICS .*does not get it away').Count -eq 0) 'and nothing stops it'
         $after = @(Get-Characters | Where-Object { $_.id -eq $who })
         Write-Host "info afterwards they hold $($after[0].weapon)"

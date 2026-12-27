@@ -14,6 +14,7 @@
 #include "game.h"
 #include "hook.h"
 #include "log.h"
+#include "movement.h"
 #include "natives.h"
 #include "orders.h"
 #include "rooms.h"
@@ -427,6 +428,7 @@ MoveFn g_move = nullptr;
 
 void __fastcall MoveDetour(SDK::USWATManager* manager, std::uint8_t team, const SDK::FVector* at) {
     __try {
+        if (at) movement::TeamMoved(team, game::ToCore(*at));
         if (Cfg().trace && at) Log("Officers: team %d, Move To %.0f,%.0f,%.0f", team, at->X, at->Y, at->Z);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Fault();
@@ -493,6 +495,7 @@ std::string Clearing(const SDK::UBaseActivity* activity, const Officer* officer)
 
 void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamType team, int type) {
     if (one) {
+        movement::Ordered(one);
         g_orders.One(Id(one), marked, type);
         return;
     }
@@ -500,6 +503,7 @@ void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamTy
     std::vector<Following::Officer> members;
     for (Officer* officer : manager->SwatAI) {
         if (game::IsAlive(officer) && (team == SDK::ETeamType::TT_SQUAD || officer->GetTeam() == team)) {
+            movement::Ordered(officer);
             members.push_back(Id(officer));
         }
     }

@@ -8,8 +8,6 @@
 // hitboxes, sockets, attachments and eyes to the bones, so everything moves together.
 #pragma once
 
-#include <cstdint>
-
 #include <neoai/core.h>
 
 #include "sdk.h"
@@ -41,12 +39,8 @@ struct State {
     Upright upright[2];  // standing, crouched
     float x = 0, z = 0;  // where the lean is now
     double at = -1;      // game time x and z were last advanced
-    bool held = false;   // the game's fields and the mesh's tick settings are ours
+    bool held = false;   // the game's fields are ours, and the mesh is kept posed
     double takenAt = -100, wakeUntil = -100;  // see Wake
-    std::uint8_t savedTickOption = 0;
-    bool savedRateOptimisation = false;
-    bool savedTickEnabled = true;
-    float savedTickInterval = 0;
 };
 
 // Where the body would be if the character leaned that way, worked out from its own

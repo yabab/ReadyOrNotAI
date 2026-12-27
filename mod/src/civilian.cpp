@@ -426,7 +426,7 @@ void StartExit(SDK::UWorld* world, Agent& agent, double now) {
     const Vec3 side = rooms::SideOf(rooms::Get(world), exit, room, kDoorSide);
     StopWalk(agent);
     s.spot = {side.x, side.y, agent.location.z - Half(agent)};
-    s.bestWalk = Flat(agent.location, s.spot);
+    s.bestWalk = Flat(agent.location, s.spot) * 1.5f;  // the way there turns; for the time allowed
     s.refuge = Refuge::None;
     s.exit = exit;
     s.kicking = false;
@@ -435,6 +435,24 @@ void StartExit(SDK::UWorld* world, Agent& agent, double now) {
     if (Cfg().trace || Cfg().stage) {
         Log("civilian %s: the only way out is locked, going to kick it", game::Name(agent.actor).c_str());
     }
+}
+
+void LogStuck(SDK::UWorld* world, const Agent& agent);
+bool OpenDoorAhead(SDK::UWorld* world, const Agent& agent);
+
+// A walk that has stopped: an unlocked door in the way is opened, and the walk asked for again.
+// False when there is nothing more to try.
+bool WalkAgain(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.civ;
+    if (now > s.deadline) return false;
+    if (!OpenDoorAhead(world, agent) && !neoai::WalkOn(s.reissues, game::Distance(agent.location, s.toldAt))) {
+        return false;
+    }
+    s.toldAt = agent.location;
+    activities::Finish(agent, s.walk);
+    Walk(agent);  // once more, with nothing around the move
+    s.movedAt = now;
+    return true;
 }
 
 // On the way to the locked door, or at it.
@@ -464,7 +482,10 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
         }
         s.urgency = Urgency::Run;
         if (Speed2d(agent.velocity) > 20) s.movedAt = now;
-        if (now > s.deadline || now - s.movedAt > 2.5) EndExit(agent);
+        if (now > s.deadline || now - s.movedAt > 2.0) {
+            if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
+            if (!WalkAgain(world, agent, now)) EndExit(agent);
+        }
         return;
     }
     Focus(agent, way->middle);
@@ -484,6 +505,10 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
     ++s.kicks;
     s.landed = false;
     s.exitAt = now;
+    if (Cfg().trace || Cfg().stage) {
+        Log("civilian %s: kick %d of %d at the door (chance %.2f, never %d)", game::Name(agent.actor).c_str(), s.kicks,
+            kKicks, way->door->DoorKickSuccessChance, static_cast<int>(way->door->bKickAlwaysFails));
+    }
 }
 
 // Takes up a new state.
@@ -538,6 +563,16 @@ void LogStuck(SDK::UWorld* world, const Agent& agent) {
         game::Name(agent.actor).c_str(), static_cast<int>(agent.actor->IsTableMontagePlayingByName(cower)),
         doing ? game::ClassName(doing).c_str() : "-", static_cast<int>(brain->GetMoveStatus()),
         std::hypot(agent.velocity.x, agent.velocity.y), static_cast<int>(game::Awake(world, agent.actor)));
+    // What could be holding the walk: no speed, an animation, or something where it starts.
+    auto* legs = agent.actor->CharacterMovement;
+    auto* montage = agent.actor->GetCurrentMontage();
+    auto* path = brain->GetPathFollowingComponent();
+    const Vec3 next = game::IsAlive(path) ? game::ToCore(path->GetPathDestination()) : Vec3{};
+    Log("civilian %s: at %.0f,%.0f,%.0f, path ends %.0f,%.0f,%.0f, top speed %.0f, movement mode %d, montage %s",
+        game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, agent.location.z, next.x, next.y, next.z,
+        game::IsAlive(legs) ? legs->GetMaxSpeed() : -1.0f,
+        game::IsAlive(legs) ? static_cast<int>(legs->MovementMode) : -1,
+        game::IsAlive(montage) ? game::Name(montage).c_str() : "-");
     if (!game::IsAlive(doing)) return;
     auto* activity = static_cast<const SDK::UBaseActivity*>(doing);
     Log("civilian %s: its activity: ours %d, started %d, paused %d, state %s, pause in combat %d, pause tracking %d",
@@ -611,14 +646,7 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
             if (Speed2d(agent.velocity) > 20) s.movedAt = now;
             if (now > s.deadline || now - s.movedAt > 2.0) {
                 if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
-                if (now <= s.deadline && (OpenDoorAhead(world, agent) ||
-                                          neoai::WalkOn(s.reissues, game::Distance(agent.location, s.toldAt)))) {
-                    // Once more, with nothing around the move.
-                    s.toldAt = agent.location;
-                    activities::Finish(agent, s.walk);
-                    Walk(agent);
-                    s.movedAt = now;
-                } else {
+                if (!WalkAgain(world, agent, now)) {
                     StopWalk(agent);
                     s.refuge = Refuge::Nowhere;
                     s.retryAt = now + kRetrySeconds;

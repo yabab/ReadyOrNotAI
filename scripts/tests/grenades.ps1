@@ -5,7 +5,7 @@
 #   grenades.ps1 -Map RoN_Bank_BarricadedSuspects_Core
 param(
     [string[]]$Map = @('RoN_Tower_BarricadedSuspects_Core', 'RoN_Island_BarricadedSuspects_Core',
-        'RoN_Club_BarricadedSuspects_Core', 'RoN_Hospital_BarricadedSuspects_Core')
+        'RoN_Club_BarricadedSuspects_Core', 'RoN_Hospital_BarricadedSuspects_Core?game=coop')  # else no AI there
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -31,7 +31,8 @@ foreach ($mission in $Map) {
         $givenRows = @($given | ForEach-Object { if ($_ -match 'grenades: \S+ \((\S+)\) carries') { $Matches[1] } })
 
         $due = @($suspects | Where-Object { $_.row -ne '-' -and -not @($_.row -split ',' | Where-Object { $listed -notcontains $_ }) })
-        $without = @($due | Where-Object { $_.armed -eq '1' -and $_.carries -notmatch 'Grenade' })
+        # One of them may have been given a launcher instead: it is one or the other.
+        $without = @($due | Where-Object { $_.armed -eq '1' -and $_.carries -notmatch 'Grenade|Launcher' })
         $wrong = @($givenRows | Where-Object { $listed -notcontains $_ })
         Write-Host ("info {0} suspects; {1} from listed entries; {2} handed a grenade by NeoAI" -f
             $suspects.Count, $due.Count, $given.Count)

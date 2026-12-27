@@ -49,6 +49,9 @@ struct State {
     bool unseen = false;  // too far for the game to walk: deadline is when they would be there
     bool focused = false;
     bool strayed = false;  // their eyes have been taken off it, and logged
+    bool squared = false;  // walking the last step onto the spot, for room before the gun
+    bool strafed = false;  // put into the fighting stance by us, for the gun to be raised
+    double armedAt = -100; // last asked to draw the gun they had put away
 };
 
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.

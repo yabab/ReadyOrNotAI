@@ -394,6 +394,7 @@ struct Tuning {
         PerSkill throwAge{2, 4, 8, 8, 8};
         PerSkill throwChance{0.25f, 0.35f, 0.6f, 0.8f, 0.8f};  // per time it is weighed
         float throwUncertaintyCm = 250.0f;
+        float throwRoomUncertaintyCm = 500.0f;  // ahead of going through a door: a flash fills the room
         float throwMinCm = 600.0f;
         float throwMinUntrainedCm = 300.0f;
         float throwMaxCm = 2000.0f;
