@@ -95,9 +95,11 @@ function Invoke-Burst([int]$Id, [string]$Bone, [double]$Secs) {
     [void](Stage "aimat who=$Id bone=$Bone")
     [void](Stage 'refill who=player')
     [void](Stage "ammo who=player row=$($script:row)")
+    [void](Stage 'set who=player selector=auto')
     $from = Get-LogMark
     $reply = (Stage "trigger secs=$Secs").Message
     Start-Sleep -Milliseconds 600
+    [void](Stage 'set who=player selector=single')
     $script:left = if ($reply -match 'rounds=(\d+)') { [int]$Matches[1] } else { 0 }
     @(Get-Lines $from "\] wound: victim=$Id " | ForEach-Object { ConvertFrom-Wound $_ })
 }
@@ -154,10 +156,8 @@ function Get-Struck([int]$Id, [string[]]$Bones) {
 
 # A burst at somebody, and single rounds after it for what it left, until they are dead.
 function Invoke-Kill([int]$Id, [string[]]$Bones) {
-    [void](Send-Stage 'set who=player selector=auto')
     $hits = @(Invoke-Burst $Id $Bones[0] 0.25)
     Write-Host "note burst at $($Bones[0]): $script:left rounds left the gun"
-    [void](Send-Stage 'set who=player selector=single')
     foreach ($n in 1..8) {
         if ((Get-Sheet $Id).status -eq '4') { break }
         $hits += @(Invoke-Shot $Id $Bones[$n % $Bones.Count])
@@ -349,7 +349,7 @@ try {
     Assert-That ([int]$counted.arrested -eq [int]$totals.arrested + 1 -and [int]$counted.killed -eq [int]$totals.killed - 1) "counted as arrested, not killed ($($counted.arrested) arrested, $($counted.killed) killed)"
     Assert-That ($counted.penalties -eq $totals.penalties) "no penalty comes with it ($($counted.penalties))"
     Set-Weapon 'Primary_M4A1' '556x45FMJ'
-    $third = @(Get-Struck $d @('calf_RI', 'spine_2', 'calf_LE', 'head'))
+    $third = @(Get-Struck $d @('calf_RI', 'spine_2', 'calf_LE'))
     $sheet = Get-Sheet $d
     $totals = Get-Totals
     Test-Killed $third 'a third kills them in the zipcuffs'
