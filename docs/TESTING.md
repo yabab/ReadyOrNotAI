@@ -323,8 +323,10 @@ of it, posting your bound keys to the game's window only; to look for yourself:
 1. Look at the handle of a shut door: under `Open` a second line, `Hold <key> to Pull Door Open`. Tap the
    key: it swings away from you as ever, when the key comes up. Close it. Hold the key: you step
    back if you have to, and it comes towards you.
-2. Look at the panel: `Peek` and `Pull Door Ajar`. On a locked-looking door you have not checked yet
-   there is only `Check Lock` under `Peek`; after the check the pull peek is there.
+2. Look at the panel: `Peek` and `Pull Door Ajar`. On a door whose lock you have not checked, also
+   `Double tap <key> to Check Lock`. Tap twice: the handle is tried and the door does not move.
+   Tap once: it peeks, a quarter of a second after the key comes up. If your double taps come out
+   as peeks, raise `[Doors] DoubleTapSeconds`.
 3. Listen and watch: does the step back feel right, and do the handle and your hands look right
    as the door comes? (The game's own animation is for pushing.)
 
@@ -405,7 +407,7 @@ the number of steps that failed:
 | `launchers.ps1` | not timed | one soldier in a mission gets a launcher and a pistol, loses their long guns, and can fire it |
 | `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
-| `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear; no pull line on Close, a one-way door, an unchecked lock or with the mod off; an officer walks through a pulled door and closes it |
+| `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear, a double tap checks the lock and moves nothing; no pull line on Close, a one-way door or with the mod off, where Check Lock is the game's hold again; an officer walks through a pulled door and closes it |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |
