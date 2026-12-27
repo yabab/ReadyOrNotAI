@@ -193,3 +193,36 @@ are under "Found in live play".
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
 **Untried:** the order menus have only been tried with keyboard and mouse.
+
+## Where the live-play items stand (2026-12-27, merged on `suspect-tactics`)
+
+The items in order, as listed under "Found in live play". "Seen" means staged in the game on the
+branch that did the work. **The merged build has passed its 21 unit test groups and has not run in
+the game at all.** You asked for other maps than Valley of the Dolls ("that map doesn't have all of
+the level design features the game has").
+
+| # | item | where it stands |
+| --- | --- | --- |
+| 1 | Focus and Cover | The two differ in the game's code, so both stay |
+| 2 | Move to Exit | Fixed: NeoAI's own forced surrender left civilians stuck. Seen on Valley only |
+| 3 | Menu titles | Done; the order checks have still to confirm it |
+| 4 | Order flash in yellow | Done; same |
+| 5 | Swap With codenames | Done; same |
+| 6 | Fall In secures nothing | Seen on Meth, Hospital, Dealer |
+| 7 | Shield after Equip | Seen on Valley, Meth, Dealer |
+| 8 | Move To past a threshold | Seen on Hospital, Dealer. The last Meth run failed (one officer turned back); its fix has never run |
+| 9 | Codename voice lines | Built, switched off (`CodenameVoice=0`), English only, nobody has heard it |
+| 10 | AP and JHP | Third AP round kills, seen in torso and legs (arm only: not shown). One or two in limbs put down more often than they kill (tallied). The same third-round rule for JHP has not run |
+| 11 | Hold to pull, and double tap to check a lock | Seen on Tower (71/0), Hospital; Wet Market and Port with 2 failures each from the check's own door reset, since fixed |
+| 12 | Move, Clear through a passageway | Clears on Meth, Dealer, Hospital finished once the officers stopped stepping aside. Your exact case (three waiting) was not reproduced |
+| 13 | Company lowers stress | Suspects: passes `surrender.ps1`. Civilians' share not run |
+| 14 | A lone officer's follow-up | Seen on Meth, Hospital, Dealer |
+| 15 | Search Room, Area, and Search and Secure | Room and Area seen on Meth, Dealer, Hospital (2 of 4 officers there). Search and Secure at a real level end not shown |
+| 16 | Suspect ambushes | Seen on Tower (19 of 21 in place). Wet Market and Pier only on an older build, with aim faults |
+| 17 | Surrender by difficulty | Passes `surrender.ps1`. Whether HARD is stubborn enough is yours to judge |
+| 18 | Battle rifle limb damage | Seen on legs; arms by unit test only |
+| 19 | More kinds force locked doors | Seen on Tower; Wet Market in part; Pier not run |
+
+**Still to run in the game:** `officers.ps1 -Only moveto` (Meth, Dealer, Hospital), `wounds.ps1`
+(Tower), `civorders.ps1` and `civrefuge.ps1` (Tower, Hospital), `ambush.ps1` and `breach.ps1` (Wet
+Market, Pier), then everything under "What is left" on the merged build.
