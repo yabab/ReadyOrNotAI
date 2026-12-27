@@ -63,6 +63,15 @@ TEST(civilian, the_untouchable_are_left_alone) {
     }
 }
 
+TEST(civilian, giving_up_is_for_good) {
+    CHECK(!GivenUp(false, false, false, false));
+    CHECK(GivenUp(false, true, false, false));  // to a shout, the game's doing
+    CHECK(GivenUp(false, false, true, false));  // tied
+    CHECK(GivenUp(false, false, false, true));  // told to by NeoAI
+    // An order to leave takes the surrender off them in the game's eyes; not in NeoAI's.
+    CHECK(GivenUp(true, false, false, false));
+}
+
 TEST(civilian, a_police_shout_comes_first) {
     for (const Temperament temperament : kAll) {
         CivilianInputs in = Nothing(temperament);
@@ -299,6 +308,15 @@ TEST(civilian, a_way_that_keeps_off_the_danger_wins) {
     // The same length, the same end: one bends towards the danger, one away from it.
     CHECK_OP(RefugeScore({start, {1600, 300, 0}, {1300, 600, 0}}, false, false, danger, flee), >,
              RefugeScore({start, {1000, 300, 0}, {1300, 600, 0}}, false, false, danger, flee));
+}
+
+TEST(civilian, a_stalled_walk_goes_on_while_it_gets_somewhere) {
+    int told = 0;
+    CHECK(WalkOn(told, 0));      // stopped where they set off: told once more
+    CHECK(!WalkOn(told, 20));    // still there: the spot is given up
+    CHECK(WalkOn(told, 160));    // they got somewhere (a door took the move off them)
+    CHECK(!WalkOn(told, 40));
+    CHECK(WalkOn(told, 400));
 }
 
 TEST(civilian, the_search_goes_on_while_nothing_will_do) {

@@ -116,6 +116,9 @@ struct Agent {
     double targetedAt = -100;  // last time their targeting component ticked (targeting.cpp)
     bool surrenderLatched = false;
     float surrenderOdds = 0;
+    // A civilian who has given up once (neoai::GivenUp): the player's to order about, and
+    // left to the game, also while an order has them walking and no longer "surrendered".
+    bool gaveUp = false;
 
     // Shooting.
     neoai::ActorId targetId = 0;

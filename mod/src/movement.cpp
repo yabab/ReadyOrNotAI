@@ -105,9 +105,11 @@ float Half(const Agent& agent) {
     return game::IsAlive(capsule) ? static_cast<float>(capsule->GetScaledCapsuleHalfHeight()) : 90.0f;
 }
 
-// Whether their legs are theirs: not down, given up, or in somebody's hands.
+// Whether their legs are theirs: not down, given up, or in somebody's hands. A civilian who
+// gave up stays the player's to order: a step, a crouch or a speed of NeoAI's would take the
+// order off them.
 bool Free(const Agent& agent) {
-    if (!agent.ai || !agent.Active()) return false;
+    if (!agent.ai || !agent.Active() || agent.gaveUp) return false;
     auto* actor = agent.actor;
     if (actor->IsBeingArrested() || actor->IsBeingCarried() || actor->IsEscorted()) return false;
     if (auto* cybernetic = Cybernetic(agent)) {

@@ -27,6 +27,7 @@ enum class Refuge { None, Searching, Going, There, Nowhere };
 struct State {
     neoai::Temperament temperament = neoai::Temperament::Freezer;
     bool picked = false;
+    bool letGo = false;               // the game's actions told to give way, once given up
     int forced = -1;                  // a temperament a test set
     neoai::CivilianDecision decision;
     neoai::CivilianInputs inputs;     // what it was made from
@@ -55,7 +56,8 @@ struct State {
     activities::Given walk;
     bool walking = false;
     double deadline = 0, movedAt = 0;
-    int reissues = 0;
+    int reissues = 0;                 // times told to walk on from toldAt (neoai::WalkOn)
+    neoai::Vec3 toldAt;
     double retryAt = 0;
 
     // Breaking out through a locked door ([Breach] Civilians): that way of rooms.h, or -1.

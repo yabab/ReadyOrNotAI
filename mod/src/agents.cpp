@@ -22,6 +22,9 @@ void ReadState(Agent& agent) {
     agent.health = maximum > 0 ? std::clamp(actor->GetCurrentHealth() / maximum, 0.0f, 1.0f) : 1.0f;
     agent.down = actor->IsDeadOrUnconscious() || actor->IsIncapacitated();
     agent.compliant = actor->IsSurrendered() || actor->IsArrested();
+    if (agent.role == neoai::Role::Civilian) {
+        agent.gaveUp = neoai::GivenUp(agent.gaveUp, actor->IsSurrendered(), actor->IsArrested(), agent.surrenderLatched);
+    }
 }
 
 }  // namespace

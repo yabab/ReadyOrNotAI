@@ -1166,7 +1166,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         return true;
     }
     const bool known = c.verb == "cover" || c.verb == "give" || c.verb == "doing" || c.verb == "throwat" ||
-                       c.verb == "firethrough" || c.verb == "activity" || c.verb == "exitpath";
+                       c.verb == "firethrough" || c.verb == "activity" || c.verb == "exitpath" || c.verb == "actions";
     if (!known) return false;
     Agent* who = Named(roster, c.Text("who", "player"));
     if (!who) return Reply(c, "fail", "no such character"), true;
@@ -1207,6 +1207,36 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
             kit::Refill(static_cast<SDK::ABaseMagazineWeapon*>(actor));
         }
         Reply(c, "ok", "given=%s", game::ClassName(actor).c_str());
+    } else if (c.verb == "actions") {
+        // The game's decision system's own actions for them: the flags each keeps and the gait
+        // it asks for. abort=1 asks each of them to give way.
+        SDK::ACyberneticController* brain = BrainOf(*who);
+        if (!brain) return Reply(c, "fail", "no controller"), true;
+        const bool abort = c.Number("abort", 0) != 0;
+        struct Ask {
+            SDK::UAIAction* action;
+            bool abort;
+            SDK::FName style;
+        };
+        int count = 0;
+        for (int i = 0; i < std::min(brain->CustomActions.Num(), 64); ++i) {
+            SDK::UAIAction* action = brain->CustomActions[i];
+            if (!game::IsAlive(action)) continue;
+            Ask ask{action, abort, {}};
+            AsTheGame(
+                [](void* context) {
+                    auto* a = static_cast<Ask*>(context);
+                    a->style = a->action->GetMoveStyleOverride();
+                    if (a->abort) a->action->AbortAction();
+                },
+                &ask);
+            std::uint8_t flags = 0;
+            std::memcpy(&flags, reinterpret_cast<const std::uint8_t*>(action) + 0x48, sizeof flags);
+            Reply(c, "item", "name=%s flags=%02x style=%s", game::ClassName(action).c_str(), flags,
+                  ask.style.ToString().c_str());
+            ++count;
+        }
+        Reply(c, "ok", "actions=%d", count);
     } else if (c.verb == "doing") {
         // What the game has them at, for the probes.
         SDK::ACyberneticController* brain = BrainOf(*who);
@@ -1228,8 +1258,32 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         // shipping code keeps them after the flags).
         float surrenderedFor = 0;
         std::memcpy(&surrenderedFor, reinterpret_cast<const std::uint8_t*>(who->actor) + 0x1228, sizeof surrenderedFor);
+        // The walk itself: the path follower's state, how the body is moving, and where the
+        // activity is bound (its state and location, as the shipping code keeps them).
+        char walk[180] = "move=- mode=- max=- acts=- goal=-";
+        if (brain) {
+            auto* movement = who->actor->CharacterMovement;
+            std::uint8_t state = 0, flags = 0, more = 0;
+            float wait = 0;
+            SDK::FVector goal{};
+            if (game::IsAlive(activity)) {
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(activity);
+                std::memcpy(&wait, bytes + 0xa8, sizeof wait);
+                std::memcpy(&flags, bytes + 0xe8, sizeof flags);
+                std::memcpy(&more, bytes + 0xe9, sizeof more);
+                std::memcpy(&state, bytes + 0x1dc, sizeof state);
+                std::memcpy(&goal, bytes + 0x130, sizeof goal);
+            }
+            const neoai::Vec3 to = game::ToCore(goal);
+            std::snprintf(walk, sizeof walk,
+                          "move=%d mode=%d max=%.0f acts=%d goal=%.0f,%.0f,%.0f wait=%.1f flags=%02x%02x lock=%d",
+                          static_cast<int>(brain->GetMoveStatus()),
+                          game::IsAlive(movement) ? static_cast<int>(movement->MovementMode) : -1,
+                          game::IsAlive(movement) ? movement->MaxWalkSpeed : 0.0f, static_cast<int>(state), to.x, to.y,
+                          to.z, wait, flags, more, static_cast<int>(who->actor->bMovementLocked));
+        }
         Reply(c, "ok", "activity=%s aware=%d queued=%d combatMove=%s montage=%s held=%s stunned=%d flashStun=%d "
-              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s surr=%d complete=%d for=%.1f",
+              "blinded=%d health=%.2f fired=%d pos=%.0f,%.0f,%.0f dest=%s surr=%d complete=%d for=%.1f %s",
               game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
               brain ? static_cast<int>(brain->GetAwarenessState()) : -1,
               brain ? brain->ActivityQueue.Num() : 0, game::IsAlive(move) ? game::ClassName(move).c_str() : "-",
@@ -1238,7 +1292,7 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
               static_cast<int>(who->actor->IsStunnedWith(SDK::EStunType::ST_Flash)), static_cast<int>(who->Blinded()),
               who->health, who->fired, who->location.x, who->location.y, who->location.z, dest,
               static_cast<int>(who->actor->bSurrendered), static_cast<int>(who->actor->bSurrenderComplete),
-              surrenderedFor);
+              surrenderedFor, walk);
     } else if (c.verb == "exitpath") {
         // Where "Move To Exit" takes them from here, and the way the game finds to it, with its
         // own filter for that order and without.

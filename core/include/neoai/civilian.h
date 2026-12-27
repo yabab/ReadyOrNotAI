@@ -40,6 +40,13 @@ enum class CivilianState {
 };
 const char* CivilianStateName(CivilianState state);
 
+// Whether a civilian has given up for good: `before`, or by now surrendered or restrained, or
+// told to by NeoAI. From then on they are the player's to order about ("Move To Exit", "Move
+// To", "Turn Around"), though the game stops counting them as surrendered once they are on an
+// order, and NeoAI leaves them to the game: whatever of its own moves or stops them would take
+// the order off them.
+bool GivenUp(bool before, bool surrendered, bool arrested, bool told);
+
 // Ages in seconds since this civilian last sensed it, negative for never; distances to
 // where they sensed it, never to where it is now.
 struct CivilianInputs {
@@ -81,6 +88,12 @@ RefugeLimits RefugeFor(const CivilianDecision& decision);
 // Whether enough spots have been weighed: `tries` of them once one will do, three times
 // that while none will.
 bool RefugeSearchDone(int tried, int tries, bool found);
+
+// A walk to a refuge that has stalled: whether to tell them to walk on rather than give the
+// spot up. A door opened on the way takes the move off them, so they are told again each time
+// they have got somewhere (`headway`, cm from where they were last told); from one place,
+// once. `toldHere` counts the tellings from there and is kept by the caller.
+bool WalkOn(int& toldHere, float headway);
 
 // Why a spot was passed over.
 enum class RefugeRefusal { None, NoWay, Taken, InSight, TooNear, TooFar, NoFarther, PastDanger };
