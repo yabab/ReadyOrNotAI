@@ -343,16 +343,23 @@ bool DealtWith(const SDK::UObject* thing) {
            game::IsA(thing, SDK::ACoverLandmark::StaticClass());
 }
 
+// A test parks the characters it wants out of the way far under the level (stage.cpp): an
+// officer sent to one would stand there for good.
+bool Parked(const SDK::UObject* thing) {
+    return Cfg().stage && game::IsA(thing, SDK::ACyberneticCharacter::StaticClass()) &&
+           game::Location(static_cast<const SDK::AActor*>(thing)).z < -15000.0f;
+}
+
 void PassOver(std::uint8_t* search) {
     __try {
         if (!Active() || !Cfg().searchPassesOver) return;
         const Array list = Read<Array>(search, kSearchList);  // the search's own copy
         auto** things = static_cast<SDK::UObject**>(list.data);
         for (int i = 0; i < list.num; ++i) {
-            if (game::IsAlive(things[i]) && !DealtWith(things[i])) things[i] = nullptr;
+            if (game::IsAlive(things[i]) && (!DealtWith(things[i]) || Parked(things[i]))) things[i] = nullptr;
         }
         const auto* target = Read<SDK::UObject*>(search, kSearchTarget);
-        if (game::IsAlive(target) && !DealtWith(target)) {
+        if (game::IsAlive(target) && (!DealtWith(target) || Parked(target))) {
             std::memset(search + kSearchTarget, 0, sizeof target);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
