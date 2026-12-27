@@ -189,6 +189,8 @@ try {
 
     Write-Host '--- battle rifle limbs'
     Set-Setting 'Features' 'BattleRifleLimbs' 1
+    # From here AP opens no artery, so that a target lives through a change of weapon.
+    Set-Setting 'Features' 'Wounds' 1
     $b = Get-Fresh 100000 -AnyArmour
     $hits = @(Get-Shot $b $leg 'leg')
     $more = $hits | Where-Object { $_.area -eq 'leg' } | Select-Object -First 1
@@ -200,7 +202,6 @@ try {
     Remove-Target $b
 
     Write-Host '--- armour-piercing rounds'
-    Set-Setting 'Features' 'Wounds' 1
     Set-Setting 'Wounds' 'ApLimbHitsToDown' 0
     $c = Get-Fresh 100000 -AnyArmour
     Set-Weapon 'Primary_M14' '762x51FMJ'
