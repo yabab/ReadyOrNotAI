@@ -58,7 +58,12 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     $first = $Room.ways[0]
     [void](Stage 'release')
     [void](Stage "teleport who=$($Civilian.id) pos=$($first.mine)")
-    [void](Stage "teleport who=player pos=$($first.beyond)")
+    # The shot comes from across the way: heard, the civilian kept awake, and not so close
+    # that they stand frozen.
+    $here = Point $first.mine
+    $from = @($script:points | Where-Object { $g = Gap (Point $_) $here; $g -gt 1100 -and $g -lt 1800 } |
+            Select-Object -First 1)
+    [void](Stage "teleport who=player pos=$(if ($from) { $from[0] } else { $first.beyond })")
     [void](Stage "civ who=$($Civilian.id) temper=runner reset=1")
     Start-Sleep -Milliseconds 1800   # the game wakes those the player is near
     # Calm when the shot comes: one already frightened stiff stays where they are.
@@ -75,9 +80,10 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     }
     Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}; a door gave {3}" -f `
         $Civilian.id, $Room.ways.Count, $went, $gave)
-    if (-not $went) {
+    if (-not $went -or ($Expect -and -not $gave)) {
         Write-Host "    $((Stage "civ who=$($Civilian.id)").Message)"
         Write-Host "    civilian at $((Fields "state who=$($Civilian.id)").pos), put at $($first.mine); player at $((Fields 'state who=player').pos)"
+        foreach ($line in @(Get-Lines 0 "civilian $((Get-Name $Civilian.id))") | Select-Object -Last 8) { Write-Host "    $line" }
     }
     return [pscustomobject]@{ went = $went; gave = $gave }
 }
@@ -89,7 +95,7 @@ function Hear-Locked([int]$Who, $Door, [double]$Seconds = 14) {
     if (-not (Lock-Door $Door.id)) { return $null }
     if (-not (Stage "atdoor who=$Who id=$($Door.id) side=1 dist=130 nav=1").Ok) { return $null }
     if (-not (Stage "atdoor who=player id=$($Door.id) side=-1 dist=250 nav=1").Ok) { return $null }
-    [void](Stage "set who=$Who health=1 stress=-1")
+    [void](Stage "set who=$Who health=1 stress=0")   # calm enough to push on
     [void](Stage "face who=$Who at=player")
     Start-Sleep -Milliseconds 1800
     $name = Get-Name $Who
@@ -122,7 +128,12 @@ try {
     $everyone = @(Get-Characters | Where-Object { $_.role -ne 'player' -and $_.down -eq '0' })
     $rooms = @(foreach ($c in $everyone) { [pscustomobject]@{ who = [int]$c.id; ways = @(Get-Ways $c.id) } })
     $civilians = @($everyone | Where-Object { $_.role -eq 'civilian' })
-    $closed = @($rooms | Where-Object { $_.ways.Count -and -not @($_.ways | Where-Object { [int]$_.door -lt 0 }).Count })
+    $script:points = @($rooms | ForEach-Object { $_.ways } | ForEach-Object { $_.mine; $_.beyond })
+    # Rooms with doors all round, those farthest from any suspect first: a gunman close by
+    # is another matter to a civilian.
+    $gunmen = @($everyone | Where-Object { $_.role -eq 'suspect' } | ForEach-Object { , (Point $_.pos) })
+    $closed = @($rooms | Where-Object { $_.ways.Count -and -not @($_.ways | Where-Object { [int]$_.door -lt 0 }).Count } |
+            Sort-Object -Descending { $at = Point $_.ways[0].mine; ($gunmen | ForEach-Object { Gap $at $_ } | Measure-Object -Minimum).Minimum })
     Write-Host "$Map`: $($civilians.Count) civilians, $($closed.Count) rooms with doors all round"
 
     if ($civilians.Count -and $closed.Count) {
@@ -164,12 +175,16 @@ try {
     Write-Host "doors to try: $($single.Count) single, $($double.Count) double"
 
     $count = Initialize-Cast
+    # Nobody's VIP forces a door.
+    Remove-Suspect @($everyone | Where-Object { $_.archetype -match 'VIP' } | ForEach-Object { [int]$_.id })
     Assert-That ($count -ge 1) "there are suspects to stage with ($count)"
     Assert-That ($doors.Count -ge 1) "there are doors to stage at ($($doors.Count))"
 
     $pushed = [System.Collections.Generic.List[int]]::new()
+    $reached = [System.Collections.Generic.List[object]]::new()   # doors somebody came to
     $forced = 0; $gave = 0; $doubleForced = 0; $doubleGave = 0
-    # A door with another way round it is gone round, so it takes a few.
+    # A door with another way round it is gone round, so it takes a few: a double door not
+    # forced goes to the back of its line for the next suspect.
     for ($i = 0; $i -lt 40 -and ($forced -lt 4 -or ($double.Count -and $doubleForced -lt 1)); $i++) {
         $who = Get-Suspect -Again
         if ($null -eq $who) { break }
@@ -180,7 +195,8 @@ try {
         elseif ($single.Count) { $door = $single.Dequeue() }
         else { break }
         $r = Hear-Locked $who $door
-        if (-not $r -or -not $r.forced) { continue }
+        if ($r -and $r.entry) { $reached.Add($door) }
+        if (-not $r -or -not $r.forced) { if ($r -and $door.double) { $double.Enqueue($door) }; continue }
         $forced++
         $pushed.Add($who)
         if ($r.gave) { $gave++ }
@@ -195,11 +211,13 @@ try {
 
     Set-Setting 'Breach' 'Kick' 'none'
     Set-Setting 'Breach' 'Shotgun' 'none'
-    $held = 0; $wrong = 0
-    foreach ($who in @($pushed) + @($pushed)) {
-        if ($held -ge 2 -or -not $single.Count) { break }
-        $r = Hear-Locked $who ($single.Dequeue())
+    $held = 0; $wrong = 0; $n = 0
+    # The doors somebody has already come to, then the rest.
+    foreach ($door in @($reached) + @($doors)) {
+        if ($held -ge 2 -or $n -ge 16 -or -not $pushed.Count) { break }
+        $r = Hear-Locked $pushed[$n % $pushed.Count] $door
         if (-not $r) { continue }
+        $n++
         if ($r.forced -or $r.gave) { $wrong++ }
         elseif ($r.entry -eq 'hold') { $held++ }
     }
