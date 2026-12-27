@@ -181,6 +181,8 @@ are under "Found in live play".
   profile from shotguns; which seemingly deal a great deal of damage to limbs.
 - Some soldier archetypes can kick and breach locked doors, this should be possible for more
   suspect AI archetypes, maybe even some civilian archetypes.
+- (Added 2026-12-26.) The Hold command to pull the door in the Peek door spot is conflicting with
+  the check door lock command. Let's change the check door lock command to double tap.
 
 **Then:** fix what fails and run it again, merge `suspect-tactics` into `main`, rebuild, install.
 
