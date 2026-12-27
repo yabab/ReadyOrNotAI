@@ -318,8 +318,10 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 ## SWAT officers
 
 What should happen is in [design.md](design.md), "SWAT officers". `scripts\tests\officers.ps1`
-checks it (`-Only alone,shield` for some of it; `-Stock` also does the orders with NeoAI off, to
-compare). To look for yourself:
+checks it (`-Only alone,shield` for some of it; `-Map` for another level; `-Stock` also does the
+orders with NeoAI off, to compare). The check keeps the player behind the squad and out of its
+way, and counts a result as not staged if the player was in an officer's way at any look; run it
+on several maps. To look for yourself:
 
 1. `Fall In` next to someone who has given up: nobody cuffs them or picks anything up. Order it by
    name (`Restrain`) and they do.

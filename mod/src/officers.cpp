@@ -439,6 +439,31 @@ neoai::Vec3 VectorAt(const void* object, std::size_t at) {
     return game::ToCore(Read<SDK::FVector>(object, at));
 }
 
+// What an officer's body is inside, so that one who does not walk can be told apart from one
+// who cannot: "actor/component", or "-".
+std::string Inside(SDK::UWorld* world, Officer* officer) {
+    auto* capsule = officer->CapsuleComponent;
+    if (!game::IsAlive(capsule)) return "-";
+    SDK::AActor* self = officer;
+    const SDK::TArray<SDK::AActor*> ignore(&self, 1, 1);
+    SDK::FVector from = officer->K2_GetActorLocation(), to = from;
+    to.Z += 0.5f;
+    SDK::FHitResult hit{};
+    SDK::FLinearColor none{};
+    static const SDK::FName pawn = game::MakeName(L"Pawn");
+    // Drawn in by 3 cm, so that what is only touched does not count.
+    if (!SDK::UKismetSystemLibrary::CapsuleTraceSingleByProfile(
+            world, from, to, capsule->GetScaledCapsuleRadius() - 3.0f, capsule->GetScaledCapsuleHalfHeight() - 3.0f,
+            pawn, false, ignore, SDK::EDrawDebugTrace::None, &hit, true, none, none, 0.0f) ||
+        !hit.bStartPenetrating) {
+        return "-";
+    }
+    const SDK::UPrimitiveComponent* component = hit.Component.Get();
+    if (!game::IsAlive(component)) return "something";
+    const SDK::UObject* owner = component->GetOwner();
+    return (game::IsAlive(owner) ? game::Name(owner) : "?") + "/" + game::Name(component);
+}
+
 // An officer's place in line and clearing stage while clearing a room: "place/stage".
 std::string Clearing(const SDK::UBaseActivity* activity, const Officer* officer) {
     if (!activity || !game::IsA(activity, SDK::UBreachAndClearActivity::StaticClass())) return "-";
@@ -562,17 +587,21 @@ std::vector<std::string> Report(SDK::UWorld* world) {
             if (game::IsAlive(object)) target = game::Name(object);
         }
         const SDK::UObject* held = officer->GetEquippedItem();
-        char line[640];
+        // Path following: 0 idle, 1 waiting, 2 paused, 3 moving.
+        const int walking = controller ? static_cast<int>(controller->GetMoveStatus()) : -1;
+        const SDK::FVector velocity = officer->GetVelocity();
+        const std::string inside = Inside(world, officer);
+        char line[768];
         snprintf(line, sizeof line,
                  "name=%s team=%d alone=%d pos=%s room=%d held=%s activity=%s queued=%d goal=%s order=%s "
-                 "securables=%d target=%s roomonly=%d clear=%s",
+                 "securables=%d target=%s roomonly=%d clear=%s move=%d speed=%.0f inside=%s",
                  game::Name(officer).c_str(), static_cast<int>(officer->GetTeam()),
                  static_cast<int>(g_orders.Alone(Id(officer))),
                  Where(at).c_str(), rooms::RoomOf(world, at),
                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-",
                  activity ? game::ClassName(activity).c_str() : "-", controller ? controller->ActivityQueue.Num() : 0,
                  goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly,
-                 Clearing(activity, officer).c_str());
+                 Clearing(activity, officer).c_str(), walking, std::hypot(velocity.X, velocity.Y), inside.c_str());
         out.push_back(line);
     }
     return out;

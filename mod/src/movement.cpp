@@ -505,6 +505,7 @@ bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
         s.lineSince = now;
         s.waitWay = way;
         ++g_tally.waits;
+        if (Cfg().trace) Log("movement: %s waits for a line of fire", game::Name(agent.actor).c_str());
     }
     if (now - s.lineSince < m.waitSeconds) {
         EndStep(agent);
