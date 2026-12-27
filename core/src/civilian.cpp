@@ -146,6 +146,11 @@ Temperament PickTemperament(bool hostile, std::uint64_t seed) {
     return Temperament::Defiant;
 }
 
+bool WalkOn(int& toldHere, float headway) {
+    if (headway > 100.0f) toldHere = 0;
+    return toldHere++ < 1;
+}
+
 bool GivenUp(bool before, bool surrendered, bool arrested, bool told) {
     return before || surrendered || arrested || told;
 }

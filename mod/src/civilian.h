@@ -55,7 +55,8 @@ struct State {
     activities::Given walk;
     bool walking = false;
     double deadline = 0, movedAt = 0;
-    int reissues = 0;
+    int reissues = 0;                 // times told to walk on from toldAt (neoai::WalkOn)
+    neoai::Vec3 toldAt;
     double retryAt = 0;
 };
 

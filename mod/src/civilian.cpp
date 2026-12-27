@@ -234,6 +234,7 @@ void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
     s.deadline = now + 6.0 + s.bestWalk / 120.0;
     s.movedAt = now;
     s.reissues = 0;
+    s.toldAt = agent.location;
     Order(world, agent);
 }
 
@@ -446,8 +447,9 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
             if (Speed2d(agent.velocity) > 20) s.movedAt = now;
             if (now > s.deadline || now - s.movedAt > 2.0) {
                 if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
-                if (s.reissues++ < 1 && now <= s.deadline) {
+                if (now <= s.deadline && neoai::WalkOn(s.reissues, game::Distance(agent.location, s.toldAt))) {
                     // Once more, with nothing around the move.
+                    s.toldAt = agent.location;
                     activities::Finish(agent, s.walk);
                     Walk(agent);
                     s.movedAt = now;

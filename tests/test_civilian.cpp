@@ -295,6 +295,15 @@ TEST(civilian, a_way_that_keeps_off_the_danger_wins) {
              RefugeScore({start, {1000, 300, 0}, {1300, 600, 0}}, false, false, danger, flee));
 }
 
+TEST(civilian, a_stalled_walk_goes_on_while_it_gets_somewhere) {
+    int told = 0;
+    CHECK(WalkOn(told, 0));      // stopped where they set off: told once more
+    CHECK(!WalkOn(told, 20));    // still there: the spot is given up
+    CHECK(WalkOn(told, 160));    // they got somewhere (a door took the move off them)
+    CHECK(!WalkOn(told, 40));
+    CHECK(WalkOn(told, 400));
+}
+
 TEST(civilian, the_search_goes_on_while_nothing_will_do) {
     CHECK(!RefugeSearchDone(15, 16, true));
     CHECK(RefugeSearchDone(16, 16, true));

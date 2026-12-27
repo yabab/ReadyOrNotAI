@@ -81,6 +81,12 @@ RefugeLimits RefugeFor(const CivilianDecision& decision);
 // that while none will.
 bool RefugeSearchDone(int tried, int tries, bool found);
 
+// A walk to a refuge that has stalled: whether to tell them to walk on rather than give the
+// spot up. A door opened on the way takes the move off them, so they are told again each time
+// they have got somewhere (`headway`, cm from where they were last told); from one place,
+// once. `toldHere` counts the tellings from there and is kept by the caller.
+bool WalkOn(int& toldHere, float headway);
+
 // Why a spot was passed over.
 enum class RefugeRefusal { None, NoWay, Taken, InSight, TooNear, TooFar, NoFarther, PastDanger };
 constexpr int kRefugeRefusals = 8;
