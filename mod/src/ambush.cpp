@@ -432,6 +432,7 @@ void Arrive(Agent& agent, double now) {
     State& s = agent.ambush;
     if (s.phase == Phase::Going) activities::Finish(agent, s.walk);
     Enter(agent, Phase::Holding, now);
+    s.strayed = false;
     ++g_tally.set;
     Note(agent, "in place %.0f cm from it, %.0f%% of them seen from there", Flat(s.spot, s.watch), s.shown * 100);
 }
@@ -551,10 +552,18 @@ void Hold(Agent& agent, double now) {
     // Held on the way every frame: the game turns them to whatever it makes of each noise. The
     // slack leaves placement's own point, a little above this one, alone.
     if (auto* controller = ControllerOf(agent)) {
-        if (!s.focused || game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) > kSameAim) {
-            s.focused = true;
-            controller->K2_SetFocalPoint(game::ToGame(s.watch));
+        const Vec3 looking = game::ToCore(controller->GetFocalPoint());
+        if (s.focused && game::Distance(looking, s.watch) <= kSameAim) return;
+        if (s.focused && !s.strayed) {  // once a wait: what took them off it, for the log
+            s.strayed = true;
+            const SDK::UObject* activity = controller->CurrentActivity;
+            const SDK::UObject* combat = controller->CombatActivity;
+            Note(agent, "eyes taken off the way, to %.0f,%.0f,%.0f (activity %s, combat %s)", looking.x, looking.y,
+                 looking.z, game::IsAlive(activity) ? game::ClassName(activity).c_str() : "-",
+                 game::IsAlive(combat) ? game::ClassName(combat).c_str() : "-");
         }
+        s.focused = true;
+        controller->K2_SetFocalPoint(game::ToGame(s.watch));
     }
 }
 

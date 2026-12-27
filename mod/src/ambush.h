@@ -48,6 +48,7 @@ struct State {
     int reissues = 0;
     bool unseen = false;  // too far for the game to walk: deadline is when they would be there
     bool focused = false;
+    bool strayed = false;  // their eyes have been taken off it, and logged
 };
 
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.
