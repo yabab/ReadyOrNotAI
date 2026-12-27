@@ -890,13 +890,17 @@ Rules in `core/src/wounds.cpp`, the game side in `mod/src/wounds.cpp`; numbers u
 `NeoAI.ini`. They change the player's rounds as they change everyone's, and Insert gives the game's
 back.
 
-**How the game decides.** By health and by "limb tickets".
+**How the game decides.** By health, and by arteries.
 
 * Health: at or under half of full, a suspect or civilian is incapacitated; at none, dead. Full was
-  380 for suspects and 200 for civilians on the mission measured. Incapacitated people did not
-  bleed out in the time watched (45 s and more).
-* Tickets: each arm and leg has 4, every round in it takes one, and whoever runs out is dead,
-  whatever their health. So four rifle rounds into one leg kill, and so do four pellets of a load.
+  380 for suspects and 200 for civilians on the missions measured. Incapacitated people did not
+  bleed out in the time watched (75 s).
+* Arteries: a round that passes near one in the neck, an upper arm or a thigh opens it, by a chance
+  on the ammunition (1.0 for both 7.62x51 rows), and they die that many seconds later whatever
+  their health, with their status unchanged until then: 8 s for an arm, 5 s for a thigh. So a shot
+  that left somebody wounded or incapacitated often killed them after all.
+* Each round in an arm or a leg also takes one of that limb's 4 "tickets". A limb with none left
+  did not kill under rifle fire.
 * A round's damage comes off its curve over range, then armour (stopped unless the round's
   penetration reaches the armour's level, which is why hollow points do poorly against it), then
   the ammunition's multiplier for the part hit (one part a hit): head 6, torso 1; arms and legs
@@ -904,17 +908,26 @@ back.
   Measured up close, torso: M14 160 AP and 180 JHP, M4A1 122.5 and 132.5, buckshot 40 a pellet.
   A round through a thigh or hip can strike the pelvis too, which counts as torso.
 
-**What NeoAI changes** (`Wounds`), for suspects and civilians the game can leave incapacitated;
-officers and the player are left alone:
+**What NeoAI changes** (`Wounds`), for suspects and civilians; officers and the player are left
+alone:
 
-* An AP round in an arm, leg, hand or foot never kills: where it would, they are left incapacitated
-  with `SparedHealth` of full, and it never takes the limb's last ticket.
-* `ApLimbHitsToDown` AP rounds in the limbs put somebody down, whatever their health. With the
-  game's damage an assault rifle needed six, far more than through the torso.
-* An AP round in the torso does not kill somebody still on their feet, and for `ApFollowThrough`
-  seconds after they go down (the rest of the burst) still does not. A later one does.
+* The third AP round to hit somebody (`ApRoundsToKill`) kills at once, wherever it strikes, whether
+  they stand, lie incapacitated or are cuffed. Rounds are counted over the whole mission; one that
+  passes through two parts counts once, and one armour stops (the game lets 5 points or less of it
+  through) not at all. Without it an assault rifle needs more than a burst: three M4A1 AP rounds in
+  the torso take 367 of a suspect's 380.
+* The two before it are the game's own in the torso, head and neck.
+* In an arm, leg, hand or foot they are likelier to incapacitate than to kill, and neither is sure.
+  A first one puts them down with a chance of `ApFirstLimbDown` (0.3), a second with
+  `ApSecondLimbDown` (0.75); one that would have killed leaves them incapacitated instead with a
+  chance of `ApLimbSurvives` (0.75); and it keeps only `ApArteryShare` (0.2) of the game's chance
+  of an artery. Put down, they have `SparedHealth` of full left.
 * A JHP round in the torso that would leave them with `HollowPointKillShare` of full or less kills.
-* The head, buckshot, slugs, blasts and everything else are the game's.
+  JHP has no killing count, so in the limbs it can take more rounds than AP: by damage alone five
+  M4A1 JHP rounds (93 each) to AP's three, on a suspect.
+* Buckshot, slugs, blasts and everything else are the game's.
+
+The chances of putting down and surviving are for those the game can leave incapacitated.
 
 **Battle rifles** (`BattleRifleLimbs`: 7.62x51 rifles the game files as assault rifles): arms and
 legs take the whole round, as buckshot's do, hands and feet a fifth (the game's 0.1 is one pellet's
@@ -923,7 +936,8 @@ share; a load lands several). This goes for whoever fires one, at whomever.
 **Arrest** (`IncapArrest`). The player's zipcuffs on a body on the floor earn no "Arrest" score, and
 the mission's counts have the incapacitated as killed, restrained or not. NeoAI gives the score once
 they are restrained (`ArrestNeedsCuffs=0`: as soon as they are down) and moves them from killed to
-arrested in the counts; killed afterwards, it is taken back. Penalties for unjustified force are the
+arrested in the counts; killed afterwards, it is taken back. Somebody the mission starts with tied
+up keeps the arrest the game gave them, and gets no other. Penalties for unjustified force are the
 game's.
 
 ## Default ini

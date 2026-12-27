@@ -1860,6 +1860,25 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                       static_cast<int>(a->bArrestComplete), static_cast<int>(a->bArrestedAsRagdoll), who->down,
                       armour.c_str());
             }
+        } else if (c.verb == "restrain") {
+            // The player's zipcuffs, in hand, start on who, as they do when the use button finds
+            // somebody: the game's own checks, animation and arrest follow.
+            Agent* by = Player(roster);
+            SDK::AActor* held = by ? by->actor->GetEquippedItem() : nullptr;
+            if (!who || !game::IsAlive(held) || !game::IsA(held, SDK::AZipcuffs::StaticClass())) {
+                Reply(c, "fail", "no zipcuffs in hand");
+            } else {
+                struct Restraining {
+                    SDK::AActor* cuffs;
+                    SDK::AActor* who;
+                } restraining{held, who->actor};
+                AsTheGame([](void* context) {
+                    const auto* r = static_cast<Restraining*>(context);
+                    using StartFn = void(__fastcall*)(SDK::AActor*, SDK::AActor*);
+                    reinterpret_cast<StartFn>((*reinterpret_cast<void***>(r->cuffs))[288])(r->cuffs, r->who);
+                }, &restraining);
+                Reply(c, "ok", "started");
+            }
         } else if (c.verb == "cuff") {
             // What the zipcuffs do when the player has finished with them.
             Agent* by = Player(roster);
@@ -2416,6 +2435,12 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
             held.crouchSet = crouch != "free";
             held.crouch = crouch == "1";
             if (!held.crouchSet && game::IsAlive(who->actor)) who->actor->bIsCrouching = false;
+        }
+        // selector=auto or single: the fire selector of the weapon in hand.
+        if (const std::string selector = c.Text("selector"); !selector.empty() && game::IsAlive(who->actor)) {
+            if (SDK::ABaseMagazineWeapon* weapon = who->actor->GetEquippedWeapon(); game::IsAlive(weapon)) {
+                weapon->CurrentFireMode = selector == "auto" ? SDK::EFireMode::FM_Auto : SDK::EFireMode::FM_Single;
+            }
         }
         // cower=1 or 0: the montage the game has for a cowering civilian.
         if (const std::string cower = c.Text("cower"); !cower.empty() && game::IsAlive(who->actor)) {

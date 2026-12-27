@@ -883,6 +883,7 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             const Agent* owner = g_roster.Find(weapon->GetOwner());
             if (owner && owner->ai) ++g_shotsAllowed;
             fire::OnShot(g_roster, weapon, params, now);
+            wounds::Fired(weapon, now);  // ahead of the damage, which comes inside this call
             shotlog::Fired(weapon, params, now);
             if (owner) {
                 ambush::Heard(world, g_roster,
