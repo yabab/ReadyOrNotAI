@@ -34,9 +34,11 @@ function Set-Range([int]$Id) {
     [void](Stage "hold who=$Id")
     Start-Sleep -Milliseconds 800
 }
+# Back where they were found: a place with a floor. Set down anywhere else, those still on their
+# feet could drop out of the level and be gone when their sheet is wanted.
+$script:found = @{}
 function Remove-Target([int]$Id) {
-    [void](Stage ('teleport who={3} pos={0},{1},{2}' -f ($script:spot[0] + 200), ($script:spot[1] + 3000),
-            ($script:spot[2] + 92), $Id))
+    [void](Stage "teleport who=$Id pos=$($script:found[$Id])")
 }
 
 $script:row = ''
@@ -226,6 +228,7 @@ try {
         Assert-That (@(@(Get-SessionLog) -match "Detoured $hook").Count -ge 1) "$hook is hooked"
     }
     $all = @(Get-Characters)
+    foreach ($one in $all) { $script:found[[int]$one.id] = $one.pos }
     $suspects = @($all | Where-Object { $_.role -eq 'suspect' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     $civilians = @($all | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
     Assert-That ($suspects.Count -ge 18 -and $civilians.Count -ge 1) "enough people: $($suspects.Count) suspects, $($civilians.Count) civilians"
@@ -301,16 +304,22 @@ try {
 
     Write-Host '--- the torso is the game''s until the third'
     Set-Weapon 'Primary_M14' '762x51FMJ'
-    # Another try when an arm was in the way: that round counts twice over.
+    # Another try when an arm was in the way (that round counts twice over), or when the second
+    # struck something else: somebody wounded hunches over, and the neck comes down to where the
+    # chest was.
     foreach ($try in 1..3) {
         $e = Get-Fresh
         $one = @(Get-Shot $e $chest 'torso' -FromBehind)
-        if ($one -and -not (@($one) | Where-Object { $_.area -ne 'torso' })) { break }
-        Write-Host "note not the torso alone: $(Show $one)"
+        $two = @()
+        if ($one -and -not (@($one) | Where-Object { $_.area -ne 'torso' })) {
+            Start-Sleep -Seconds 2
+            $two = @(Get-Shot $e $chest 'torso' -FromBehind)
+            if ($two -and -not (@($two) | Where-Object { $_.area -ne 'torso' })) { break }
+        }
+        Write-Host "note not the torso alone: $(Show $one) / $(Show $two)"
         if ($try -lt 3) { Remove-Target $e }
     }
     Assert-That ($one -and $one[-1].status -eq 1 -and -not (@($one) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a first battle rifle round in the torso wounds, as the game has it ($(Show $one))"
-    $two = @(Get-Shot $e $chest 'torso' -FromBehind)
     Assert-That ($two -and $two[-1].status -eq 3 -and -not (@($two) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a second incapacitates, as the game has it ($(Show $two))"
     $three = @(Get-Struck $e $chest)
     Assert-That ($three -and $three[-1].status -eq 4 -and $three[0].ap -eq 3) "and the third kills them where they lie ($(Show $three))"
@@ -480,6 +489,10 @@ try {
     Write-Host "note arteries, AP rounds: $(@($calls -match 'spared=1').Count) of $($calls.Count) kept from opening one"
     Assert-That (@($trials | Where-Object { $_.two }).Count -ge 4) 'enough people took two rounds to tally'
     Assert-That $asDiced 'a round in a limb puts them down when the dice say, and not otherwise'
+    foreach ($w in $wrong) {
+        $sheet = Get-Sheet $w.id
+        Write-Host "note said $($w.one), $($w.two) of $($w.id), now status=$($sheet.status) health=$($sheet.health)"
+    }
     Assert-That ($wrong.Count -eq 0) "who was dead later is who was said to be ($($wrong.Count) otherwise)"
 
     Write-Host '--- the master switch'
