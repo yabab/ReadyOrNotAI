@@ -154,7 +154,8 @@ function Test-Exit([string]$What, [string]$At, [switch]$Follow) {
     $left = if ($goal) { Gap $seen.at $goal } else { [double]::MaxValue }
     $meddled = @(Get-Meddling $who $mark)
     Assert-That ($seen.walked -gt 900 -or $left -lt 300) `
-        ("${What}: they walk off to the exit ({0:0} cm walked, up to {1:0} cm/s, {2:0} cm still to go, {3})" -f $seen.walked, $seen.peak, $left, ($seen.activities -join ','))
+        ("${What}: they walk off to the exit ({0:0} cm walked, up to {1:0} cm/s, {2:0} cm still to go, speed multiplier {3}, {4})" -f `
+            $seen.walked, $seen.peak, $left, (Fields "pace who=$who").mult, ($seen.activities -join ','))
     Assert-That ($meddled.Count -eq 0) "${What}: NeoAI leaves them to it ($($meddled.Count) log lines$(if ($meddled.Count) { ": $($meddled[0])" }))"
 }
 
@@ -196,11 +197,14 @@ try {
     if ($null -eq $made.who) { Fail-Unstaged "3: Move To: $($made.why)" }
     else {
         $who = $made.who
+        # From well off, so that they are still on their way when told to stop.
+        [void](Stage "place shooter=player target=$who dist=900 covermin=0.95 seed=3" 120)
+        [void](Stage 'release')
         $mark = Get-LogMark
         $before = Gap (Point (Fields "status who=$who").pos) (Point (Fields 'status who=player').pos)
         if (-not (Invoke-Order $who 92)) { Fail-Unstaged '3: no Move To My Position in the menu on them' }
         else {
-            $seen = Watch-Order $who 6
+            $seen = Watch-Order $who 4
             Assert-That ($seen.walked -gt 60) ("3: Move To: they come ({0:0} cm, from {1:0} cm off)" -f $seen.walked, $before)
             if (-not (Invoke-Order $who 93)) { Fail-Unstaged '3: no Stop in the menu on them' }
             else {
