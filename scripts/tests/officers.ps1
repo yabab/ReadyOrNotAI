@@ -429,9 +429,21 @@ function Test-MoveTo {
             if (-not $run.On -or -not $run.Through) { Note "$($label): $there of $($sent.Count) beyond ($($past -join '/') cm past)"; Reset-Player; continue }
             # Every officer sent must be beyond it, or still walking to a spot beyond it. Any
             # other is named with what they are doing, and fails the check.
-            $left = @($sent | Where-Object {
+            $behind = {
                     (Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) -le 0 -and
-                    -not ([int]$_.speed -gt 20 -and $_.goal -ne '-' -and (Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) -gt 0) })
+                    -not ([int]$_.speed -gt 20 -and $_.goal -ne '-' -and (Get-Past (Get-Vec $_.goal) $way.Mid $way.Beyond) -gt 0) }
+            $left = @($sent | Where-Object $behind)
+            if ($left.Count) {
+                # Whoever stopped in the doorway has yet to be moved on, and one who waited for
+                # another to get through has yet to follow: looked at once more.
+                Start-Sleep -Seconds 4
+                $officers = Wait-Still
+                $sent = @($officers | Where-Object { $run.Member -lt 0 -or $_.alone -eq '1' })
+                $past = @($sent | ForEach-Object { [int](Get-Past (Get-Vec $_.pos) $way.Mid $way.Beyond) })
+                $there = @($past | Where-Object { $_ -gt 0 }).Count
+                Note "$($label): looked again after $($left.Count) behind: $($past -join '/') cm past"
+                $left = @($sent | Where-Object $behind)
+            }
             foreach ($one in $left) {
                 Note "  left behind: $($one.name -replace '.*_C_', '') $($one.activity) at $($one.pos) to $($one.goal), path status $($one.move), speed $($one.speed), inside $($one.inside), $(Format-Way $one)"
             }
