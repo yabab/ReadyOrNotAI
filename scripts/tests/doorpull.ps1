@@ -153,13 +153,14 @@ function Look([int]$Id, [string]$Part) {
     Start-Sleep -Milliseconds 600
     return Get-Door $Id
 }
-# A side and distance from which the spot is looked at and, for `open`, offers to open.
-function Find-Stance([int]$Id, [string]$Part, [int[]]$Dists = @(110, 80)) {
+# A side and distance from which the spot is looked at and offers to open (-Shut: or does not,
+# as at a door known to be locked).
+function Find-Stance([int]$Id, [string]$Part, [int[]]$Dists = @(110, 80), [switch]$Shut) {
     foreach ($side in 1, -1) {
         foreach ($dist in $Dists) {
             $seen = Stand $Id $side $dist $Part
             $spot = if ($Part -eq 'peek') { 'peek' } else { 'open' }
-            if ($seen -and $seen.spot -eq $spot -and $seen.opens -eq '1') {
+            if ($seen -and $seen.spot -eq $spot -and ($Shut -or $seen.opens -eq '1')) {
                 return [pscustomobject]@{ Id = $Id; Side = $side; Dist = $dist; Lockable = $seen.lockable }
             }
         }
@@ -528,18 +529,23 @@ try {
     Invoke-Part 'a locked door' {
         $done = 0
         # The mission's own locked doors, as far as they still are, then one locked for the test.
-        $candidates = @($lockedDoors) + @($plain | Where-Object { $_.lockable -eq '1' -and $_.id -notin $single.Id })
+        # The door the other parts use comes last: they want it as it was.
+        $candidates = @($lockedDoors) + @($plain | Where-Object { $_.lockable -eq '1' } | Sort-Object { $_.id -eq $a.Id })
         foreach ($info in $candidates) {
             if ($done -ge 2) { break }
-            $stance = Find-Stance $info.id 'open'
+            $stance = Find-Stance $info.id 'open' -Shut
             if (-not $stance) { continue }
             $now = Get-Door $info.id
-            if ($now.locked -ne '1') {
+            $mine = $now.locked -ne '1'
+            if ($mine) {
                 if ($done -ge 1) { continue }
                 [void](Send-Stage "door id=$($info.id) action=lock")
                 Say "      locked door $($info.id) for the test"
                 $now = Stand $info.id $stance.Side $stance.Dist 'open'
-                if ($now.locked -ne '1') { continue }
+                if ($now.locked -ne '1') {
+                    [void](Send-Stage "door id=$($info.id) action=unlock")
+                    continue
+                }
             }
             $done++
             $now = Get-Door $info.id; Show-Door "locked door $($info.id), lock not tried" $now
@@ -550,6 +556,7 @@ try {
             Start-Sleep -Seconds 1
             $now = Look $info.id 'open'; Show-Door 'looked at again, the lock known' $now
             Save-Screen "f$done-locked-known"
+            Assert-That (Test-NoLine $now) 'with the lock known there is no pull line'
             Send-Press $key
             Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0) 'nor does a press'
             Reset-Door $info.id
@@ -559,6 +566,7 @@ try {
                 Send-Hold $key
                 Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0) 'nor does a hold at its panel'
             }
+            if ($mine) { [void](Send-Stage "door id=$($info.id) action=unlock") }
             Reset-Door $info.id
         }
         if (-not $done) { Say "      NOT STAGED: no locked door to stand at ($($lockedDoors.Count) on this map)" }
@@ -704,15 +712,29 @@ try {
 
     # ---- Double doors -----------------------------------------------------------------------
     Invoke-Part 'double doors' {
-        $done = 0
+        $done = 0; $shut = $false
         foreach ($info in $pairs) {
             if ($done -ge 2) { break }
             $second = [int]$info.sub
             if ([math]::Abs([double](Get-Door $second).yaw) -gt 1) { Reset-Door $second }  # some start open
-            $stance = Find-Stance $info.id 'both' @(130, 100)
+            $stance = Find-Stance $info.id 'both' @(130, 100) -Shut
             if (-not $stance) {
                 $seen = Stand $info.id 1 130 'both'
                 if ($seen) { Show-Door "no way to stand at pair $($info.id)" $seen }
+                continue
+            }
+            # A locked pair is for showing that neither key gets through it.
+            $now = Get-Door $info.id
+            if ($now.locked -eq '1' -or (Get-Door $second).locked -eq '1') {
+                if ($shut) { continue }
+                $shut = $true
+                Show-Door "locked double door $($info.id)" $now
+                Send-Hold $key
+                Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0 -and (Get-Swung (Get-Door $second)) -eq 0) `
+                    "a hold does not open locked double door $($info.id)"
+                Send-Press $key
+                Assert-That ((Get-Swung (Get-Door $info.id)) -eq 0 -and (Get-Swung (Get-Door $second)) -eq 0) 'nor does a press'
+                Reset-Door $info.id; Reset-Door $second
                 continue
             }
             $done++
