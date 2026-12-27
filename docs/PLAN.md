@@ -144,6 +144,8 @@ are under "Found in live play".
     placing AP shots in limbs as opposed to the torso.
   - This is less about damage numbers and more about the result of shooting someone with AP or
     JHP rounds. Damage doesn't need to change for this.
+  - (Added 2026-12-26.) Make sure the AP/JHP round changes don't make people unable to be killed
+    by AP rounds. Enough AP rounds will kill anyone.
 - Add a secondary action to both peek and open commands for doors. Press acts as it does now:
   door is pushed in and swings away from the person. Hold is the new action that now pulls the
   door to swing towards the person. Close is still close, no change and the secondary action is
