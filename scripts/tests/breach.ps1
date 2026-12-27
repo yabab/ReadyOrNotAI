@@ -61,6 +61,8 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     [void](Stage "teleport who=player pos=$($first.beyond)")
     [void](Stage "civ who=$($Civilian.id) temper=runner reset=1")
     Start-Sleep -Milliseconds 1800   # the game wakes those the player is near
+    # Calm when the shot comes: one already frightened stiff stays where they are.
+    [void](Stage "set who=$($Civilian.id) stress=0")
     [void](Stage 'trigger secs=0.05' 30)
     $went = $false; $gave = $false
     $until = (Get-Date).AddSeconds($(if ($Expect) { 24 } else { 8 }))   # up to three kicks
@@ -73,7 +75,10 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     }
     Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}; a door gave {3}" -f `
         $Civilian.id, $Room.ways.Count, $went, $gave)
-    if (-not $went) { Write-Host "    $((Stage "civ who=$($Civilian.id)").Message)" }
+    if (-not $went) {
+        Write-Host "    $((Stage "civ who=$($Civilian.id)").Message)"
+        Write-Host "    civilian at $((Fields "state who=$($Civilian.id)").pos), put at $($first.mine); player at $((Fields 'state who=player').pos)"
+    }
     return [pscustomobject]@{ went = $went; gave = $gave }
 }
 
@@ -82,14 +87,14 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
 function Hear-Locked([int]$Who, $Door, [double]$Seconds = 14) {
     [void](Stage 'release')
     if (-not (Lock-Door $Door.id)) { return $null }
-    [void](Stage "teleport who=$Who pos=$($Door.mine)")
-    [void](Stage "teleport who=player pos=$($Door.beyond)")
+    if (-not (Stage "atdoor who=$Who id=$($Door.id) side=1 dist=130 nav=1").Ok) { return $null }
+    if (-not (Stage "atdoor who=player id=$($Door.id) side=-1 dist=250 nav=1").Ok) { return $null }
     [void](Stage "set who=$Who health=1 stress=-1")
     [void](Stage "face who=$Who at=player")
     Start-Sleep -Milliseconds 1800
     $name = Get-Name $Who
     $mark = Get-LogMark
-    [void](Stage "noise who=player pos=$($Door.beyond) tag=Gunshot loud=2.5")
+    [void](Stage "noise who=player pos=$((Fields 'state who=player').pos) tag=Gunshot loud=2.5")
     $until = (Get-Date).AddSeconds($Seconds)
     $entry = $null
     while ((Get-Date) -lt $until) {
@@ -124,17 +129,19 @@ try {
         $civilian = $civilians[0]
         Set-Setting 'Breach' 'Civilians' $civilian.archetype
         $went = $null; $i = 0
-        foreach ($room in $closed | Select-Object -First 6) {
+        $tried = 0
+        foreach ($room in $closed) {
             $i++
             $r = Test-ShutIn $civilian $room $true
-            if ($r) { $went = $r }
-            if ($r -and $r.went) { break }
+            if ($r) { $went = $r; $tried++ }
+            if (($r -and $r.went) -or $tried -ge 4) { break }
         }
+        Write-Host "  rooms whose doors would not all lock: $($i - $tried) of $i looked at"
         Assert-That ($null -ne $went -and $went.went) "a civilian ($($civilian.archetype)) shut in goes for a locked door"
         Assert-That ($null -ne $went -and $went.gave) '... and kicks it open'
         Set-Setting 'Breach' 'Civilians' 'none'
         $stayed = $null
-        foreach ($room in $closed | Select-Object -Skip $i -First 4) {
+        foreach ($room in @($closed | Select-Object -Skip $i) + @($closed | Select-Object -First $i)) {
             $stayed = Test-ShutIn $civilian $room $false
             if ($stayed) { break }
         }
@@ -142,19 +149,14 @@ try {
     }
     else { Assert-That $false 'the civilian case could not be staged here' }
 
-    # Doors with a room each side, the double ones first.
+    # Every shut door of the mission, a leaf of a double door standing for both.
     $seen = @{}
-    $doors = @(foreach ($room in $rooms) {
-            foreach ($way in $room.ways) {
-                $id = [int]$way.door
-                if ($id -lt 0 -or $seen[$id]) { continue }
-                $d = Get-DoorState $id
-                if ($d.open -ne '0' -or $d.broken -ne '0') { continue }
-                foreach ($leaf in Get-Leaves $id) { $seen[$leaf] = $true }
-                [pscustomobject]@{ id = $id; mine = $way.mine; beyond = $way.beyond; double = [int]$d.pair -ge 0 }
-                if ($seen.Count -ge 60) { break }
-            }
-            if ($seen.Count -ge 60) { break }
+    $doors = @(foreach ($item in (Stage 'doors range=1000000').Items) {
+            $d = ConvertFrom-StageText $item
+            if ($seen[[int]$d.id] -or $d.open -ne '0' -or $d.broken -ne '0') { continue }
+            $seen[[int]$d.id] = $true
+            if ([int]$d.pair -ge 0) { $seen[[int]$d.pair] = $true }
+            [pscustomobject]@{ id = [int]$d.id; double = [int]$d.pair -ge 0 }
         })
     $double = [System.Collections.Generic.Queue[object]]::new()
     $single = [System.Collections.Generic.Queue[object]]::new()
@@ -167,13 +169,16 @@ try {
 
     $pushed = [System.Collections.Generic.List[int]]::new()
     $forced = 0; $gave = 0; $doubleForced = 0; $doubleGave = 0
-    for ($i = 0; $i -lt 14 -and ($forced -lt 4 -or ($double.Count -and $doubleForced -lt 1)); $i++) {
+    # A door with another way round it is gone round, so it takes a few.
+    for ($i = 0; $i -lt 40 -and ($forced -lt 4 -or ($double.Count -and $doubleForced -lt 1)); $i++) {
         $who = Get-Suspect -Again
         if ($null -eq $who) { break }
         # Double doors until one has been forced, within reason; then whatever is left.
-        $queue = if ($double.Count -and $doubleForced -lt 1 -and ($i % 2 -eq 0 -or -not $single.Count)) { $double } else { $single }
-        if (-not $queue.Count) { break }
-        $door = $queue.Dequeue()
+        if ($double.Count -and $doubleForced -lt 1 -and ($forced -ge 4 -or $i % 2 -eq 0 -or -not $single.Count)) {
+            $door = $double.Dequeue()
+        }
+        elseif ($single.Count) { $door = $single.Dequeue() }
+        else { break }
         $r = Hear-Locked $who $door
         if (-not $r -or -not $r.forced) { continue }
         $forced++
