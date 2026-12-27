@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <unordered_map>
 
@@ -98,18 +99,34 @@ struct Blow {
     Round round = Round::Other;
     SDK::FName bone{};
     std::string row;
+    int rounds = 0, limbRounds = 0;  // of an armour-piercing round that counts
+    float roll = -1;
 };
 
 struct Credit {
     SDK::AReadyOrNotCharacter* actor = nullptr;
     bool suspect = false;
 };
-struct LimbHits {
-    int count = 0;
-    double last = -1;  // one round through two parts of a limb counts once
+// The armour-piercing rounds somebody has taken, and the one that last struck them.
+struct Struck {
+    int rounds = 0, limbRounds = 0;
+    const SDK::AActor* weapon = nullptr;
+    std::uint32_t shot = 0;
+    bool limbFirst = false;
+    float roll = 1, dealt = 0, taken = 0;  // of that round: see neoai::wounds::Hit
 };
-std::unordered_map<int, LimbHits> g_limbHits;  // object index: AP rounds in their limbs
-std::unordered_map<int, double> g_downAt;    // object index: when they went down
+// The last trigger pull of a weapon.
+struct Shots {
+    std::uint32_t shot = 0;
+    double when = 0;
+};
+// A round is hitscan: what it does comes at once. Damage a weapon does later than this is a
+// blow with the weapon itself, not a round.
+constexpr double kShotSeconds = 0.25;
+std::unordered_map<int, Struck> g_struck;    // object index of whoever was struck
+std::unordered_map<int, Shots> g_shots;      // object index of the weapon
+std::uint32_t g_shot = 0;
+std::mt19937 g_random{std::random_device{}()};
 std::unordered_map<int, int> g_seenStatus;   // object index: for the log of what no round did
 std::unordered_map<int, Credit> g_credited;  // object index: whose arrest NeoAI gave
 
@@ -155,13 +172,20 @@ void Classify(Blow& blow, const SDK::FAmmoTypeData* ammo) {
     }
 }
 
-// The outcome rules are for suspects and civilians the game can leave incapacitated:
-// officers and the player have rules of their own.
+float Roll() { return std::uniform_real_distribution<float>(0, 1)(g_random); }
+
+// The outcome rules are for suspects and civilians: officers and the player have rules of
+// their own.
+bool Person(const SDK::AReadyOrNotCharacter* who) {
+    return game::IsA(who, SDK::ASuspectCharacter::StaticClass()) ||
+           game::IsA(who, SDK::ACivilianCharacter::StaticClass());
+}
+
+// Those of them the game can leave incapacitated.
 bool Ruled(SDK::AReadyOrNotCharacter* who) {
     SDK::UCharacterHealthComponent* health = who->CharacterHealth;
     return game::IsAlive(health) && health->bEnableIncapacitation && health->IncapacitationHealthMultiplier > 0 &&
-           (game::IsA(who, SDK::ASuspectCharacter::StaticClass()) ||
-            game::IsA(who, SDK::ACivilianCharacter::StaticClass()));
+           Person(who);
 }
 
 // The weapon that did it and the ammunition in it; nothing when the game applies none.
@@ -184,6 +208,27 @@ Shot ShotBy(SDK::AActor* causer) {
         shot.round = neoai::wounds::RoundOfRow(shot.row.c_str());
     }
     return shot;
+}
+
+// The armour-piercing round this hit is part of, counted against whoever took it: a new one,
+// or another part of them struck by one already counted (`later`). Nothing when it is no
+// round just fired or armour stopped it.
+Struck* Strike(const Blow& blow, bool& later) {
+    if (neoai::wounds::Stopped(blow.damage, blow.games)) return nullptr;
+    const auto fired = g_shots.find(blow.causer->Index);
+    if (fired == g_shots.end() || game::Time(game::World()) - fired->second.when > kShotSeconds) return nullptr;
+    Struck& struck = g_struck[blow.victim->Index];
+    later = struck.weapon == blow.causer && struck.shot == fired->second.shot;
+    if (!later) {
+        struck.weapon = blow.causer;
+        struck.shot = fired->second.shot;
+        struck.limbFirst = neoai::wounds::IsLimb(blow.area);
+        ++struck.rounds;
+        if (struck.limbFirst) ++struck.limbRounds;
+        struck.roll = Roll();
+        struck.dealt = struck.taken = 0;
+    }
+    return &struck;
 }
 
 bool Weigh(void* context) {
@@ -212,25 +257,31 @@ bool Weigh(void* context) {
     if (cfg.battleRifleLimbs && ammo && weapons::KindOf(weapon) == WeaponKind::BattleRifle) {
         blow.applied = neoai::wounds::BattleRifleDamage(cfg.limbs, blow.area, blow.games, blow.applied);
     }
-    if (cfg.wounds && Ruled(victim)) {
+    const bool ruled = cfg.wounds && Ruled(victim);
+    if (ruled || (cfg.wounds && blow.round == Round::ArmourPiercing && Person(victim))) {
         neoai::wounds::Hit hit;
         hit.round = blow.round;
         hit.area = blow.area;
         hit.health = blow.health;
         hit.full = blow.full;
         hit.damage = blow.applied;
-        hit.down = blow.status == kIncapacitated;
-        if (blow.round == Round::ArmourPiercing && neoai::wounds::IsLimb(blow.area)) {
-            const double now = game::Time(game::World());
-            LimbHits& limbs = g_limbHits[victim->Index];
-            if (now - limbs.last > 0.05) ++limbs.count;
-            limbs.last = now;
-            hit.limbHits = limbs.count;
-        }
-        if (const auto when = g_downAt.find(victim->Index); hit.down && when != g_downAt.end()) {
-            hit.downFor = static_cast<float>(game::Time(game::World()) - when->second);
+        hit.downShare = ruled ? 1.0f / health->IncapacitationHealthMultiplier : 0;
+        Struck* struck = nullptr;
+        if (blow.round == Round::ArmourPiercing) {
+            struck = Strike(blow, hit.later);
+            if (!struck) return true;
+            blow.rounds = hit.rounds = struck->rounds;
+            blow.limbRounds = hit.limbRounds = struck->limbRounds;
+            blow.roll = hit.roll = struck->roll;
+            hit.limbFirst = struck->limbFirst;
+            hit.dealt = struck->dealt;
+            hit.taken = struck->taken;
         }
         blow.applied = neoai::wounds::Damage(cfg.woundRules, hit);
+        if (struck) {
+            struck->dealt += hit.damage;
+            struck->taken += blow.applied;
+        }
     }
     return true;
 }
@@ -240,16 +291,14 @@ bool Weighed(void* context) {
     SDK::UCharacterHealthComponent* health = blow.victim->CharacterHealth;
     if (!game::IsAlive(health)) return false;
     const int now = StatusOf(health);
-    if (now == kIncapacitated && blow.status != kIncapacitated) {
-        g_downAt[blow.victim->Index] = game::Time(game::World());
-    }
     if ((Cfg().trace || Cfg().stage) && g_logged < 1500) {
         ++g_logged;
         Log("wound: victim=%d weapon=%s row=%s bone=%s area=%s games=%.2f damage=%.1f applied=%.1f health=%.1f->%.1f "
-            "of=%.0f status=%d->%d",
+            "of=%.0f status=%d->%d ap=%d limb=%d roll=%.4f",
             blow.victim->Index, game::IsAlive(blow.causer) ? game::ClassName(blow.causer).c_str() : "-",
             blow.row.empty() ? "-" : blow.row.c_str(), blow.bone.ToString().c_str(), AreaName(blow.area), blow.games,
-            blow.damage, blow.applied, blow.health, health->Resource, blow.full, blow.status, now);
+            blow.damage, blow.applied, blow.health, health->Resource, blow.full, blow.status, now, blow.rounds,
+            blow.limbRounds, blow.roll);
     }
     return true;
 }
@@ -280,6 +329,7 @@ void __fastcall DecreaseDetour(SDK::AReadyOrNotCharacter* self, float damage) {
 
 struct Artery {
     SDK::AReadyOrNotCharacter* victim;
+    const SDK::FHitResult* hit;
     SDK::AActor* causer;
     bool open = true;
 };
@@ -287,8 +337,14 @@ struct Artery {
 bool WeighArtery(void* context) {
     Artery& artery = *static_cast<Artery*>(context);
     const Config& cfg = Cfg();
-    if (!director::Changing() || !cfg.wounds || !game::IsAlive(artery.victim) || !Ruled(artery.victim)) return false;
-    artery.open = neoai::wounds::OpensArtery(cfg.woundRules, ShotBy(artery.causer).round);
+    if (!director::Changing() || !cfg.wounds || !artery.hit || !game::IsAlive(artery.victim) || !Person(artery.victim)) {
+        return false;
+    }
+    Blow blow;
+    blow.victim = artery.victim;
+    blow.bone = artery.hit->BoneName;
+    Classify(blow, nullptr);
+    artery.open = neoai::wounds::OpensArtery(cfg.woundRules, ShotBy(artery.causer).round, blow.area, Roll());
     return true;
 }
 
@@ -315,7 +371,7 @@ bool NoteArtery(void* context) {
 }
 
 void __fastcall ArteryDetour(SDK::AReadyOrNotCharacter* self, const void* hit, SDK::AActor* causer) {
-    Artery artery{self, causer};
+    Artery artery{self, static_cast<const SDK::FHitResult*>(hit), causer};
     if (self) Guard(&WeighArtery, &artery);
     if (artery.open) g_artery(self, hit, causer);
     if (self && (Cfg().trace || Cfg().stage) && g_logged < 1500) {
@@ -422,7 +478,6 @@ void Tick(Roster& roster, double now) {
                 seen->second = status;
             }
         }
-        if (down) g_downAt.try_emplace(actor->Index, now);
         const auto credited = g_credited.find(actor->Index);
         if (credited != g_credited.end()) {
             if (status != kDead) continue;
@@ -440,9 +495,13 @@ void Tick(Roster& roster, double now) {
     }
 }
 
+void Fired(const SDK::AActor* weapon, double now) {
+    if (weapon) g_shots[weapon->Index] = {++g_shot, now};
+}
+
 void Reset() {
-    g_limbHits.clear();
-    g_downAt.clear();
+    g_struck.clear();
+    g_shots.clear();
     g_credited.clear();
     g_seenStatus.clear();
     g_logged = 0;

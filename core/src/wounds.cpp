@@ -12,20 +12,31 @@ Round RoundOfRow(const char* row) {
     return Round::Other;
 }
 
+bool Stopped(float damage, float partMultiplier) {
+    return !(damage > kStoppedDamage * std::max(partMultiplier, 0.0f));
+}
+
 float Damage(const Rules& rules, const Hit& hit) {
     if (!(hit.damage > 0) || !(hit.health > 0) || !(hit.full > 0)) return hit.damage;
     const float left = hit.health - hit.damage;
     if (hit.round == Round::ArmourPiercing) {
-        const bool spares = IsLimb(hit.area) ? rules.apLimbSpares
-                            : hit.area == Area::Torso
-                                ? rules.apTorsoSpares && (!hit.down || hit.downFor < rules.apFollowThrough)
-                                : false;
-        if (!spares) return hit.damage;
-        // Somebody already under the floor keeps what they have.
-        const float floor = std::min(hit.health, hit.full * std::clamp(rules.sparedShare, 0.01f, 0.5f));
-        const bool enough = IsLimb(hit.area) && !hit.down && rules.apLimbHitsToDown > 0 &&
-                            hit.limbHits >= rules.apLimbHitsToDown;
-        return enough || left < floor ? hit.health - floor : hit.damage;
+        if (Kills(rules, hit.rounds)) return std::max(hit.damage, hit.health);
+        if (!(hit.downShare > 0)) return hit.damage;  // the game never has this one down
+        // What somebody put down is left with: low enough that the game has them down.
+        const float floor = hit.full * std::min(std::clamp(rules.sparedShare, 0.01f, 0.5f), hit.downShare * 0.9f);
+        const bool saved = hit.roll < rules.apLimbSurvives;
+        const float down = std::max(0.0f, hit.health - floor);  // taken to leave them there
+        if (hit.later) {
+            // The rest of a round: what was taken over the game's own for its earlier parts
+            // counts towards this one, and a round that was to leave them alive still does.
+            if (hit.limbFirst && IsLimb(hit.area) && left <= 0 && saved) return down;
+            return std::max(0.0f, hit.damage - std::max(0.0f, hit.taken - hit.dealt));
+        }
+        if (!IsLimb(hit.area)) return hit.damage;
+        if (left <= 0) return saved ? down : hit.damage;
+        const float chance = hit.limbRounds >= 2 ? rules.apSecondLimbDown : rules.apFirstLimbDown;
+        const bool up = left > hit.full * hit.downShare;
+        return up && hit.roll < chance ? std::max(hit.damage, down) : hit.damage;
     }
     if (hit.round == Round::HollowPoint && hit.area == Area::Torso && rules.hpKillShare > 0 &&
         left <= hit.full * rules.hpKillShare) {
@@ -34,8 +45,8 @@ float Damage(const Rules& rules, const Hit& hit) {
     return hit.damage;
 }
 
-bool OpensArtery(const Rules& rules, Round round) {
-    return round != Round::ArmourPiercing || rules.apArteries;
+bool OpensArtery(const Rules& rules, Round round, Area area, float roll) {
+    return round != Round::ArmourPiercing || !IsLimb(area) || roll < rules.apArteryShare;
 }
 
 float BattleRifleDamage(const Limbs& limbs, Area area, float games, float damage) {
