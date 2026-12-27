@@ -97,6 +97,12 @@ try {
         if ([int]$a.doorid -ge 0) { $doorWays++ } else { $openWays++ }
         $floors[[int][math]::Round($spot[2] / 300.0)] = $true
         $awake = (Fields "status who=$id").relevant -eq '1'
+        # One just woken is still turning onto it.
+        for ($n = 0; $awake -and $n -lt 8 -and ([double]$a.off -lt 0 -or [double]$a.off -gt 25); $n++) {
+            Start-Sleep -Milliseconds 500
+            $a = Get-Ambush $id
+            $mind = Fields "mind who=$id"
+        }
         Write-Host ("  suspect {0}: {1:0} cm from the {2} it watches, muzzle {3} deg off, shows {4}, aiming {5}, floor height {6:0}, {7}" -f `
             $id, $gap, $(if ([int]$a.doorid -ge 0) { 'door' } else { 'passageway' }), $a.off, $a.shown, $mind.aiming, $spot[2],
             $(if ($awake) { 'awake' } else { 'asleep' }))
