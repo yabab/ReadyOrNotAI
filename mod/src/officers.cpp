@@ -43,6 +43,7 @@ struct Array {
 bool g_off = false;             // a fault: the game's own ways until it restarts
 bool g_securing = false;        // inside the game's look for things to secure
 Officer* g_trapFor = nullptr;   // inside what follows from this one finding a trap
+const char* g_following = nullptr;  // inside this follow-up
 Following g_orders;             // who was last told something of their own
 
 bool Active() {
@@ -123,6 +124,14 @@ void WriteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
 }
 
 void NoteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
+    // The game offers a job it was refused again at once: said when it changes.
+    static const void* lastJob = nullptr;
+    static const void* lastOfficer = nullptr;
+    static bool lastDeclined = false;
+    if (lastJob == activity && lastOfficer == officer && lastDeclined == declined) return;
+    lastJob = activity;
+    lastOfficer = officer;
+    lastDeclined = declined;
     __try {
         if (game::IsAlive(activity) && game::IsAlive(officer)) WriteJob(activity, officer, declined);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -130,8 +139,23 @@ void NoteJob(SDK::UBaseActivity* activity, Officer* officer, bool declined) {
     }
 }
 
+// The log of a job that came of a follow-up: who was given what.
+void WriteFollowUp(SDK::UBaseActivity* activity, Officer* officer) {
+    if (!game::IsA(officer, SDK::ASWATCharacter::StaticClass())) return;
+    Log("Officers: %s is given %s as %s", game::Name(officer).c_str(), game::ClassName(activity).c_str(), g_following);
+}
+
+void NoteFollowUp(SDK::UBaseActivity* activity, Officer* officer) {
+    __try {
+        if (game::IsAlive(activity) && game::IsAlive(officer)) WriteFollowUp(activity, officer);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+}
+
 std::uint64_t __fastcall GiveDetour(SDK::UBaseActivity* activity, Officer* officer, std::uint64_t queue,
                                     std::uint64_t extra) {
+    if (g_following && Cfg().trace) NoteFollowUp(activity, officer);
     if (g_securing) {
         const bool declined = Active() && !Cfg().fallInSecures && Declined(activity, officer);
         if (Cfg().trace) NoteJob(activity, officer, declined);
@@ -203,8 +227,11 @@ bool Chosen(SDK::USWATManager* manager, Officer* owner, Officer*& alone, Kept& k
 void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), void* context, const char* what) {
     Officer* alone = nullptr;
     Kept kept{};
+    const char* const before = g_following;
+    g_following = what;
     if (!Chosen(manager, owner, alone, kept)) {
         body(context);
+        g_following = before;
         return;
     }
     __try {
@@ -218,6 +245,7 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Fault();
     }
+    g_following = before;
 }
 
 using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);
@@ -296,6 +324,48 @@ std::uint64_t __fastcall DisarmDetour(SDK::USWATManager* manager, void* door, st
 }
 
 // ---------------------------------------------------------------------------------------
+// A search passes over what nobody can deal with
+//
+// Search and Secure (and Search Area, Search Room, and the search after a clear) goes to the
+// nearest thing still to secure, and has a way with four sorts: people, loose items, evidence
+// and hiding places. The level lists others too, the reportable things of its scene mostly,
+// and for those it does nothing at all: whoever picks one stands there for good.
+
+constexpr std::size_t kSearchList = 0x2A8;  // USearchAndSecureActivity: what it goes through
+
+using SearchFn = void(__fastcall*)(std::uint8_t* search, float dt);
+SearchFn g_search = nullptr;
+
+bool DealtWith(const SDK::UObject* thing) {
+    return game::IsA(thing, SDK::ACyberneticCharacter::StaticClass()) ||
+           game::IsA(thing, SDK::ABaseItem::StaticClass()) ||
+           game::IsA(thing, SDK::AEvidenceActor::StaticClass()) ||
+           game::IsA(thing, SDK::ACoverLandmark::StaticClass());
+}
+
+void PassOver(std::uint8_t* search) {
+    __try {
+        if (!Active() || !Cfg().searchPassesOver) return;
+        const Array list = Read<Array>(search, kSearchList);  // the search's own copy
+        auto** things = static_cast<SDK::UObject**>(list.data);
+        for (int i = 0; i < list.num; ++i) {
+            if (game::IsAlive(things[i]) && !DealtWith(things[i])) things[i] = nullptr;
+        }
+        const auto* target = Read<SDK::UObject*>(search, kSearchTarget);
+        if (game::IsAlive(target) && !DealtWith(target)) {
+            std::memset(search + kSearchTarget, 0, sizeof target);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+}
+
+void __fastcall SearchDetour(std::uint8_t* search, float dt) {
+    PassOver(search);
+    g_search(search, dt);
+}
+
+// ---------------------------------------------------------------------------------------
 // Move To beyond a doorway
 //
 // Looking through a doorway, the command menu's trace meets the doorway's own box, and Move To
@@ -369,6 +439,31 @@ neoai::Vec3 VectorAt(const void* object, std::size_t at) {
     return game::ToCore(Read<SDK::FVector>(object, at));
 }
 
+// What an officer's body is inside, so that one who does not walk can be told apart from one
+// who cannot: "actor/component", or "-".
+std::string Inside(SDK::UWorld* world, Officer* officer) {
+    auto* capsule = officer->CapsuleComponent;
+    if (!game::IsAlive(capsule)) return "-";
+    SDK::AActor* self = officer;
+    const SDK::TArray<SDK::AActor*> ignore(&self, 1, 1);
+    SDK::FVector from = officer->K2_GetActorLocation(), to = from;
+    to.Z += 0.5f;
+    SDK::FHitResult hit{};
+    SDK::FLinearColor none{};
+    static const SDK::FName pawn = game::MakeName(L"Pawn");
+    // Drawn in by 3 cm, so that what is only touched does not count.
+    if (!SDK::UKismetSystemLibrary::CapsuleTraceSingleByProfile(
+            world, from, to, capsule->GetScaledCapsuleRadius() - 3.0f, capsule->GetScaledCapsuleHalfHeight() - 3.0f,
+            pawn, false, ignore, SDK::EDrawDebugTrace::None, &hit, true, none, none, 0.0f) ||
+        !hit.bStartPenetrating) {
+        return "-";
+    }
+    const SDK::UPrimitiveComponent* component = hit.Component.Get();
+    if (!game::IsAlive(component)) return "something";
+    const SDK::UObject* owner = component->GetOwner();
+    return (game::IsAlive(owner) ? game::Name(owner) : "?") + "/" + game::Name(component);
+}
+
 // An officer's place in line and clearing stage while clearing a room: "place/stage".
 std::string Clearing(const SDK::UBaseActivity* activity, const Officer* officer) {
     if (!activity || !game::IsA(activity, SDK::UBreachAndClearActivity::StaticClass())) return "-";
@@ -433,6 +528,10 @@ void InstallHooks() {
              reinterpret_cast<void*>(&CharacterTrapDetour), reinterpret_cast<void**>(&g_characterTrap),
              "a trap found at a door");
     if (!after || !traps) Log("What follows from an order may reach officers it was not given to");
+    if (!Hook(0x4D8EAD0, "40 55 53 56 57 48 8D 6C 24 C1 48 81 EC E8 00 00 00 0F 29 B4 24 D0 00 00 00 48 8B F1",
+              reinterpret_cast<void*>(&SearchDetour), reinterpret_cast<void**>(&g_search), "a search")) {
+        Log("A search may leave officers standing at things they cannot deal with");
+    }
     Hook(0x4E07830, "40 55 53 56 41 54 48 8D AC 24 28 FD FF FF 48 81 EC D8 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4",
          reinterpret_cast<void*>(&MoveDetour), reinterpret_cast<void**>(&g_move), "Move To");
 }
@@ -488,20 +587,34 @@ std::vector<std::string> Report(SDK::UWorld* world) {
             if (game::IsAlive(object)) target = game::Name(object);
         }
         const SDK::UObject* held = officer->GetEquippedItem();
-        char line[640];
+        // Path following: 0 idle, 1 waiting, 2 paused, 3 moving.
+        const int walking = controller ? static_cast<int>(controller->GetMoveStatus()) : -1;
+        const SDK::FVector velocity = officer->GetVelocity();
+        const std::string inside = Inside(world, officer);
+        char line[768];
         snprintf(line, sizeof line,
                  "name=%s team=%d alone=%d pos=%s room=%d held=%s activity=%s queued=%d goal=%s order=%s "
-                 "securables=%d target=%s roomonly=%d clear=%s",
+                 "securables=%d target=%s roomonly=%d clear=%s move=%d speed=%.0f inside=%s",
                  game::Name(officer).c_str(), static_cast<int>(officer->GetTeam()),
                  static_cast<int>(g_orders.Alone(Id(officer))),
                  Where(at).c_str(), rooms::RoomOf(world, at),
                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-",
                  activity ? game::ClassName(activity).c_str() : "-", controller ? controller->ActivityQueue.Num() : 0,
                  goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly,
-                 Clearing(activity, officer).c_str());
+                 Clearing(activity, officer).c_str(), walking, std::hypot(velocity.X, velocity.Y), inside.c_str());
         out.push_back(line);
     }
     return out;
+}
+
+// Whether the game would have `actor` secured, and whether it has been, if it is a T.
+template <class T>
+bool Securable(SDK::AActor* actor, int& can, int& done) {
+    if (!game::IsA(actor, T::StaticClass())) return false;
+    const auto* object = static_cast<T*>(actor);
+    can = object->CanBeSecured();
+    done = object->IsSecured();
+    return true;
 }
 
 std::vector<std::string> Securables(SDK::UWorld* world) {
@@ -517,9 +630,15 @@ std::vector<std::string> Securables(SDK::UWorld* world) {
             arrested = character->IsArrested();
             down = character->IsDeadOrUnconscious() ? 2 : character->IsIncapacitated() ? 1 : 0;
         }
+        int can = -1, done = -1;
+        Securable<SDK::ABaseItem>(actor, can, done) || Securable<SDK::ACyberneticCharacter>(actor, can, done) ||
+            Securable<SDK::AThrownEvidenceActor>(actor, can, done) ||
+            Securable<SDK::ACollectedEvidenceActor>(actor, can, done) ||
+            Securable<SDK::ACoverLandmark>(actor, can, done);
         char line[320];
-        snprintf(line, sizeof line, "name=%s class=%s arrested=%d down=%d room=%d pos=%s", game::Name(actor).c_str(),
-                 game::ClassName(actor).c_str(), arrested, down, rooms::RoomOf(world, at), Where(at).c_str());
+        snprintf(line, sizeof line, "name=%s class=%s arrested=%d down=%d can=%d done=%d room=%d pos=%s",
+                 game::Name(actor).c_str(), game::ClassName(actor).c_str(), arrested, down, can, done,
+                 rooms::RoomOf(world, at), Where(at).c_str());
         out.push_back(line);
     }
     return out;

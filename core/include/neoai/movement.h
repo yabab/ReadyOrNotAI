@@ -70,8 +70,10 @@ bool CrossesLine(const Vec3& from, const Vec3& to, const Vec3& lineFrom, const V
 std::vector<Vec3> SidestepCandidates(const Vec3& at, const Vec3& from, const Vec3& heading);
 
 // Places out of a doorway: the side nearer to `goal` first (where they were going; `at`
-// itself when nowhere).
-std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Vec3& across, const Vec3& goal);
+// itself when nowhere). `sent`: they were ordered to that side, so the other is no way out and
+// there are places further in instead.
+std::vector<Vec3> DoorwayCandidates(const Vec3& at, const Vec3& middle, const Vec3& across, const Vec3& goal,
+                                    bool sent = false);
 
 // Where to cross behind someone at `shooter` who aims at `lineTo`.
 Vec3 Behind(const Vec3& shooter, const Vec3& lineTo);

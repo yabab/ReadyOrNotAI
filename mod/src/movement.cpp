@@ -333,6 +333,12 @@ bool OnAJob(const Agent& agent, bool doorsOnly) {
     if (!game::IsAlive(activity)) return false;
     // Breaching, kicking, opening: hands on the door.
     if (game::IsA(activity, SDK::UDoorInteractionActivity::StaticClass())) return true;
+    // Stacking up and clearing on your order: the order says where they go. Stepped out of your
+    // way or held for your line of fire, the rest of the team waited behind in the doorways.
+    if (game::IsA(activity, SDK::UTeamStackUpActivity::StaticClass()) ||
+        game::IsA(activity, SDK::UBreachAndClearActivity::StaticClass())) {
+        return true;
+    }
     if (doorsOnly) return false;
     const auto found = g_jobs.find(activity->Class);
     if (found != g_jobs.end()) return found->second;
@@ -502,6 +508,7 @@ bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
         s.lineSince = now;
         s.waitWay = way;
         ++g_tally.waits;
+        if (Cfg().trace) Log("movement: %s waits for a line of fire", game::Name(agent.actor).c_str());
     }
     if (now - s.lineSince < m.waitSeconds) {
         EndStep(agent);
@@ -535,6 +542,43 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     return true;
 }
 
+// Where their order takes an officer, remembered: it is over by the time they have got there,
+// and the doorway they may have ended in still has a side they were sent to.
+void Remember(SDK::UWorld* world, Agent& agent) {
+    State& s = agent.move;
+    auto* controller = ControllerOf(agent);
+    if (s.stepping || agent.role != neoai::Role::Swat || !controller ||
+        !game::IsA(controller, SDK::ACyberneticController::StaticClass())) {
+        return;
+    }
+    const auto* cybernetic = static_cast<SDK::ACyberneticController*>(controller);
+    const SDK::UBaseActivity* activity = cybernetic->CurrentActivity;
+    if (!game::IsAlive(activity)) return;  // nothing new: what they had stands
+    // The team's Move, also while the game has them on a detour of its own on the way; else the
+    // plain move under way (one officer's "Move... Here").
+    const SDK::UBaseActivity* order = game::IsA(activity, SDK::UMoveActivity::StaticClass()) ? activity : nullptr;
+    for (int i = 0; !order && i < std::min(cybernetic->ActivityQueue.Num(), 32); ++i) {
+        const SDK::UBaseActivity* queued = cybernetic->ActivityQueue[i];
+        if (game::IsAlive(queued) && game::IsA(queued, SDK::UMoveActivity::StaticClass())) order = queued;
+    }
+    if (!order && game::IsA(activity, SDK::UMoveToActivity::StaticClass())) order = activity;
+    if (!order) {
+        s.sent = {};
+        return;
+    }
+    const Vec3 end = game::ToCore(order->Location);
+    // A plain move that ends in a doorway may be one of the game's detours, which names no side:
+    // taken for theirs, it turned officers back through the door they had been sent through.
+    // The team Move's own end counts even there: it says which side of the door they belong.
+    if (!game::IsA(order, SDK::UMoveActivity::StaticClass())) {
+        const Vec3 standing{end.x, end.y, end.z + Half(agent)};
+        for (const placement::Doorway& door : placement::Doorways(world)) {
+            if (neoai::InDoorway(standing, door.middle, door.across, door.width)) return;
+        }
+    }
+    s.sent = end;
+}
+
 // Nobody stands about in a doorway.
 void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.move;
@@ -558,7 +602,12 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         auto* path = controller->GetPathFollowingComponent();
         if (game::IsAlive(path)) goal = game::ToCore(path->GetPathDestination());
     }
-    if (Step(world, roster, agent, neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal), now,
+    // An officer's order says which side, also while they wait behind someone and after they
+    // have arrived: stepping back the way they came would undo a Move To.
+    const bool ordered = s.sent.x != 0 || s.sent.y != 0;
+    if (ordered) goal = s.sent;
+    if (Step(world, roster, agent,
+             neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal, ordered), now,
              "out of a doorway")) {
         s.doorSince = -1;
         ++g_tally.doorways;
@@ -566,6 +615,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 }
 
 void Room(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, bool free) {
+    Remember(world, agent);
     // Their feet belong to someone else just now.
     if (!free || agent.Impairment() > 0 || agent.civ.still || OnAJob(agent, true) || tactics::Busy(agent) ||
         ambush::Owns(agent) ||

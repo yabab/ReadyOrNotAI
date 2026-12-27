@@ -339,8 +339,10 @@ and handed the menus back to the game: send the log (`Trace=1` lists the steps b
 ## SWAT officers
 
 What should happen is in [design.md](design.md), "SWAT officers". `scripts\tests\officers.ps1`
-checks it (`-Only alone,shield` for some of it; `-Stock` also does the orders with NeoAI off, to
-compare). To look for yourself:
+checks it (`-Only alone,shield` for some of it; `-Map` for another level; `-Stock` also does the
+orders with NeoAI off, to compare). The check keeps the player behind the squad and out of its
+way, and counts a result as not staged if the player was in an officer's way at any look; run it
+on several maps. To look for yourself:
 
 1. `Fall In` next to someone who has given up: nobody cuffs them or picks anything up. Order it by
    name (`Restrain`) and they do.
@@ -349,8 +351,13 @@ compare). To look for yourself:
 3. Look through an open door or a passageway at the floor beyond it and order `Move To` (at a
    door, `Tab` or BACK gets the page that has it): they go through, not to your side of it.
 4. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
+5. `Search Area`, or `Search and Secure` once the level is done: the officers keep going from one
+   thing to the next, hiding places included, and none stands about by a bag of contraband.
+6. Order `Move & Clear` and follow them in with your sights up: nobody on the clear steps aside or
+   stops for you, and all of them finish it.
 
-`[Officers] FallInSecures=1` and `FollowUps=0` give the game its own ways back. If the log says
+`[Officers] FallInSecures=1`, `FollowUps=0`, `MoveThroughDoorways=0` and `SearchPassesOver=0` give
+the game its own ways back. If the log says
 `Officers: a fault`, send it.
 
 ## Pulling a door

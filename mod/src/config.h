@@ -88,6 +88,7 @@ struct Config {
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
     bool followUps = true;         // what follows from an order stays with whoever got it
     bool moveThroughDoorways = true;  // Move To looked through an open doorway goes beyond it
+    bool searchPassesOver = true;     // a search leaves alone what officers cannot deal with
 
     // [Breach]: who may get through a locked door, by archetype.
     std::vector<std::string> kickers{       // kicks it

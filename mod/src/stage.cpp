@@ -2607,6 +2607,25 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         if (c.Text("how", "kill") == "incap") who->actor->Incapacitate();
         else who->actor->Kill();
         Reply(c, "ok", "down");
+    } else if (c.verb == "path") {  // who= pos=: the way the navmesh gives them there
+        neoai::Vec3 to;
+        if (!who || !ReadPoint(c, "pos", to)) {
+            Reply(c, "fail", "need who= and pos=x,y,z");
+        } else {
+            neoai::Vec3 from = who->location;
+            from.z -= kHalfHeight;
+            SDK::UNavigationPath* way = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+                world, game::ToGame(from), game::ToGame({to.x, to.y, to.z - kHalfHeight}), who->actor, {});
+            if (!game::IsAlive(way)) {
+                Reply(c, "fail", "no path");
+            } else {
+                for (int i = 0; i < way->PathPoints.Num(); ++i) {
+                    const neoai::Vec3 point = game::ToCore(way->PathPoints[i]);
+                    Reply(c, "item", "pos=%.0f,%.0f,%.0f", point.x, point.y, point.z);
+                }
+                Reply(c, "ok", "valid=%d partial=%d", way->IsValid() ? 1 : 0, way->IsPartial() ? 1 : 0);
+            }
+        }
     } else {
         Reply(c, "fail", "unknown verb %s", c.verb.c_str());
     }
