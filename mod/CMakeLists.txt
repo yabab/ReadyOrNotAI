@@ -17,15 +17,45 @@ if(NOT found_sdk)
     return()
 endif()
 
+# The game's names ignore case, and a session keeps whichever spelling reached the engine first
+# ("Door" in one, "door" in another: core/include/neoai/names.h). The SDK looks classes and
+# functions up by exact spelling, so the source that does the looking is built from a copy that
+# does not.
+set(sdk_search ${found_sdk}/SDK/CoreUObject_functions.cpp)
+set(sdk_search_fixed ${CMAKE_CURRENT_BINARY_DIR}/sdk/CoreUObject_functions.cpp)
+file(READ ${sdk_search} sdk_text)
+function(neoai_respell old new)
+    string(FIND "${sdk_text}" "${old}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "The SDK's name search is not as expected: no '${old}' in ${sdk_search}")
+    endif()
+    string(REPLACE "${old}" "${new}" sdk_text "${sdk_text}")
+    set(sdk_text "${sdk_text}" PARENT_SCOPE)
+endfunction()
+neoai_respell("#include \"Basic.hpp\"" "#include \"Basic.hpp\"\n#include <neoai/names.h>")
+neoai_respell("Object->GetName() == Name" "neoai::names::Is(Object->GetName(), Name)")
+neoai_respell("Object->GetFullName() == FullName" "neoai::names::Is(Object->GetFullName(), FullName)")
+neoai_respell("Clss->GetName() != ClassName" "!neoai::names::Is(Clss->GetName(), ClassName)")
+neoai_respell("Field->GetName() == FuncName" "neoai::names::Is(Field->GetName(), FuncName)")
+set(sdk_written "")
+if(EXISTS ${sdk_search_fixed})
+    file(READ ${sdk_search_fixed} sdk_written)
+endif()
+if(NOT sdk_written STREQUAL sdk_text)
+    file(WRITE ${sdk_search_fixed} "${sdk_text}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${sdk_search})
+
 add_library(neoai_sdk STATIC
     ${found_sdk}/SDK/Basic.cpp
-    ${found_sdk}/SDK/CoreUObject_functions.cpp
+    ${sdk_search_fixed}
     ${found_sdk}/SDK/Engine_functions.cpp
     ${found_sdk}/SDK/AIModule_functions.cpp
     ${found_sdk}/SDK/ReadyOrNot_functions.cpp
     ${found_sdk}/SDK/UMG_functions.cpp
     ${found_sdk}/SDK/NavigationSystem_functions.cpp)
 target_include_directories(neoai_sdk SYSTEM PUBLIC ${found_sdk})
+target_include_directories(neoai_sdk PRIVATE ${found_sdk}/SDK ${CMAKE_SOURCE_DIR}/core/include)
 # Generated code: large translation units, and warnings nobody will act on.
 target_compile_options(neoai_sdk PRIVATE /bigobj /W0 /MP)
 

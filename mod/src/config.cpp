@@ -12,6 +12,7 @@
 #include <neoai/orders.h>
 
 #include "log.h"
+#include <neoai/names.h>
 
 namespace mod {
 namespace {
@@ -37,12 +38,12 @@ constexpr std::array<std::array<float, 3>, kKinds> kWeapons{{
 }};
 
 Config g_config;
-std::map<std::string, float> g_weights;
-std::map<std::string, Recoil> g_recoils;
+std::map<std::string, float, neoai::names::Less> g_weights;
+std::map<std::string, Recoil, neoai::names::Less> g_recoils;
 std::wstring g_path;
 std::wstring g_folder;
 FILETIME g_written{};
-std::map<std::string, neoai::Skill> g_skills;
+std::map<std::string, neoai::Skill, neoai::names::Less> g_skills;
 std::array<std::array<float, 3>, kKinds> g_weapons = kWeapons;
 
 std::wstring Trimmed(std::wstring text) {
@@ -179,7 +180,7 @@ void LoadWeights() {
 // (2.5 degrees a round) and the yardstick; guns for the same cartridge sit around it by
 // weight and muzzle, the 5.45 ones around the M4A1's 1.5 by barrel length. In the game's
 // data the suspects' AKs kick 0.45 degrees, the AK103 0.8 and the AK102 as much as the SLR47.
-std::map<std::string, Recoil> BuiltInRecoil() {
+std::map<std::string, Recoil, neoai::names::Less> BuiltInRecoil() {
     Recoil m249;
     m249.pattern = {{-0.4f, 1.5f}, {0.4f, 1.5f}};
     m249.ads = 1.2f;
@@ -460,7 +461,8 @@ const std::wstring& ConfigFolder() {
 }
 
 bool Listed(const std::vector<std::string>& list, const std::string& archetype) {
-    return std::find(list.begin(), list.end(), archetype) != list.end();
+    return std::any_of(list.begin(), list.end(),
+                       [&](const std::string& entry) { return neoai::names::Is(entry, archetype); });
 }
 
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
@@ -478,7 +480,7 @@ neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
     }
     if (const auto entry = g_skills.find(archetype); entry != g_skills.end()) return entry->second;
     // The common suspect is a ganger with no training, whatever the default for the others.
-    if (role == neoai::Role::Suspect && archetype == "Suspect_Common") return neoai::Skill::Untrained;
+    if (role == neoai::Role::Suspect && neoai::names::Is(archetype, "Suspect_Common")) return neoai::Skill::Untrained;
     if (const auto entry = g_skills.find(fallback); entry != g_skills.end()) return entry->second;
     return skill;
 }

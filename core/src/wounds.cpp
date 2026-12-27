@@ -1,14 +1,15 @@
 #include "neoai/wounds.h"
 
+#include "neoai/names.h"
+
 #include <algorithm>
-#include <cstring>
 
 namespace neoai::wounds {
 
 Round RoundOfRow(const char* row) {
     if (!row) return Round::Other;
-    if (std::strstr(row, "JHP")) return Round::HollowPoint;
-    if (std::strstr(row, "FMJ")) return Round::ArmourPiercing;  // the game calls these AP
+    if (names::Has(row, "JHP")) return Round::HollowPoint;
+    if (names::Has(row, "FMJ")) return Round::ArmourPiercing;  // the game calls these AP
     return Round::Other;
 }
 

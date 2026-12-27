@@ -8,6 +8,7 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include <neoai/names.h>
 
 namespace mod::weapons {
 namespace {
@@ -37,7 +38,7 @@ bool Chambered(const SDK::ABaseMagazineWeapon* weapon, std::initializer_list<con
     if (weapon->AmmunitionTypes.Num() <= 0) return false;
     const std::string round = weapon->AmmunitionTypes[0].ToString();  // a row name, "556x45FMJ"
     for (const char* calibre : calibres) {
-        if (round.rfind(calibre, 0) == 0) return true;
+        if (neoai::names::Starts(round, calibre)) return true;
     }
     return false;
 }
@@ -52,7 +53,8 @@ std::string ShortName(const SDK::UObject* weapon) {
     std::string name = game::ClassName(weapon);
     auto drop = [&name](const char* part, bool fromStart) {
         const std::string text(part);
-        const auto at = fromStart ? (name.rfind(text, 0) == 0 ? 0 : std::string::npos) : name.rfind(text);
+        const auto at = fromStart ? (neoai::names::Starts(name, text) ? 0 : std::string::npos)
+                                  : neoai::names::FindLast(name, text);
         if (at != std::string::npos) name.erase(at, text.size());
     };
     drop("_C", false);

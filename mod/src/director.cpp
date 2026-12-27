@@ -43,6 +43,7 @@
 #include "targeting.h"
 #include "weapons.h"
 #include "wounds.h"
+#include <neoai/names.h>
 
 namespace mod::director {
 namespace {
@@ -478,9 +479,10 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
         {"Trap", neoai::Noise::None},        {"AlarmTrap", neoai::Noise::None},
         {"TrapAlert", neoai::Noise::None}};
     const auto placed = std::find_if(std::begin(kPlaced), std::end(kPlaced),
-                                     [&](const auto& entry) { return name == entry.first; });
-    const bool breach = name == "KickDoor" || name == "RamDoor" || name == "RammedDoor" || name == "ExplodeDoor" ||
-                        name.rfind("Explosion", 0) == 0;
+                                     [&](const auto& entry) { return neoai::names::Is(name, entry.first); });
+    const auto is = [&](const char* spelt) { return neoai::names::Is(name, spelt); };
+    const bool breach = is("KickDoor") || is("RamDoor") || is("RammedDoor") || is("ExplodeDoor") ||
+                        neoai::names::Starts(name, "Explosion");
 
     ++g_noises;
     if (Cfg().sensesLog) {
@@ -491,7 +493,7 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
     }
     if (Cfg().stress && breach) Breach(*self, game::Distance(self->location, at), now);
     if (!source || source == self) return;
-    if (Cfg().stress && name == "DeathScream") Scream(*source, now, "death");
+    if (Cfg().stress && is("DeathScream")) Scream(*source, now, "death");
     if (Cfg().senses && placed != std::end(kPlaced)) {
         if (placed->second == neoai::Noise::Door) at.z += kDoorHeight;
         const bool hostile = IsThreat(*self, *source) && placed->second == neoai::Noise::Gunshot;
@@ -815,7 +817,7 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     if (move != tactics::Move::Other && action.ActionType == SDK::EAIAction::Custom &&
         !Listed(Cfg().kickers, self->archetype)) {
         const SDK::UClass* type = action.CustomActionClass;
-        if (type && game::Name(type).find("KickDoor") != std::string::npos) return false;
+        if (type && neoai::names::Has(game::Name(type), "KickDoor")) return false;
     }
     if (lying && !ambush::ActionWanted(*self, move)) return false;
     return !suspects || tactics::ActionWanted(*self, move, game::Time(world));

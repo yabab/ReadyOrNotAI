@@ -200,9 +200,14 @@ function Invoke-Cuffs([int]$Id) {
 # that the unarmoured are left for the torso.
 $script:bare = [System.Collections.Generic.Queue[int]]::new()
 $script:clad = [System.Collections.Generic.Queue[int]]::new()
+# The level's armed suspects shoot on while the player stands among them, and a stray of theirs
+# spoils whoever it strikes: nobody already shot is used.
+function Test-Untouched([int]$Id) { -not @(Get-Lines 0 "\] wound: victim=$Id ") }
 function Get-Fresh([int]$Health = 0, [switch]$AnyArmour) {
-    $id = if (($AnyArmour -and $script:clad.Count) -or -not $script:bare.Count) { $script:clad.Dequeue() }
-        else { $script:bare.Dequeue() }
+    do {
+        $id = if (($AnyArmour -and $script:clad.Count) -or -not $script:bare.Count) { $script:clad.Dequeue() }
+            else { $script:bare.Dequeue() }
+    } until (Test-Untouched $id)
     Set-Range $id
     if ($Health) { [void](Stage "set who=$id max=$Health") }
     return $id
@@ -296,8 +301,14 @@ try {
 
     Write-Host '--- the torso is the game''s until the third'
     Set-Weapon 'Primary_M14' '762x51FMJ'
-    $e = Get-Fresh
-    $one = @(Get-Shot $e $chest 'torso' -FromBehind)
+    # Another try when an arm was in the way: that round counts twice over.
+    foreach ($try in 1..3) {
+        $e = Get-Fresh
+        $one = @(Get-Shot $e $chest 'torso' -FromBehind)
+        if ($one -and -not (@($one) | Where-Object { $_.area -ne 'torso' })) { break }
+        Write-Host "note not the torso alone: $(Show $one)"
+        if ($try -lt 3) { Remove-Target $e }
+    }
     Assert-That ($one -and $one[-1].status -eq 1 -and -not (@($one) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a first battle rifle round in the torso wounds, as the game has it ($(Show $one))"
     $two = @(Get-Shot $e $chest 'torso' -FromBehind)
     Assert-That ($two -and $two[-1].status -eq 3 -and -not (@($two) | Where-Object { [math]::Abs($_.applied - $_.damage) -gt 0.1 })) "a second incapacitates, as the game has it ($(Show $two))"
@@ -358,7 +369,8 @@ try {
     Remove-Target $g
     $j = Get-Fresh 100000   # a pool only the count can empty
     Set-Weapon 'Primary_M4A1' '556x45JHP'
-    $burst = @(foreach ($n in 1..3) { Get-Shot $j $leg 'leg' })
+    # At the calves: the thigh bone begins at the hip, and a round there can take the pelvis.
+    $burst = @(foreach ($n in 1..3) { Get-Shot $j @('calf_RI', 'calf_LE') 'leg' })
     Assert-That ($burst -and $burst[-1].status -eq 4) "a third JHP round kills in the legs, as AP's does ($(Show $burst))"
     Remove-Target $j
 
@@ -377,7 +389,8 @@ try {
 
     Write-Host '--- a civilian'
     Set-Chances 3 1 1 1 0
-    $h = $free[0]
+    $h = $free | Where-Object { Test-Untouched $_ } | Select-Object -First 1
+    Assert-That ([bool]$h) 'a civilian nobody has shot yet'
     Set-Range $h
     Set-Weapon 'Primary_M14' '762x51FMJ'
     $hits = @(Get-Struck $h @('calf_RI', 'calf_LE'))
@@ -414,7 +427,8 @@ try {
     # Every suspect not used yet, two kept back for the master switch, and the other civilians.
     $rest = @(while ($script:bare.Count + $script:clad.Count -gt 2) {
             if ($script:clad.Count) { $script:clad.Dequeue() } else { $script:bare.Dequeue() } })
-    $rest += @($free | Select-Object -Skip 1)
+    $rest += @($free | Where-Object { $_ -ne $h })
+    $rest = @($rest | Where-Object { Test-Untouched $_ })
     foreach ($n in $rest) {
         Set-Range $n
         $bones = if ($trials.Count % 2) { 'calf_RI', 'calf_LE' } else { 'lowerarm_LE', 'lowerarm_RI' }
@@ -443,6 +457,13 @@ try {
         Remove-Target $n
     }
     Start-Sleep -Seconds $bleed
+    # Whoever a suspect's stray also struck says nothing of the player's rounds.
+    $strays = @(Get-Lines $tallyFrom '\] wound: victim=\d+ weapon=(?!Primary_M4A1)')
+    $spoilt = @($trials | Where-Object { $id = $_.id; $strays -match "victim=$id " })
+    if ($spoilt) {
+        Write-Host "note left out, shot by someone else too: $($spoilt.id -join ', ')"
+        $trials = @($trials | Where-Object { $spoilt.id -notcontains $_.id })
+    }
     # An artery takes the health and leaves the status until the next round.
     $wrong = @($trials | Where-Object { $_.one } | Where-Object {
             $last = if ($_.two) { $_.two } else { $_.one }

@@ -27,6 +27,7 @@
 #include "natives.h"
 #include "placement.h"
 #include "tactics.h"
+#include <neoai/names.h>
 
 namespace mod::movement {
 namespace {
@@ -344,9 +345,9 @@ bool OnAJob(const Agent& agent, bool doorsOnly) {
     if (found != g_jobs.end()) return found->second;
     const std::string name = game::Name(activity->Class);
     bool job = false;
-    for (const char* part : {"Door", "Breach", "Stack", "Mirror", "Peek", "Wedge", "Lockpick", "LockPick", "Disarm",
+    for (const char* part : {"Door", "Breach", "Stack", "Mirror", "Peek", "Wedge", "Lockpick", "Disarm",
                              "Trap", "Arrest", "Restrain", "Report", "Collect"}) {
-        job = job || name.find(part) != std::string::npos;
+        job = job || neoai::names::Has(name, part);
     }
     g_jobs[activity->Class] = job;
     return job;

@@ -18,6 +18,7 @@
 #include "parts.h"
 #include "perf.h"
 #include "rooms.h"
+#include <neoai/names.h>
 
 namespace mod::tactics {
 namespace {
@@ -1213,7 +1214,7 @@ Move Classify(const SDK::FAIActionData& action) {
     const auto found = g_kinds.find(type);
     if (found != g_kinds.end()) return found->second;
     const std::string name = game::Name(type);
-    auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    auto has = [&](const char* part) { return neoai::names::Has(name, part); };
     Move move = Move::Other;
     if (has("AdvancetoEnemy") || has("KickDoorToTarget")) move = Move::Borrowed;
     else if (has("AdvanceToZone") || has("FallbackToZone") || has("MoveToCover") || has("Roam") ||

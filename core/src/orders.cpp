@@ -1,5 +1,7 @@
 #include "neoai/orders.h"
 
+#include "neoai/names.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -118,13 +120,16 @@ std::string KeyName(int code) {
 }
 
 int GameKeyCode(const std::string& name) {
-    if (name.size() == 1 && name[0] >= 'A' && name[0] <= 'Z') return name[0];
-    if (name.size() >= 2 && name[0] == 'F' && Digits(name.substr(1))) {
+    if (name.size() == 1) {
+        const int letter = std::toupper(static_cast<unsigned char>(name[0]));
+        if (letter >= 'A' && letter <= 'Z') return letter;
+    }
+    if (name.size() >= 2 && (name[0] == 'F' || name[0] == 'f') && Digits(name.substr(1))) {
         const int number = std::atoi(name.c_str() + 1);
         return number >= 1 && number <= 12 ? kF1 + number - 1 : 0;
     }
     for (const Named& key : kGameKeys) {
-        if (name == key.name) return key.code;
+        if (names::Is(name, key.name)) return key.code;
     }
     return 0;
 }

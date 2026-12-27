@@ -38,6 +38,7 @@
 #include "SDK/W_HumanCharacter_HUD_V2_classes.hpp"
 #include "SDK/W_Options_Controls_UE5_classes.hpp"
 #include "SDK/W_SWATTeamStatus_V2_classes.hpp"
+#include <neoai/names.h>
 
 namespace mod::orders {
 namespace {
@@ -1420,7 +1421,7 @@ void ListKeys(SDK::UW_Options_Controls_UE5_C* screen) {
     for (int i = 0; i < list.num; ++i) {
         const auto& entry = reinterpret_cast<const SDK::FKeyBinding*>(list.data)[i];
         if (entry.BindingName == ActionName(0)) return;  // already listed
-        if (entry.BindingName.ToString().rfind("SelectElement", 0) == 0) at = i + 1;
+        if (neoai::names::Starts(entry.BindingName.ToString(), "SelectElement")) at = i + 1;
     }
     constexpr std::size_t kEach = sizeof(SDK::FKeyBinding);
     auto* grown = static_cast<std::uint8_t*>(g_game.realloc(list.data, (list.num + 4) * kEach, 0));
@@ -1452,7 +1453,7 @@ std::vector<SDK::USwatCommandStatusWidget*> StatusRows(SDK::UWorld* world) {
     SDK::APlayerCharacter* player = Player(world);
     if (!player) return out;
     auto* hud = reinterpret_cast<SDK::UW_HumanCharacter_HUD_V2_C*>(player->HumanCharacterWidget_V2);
-    if (!game::IsAlive(hud) || game::ClassName(hud) != "W_HumanCharacter_HUD_V2_C") return out;
+    if (!game::IsAlive(hud) || !neoai::names::Is(game::ClassName(hud), "W_HumanCharacter_HUD_V2_C")) return out;
     for (SDK::UW_SWATTeamStatus_V2_C* list : {hud->SWATTeamStatus_V2, hud->SWATTeamStatus_V2_Gamepad}) {
         if (!game::IsAlive(list)) continue;
         for (SDK::USwatCommandStatusWidget* row :
@@ -1767,7 +1768,7 @@ std::vector<SDK::UControlsBind*> KeyRows(const SDK::UObject* screen, int member)
     auto* objects = SDK::UObject::GObjects.GetTypedPtr();
     for (int i = 0; screen && i < objects->Num(); ++i) {
         const SDK::UObject* object = objects->GetByIndex(i);
-        if (!game::IsAlive(object) || game::ClassName(object) != "W_ControlsBind_C") continue;
+        if (!game::IsAlive(object) || !neoai::names::Is(game::ClassName(object), "W_ControlsBind_C")) continue;
         auto* row = static_cast<SDK::UControlsBind*>(const_cast<SDK::UObject*>(object));
         if (static_cast<const SDK::UObject*>(row->SettingsMenu) != screen || !(row->BindName == ActionName(member))) {
             continue;

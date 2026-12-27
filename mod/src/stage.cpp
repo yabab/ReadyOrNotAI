@@ -36,6 +36,7 @@
 #include "rooms.h"
 #include "tactics.h"
 #include "targeting.h"
+#include <neoai/names.h>
 
 namespace mod::stage {
 namespace {
@@ -1536,7 +1537,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         for (int i = 0; c.Number("list", 0) > 0 && i < mesh->GetNumBones(); ++i) {
             const std::string name = mesh->GetBoneName(i).ToString();
             for (const char* part : {"oot", "nkle", "oe", "alf", "eg"}) {
-                if (name.find(part) == std::string::npos) continue;
+                if (!neoai::names::Has(name, part)) continue;
                 bones += " " + name;
                 break;
             }
@@ -2019,7 +2020,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 for (int i = 0; i < weapon->AmmunitionTypes.Num(); ++i) {
                     const std::string name = weapon->AmmunitionTypes[i].ToString();
                     rows += (rows.empty() ? "" : ",") + name;
-                    if (name == row) at = i;
+                    if (neoai::names::Is(name, row)) at = i;
                 }
                 if (row.empty()) Reply(c, "ok", "rows=%s", rows.c_str());
                 else if (at < 0) Reply(c, "fail", "not among %s", rows.c_str());
@@ -2591,7 +2592,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
                                &weapon->AvailableUnderbarrelAttachments, &weapon->AvailableIlluminatorAttachments}) {
                 for (int i = 0; fitted.empty() && i < list->Num(); ++i) {
                     SDK::UClass* type = SDK::UKismetSystemLibrary::LoadClassAsset_Blocking((*list)[i]);
-                    if (!type || game::Name(type).find(wanted) == std::string::npos) continue;
+                    if (!type || !neoai::names::Has(game::Name(type), wanted)) continue;
                     weapon->AddAttachment(type, true);
                     fitted = game::Name(type);
                 }

@@ -12,6 +12,7 @@
 #include "game.h"
 #include "log.h"
 #include "weapons.h"
+#include <neoai/names.h>
 
 namespace mod::lowready {
 namespace {
@@ -60,7 +61,7 @@ double Front(SDK::USkeletalMeshComponent* part, const SDK::FVector& grip, const 
     const SDK::FBoxSphereBounds box = mesh->GetBounds();
     const std::string name = game::Name(mesh);
     const bool doubled = std::any_of(std::begin(kDoubled), std::end(kDoubled),
-                                     [&](const char* one) { return name == one; });
+                                     [&](const char* one) { return neoai::names::Is(name, one); });
     const double halfX = box.BoxExtent.X * (doubled ? 0.5 : 1), halfY = box.BoxExtent.Y * (doubled ? 0.5 : 1);
     const SDK::FTransform at = part->K2_GetComponentToWorld();
     double furthest = 0;
@@ -80,9 +81,8 @@ double Front(SDK::USkeletalMeshComponent* part, const SDK::FVector& grip, const 
 bool IsBarrel(SDK::USkeletalMeshComponent* part) {
     SDK::USkeletalMesh* mesh = MeshOf(part);
     if (!mesh) return false;
-    std::string name = game::Name(mesh);
-    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return name.find("barrel") != std::string::npos || name.find("snubnose") != std::string::npos;
+    const std::string name = game::Name(mesh);
+    return neoai::names::Has(name, "barrel") || neoai::names::Has(name, "snubnose");
 }
 
 // How far the weapon as fitted reaches ahead of its grip, in cm; 0 when it cannot be told.

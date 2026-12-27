@@ -10,6 +10,7 @@
 #include "log.h"
 #include "parts.h"
 #include "tactics.h"
+#include <neoai/names.h>
 
 namespace mod::resolve {
 namespace {
@@ -38,9 +39,9 @@ Kind KindOf(const SDK::FAIActionData& action) {
     auto found = known.find(type);
     if (found == known.end()) {
         const std::string name = game::Name(type);
-        const Kind kind = name.find("FakeSurrender") != std::string::npos ? Kind::Other
-                          : name.find("Surrender") != std::string::npos   ? Kind::Surrender
-                          : name.find("Hesitate") != std::string::npos    ? Kind::Hesitate
+        const Kind kind = neoai::names::Has(name, "FakeSurrender") ? Kind::Other
+                          : neoai::names::Has(name, "Surrender")   ? Kind::Surrender
+                          : neoai::names::Has(name, "Hesitate")    ? Kind::Hesitate
                                                                           : Kind::Other;
         found = known.emplace(type, kind).first;
     }

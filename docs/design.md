@@ -569,6 +569,13 @@ so the actor takes cover. Someone only looking (`lookOnly`, civilians) is paid
 * Call `Alarm` for signs of the other side (`Startle` for a blast from nobody), after asking
   `Surprise` about an appearance that brought one; `Stun` while flashed or stunned.
 * Include the current pose among the peek options (`travelDistance` 0).
+* Match no name of the game's by its exact spelling (`core/include/neoai/names.h`). The engine
+  ignores the case of a name and keeps whichever spelling reached it first, which differs
+  between sessions: in some the door class is `door`, and by exact spelling there is then not
+  one door in the level (seen in 2 of 79 logged runs, `0 doors` in the `Rooms:` line). This
+  covers class, function, activity, archetype, ammunition row and key names, and the ini's
+  per-archetype and per-weapon entries. The SDK's own searches are corrected by the build
+  (`mod/CMakeLists.txt`).
 
 ## Integration: aim model v2
 The current mod still compiles and runs against the new core, but the new parts stay idle until it

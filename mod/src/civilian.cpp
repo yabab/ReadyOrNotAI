@@ -22,6 +22,7 @@
 #include "mind.h"
 #include "placement.h"
 #include "rooms.h"
+#include <neoai/names.h>
 
 namespace mod::civilian {
 namespace {
@@ -90,8 +91,7 @@ bool Untouchable(const Agent& agent) {
             return true;
         }
     }
-    return agent.archetype.find("Prisoner") != std::string::npos ||
-           agent.archetype.find("Training") != std::string::npos;
+    return neoai::names::Has(agent.archetype, "Prisoner") || neoai::names::Has(agent.archetype, "Training");
 }
 
 // Where a gun is pointed, and whether it is up enough to mean someone.
@@ -390,7 +390,7 @@ SDK::UAnimMontage* KickMontage() {
 // Stops a kick half way, and nothing else the game may have put on them since.
 void StopKick(const Agent& agent) {
     SDK::UAnimMontage* playing = agent.actor->GetCurrentMontage();
-    if (game::IsAlive(playing) && game::Name(playing).find("kick") != std::string::npos) {
+    if (game::IsAlive(playing) && neoai::names::Has(game::Name(playing), "kick")) {
         agent.actor->StopAnimMontage(playing);
     }
 }
@@ -633,7 +633,7 @@ std::pair<bool, bool> KindOf(const SDK::UClass* type) {
     const auto found = g_kinds.find(type);
     if (found != g_kinds.end()) return found->second;
     const std::string name = game::Name(type);
-    auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    auto has = [&](const char* part) { return neoai::names::Has(name, part); };
     bool moves = false;
     for (const char* part : {"Flee", "Hide", "Cover", "Run", "Seek", "Roam", "HesitateMove", "Move", "Retreat",
                              "Return", "Wander"}) {
@@ -758,8 +758,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         // Spread the thinking over the frames.
         s.nextThink = now + every + (s.nextThink <= 0 ? (order % 8) * 0.025 : 0);
         if (!s.picked) {
-            const bool hostile = agent->archetype.find("Noncompliant") != std::string::npos ||
-                                 agent->archetype.find("NonCompliant") != std::string::npos;
+            const bool hostile = neoai::names::Has(agent->archetype, "Noncompliant");
             s.temperament = s.forced >= 0 ? static_cast<neoai::Temperament>(s.forced)
                                           : neoai::PickTemperament(hostile, neoai::MixSeed(agent->id, 0x63697669));
             s.picked = true;

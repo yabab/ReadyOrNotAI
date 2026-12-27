@@ -12,6 +12,7 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include <neoai/names.h>
 
 namespace mod::melee {
 namespace {
@@ -134,7 +135,7 @@ std::string Montage(SDK::AReadyOrNotCharacter* actor, float* rate) {
 }
 
 bool IsSwing(const std::string& montage) {
-    return montage.find("melee") != std::string::npos || montage.find("knife") != std::string::npos;
+    return neoai::names::Has(montage, "melee") || neoai::names::Has(montage, "knife");
 }
 
 struct Judged {

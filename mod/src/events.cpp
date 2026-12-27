@@ -9,6 +9,7 @@
 #include "game.h"
 #include "log.h"
 #include "orders.h"
+#include <neoai/names.h>
 
 namespace mod {
 namespace {
@@ -25,7 +26,7 @@ struct Seen {
 bool WorthFollowing(const std::string& name) {
     for (const char* word : {"Fire", "Shoot", "Ammo", "Reload", "Yell", "Shout", "Surrender", "Stun", "Scream",
                              "VoiceLine", "PlayRawVO", "Detonat", "Suppress", "Kill", "Damage"}) {
-        if (name.find(word) != std::string::npos) return name.find("Tick") == std::string::npos;
+        if (neoai::names::Has(name, word)) return !neoai::names::Has(name, "Tick");
     }
     return false;
 }
@@ -37,27 +38,28 @@ const SDK::UWorld* g_world = nullptr;
 ULONGLONG g_lastFrame = 0;
 
 Kind Classify(const std::string& name) {
+    const auto is = [&](const char* spelt) { return neoai::names::Is(name, spelt); };
     // The game never calls AHUD's draw events, so per-frame actor and widget ticks drive us.
-    if (name == "ReceiveTick" || name == "Tick") return Kind::Tick;
+    if (is("ReceiveTick") || is("Tick")) return Kind::Tick;
     // Sent for every animated mesh after its pose is worked out and before it is used.
-    if (name == "BlueprintPostEvaluateAnimation") return Kind::Pose;
-    if (name == "Multicast_DetonationEffects") return Kind::Grenade;
-    if (name == "Server_Yell") return Kind::Shout;
-    if (name == "Multicast_PlayInjuredScream") return Kind::Scream;
-    if (name == "Server_OnFire") return Kind::Fire;
-    if (name == "Multicast_OnFire") return Kind::Echo;
-    if (name == "Multicast_TakeDamage") return Kind::Damaged;
-    if (name == "Multicast_OnKilled" || name == "Multicast_OnIncapacitated") return Kind::Downed;
+    if (is("BlueprintPostEvaluateAnimation")) return Kind::Pose;
+    if (is("Multicast_DetonationEffects")) return Kind::Grenade;
+    if (is("Server_Yell")) return Kind::Shout;
+    if (is("Multicast_PlayInjuredScream")) return Kind::Scream;
+    if (is("Server_OnFire")) return Kind::Fire;
+    if (is("Multicast_OnFire")) return Kind::Echo;
+    if (is("Multicast_TakeDamage")) return Kind::Damaged;
+    if (is("Multicast_OnKilled") || is("Multicast_OnIncapacitated")) return Kind::Downed;
     // A door going in: C2 and launchers, kicks, rams.
-    if (name == "Multicast_ExplodeDoor" || name == "Multicast_PlayDoorKickEffects") return Kind::Breach;
-    if (name == "Multicast_PlayDoorDamageSound") return Kind::DoorDamaged;
+    if (is("Multicast_ExplodeDoor") || is("Multicast_PlayDoorKickEffects")) return Kind::Breach;
+    if (is("Multicast_PlayDoorDamageSound")) return Kind::DoorDamaged;
     // For the shot telemetry only.
-    if (name == "Server_ApplyPointDamage") return Kind::PointDamage;
-    if (name == "Multicast_DamageBlocked") return Kind::Blocked;
-    if (name == "Multicast_PerformHitscan") return Kind::Hitscan;
+    if (is("Server_ApplyPointDamage")) return Kind::PointDamage;
+    if (is("Multicast_DamageBlocked")) return Kind::Blocked;
+    if (is("Multicast_PerformHitscan")) return Kind::Hitscan;
     // A swing at its notify: the sweep, then this RPC, then the victim's OnMelee.
-    if (name == "Server_DoMelee") return Kind::Swept;
-    if (name == "OnMelee") return Kind::Meleed;
+    if (is("Server_DoMelee")) return Kind::Swept;
+    if (is("OnMelee")) return Kind::Meleed;
     return Kind::Ignore;
 }
 
@@ -78,7 +80,8 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
         const std::string name = function->GetName();
         entry->second.kind = Classify(name);
         // "Construct" is every widget's: only the controls screen's is wanted.
-        if (name == "Construct" && game::Name(function->Outer) == "W_Options_Controls_UE5_C") {
+        if (neoai::names::Is(name, "Construct") &&
+            neoai::names::Is(game::Name(function->Outer), "W_Options_Controls_UE5_C")) {
             entry->second.kind = Kind::ControlsScreen;
         }
         entry->second.follow = WorthFollowing(name);
