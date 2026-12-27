@@ -69,23 +69,24 @@ function Test-ShutIn($Civilian, $Room, [bool]$Expect) {
     # Calm when the shot comes: one already frightened stiff stays where they are.
     [void](Stage "set who=$($Civilian.id) stress=0")
     [void](Stage 'trigger secs=0.05' 30)
-    $went = $false; $gave = $false
+    $went = $false; $kicked = $false; $gave = $false
     $until = (Get-Date).AddSeconds($(if ($Expect) { 24 } else { 8 }))   # up to three kicks
     while ((Get-Date) -lt $until) {
         $s = Fields "civ who=$($Civilian.id)"
         if ([int]$s.exit -ge 0) { $went = $true }
+        if ($s.kicking -eq '1') { $kicked = $true }
         foreach ($way in $Room.ways) { if (Test-Gave $way.door) { $gave = $true } }
         if ($gave) { break }
         Start-Sleep -Milliseconds 500
     }
-    Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}; a door gave {3}" -f `
-        $Civilian.id, $Room.ways.Count, $went, $gave)
+    Write-Host ("  civilian {0}: {1} ways out, all locked; went for one {2}, kicked {3}; a door gave {4}" -f `
+        $Civilian.id, $Room.ways.Count, $went, $kicked, $gave)
     if (-not $went -or ($Expect -and -not $gave)) {
         Write-Host "    $((Stage "civ who=$($Civilian.id)").Message)"
         Write-Host "    civilian at $((Fields "state who=$($Civilian.id)").pos), put at $($first.mine); player at $((Fields 'state who=player').pos)"
         foreach ($line in @(Get-Lines 0 "civilian $((Get-Name $Civilian.id))") | Select-Object -Last 8) { Write-Host "    $line" }
     }
-    return [pscustomobject]@{ went = $went; gave = $gave }
+    return [pscustomobject]@{ went = $went; kicked = $kicked; gave = $gave }
 }
 
 # A suspect on one side of a locked door, hearing the player fire on the other. What they
@@ -149,14 +150,15 @@ try {
         }
         Write-Host "  rooms whose doors would not all lock: $($i - $tried) of $i looked at"
         Assert-That ($null -ne $went -and $went.went) "a civilian ($($civilian.archetype)) shut in goes for a locked door"
-        Assert-That ($null -ne $went -and $went.gave) '... and kicks it open'
+        Assert-That ($null -ne $went -and $went.kicked -and $went.gave) '... and kicks it open'
         Set-Setting 'Breach' 'Civilians' 'none'
         $stayed = $null
         foreach ($room in @($closed | Select-Object -Skip $i) + @($closed | Select-Object -First $i)) {
             $stayed = Test-ShutIn $civilian $room $false
             if ($stayed) { break }
         }
-        if ($stayed) { Assert-That (-not $stayed.went -and -not $stayed.gave) 'with Civilians=none they stay shut in' }
+        # (A suspect may force one of those doors meanwhile: only what the civilian does counts.)
+        if ($stayed) { Assert-That (-not $stayed.went -and -not $stayed.kicked) 'with Civilians=none they do not go for a door' }
     }
     else { Assert-That $false 'the civilian case could not be staged here' }
 
