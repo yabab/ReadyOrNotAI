@@ -1,6 +1,6 @@
 # Suspects lying in wait for a fight they have heard ([Features] Ambush), with the game's own
-# gunfire, in one mission (-Map: run it on several whose layouts differ): the player empties a
-# few rounds where one suspect stood.
+# gunfire and flashbang, in one mission (-Map: run it on several whose layouts differ): the
+# player fires a few rounds where one suspect stood, and a flashbang goes off there.
 #   - nobody has set out before a noise;
 #   - others who hear it go and hold a place off a doorway or passageway on their own floor,
 #     with the gun up on it, out of most of the sight of whoever comes through;
@@ -22,7 +22,13 @@ function Assert-That([bool]$Condition, [string]$What) {
 }
 
 function Get-Ambush([int]$Id) { Fields "ambush who=$Id" }
-function Fire-Shots { foreach ($n in 1..3) { [void](Stage 'trigger secs=0.2' 30); Start-Sleep -Milliseconds 700 } }
+# A few rounds, then a flashbang: the player's own weapon is suppressed and carries 15 m, so
+# the flashbang is what the rest of the level hears.
+function Make-Trouble([double[]]$At) {
+    foreach ($n in 1..3) { [void](Stage 'trigger secs=0.2' 30); Start-Sleep -Milliseconds 700 }
+    [void](Stage 'give who=player item=Grenade_Flashbang_V2')
+    Assert-That (Stage "bang who=player pos=$(Join-Point $At)").Ok 'a flashbang goes off where the shots were'
+}
 
 $short = ($Map -split '\?')[0] -replace '^RoN_|_BarricadedSuspects_Core$', ''   # without ?game=coop
 $out = Join-Path $repo ("out\tests\ambush-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -58,7 +64,7 @@ try {
     [void](Stage "teleport who=player pos=$(Join-Point $from)")
     Start-Sleep -Seconds 2   # the game wakes those the player is near
     $mark = Get-LogMark
-    Fire-Shots
+    Make-Trouble $from
 
     # Somewhere a suspect has settled, or nobody is going to.
     $holding = @{}
@@ -150,7 +156,7 @@ try {
     Set-Setting 'Features' 'Ambush' 0
     Start-Sleep -Seconds 10   # quiet long enough for a new episode
     [void](Stage "teleport who=player pos=$(Join-Point $from)")
-    Fire-Shots
+    Make-Trouble $from
     Start-Sleep -Seconds 8
     $off = @($ids | Where-Object { (Get-Ambush $_).phase -ne '0' }).Count
     Assert-That ($off -eq 0) "with Ambush=0 nobody sets up ($off)"
