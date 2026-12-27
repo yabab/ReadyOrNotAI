@@ -332,6 +332,8 @@ on several maps. To look for yourself:
 4. Give an officer with a shield an `Equip...` order, then `Deploy Shield`: the shield stays out.
 5. `Search Area`, or `Search and Secure` once the level is done: the officers keep going from one
    thing to the next, hiding places included, and none stands about by a bag of contraband.
+6. Order `Move & Clear` and follow them in with your sights up: nobody on the clear steps aside or
+   stops for you, and all of them finish it.
 
 `[Officers] FallInSecures=1`, `FollowUps=0`, `MoveThroughDoorways=0` and `SearchPassesOver=0` give
 the game its own ways back. If the log says
