@@ -501,6 +501,26 @@ std::pair<bool, bool> KindOf(const SDK::UClass* type) {
     return kind;
 }
 
+// NeoAI makes a civilian give up with the game's own Surrender(), from outside the game's
+// decision system. Whatever of that system was holding them just then (their hesitation at your
+// shout, most often) is never ended: it keeps them at walk speed 0, hands up, and no order of
+// yours moves them. Asked to give way, it lets go. Only the actions that set a gait are asked,
+// so that the ones that would have them break for it later are left as they are.
+void LetGo(Agent& agent) {
+    auto* brain = ControllerOf(agent);
+    if (!brain) return;
+    int asked = 0;
+    for (int i = 0; i < std::min(brain->CustomActions.Num(), 64); ++i) {
+        SDK::UAIAction* action = brain->CustomActions[i];
+        if (!game::IsAlive(action) || action->GetMoveStyleOverride().IsNone()) continue;
+        action->AbortAction();
+        ++asked;
+    }
+    if (Cfg().trace || Cfg().stage) {
+        Log("civilian %s: %d actions that had hold of them asked to give way", game::Name(agent.actor).c_str(), asked);
+    }
+}
+
 }  // namespace
 
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
@@ -574,6 +594,12 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (!agent->ai || agent->role != neoai::Role::Civilian) continue;
         State& s = agent->civ;
         if (!game::IsAlive(agent->actor, agent->index)) continue;
+        // Once their hands are up, and even if NeoAI has since been switched off: it is
+        // NeoAI's surrender that left them held.
+        if (agent->surrenderLatched && !s.letGo && agent->actor->IsSurrendered() && agent->actor->IsSurrenderComplete()) {
+            s.letGo = true;
+            LetGo(*agent);
+        }
         if (!on || !agent->Active()) {
             Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of it");
             continue;

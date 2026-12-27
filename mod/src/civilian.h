@@ -27,6 +27,7 @@ enum class Refuge { None, Searching, Going, There, Nowhere };
 struct State {
     neoai::Temperament temperament = neoai::Temperament::Freezer;
     bool picked = false;
+    bool letGo = false;               // the game's actions told to give way, once given up
     int forced = -1;                  // a temperament a test set
     neoai::CivilianDecision decision;
     neoai::CivilianInputs inputs;     // what it was made from
