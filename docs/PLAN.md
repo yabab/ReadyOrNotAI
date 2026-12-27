@@ -146,6 +146,10 @@ are under "Found in live play".
     JHP rounds. Damage doesn't need to change for this.
   - (Added 2026-12-26.) Make sure the AP/JHP round changes don't make people unable to be killed
     by AP rounds. Enough AP rounds will kill anyone.
+  - (Added 2026-12-26.) A burst of AP rounds should kill anyone. One or two well placed (limbs
+    rather than torso) AP rounds should have a likelier chance to incapacitate rather than kill.
+    But that's it. If I shoot someone and several AP shots hit, they die instantly. Don't make
+    this game arcade, it's a realistic tactical shooter.
 - Add a secondary action to both peek and open commands for doors. Press acts as it does now:
   door is pushed in and swings away from the person. Hold is the new action that now pulls the
   door to swing towards the person. Close is still close, no change and the secondary action is
