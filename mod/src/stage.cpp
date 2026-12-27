@@ -1262,6 +1262,10 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "oneway") b->door->bOneWay = !b->door->bOneWay;
                     else if (*b->action == "lock") b->door->LockDoor(false);
                     else if (*b->action == "unlock") b->door->UnlockDoor(false);
+                    else if (*b->action == "forget") {  // the lock is one nobody knows again
+                        b->door->bSWATKnowsLockState = false;
+                        b->door->bSuspectKnowsLockState = false;
+                    }
                     else b->door->ExplodeDoor(b->by, b->by, false);
                 },
                 &breaking);

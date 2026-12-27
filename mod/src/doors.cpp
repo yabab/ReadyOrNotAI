@@ -51,6 +51,8 @@ struct Kept {
 struct Press {
     Kept on;
     void* useable = nullptr;
+    neoai::door::Stroke stroke;
+    bool checks = false;    // the game offers Check Lock here, which a double tap asks for
     bool stepping = false;  // held long enough, and getting out of the way
     neoai::Vec3 step;
     float stepped = 0;  // share of it taken
@@ -60,7 +62,8 @@ struct Press {
 };
 
 Press g_press;
-Kept g_lined;  // the spot whose fourth line is on show
+Kept g_lined;    // the spot whose fourth line is on show
+Kept g_doubled;  // the panel whose Check Lock line says a double tap
 
 SDK::APlayerCharacter* Player(SDK::UWorld* world) {
     SDK::APawn* pawn = world ? SDK::UGameplayStatics::GetPlayerPawn(world, 0) : nullptr;
@@ -99,6 +102,18 @@ float& Target(SDK::ADoor* door) {
 
 bool IsName(const SDK::FName& name, const wchar_t* text) { return name == game::MakeName(text); }
 
+// The second line of a single door's panel is the game's Check Lock, a hold, which the mod
+// words as a double tap while the pull is on.
+bool CheckLine(const Spot& spot) {
+    if (spot.comp != spot.door->DoorPushInteractableComp) return false;
+    const SDK::FPlayerActionPromptSlot& slot = spot.comp->ActionSlot2;
+    return IsName(slot.InputActionName, L"Use") &&
+           (slot.InputEvent == SDK::EInputEvent::IE_Repeat || slot.InputEvent == SDK::EInputEvent::IE_DoubleClick);
+}
+
+// The game offers to check the lock here: a door whose lock nobody knows.
+bool LockChecks(const Spot& spot) { return CheckLine(spot) && spot.comp->ActionSlot2.bCondition; }
+
 // The fourth line of a door's prompt is the mod's: the game fills three at most.
 bool LineFree(const SDK::FPlayerActionPromptSlot& slot) {
     return slot.InputActionName.IsNone() ||
@@ -111,11 +126,6 @@ neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool
     SDK::ADoor* door = spot.door;
     o.enabled = changing && cfg.doorPull && LineFree(spot.comp->ActionSlot4);
     if (!o.enabled) return o;
-    o.overLockCheck = cfg.doorOverLockCheck;
-    // A hold the game itself answers here: Check Lock, on a door whose lock nobody knows.
-    for (const auto* slot : {&spot.comp->ActionSlot1, &spot.comp->ActionSlot2, &spot.comp->ActionSlot3}) {
-        if (slot->InputEvent == SDK::EInputEvent::IE_Repeat && slot->bCondition) o.lockCheck = true;
-    }
     SDK::UBleedComponent* bleed = player->BleedComponent;
     o.bandageDue = game::IsAlive(bleed) && bleed->IsBleeding() && bleed->BandageCount != 0;
     SDK::ADoor* other = Other(spot);
@@ -197,6 +207,35 @@ void Stock(SDK::APlayerCharacter* player) {
         &call);
 }
 
+// The peek the game gives a quick press at a panel whose lock can be checked: its press itself
+// only starts timing the key towards the check, and the key is up by now or taken by the pull.
+void Peek(SDK::ADoor* door, SDK::APlayerCharacter* player) {
+    struct Call {
+        SDK::ADoor* door;
+        SDK::APlayerCharacter* by;
+    } call{door, player};
+    AsTheGame(
+        [](void* context) {
+            auto* c = static_cast<Call*>(context);
+            c->door->PeekDoor(c->by, c->door->IncrementAngle, true);
+        },
+        &call);
+}
+
+void AsAPress(const Spot& spot, SDK::APlayerCharacter* player) {
+    if (g_press.checks) Peek(spot.door, player);
+    else Stock(player);
+}
+
+// What the game does once the key has been held at the panel: its next tick of the door finds
+// the time run out and checks the lock.
+void CheckLock(const Spot& spot) {
+    if (!LockChecks(spot)) return;
+    spot.door->bHeldPushDoor = true;
+    spot.door->PushDoorHoldTime = 100.0f;  // well past the game's 0.45
+    Log("Doors: double tap; the lock is checked");
+}
+
 // The game opens or peeks the door as for a press, which is away from the player; the angle
 // it chose is then turned about, before the leaf has moved.
 void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
@@ -207,26 +246,10 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
     }
     const neoai::Vec3 at = game::Location(player);
     const float room = neoai::door::RoomToSwing(Leaves(spot, at), at, Degrees(spot), Room(player));
-    bool lockCheck = false;
-    for (const auto* slot : {&spot.comp->ActionSlot1, &spot.comp->ActionSlot2, &spot.comp->ActionSlot3}) {
-        if (slot->InputEvent == SDK::EInputEvent::IE_Repeat && slot->bCondition) lockCheck = true;
-    }
-    if (spot.peek && lockCheck && !Locked(spot)) {
-        // A press here would start the lock check: the peek is asked for itself. A locked
-        // door is left to the press, which finds that out.
-        struct Call {
-            SDK::ADoor* door;
-            SDK::APlayerCharacter* by;
-        } call{spot.door, player};
-        AsTheGame(
-            [](void* context) {
-                auto* c = static_cast<Call*>(context);
-                c->door->PeekDoor(c->by, c->door->IncrementAngle, true);
-            },
-            &call);
-    } else {
-        Stock(player);
-    }
+    // A press where the lock can be checked would only start that: the peek is asked for itself,
+    // and finds a locked door locked without moving it.
+    if (LockChecks(spot)) Peek(spot.door, player);
+    else Stock(player);
     for (int i = 0; i < 2; ++i) {
         if (!leaves[i]) continue;
         const float after = Target(leaves[i]);
@@ -290,25 +313,37 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
         Step(world, player);
         return;
     }
-    const float needed = Cfg().doorHoldSeconds;
+    const Config& cfg = Cfg();
+    const neoai::door::StrokeTimes times{cfg.doorHoldSeconds, g_press.checks ? cfg.doorTapSeconds : 0.0f};
     const float held = player->HoldingUseTime;
-    switch (neoai::door::HoldStep(player->bHoldingUse, player->LastInteractableComponent == spot.comp, held, needed)) {
+    const bool offered = Offered(Read(spot, player, changing));
+    const bool first = !g_press.stroke.released;
+    switch (neoai::door::StrokeStep(g_press.stroke, player->bHoldingUse, player->LastInteractableComponent == spot.comp,
+                                    held, game::Time(world), times)) {
         case neoai::door::Use::Waiting:
-            g_press.fill = std::clamp(held / needed, 0.0f, 1.0f);
-            spot.comp->CurrentProgress = g_press.fill;
+            // The ring fills towards the pull only: a second tap is not a hold.
+            g_press.fill = offered && first && player->bHoldingUse ? std::clamp(held / times.hold, 0.0f, 1.0f) : 0.0f;
+            if (offered) spot.comp->CurrentProgress = g_press.fill;
             return;
         case neoai::door::Use::Press:
-            Stock(player);
+            if (g_press.stroke.released) {
+                Log("Doors: no second tap %.2f s after the first; a press", game::Time(world) - g_press.stroke.since);
+            }
+            AsAPress(spot, player);
             break;
         case neoai::door::Use::Hold:
             g_press.fill = 0;
             spot.comp->CurrentProgress = 0;
-            // Switched off, or the door taken in hand by another since: the press it was.
-            if (Offered(Read(spot, player, changing))) {
+            // No pull here (a one-way frame, say), switched off, or the door taken in hand by
+            // another since: the press it was.
+            if (offered) {
                 Begin(world, spot, player);
                 return;
             }
-            Stock(player);
+            AsAPress(spot, player);
+            break;
+        case neoai::door::Use::DoubleTap:
+            CheckLock(spot);
             break;
         case neoai::door::Use::Dropped:
             break;
@@ -331,14 +366,16 @@ void Write(const Spot& spot) {
     slot.ColorLabel = SDK::UKismetStringLibrary::Concat_StrStr(press.ColorLabel, SDK::FString(L""));
 }
 
-// What the prompt's fourth line shows: markup taken out, spaces as underscores, "-" for
-// nothing. Read off the widget the player sees, for the test stage.
-std::string Drawn(SDK::APlayerCharacter* player, SDK::UInteractableComponent* comp) {
+// What the prompt's second or fourth line shows: markup taken out, spaces as underscores, "-"
+// for nothing. Read off the widget the player sees, for the test stage.
+std::string Drawn(SDK::APlayerCharacter* player, SDK::UInteractableComponent* comp, int number) {
     SDK::UPlayerActionPromptWidget* line = nullptr;
     if (comp->bShowActionPromptInWorld) {
-        if (game::IsAlive(comp->IconWidget)) line = comp->IconWidget->PlayerActionPrompt_Widget4;
-    } else if (game::IsAlive(player->HumanCharacterWidget_V2)) {
-        line = player->HumanCharacterWidget_V2->PlayerActionText_Slot_4;
+        if (auto* icon = comp->IconWidget; game::IsAlive(icon)) {
+            line = number == 2 ? icon->PlayerActionPrompt_Widget2 : icon->PlayerActionPrompt_Widget4;
+        }
+    } else if (auto* hud = player->HumanCharacterWidget_V2; game::IsAlive(hud)) {
+        line = number == 2 ? hud->PlayerActionText_Slot_2 : hud->PlayerActionText_Slot_4;
     }
     if (!game::IsAlive(line) || !line->IsVisible()) return "-";
     std::string text;
@@ -354,6 +391,17 @@ std::string Drawn(SDK::APlayerCharacter* player, SDK::UInteractableComponent* co
 void Show(SDK::APlayerCharacter* player, bool changing) {
     Spot spot;
     const bool looked = player && SpotOf(player->LastInteractableComponent, spot);
+    // Only the panel looked at ever words its Check Lock as a double tap: anything that stops
+    // that puts the game's hold back.
+    const bool doubled = looked && changing && Cfg().doorPull && CheckLine(spot);
+    if (g_doubled.comp && (!doubled || g_doubled.comp != spot.comp)) {
+        if (g_doubled.Alive()) g_doubled.comp->ActionSlot2.InputEvent = SDK::EInputEvent::IE_Repeat;
+        g_doubled = {};
+    }
+    if (doubled) {
+        spot.comp->ActionSlot2.InputEvent = SDK::EInputEvent::IE_DoubleClick;
+        g_doubled.Keep(spot.comp);
+    }
     if (g_lined.comp && (!looked || g_lined.comp != spot.comp)) {
         if (g_lined.Alive()) g_lined.comp->ActionSlot4.bCondition = false;
         g_lined = {};
@@ -382,6 +430,7 @@ void Frame(SDK::UWorld* world, bool changing) {
     if (!player) {
         g_press = {};
         g_lined = {};
+        g_doubled = {};
         return;
     }
     if (g_press.on.comp) Answer(world, player, changing);
@@ -389,17 +438,32 @@ void Frame(SDK::UWorld* world, bool changing) {
 }
 
 bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component, bool changing) {
-    SDK::APlayerCharacter* player = Player(game::World());
+    SDK::UWorld* world = game::World();
+    SDK::APlayerCharacter* player = Player(world);
     if (!player || who != player || !component) return false;
-    // A second key on the same action while the first is being answered.
-    if (g_press.on.comp == component && g_press.on.Alive()) return true;
-    // Already up: the game answers on the way up when the hold would dress a wound.
-    if (!player->bHoldingUse) return false;
+    if (g_press.on.comp && g_press.on.Alive()) {
+        // A second key on the same action while the first is being answered, or the second tap.
+        if (g_press.on.comp == component) return true;
+        // Something else is used while a tap waits for its second: the tap was a press.
+        Spot waiting;
+        if (g_press.stroke.released && SpotOf(g_press.on.comp, waiting)) AsAPress(waiting, player);
+        g_press = {};
+    }
     Spot spot;
-    if (!SpotOf(component, spot) || !Offered(Read(spot, player, changing))) return false;
+    if (!SpotOf(component, spot)) return false;
+    const bool checks = changing && Cfg().doorPull && LockChecks(spot);
+    if (!checks && !Offered(Read(spot, player, changing))) return false;
+    // Already up: the game answers on the way up when the hold would dress a wound. Where there
+    // is no second tap to wait for, that press is the game's.
+    if (!player->bHoldingUse && !checks) return false;
     g_press = {};
     g_press.on.Keep(spot.comp);
     g_press.useable = useable;
+    g_press.checks = checks;
+    if (!player->bHoldingUse) {
+        g_press.stroke.released = true;
+        g_press.stroke.since = game::Time(world);
+    }
     return true;
 }
 
@@ -430,23 +494,26 @@ std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing) {
         side = (mid.x - leaf.hinge.x) * leaf.toward.x + (mid.y - leaf.hinge.y) * leaf.toward.y;
         clear = neoai::door::Clearance({leaf}, at, std::fabs(yaw));
     }
-    const std::string drawn = looked ? Drawn(player, spot.comp) : "-";
-    char text[800];
+    const std::string drawn = looked ? Drawn(player, spot.comp, 4) : "-";
+    const std::string second = looked ? Drawn(player, spot.comp, 2) : "-";
+    char text[900];
     std::snprintf(
         text, sizeof text,
         "spot=%s offered=%d opens=%d lockcheck=%d oneway=%d sub=%d line=%d yaw=%.1f target=%.1f max=%.0f inc=%.0f "
         "hinge=%.0f,%.0f mid=%.0f,%.0f width=%.0f midside=%.0f clear=%.0f room=%.0f pos=%.0f,%.0f,%.0f locked=%d "
-        "open=%d lockable=%d slot4=%d progress=%.2f down=%d trap=%d wedge=%d broken=%d drawn=%.60s",
+        "open=%d lockable=%d known=%d slot4=%d progress=%.2f down=%d trap=%d wedge=%d broken=%d drawn2=%.60s "
+        "drawn=%.60s",
         !looked ? "none" : spot.peek ? "peek" : "open", static_cast<int>(looked && Offered(o)),
-        static_cast<int>(o.pressOpens), static_cast<int>(o.lockCheck), static_cast<int>(door->bOneWay),
+        static_cast<int>(o.pressOpens), static_cast<int>(looked && LockChecks(spot)), static_cast<int>(door->bOneWay),
         game::IsAlive(door->DriveSubDoor) ? door->DriveSubDoor->Index : 0,
         static_cast<int>(looked && spot.comp->ActionSlot4.bCondition), yaw, Target(door), door->MaxOpenClose,
         door->IncrementAngle, leaf.hinge.x, leaf.hinge.y, mid.x, mid.y, leaf.width, side, clear, Room(player), at.x,
         at.y, at.z, static_cast<int>(door->IsLocked()), static_cast<int>(door->IsOpen()),
-        static_cast<int>(door->DoorData.bLockable), static_cast<int>(looked ? !LineFree(spot.comp->ActionSlot4) : 0),
+        static_cast<int>(door->DoorData.bLockable), static_cast<int>(door->bSWATKnowsLockState),
+        static_cast<int>(looked ? !LineFree(spot.comp->ActionSlot4) : 0),
         looked ? spot.comp->CurrentProgress : 0.0f, static_cast<int>(player->bHoldingUse),
         static_cast<int>(door->GetAttachedTrap() != nullptr), static_cast<int>(door->GetAttachedWedge() != nullptr),
-        static_cast<int>(door->IsDoorBroken()), drawn.c_str());
+        static_cast<int>(door->IsDoorBroken()), second.c_str(), drawn.c_str());
     return text;
 }
 

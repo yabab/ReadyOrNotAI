@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -316,8 +317,9 @@ void Load() {
     Read(L"Features", L"Civilians", c.civilians);
     Read(L"Features", L"DoorPull", c.doorPull);
     Read(L"Doors", L"HoldSeconds", c.doorHoldSeconds);
+    Read(L"Doors", L"DoubleTapSeconds", c.doorTapSeconds);
+    c.doorTapSeconds = std::clamp(c.doorTapSeconds, 0.1f, 1.0f);
     Read(L"Doors", L"StepBack", c.doorStepBack);
-    Read(L"Doors", L"PullPeekOverLockCheck", c.doorOverLockCheck);
     ReadKey(L"Orders", L"AlphaKey", c.memberKeys[0]);
     ReadKey(L"Orders", L"BravoKey", c.memberKeys[1]);
     ReadKey(L"Orders", L"CharlieKey", c.memberKeys[2]);
