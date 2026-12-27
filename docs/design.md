@@ -819,18 +819,24 @@ back.
   Measured up close, torso: M14 160 AP and 180 JHP, M4A1 122.5 and 132.5, buckshot 40 a pellet.
   A round through a thigh or hip can strike the pelvis too, which counts as torso.
 
-**What NeoAI changes** (`Wounds`), for suspects and civilians the game can leave incapacitated;
-officers and the player are left alone:
+**What NeoAI changes** (`Wounds`), for suspects and civilians; officers and the player are left
+alone:
 
-* An AP round opens no artery (`ApArteries=1`: as the game has it).
-* An AP round in an arm, leg, hand or foot never kills: where it would, they are left incapacitated
-  with `SparedHealth` of full.
-* `ApLimbHitsToDown` AP rounds in the limbs put somebody down, whatever their health. With the
-  game's damage an assault rifle needed six, far more than through the torso.
-* An AP round in the torso does not kill somebody still on their feet, and for `ApFollowThrough`
-  seconds after they go down (the rest of the burst) still does not. A later one does.
+* The third AP round to hit somebody (`ApRoundsToKill`) kills at once, wherever it strikes, whether
+  they stand, lie incapacitated or are cuffed. Rounds are counted over the whole mission; one that
+  passes through two parts counts once, and one armour stops (the game lets 5 points or less of it
+  through) not at all. Without it an assault rifle needs more than a burst: three M4A1 AP rounds in
+  the torso take 367 of a suspect's 380.
+* The two before it are the game's own in the torso, head and neck.
+* In an arm, leg, hand or foot they are likelier to incapacitate than to kill, and neither is sure.
+  A first one puts them down with a chance of `ApFirstLimbDown` (0.3), a second with
+  `ApSecondLimbDown` (0.75); one that would have killed leaves them incapacitated instead with a
+  chance of `ApLimbSurvives` (0.75); and it keeps only `ApArteryShare` (0.2) of the game's chance
+  of an artery. Put down, they have `SparedHealth` of full left.
 * A JHP round in the torso that would leave them with `HollowPointKillShare` of full or less kills.
-* The head, buckshot, slugs, blasts and everything else are the game's.
+* Buckshot, slugs, blasts and everything else are the game's.
+
+The chances of putting down and surviving are for those the game can leave incapacitated.
 
 **Battle rifles** (`BattleRifleLimbs`: 7.62x51 rifles the game files as assault rifles): arms and
 legs take the whole round, as buckshot's do, hands and feet a fifth (the game's 0.1 is one pellet's
