@@ -462,6 +462,9 @@ struct Tuning {
         float spotMaxShown = 0.75f;     // at most this share of them seen from the doorway
         float giveUpSeconds = 240.0f;   // of nothing heard, and they stop waiting
         float sprungSeconds = 8.0f;     // they keep their place this long once it starts
+        // The game walks nobody far from the player. 1: their walk is counted off and they are
+        // put in place at the end of it, out of anyone's sight; 0: they wait until woken.
+        float moveUnseen = 1.0f;
     } ambush;
 };
 

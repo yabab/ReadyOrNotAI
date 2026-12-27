@@ -46,6 +46,7 @@ struct State {
     activities::Given walk;
     double deadline = 0, movedAt = 0;
     int reissues = 0;
+    bool unseen = false;  // too far for the game to walk: deadline is when they would be there
     bool focused = false;
 };
 

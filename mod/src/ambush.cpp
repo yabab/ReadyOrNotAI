@@ -39,6 +39,9 @@ constexpr float kAngles[] = {25, -25, 45, -45, 65, -65, 80, -80};  // off straig
 constexpr float kReach[] = {250, 400, 600, 850};
 constexpr std::size_t kCoverPoints = 16;
 constexpr int kLogLines = 300;
+constexpr float kUnseenPace = 150.0f;      // cm/s: the walk counted off for those the game holds still
+constexpr float kUnseenNearest = 1000.0f;  // no officer this near either end of it
+constexpr double kWatchedFor = 60.0;       // s past its end that someone may go on looking
 
 struct Tally {
     int heard = 0, joined = 0, declined = 0, nowhere = 0, set = 0, sprung = 0, left = 0;
@@ -125,6 +128,7 @@ void End(Agent& agent) {
     if (s.phase == Phase::Going) StopWalk(agent);
     Unfocus(agent);
     s.phase = Phase::Idle;
+    s.unseen = false;
     s.walk = {};
     s.candidates.clear();
     s.tried.clear();
@@ -431,6 +435,22 @@ void Arrive(Agent& agent, double now) {
     Note(agent, "in place %.0f cm from it, %.0f%% of them seen from there", Flat(s.spot, s.watch), s.shown * 100);
 }
 
+void SetOff(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.ambush;
+    // A combat move of the game's under way would pull the other way.
+    if (auto* controller = ControllerOf(agent)) {
+        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
+    }
+    Enter(agent, Phase::Going, now);
+    s.unseen = false;
+    s.deadline = now + 8.0 + s.bestWalk / 120.0;
+    s.movedAt = now;
+    s.reissues = 0;
+    Note(agent, "going to set up, %.0f cm on foot", s.bestWalk);
+    Order(world, agent, false);
+}
+
 void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.ambush;
     parts::At("walking to an ambush");
@@ -441,26 +461,63 @@ void StartWalk(SDK::UWorld* world, Agent& agent, double now) {
     activities::Mend(agent);
     placement::Cancel(agent, now);
     search::Cancel(agent);
-    // A combat move of the game's under way would pull the other way.
-    if (auto* controller = ControllerOf(agent)) {
-        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
-        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
-    }
+    if (game::Awake(world, agent.actor)) return SetOff(world, agent, now);
+    // The game walks nobody this far from the player: count the walk off and put them there at
+    // the end of it.
     Enter(agent, Phase::Going, now);
-    s.deadline = now + 8.0 + s.bestWalk / 120.0;
-    s.movedAt = now;
-    s.reissues = 0;
-    Note(agent, "going to set up, %.0f cm on foot", s.bestWalk);
-    Order(world, agent, false);
+    s.unseen = true;
+    s.deadline = now + s.bestWalk / kUnseenPace;
+    Note(agent, "far off: will be in place in %.0f s, %.0f cm on foot", s.bestWalk / kUnseenPace, s.bestWalk);
+}
+
+// Whether neither the player nor an officer could see them leave where they are or turn up
+// at their place.
+bool Unwatched(SDK::UWorld* world, const Roster& roster, const Agent& agent) {
+    const State& s = agent.ambush;
+    for (const Agent* other : roster.All()) {
+        if (other->down || (other->role != neoai::Role::Player && other->role != neoai::Role::Swat)) continue;
+        const Vec3 eyes = game::Eyes(other->actor);
+        for (const Vec3& at : {agent.location, Up(s.spot, kBodyHeight)}) {
+            if (game::Distance(eyes, at) < kUnseenNearest) return false;
+            if (game::ClearLine(world, eyes, Up(at, 40), other->actor, agent.actor)) return false;
+        }
+    }
+    return true;
+}
+
+// Puts them where the walk they could not make ends, facing what they will watch.
+void Place(SDK::UWorld* world, Agent& agent) {
+    State& s = agent.ambush;
+    parts::At("putting an ambusher in place");
+    if (auto* controller = ControllerOf(agent)) controller->StopMovement();
+    // Whatever of the game's they were at would take them off again once they wake.
+    if (Cfg().useActivities) s.walk = activities::MoveTo(world, agent, s.spot);
+    auto* capsule = agent.actor->CapsuleComponent;
+    const float half = game::IsAlive(capsule) ? static_cast<float>(capsule->GetScaledCapsuleHalfHeight()) : kBodyHeight;
+    const SDK::FVector to = game::ToGame(Up(s.spot, half + 2));
+    agent.actor->K2_SetActorLocation(to, false, nullptr, true);
+    const SDK::FRotator facing = SDK::UKismetMathLibrary::FindLookAtRotation(
+        to, game::ToGame({s.watch.x, s.watch.y, s.spot.z + half + 2}));
+    agent.actor->K2_SetActorRotation(facing, true);
 }
 
 bool SeesWatch(SDK::UWorld* world, const Agent& agent) {
     return game::ClearLine(world, game::Eyes(agent.actor), agent.ambush.watch, agent.actor, nullptr);
 }
 
-void Walking(SDK::UWorld* world, Agent& agent, double now) {
+void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.ambush;
     parts::At("watching them walk to an ambush");
+    if (s.unseen) {
+        if (game::Awake(world, agent.actor)) return SetOff(world, agent, now);  // someone has come near: walk it
+        if (now < s.deadline) return;
+        if (Unwatched(world, roster, agent)) {
+            Place(world, agent);
+            return Arrive(agent, now);
+        }
+        if (now > s.deadline + kWatchedFor) Leave(agent, "watched all along");
+        return;
+    }
     if (Flat(agent.location, s.spot) < kArrived && std::fabs(Feet(agent).z - s.spot.z) < 150) return Arrive(agent, now);
     if (std::hypot(agent.velocity.x, agent.velocity.y) > 20) s.movedAt = now;
     const bool stopped = now - s.movedAt > 2.0;
@@ -532,7 +589,9 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
     switch (s.phase) {
         case Phase::Waiting: {
             if (neoai::AmbushStale(s.trouble, s.since, now)) return Leave(agent, "all quiet again");
-            if (now < s.goAt || !game::Awake(world, agent.actor)) return;  // the game would not walk them
+            if (now < s.goAt) return;
+            // The game would not walk them: theirs to count off (move_unseen) or wait out.
+            if (neoai::GetTuning().ambush.moveUnseen <= 0 && !game::Awake(world, agent.actor)) return;
             s.tried.clear();
             Enter(agent, Phase::Choosing, now);
             if (!Choose(world, roster, agent)) {
@@ -555,7 +614,7 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
             Leave(agent, "nowhere to watch from");
             return;
         }
-        case Phase::Going: return Walking(world, agent, now);
+        case Phase::Going: return Walking(world, roster, agent, now);
         default: return;
     }
 }
@@ -651,10 +710,10 @@ std::string Status(const Agent& agent) {
     // No spaces inside a value: the stage's replies are read word by word.
     snprintf(line, sizeof line,
              "phase=%d episode=%d decided=%d noise=%d heard=%.0f,%.0f,%.0f way=%d watch=%.0f,%.0f,%.0f "
-             "spot=%.0f,%.0f,%.0f shown=%.2f",
+             "spot=%.0f,%.0f,%.0f shown=%.2f unseen=%d",
              static_cast<int>(s.phase), s.trouble.episode, s.decided, static_cast<int>(s.noise), s.trouble.where.x,
              s.trouble.where.y, s.trouble.where.z, s.way, s.watch.x, s.watch.y, s.watch.z, s.spot.x, s.spot.y,
-             s.spot.z, s.shown);
+             s.spot.z, s.shown, static_cast<int>(s.unseen));
     return line;
 }
 
