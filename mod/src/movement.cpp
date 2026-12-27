@@ -563,12 +563,15 @@ void Remember(SDK::UWorld* world, Agent& agent) {
         s.sent = {};
         return;
     }
-    // An end in the doorway itself names no side (the game's detours end there): taken for
-    // theirs, it turned officers back through the door they had been sent through.
     const Vec3 end = game::ToCore(order->Location);
-    const Vec3 standing{end.x, end.y, end.z + Half(agent)};
-    for (const placement::Doorway& door : placement::Doorways(world)) {
-        if (neoai::InDoorway(standing, door.middle, door.across, door.width)) return;
+    // A plain move that ends in a doorway may be one of the game's detours, which names no side:
+    // taken for theirs, it turned officers back through the door they had been sent through.
+    // The team Move's own end counts even there: it says which side of the door they belong.
+    if (!game::IsA(order, SDK::UMoveActivity::StaticClass())) {
+        const Vec3 standing{end.x, end.y, end.z + Half(agent)};
+        for (const placement::Doorway& door : placement::Doorways(world)) {
+            if (neoai::InDoorway(standing, door.middle, door.across, door.width)) return;
+        }
     }
     s.sent = end;
 }
