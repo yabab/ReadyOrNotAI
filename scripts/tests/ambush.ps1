@@ -124,9 +124,38 @@ try {
         Assert-That ([double]$a.shown -le 0.75) "suspect $id is not stood in the open to it (shows $($a.shown))"
         Assert-That ([math]::Abs($watch[2] - 100 - $spot[2]) -le 130) "suspect $id waits on the floor it watches"
         $checked.Add([pscustomobject]@{ id = $id; watch = $watch; mid = Point $a.mid; door = [int]$a.doorid
-                far = [bool]$far[$id] })
+                far = [bool]$far[$id]; asleep = -not $awake })
     }
     Write-Host "  watched: $doorWays doors, $openWays passageways, on $($floors.Count) floor levels"
+
+    # Those put in place while the game held them still: come near, behind their shut door,
+    # and the game poses them again.
+    $woken = 0
+    $sleepers = @($checked | Where-Object { $_.asleep -and $_.door -ge 0 })
+    foreach ($one in $sleepers) {
+        if ($woken -ge 3) { break }
+        if ((Get-Ambush $one.id).phase -ne '4') { continue }
+        $dx = $one.mid[0] - $one.watch[0]; $dy = $one.mid[1] - $one.watch[1]
+        $long = [math]::Max(1.0, [math]::Sqrt($dx * $dx + $dy * $dy))
+        $beyond = @(($one.mid[0] + $dx / $long * 400), ($one.mid[1] + $dy / $long * 400), ($one.watch[2] - 4))
+        [void](Stage "door id=$($one.door) action=close")
+        [void](Stage "teleport who=player pos=$(Join-Point $beyond)")
+        $until = (Get-Date).AddSeconds(7)
+        do {
+            Start-Sleep -Milliseconds 500
+            $a = Get-Ambush $one.id
+            $awake = (Fields "status who=$($one.id)").relevant -eq '1'
+        } while ((Get-Date) -lt $until -and $a.phase -eq '4' -and
+            (-not $awake -or [double]$a.off -lt 0 -or [double]$a.off -gt 25))
+        if ($a.phase -ne '4' -or -not $awake) { continue }   # saw the player, or not woken from there
+        $woken++
+        if ([double]$a.off -gt 25) {
+            Write-Host "    looks $($a.focus) deg off it (at $($a.look), watches $($a.watch)), placing $($a.place); $((Stage "doing who=$($one.id)").Message)"
+        }
+        Assert-That ((Fields "mind who=$($one.id)").aiming -eq '1') "suspect $($one.id), woken, has the gun up"
+        Assert-That ([double]$a.off -ge 0 -and [double]$a.off -le 25) "suspect $($one.id), woken, has it on the way in ($($a.off) deg off)"
+    }
+    if ($sleepers.Count) { Assert-That ($woken -ge 1) "some put in place far off are woken and looked at ($woken)" }
 
     # Through their way: just inside it, where someone coming in would be.
     $took = $false
