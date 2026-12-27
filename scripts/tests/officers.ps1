@@ -104,7 +104,8 @@ function Write-Officers([string]$When) { Note "$($When): $(Format-Officers (Get-
 # the snap to the floor can bring two places to one.
 function Move-Officers($At) {
     $offsets = @(@(0, 0), @(90, 0), @(-90, 0), @(0, 90), @(0, -90), @(90, 90), @(-90, -90), @(90, -90),
-        @(-90, 90), @(170, 0), @(-170, 0), @(0, 170), @(0, -170), @(180, 90), @(-180, 90), @(180, -90), @(-180, -90))
+        @(-90, 90), @(170, 0), @(-170, 0), @(0, 170), @(0, -170), @(180, 90), @(-180, 90), @(180, -90), @(-180, -90),
+        @(260, 0), @(-260, 0), @(0, 260), @(0, -260), @(180, 180), @(-180, 180), @(180, -180), @(-180, -180))
     $next = 0; $placed = 0
     $taken = [System.Collections.ArrayList]@()
     [void]$taken.Add((Get-Player))
@@ -127,8 +128,9 @@ function Get-Player { , (Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=p
 # A player who stands in the officers' way makes its own failures, so no result counts while
 # one did. Whom they are in the way of: anyone they touch (bodies are 34 cm across the middle),
 # or stand between and where that one is going.
-function Get-Blocked($Officers) {
-    $p = Get-Player
+# The officers a player at `$p` would be in the way of: up against them, or on their next steps.
+function Get-Blocked($Officers, $p = $null) {
+    if ($null -eq $p) { $p = Get-Player }
     @($Officers | Where-Object {
             $o = Get-Vec $_.pos
             if ([Math]::Abs($o[2] - $p[2]) -gt 150) { return $false }
@@ -158,17 +160,40 @@ function Assert-Out-Of-Way([string]$What) {
     else { Note "$($What): the player was in nobody's way ($($script:looks) looks)" }
     Reset-Player
 }
-# The player behind the whole squad: back from the way's near side, further from it than anyone.
+# The player behind the whole squad: back from the way's near side, further from it than anyone,
+# at the first place that is clear of everyone and of where they are going.
 function Step-Back($Way) {
     $officers = Get-Officers
     $rear = ($officers | ForEach-Object { Get-Past (Get-Vec $_.pos) $Way.Mid $Way.Beyond } | Measure-Object -Minimum).Minimum
     $behind = [Math]::Max(0, -$rear - (Get-Flat $Way.From $Way.Mid))
-    foreach ($more in 250, 180, 350, 450, 550, 150) {
-        $to = Get-Back $Way.From $Way.Mid ($behind + $more)
-        $reply = Send-Stage "teleport who=player pos=$(Format-Vec $to) nav=1" -AllowFail
-        if (-not $reply.Ok) { continue }
-        $there = Get-Vec (ConvertFrom-StageText $reply.Message).pos
-        if (-not @($officers | Where-Object { (Get-Flat (Get-Vec $_.pos) $there) -lt 100 }).Count) { return }
+    $x = $Way.From[0] - $Way.Mid[0]; $y = $Way.From[1] - $Way.Mid[1]; $length = [Math]::Sqrt($x * $x + $y * $y)
+    foreach ($aside in 0, 150, -150, 300, -300) {
+        foreach ($more in 250, 180, 350, 450, 550, 150) {
+            $to = Get-Back $Way.From $Way.Mid ($behind + $more)
+            $to = @(($to[0] - $y / $length * $aside), ($to[1] + $x / $length * $aside), $to[2])
+            if (Set-Clear $to $officers) { return }
+        }
+    }
+    Note 'no clear place behind them for the player'
+    Step-Away
+}
+# The player to `$To`, if that is clear of the officers.
+function Set-Clear($To, $Officers) {
+    $reply = Send-Stage "teleport who=player pos=$(Format-Vec $To) nav=1" -AllowFail
+    if (-not $reply.Ok) { return $false }
+    $there = Get-Vec (ConvertFrom-StageText $reply.Message).pos
+    if (@($Officers | Where-Object { (Get-Flat (Get-Vec $_.pos) $there) -lt 150 }).Count) { return $false }
+    return -not @(Get-Blocked $Officers $there).Count
+}
+# The player well away from all of it, for what takes the officers wherever they like: beside
+# the way between rooms furthest from any of them.
+function Step-Away {
+    $officers = Get-Officers
+    $far = @(Get-Ways | Sort-Object -Descending {
+            $at = $_.From
+            ($officers | ForEach-Object { Get-Flat (Get-Vec $_.pos) $at } | Measure-Object -Minimum).Minimum })
+    foreach ($way in $far | Select-Object -First 10) {
+        if (Set-Clear $way.From $officers) { return }
     }
 }
 # The player stands at `$From` and looks at the floor at `$At` (both where a character stands).
@@ -197,10 +222,20 @@ function Get-Ways {
 }
 # Everybody told to hold, from the generic page: the menu at a door has no Hold.
 function Hold-All {
+    # Looking up: an order goes to whoever the look meets.
+    [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
     $menu = Open-Order
     if (-not @($menu.Lines | Where-Object { $_.Type -eq 8 }).Count) { $menu = Invoke-Menu 'back' }
     if (-not (Use-Order $menu 8)) { Note "no Hold offered, the others are not held: $(Format-Menu $menu)" }
     Close-Menu
+}
+# Nobody left holding: a search would go back to it when done.
+function Release-All {
+    [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
+    $menu = Open-Order
+    if (-not (Use-Order $menu 2, 3, 4, 5, 6)) { Note "no Fall In offered: $(Format-Menu $menu)" }
+    Close-Menu
+    Start-Sleep -Seconds 2
 }
 # The squad stands falling in at the near side of a way, the player in front of them.
 function Set-AtWay($Way) {
@@ -585,6 +620,7 @@ function Test-Search {
     $way = @(Get-NearWays | Where-Object { $_.Room -ge 0 })[0]
     if (-not $way) { Skip-Check 'search: no way between rooms near'; return }
     Set-View $way.From $way.Mid
+    Release-All
     $player = Get-Vec (ConvertFrom-StageText (Send-Stage 'state who=player').Message).pos
     $ring = @(@(300, 0), @(-300, 0), @(0, 300), @(0, -300), @(220, 220), @(-220, -220), @(220, -220), @(-220, 220))
     $next = 0
@@ -620,7 +656,7 @@ function Test-Search {
     Close-Menu
     Assert-That ([bool]$text) "the menu gives a search ($text)"
     if ($text) {
-        Step-Back $way
+        Step-Away
         Start-Sleep -Seconds 2
         Write-Officers "after $text"
         $searching = @(Get-Officers | Where-Object { $_.activity -match 'Search|ArrestTarget|CollectEvidence|ReportTarget' }).Count
@@ -630,10 +666,11 @@ function Test-Search {
         Assert-Out-Of-Way $text
     }
 
-    # Search and Secure, the whole level: first as the game has it, then as it should be.
-    foreach ($passes in 0, 1) {
+    # Search and Secure, the whole level: as it should be, then as the game has it.
+    foreach ($passes in 1, 0) {
         Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'SearchPassesOver' -Value $passes
         Start-Sleep -Seconds 3
+        Step-Away
         [void](Send-Stage "order target=$($mine[0].id) kind=search")
         Reset-Player
         $roam = Watch-Roam $(if ($passes) { 75 } else { 35 })
@@ -644,6 +681,7 @@ function Test-Search {
             Assert-That ($roam.Roamed -ge 2) "they go about the level ($($roam.Roamed) of $($script:squad.Count) got over 4 m away)"
         }
     }
+    Set-IniValue -Path (Get-TestPaths).Ini -Section 'Officers' -Key 'SearchPassesOver' -Value 1
 }
 # The other side of leaving clearing officers be: one on no job still gives way.
 function Test-Yield {
