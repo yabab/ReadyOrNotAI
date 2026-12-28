@@ -733,7 +733,8 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   own (`SP_Alpha`, `SP_Beta`, ...) that are not these: its first two positions are blue.
   The squad list draws blue's box over red's, so the two boxes are shifted past each other
   (`SetRenderTranslation`; the game's widgets stay as it built them) to read Alpha to Delta.
-  The squad list at the bottom right of the screen has it after each name: "Name (ALPHA)".
+  The squad list at the bottom right of the screen has it before each name, as the menus head an officer: "ALPHA: NAME". The widget keeps what
+  it is given in capitals, so the codename already there is matched in either case.
 
 **The codename out loud.** As a member's menu opens, the game has the player say the team's name
 (`[CALL]PrefixRedTeam` and the like) when the team picked has changed. That line is held back and

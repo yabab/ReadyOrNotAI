@@ -85,8 +85,8 @@ try {
         $list = Get-Screen 'hud'
         $list.Rows | ForEach-Object { Write-Host "     row $($_.row) position $($_.position): $($_.text)" }
         Assert-That ($list.Rows.Count -ge 4) "the squad list has its rows ($($list.Rows.Count))"
-        $named = @($list.Rows | Where-Object { $_.text -match '\((ALPHA|BRAVO|CHARLIE|DELTA)\)$' })
-        $codes = @($named | ForEach-Object { [void]($_.text -match '\((\w+)\)$'); $Matches[1] } | Sort-Object -Unique)
+        $named = @($list.Rows | Where-Object { $_.text -match '^(ALPHA|BRAVO|CHARLIE|DELTA): ' })
+        $codes = @($named | ForEach-Object { [void]($_.text -match '^(\w+): '); $Matches[1] } | Sort-Object -Unique)
         Assert-That (@($squad | Where-Object { $codes -notcontains $_ }).Count -eq 0 -and $squad.Count -gt 0) `
             "every officer is named with their codename (squad $($squad -join ' '); list $($codes -join ' '))"
         # Team 1 is red, 2 blue; the game gives blue the first two squad positions.
@@ -94,25 +94,25 @@ try {
         Assert-That ($wrong.Count -eq 0) `
             "red is Alpha and Bravo, blue Charlie and Delta ($(($members | ForEach-Object { "$($_.Codename)=$($_.Team)" }) -join ' '))"
         $order = 'CHARLIE', 'DELTA', 'ALPHA', 'BRAVO'
-        Assert-That (@($named | Where-Object { $_.text -notmatch "\($($order[$_.position])\)$" }).Count -eq 0) `
+        Assert-That (@($named | Where-Object { $_.text -notmatch "^$($order[$_.position]): " }).Count -eq 0) `
             "each row by the codename of its own officer"
         # One of the two lists (mouse or gamepad) is on screen: that one's rows have places.
         $drawn = @($list.Rows | Where-Object { $_.row -lt 4 -and $_.y -gt 0 })
         if ($drawn.Count -lt 4) { $drawn = @($list.Rows | Where-Object { $_.row -ge 4 -and $_.y -gt 0 }) }
-        $reads = @($drawn | Sort-Object y | ForEach-Object { if ($_.text -match '\((\w+)\)$') { $Matches[1] } })
+        $reads = @($drawn | Sort-Object y | ForEach-Object { if ($_.text -match '^(\w+): ') { $Matches[1] } })
         Assert-That (($reads -join ' ') -eq 'ALPHA BRAVO CHARLIE DELTA') "top to bottom the list reads Alpha to Delta ($($reads -join ' '))"
-        Assert-That (@($named | Where-Object { $_.text -match '\)\s*\((ALPHA|BRAVO|CHARLIE|DELTA)\)$' }).Count -eq 0) `
+        Assert-That (@($named | Where-Object { $_.text -match '^\w+: (ALPHA|BRAVO|CHARLIE|DELTA): ' }).Count -eq 0) `
             'and only once'
 
         [void](Send-Stage 'master on=0')
         Start-Sleep -Seconds 1
         $stock = Get-Screen 'hud'
-        Assert-That (@($stock.Rows | Where-Object { $_.text -match '\((ALPHA|BRAVO|CHARLIE|DELTA)\)$' }).Count -eq 0) `
+        Assert-That (@($stock.Rows | Where-Object { $_.text -match '^(ALPHA|BRAVO|CHARLIE|DELTA): ' }).Count -eq 0) `
             'with the mod switched off the list is as the game writes it'
         [void](Send-Stage 'master on=1')
         Start-Sleep -Seconds 1
         $again = Get-Screen 'hud'
-        Assert-That (@($again.Rows | Where-Object { $_.text -match '\((ALPHA|BRAVO|CHARLIE|DELTA)\)$' }).Count -eq
+        Assert-That (@($again.Rows | Where-Object { $_.text -match '^(ALPHA|BRAVO|CHARLIE|DELTA): ' }).Count -eq
             $named.Count) 'and named again when it is on'
 
         $faults = @(@(Get-SessionLog) -cmatch 'FAULT|NeoAI disabled|C\+\+ exception')

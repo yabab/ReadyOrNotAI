@@ -240,10 +240,13 @@ TEST(orders, the_squad_list_names_each_member_once) {
     CHECK(orders::CodenameIndex(0, true) == 0);
     CHECK(orders::CodenameIndex(3, false) == 3);
     CHECK(orders::CodenameIndex(8, true) == -1);
-    CHECK(orders::WithCodename("Djz", 0) == std::string("Djz (ALPHA)"));
-    CHECK(orders::WithCodename("Djz (ALPHA)", 0) == std::string("Djz (ALPHA)"));
-    CHECK(orders::WithCodename("Djz (ALPHA)", 3) == std::string("Djz (DELTA)"));
-    CHECK(orders::WithCodename("Djz (CHARLIE)", -1) == std::string("Djz"));
-    CHECK(orders::WithCodename("Old Man (retired)", 1) == std::string("Old Man (retired) (BRAVO)"));
+    CHECK(orders::WithCodename("Djz", 0) == std::string("ALPHA: Djz"));
+    CHECK(orders::WithCodename("ALPHA: DJZ", 0) == std::string("ALPHA: DJZ"));
+    CHECK(orders::WithCodename("ALPHA: DJZ", 3) == std::string("DELTA: DJZ"));
+    // The squad list hands a name back in capitals, however it was written.
+    CHECK(orders::WithCodename("Alpha: DJZ", 0) == std::string("ALPHA: DJZ"));
+    CHECK(orders::WithCodename("CHARLIE: CHARLIE: KING", 2) == std::string("CHARLIE: KING"));
+    CHECK(orders::WithCodename("CHARLIE: DJZ", -1) == std::string("DJZ"));
+    CHECK(orders::WithCodename("Old Man (retired)", 1) == std::string("BRAVO: Old Man (retired)"));
     CHECK(orders::WithCodename("", 1) == std::string(""));
 }

@@ -320,8 +320,8 @@ and stairs, so run them on more than one. To look for yourself:
    it would, on F10 and F11; the mod keeps its keys off the console's list).
    In the game's settings, Controls, Teamwork: four entries, `Alpha Command Menu` to `Delta
    Command Menu`, beside the team keys. Change one; the new key opens that menu, also after a
-   restart. The squad list at the bottom right reads each officer's name with their codename,
-   `(ALPHA)` to `(DELTA)`.
+   restart. The squad list at the bottom right reads each officer as the menus do, codename
+   first: `Alpha: Name` to `Delta: Name`.
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
 4. With the team stacked up, or fallen in, open an officer's menu: queue places read `2. Delta`,

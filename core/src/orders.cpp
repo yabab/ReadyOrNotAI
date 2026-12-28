@@ -154,20 +154,24 @@ const char* MemberName(int member) {
 }
 
 std::string WithCodename(const std::string& text, int member) {
-    const auto tail = [](int at) {
+    // The list keeps what it is given in capitals, so the codename is written that way and
+    // known again in any: taken for part of the name, it would be added to on every look.
+    const auto head = [](int at) {
         std::string word = MemberName(at);
         for (char& c : word) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return " (" + word + ")";
+        return word + ": ";
     };
     std::string name = text;
-    for (int at = 0; at < 4; ++at) {
-        const std::string there = tail(at);
-        if (name.size() >= there.size() && name.compare(name.size() - there.size(), there.size(), there) == 0) {
-            name.erase(name.size() - there.size());
-            break;
+    for (bool found = true; found;) {
+        found = false;
+        for (int at = 0; at < 4; ++at) {
+            const std::string there = head(at);
+            if (name.size() < there.size() || Lower(name.substr(0, there.size())) != Lower(there)) continue;
+            name.erase(0, there.size());
+            found = true;
         }
     }
-    return MemberName(member) && !name.empty() ? name + tail(member) : name;
+    return MemberName(member) && !name.empty() ? head(member) + name : name;
 }
 
 bool PlaceOfCommand(int type, Place& place) {

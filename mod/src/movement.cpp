@@ -413,7 +413,7 @@ void FollowStep(Agent& agent, double now, bool free) {
 }
 
 bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vector<Vec3>& spots, double now,
-          const char* why) {
+          const char* why, const wchar_t* doing) {
     State& s = agent.move;
     if (s.stepping || now - s.stepAt < kStepEvery) return false;
     s.stepAt = now;
@@ -421,7 +421,7 @@ bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vec
         Vec3 floor;
         if (!Place(world, roster, agent, spot, floor)) continue;
         s.waitUntil = -100;
-        s.step = activities::MoveTo(world, agent, floor);
+        s.step = activities::MoveTo(world, agent, floor, doing);
         if (!s.step.Any()) {
             auto* controller = ControllerOf(agent);
             if (!controller || controller->MoveToLocation(game::ToGame(floor), 20.0f, false, true, false, true, {},
@@ -542,7 +542,7 @@ bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
         s.waitUntil = -100;
         const Vec3 along{standing->to.x - standing->from.x, standing->to.y - standing->from.y, 0};
         if (Step(world, roster, agent, neoai::SidestepCandidates(agent.location, standing->from, along), now,
-                 "out of a line of fire")) {
+                 "out of a line of fire", L"Leaving Line of Fire")) {
             ++g_tally.aside;
         }
         return true;
@@ -566,7 +566,7 @@ bool LineOfFire(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
         s.waitUntil = -100;
         s.lineSince = -1;
         if (!OnTheirWay(agent) && Step(world, roster, agent, {neoai::Behind(crossing->from, crossing->to)}, now,
-                                       "going behind the shooter")) {
+                                       "going behind the shooter", L"Going Behind Shooter")) {
             ++g_tally.behind;
         }
     }
@@ -595,7 +595,7 @@ bool PlayersWay(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
     }
     if (Step(world, roster, agent,
              neoai::SidestepCandidates(agent.location, g_player.agent->location, g_player.heading), now,
-             "out of your way")) {
+             "out of your way", L"Making Way")) {
         ++g_tally.aside;
     }
     return true;
@@ -761,7 +761,7 @@ void Doorway(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
     }
     if (Step(world, roster, agent,
              neoai::DoorwayCandidates(agent.location, door->middle, door->across, goal, ordered), now,
-             "out of a doorway")) {
+             "out of a doorway", L"Leaving Doorway")) {
         s.doorSince = -1;
         ++g_tally.doorways;
         if (held) {

@@ -1,6 +1,7 @@
 #include "activities.h"
 
 #include <algorithm>
+#include <map>
 
 #include "agents.h"
 #include "game.h"
@@ -16,11 +17,15 @@ SDK::ACyberneticController* ControllerOf(const Agent& agent) {
     return static_cast<SDK::ACyberneticController*>(controller);
 }
 
-SDK::UBaseActivity* Create(SDK::UWorld* world, SDK::UClass* type) {
-    // One name for all of them, made once: the engine keeps its own count of references.
-    static const SDK::FText name = SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(L"NeoAI"));
+SDK::UBaseActivity* Create(SDK::UWorld* world, SDK::UClass* type, const wchar_t* doing) {
+    // Each name made once: the engine keeps its own count of references.
+    static std::map<const wchar_t*, SDK::FText> names;
     if (!type) return nullptr;
-    SDK::UBaseActivity* activity = SDK::UActivityManager::CreateActivity(world, type, name, 0.0f);
+    auto name = names.find(doing);
+    if (name == names.end()) {
+        name = names.emplace(doing, SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(doing))).first;
+    }
+    SDK::UBaseActivity* activity = SDK::UActivityManager::CreateActivity(world, type, name->second, 0.0f);
     return game::IsAlive(activity) && activity->IsA(type) ? activity : nullptr;
 }
 
@@ -43,9 +48,9 @@ void DoorFields(SDK::UDoorInteractionActivity* activity, const Agent& agent, SDK
 
 }  // namespace
 
-Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point) {
+Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point, const wchar_t* doing) {
     if (!ControllerOf(agent)) return {};
-    SDK::UBaseActivity* activity = Create(world, SDK::UMoveToActivity::StaticClass());
+    SDK::UBaseActivity* activity = Create(world, SDK::UMoveToActivity::StaticClass(), doing);
     if (!activity) return {};
     SDK::FVector extent{};
     extent.X = 100, extent.Y = 100, extent.Z = 150;
@@ -55,7 +60,7 @@ Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point) {
 
 Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from) {
     if (!ControllerOf(agent) || !game::IsAlive(door)) return {};
-    SDK::UBaseActivity* activity = Create(world, SDK::UKickDoorActivity::StaticClass());
+    SDK::UBaseActivity* activity = Create(world, SDK::UKickDoorActivity::StaticClass(), L"Kicking Door");
     if (!activity) return {};
     DoorFields(static_cast<SDK::UDoorInteractionActivity*>(activity), agent, door, from);
     return Hand(agent, activity);
@@ -64,7 +69,7 @@ Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai
 Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
                    SDK::UClass* itemClass) {
     if (!ControllerOf(agent) || !game::IsAlive(door) || !itemClass) return {};
-    SDK::UBaseActivity* activity = Create(world, SDK::UThrowGrenadeThroughDoorActivity::StaticClass());
+    SDK::UBaseActivity* activity = Create(world, SDK::UThrowGrenadeThroughDoorActivity::StaticClass(), L"Throwing Grenade");
     if (!activity) return {};
     auto* thrown = static_cast<SDK::UThrowGrenadeThroughDoorActivity*>(activity);
     DoorFields(thrown, agent, door, from);
@@ -75,7 +80,7 @@ Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, con
 Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADoor* door, const neoai::Vec3& from,
              SDK::ABaseItem* item) {
     if (!ControllerOf(agent) || !game::IsAlive(door) || !game::IsAlive(item)) return {};
-    SDK::UBaseActivity* activity = Create(world, type);
+    SDK::UBaseActivity* activity = Create(world, type, L"Breaching Door");
     if (!activity || !game::IsA(activity, SDK::UDoorBreachActivity::StaticClass())) return {};
     auto* breach = static_cast<SDK::UDoorBreachActivity*>(activity);
     DoorFields(breach, agent, door, from);

@@ -1446,7 +1446,7 @@ void ListKeys(SDK::UW_Options_Controls_UE5_C* screen) {
 }
 
 // ---------------------------------------------------------------------------------------
-// The squad list at the bottom right: each officer's codename after their name
+// The squad list at the bottom right: each officer's codename before their name
 
 std::vector<SDK::USwatCommandStatusWidget*> StatusRows(SDK::UWorld* world) {
     std::vector<SDK::USwatCommandStatusWidget*> out;  // four to a list, Alpha first

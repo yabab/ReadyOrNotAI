@@ -23,8 +23,9 @@ struct Given {
 // it take the next one up. Such a job is pointed back at its owner, which completes it.
 void Mend(const Agent& agent);
 
-// Each returns nothing when the game would not make or take it.
-Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point);
+// Each returns nothing when the game would not make or take it. The squad list shows an
+// officer's job by its name, so that says what they are doing (`doing`, a literal).
+Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point, const wchar_t* doing = L"Moving");
 Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from);
 Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
                    SDK::UClass* itemClass);

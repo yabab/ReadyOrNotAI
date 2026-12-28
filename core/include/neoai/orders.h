@@ -30,9 +30,9 @@ std::string GameKeyName(int code);
 int CodenameIndex(int squadPosition, bool red);
 // "Alpha" to "Delta" for 0..3, or nullptr.
 const char* MemberName(int member);
-// `text` with the codename of member `member` after it, as the squad list shows a name:
-// "Djz (ALPHA)". A codename already there is replaced; -1 only takes it off. No name, no
-// codename.
+// `text` with the codename of member `member` before it, as the squad list shows a name and
+// the menus head one: "ALPHA: Djz", in capitals as the list has it. A codename already there is replaced; -1 only takes it
+// off. No name, no codename.
 std::string WithCodename(const std::string& text, int member);
 
 // The commands whose text names a place in a queue.
