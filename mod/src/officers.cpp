@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include <neoai/following.h>
@@ -29,6 +30,7 @@ using neoai::Following;
 constexpr std::size_t kActivityCharacter = 0x208;  // UBaseActivity: whose it is
 constexpr std::size_t kActivityGoal = 0x130;       // ...where it takes them
 constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
+constexpr std::size_t kActivityStackPlace = 0x250;  // UTeamStackUpActivity: the place to stack at
 constexpr std::size_t kSearchActivity = 0xB10;     // ASWATController
 constexpr std::size_t kSearchRoomOnly = 0x269;     // USearchAndSecureActivity
 constexpr std::size_t kSearchCount = 0x2B0;
@@ -247,6 +249,73 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
         Fault();
     }
     g_following = before;
+}
+
+// ---------------------------------------------------------------------------------------
+// Nobody goes in ahead of the order (docs\design.md, "SWAT officers")
+//
+// The game's check before going in has a shortcut for a Move and Clear given to three or
+// more: the first in line goes as soon as they and the second are stacked, whether or not
+// the rest are. The shortcut also says no to everyone while any of them is more than 3 m
+// from where they are headed, as the first is on the way in, so the rest are left at the
+// door. Without it the game waits for everyone on the order to be stacked, as it does for
+// one team or one officer. It takes the shortcut only for an order that counts more than
+// two officers, so for the length of the check the order counts two.
+
+constexpr std::size_t kOrderBreach = 0x108;  // the order's data: EDoorBreachType
+constexpr std::size_t kOrderCount = 0x49;    // ...FSharedTeamData::NumInTeam
+constexpr std::uint8_t kBreachMove = 2;      // EDoorBreachType::Move: Move and Clear
+constexpr std::uint8_t kNoShortcut = 2;      // the most officers it is not taken for
+
+using ReadyFn = std::uint8_t(__fastcall*)(SDK::UBaseActivity* activity);
+using DoorFn = SDK::AActor*(__fastcall*)(const std::uint8_t* data);
+DoorFn g_doorOf = nullptr;  // the game's: the door an order's data is about
+ReadyFn g_canBreach = nullptr;
+
+// How far apart, on the level.
+float Apart(const SDK::AActor* a, const SDK::AActor* b) {
+    const SDK::FVector from = a->K2_GetActorLocation(), to = b->K2_GetActorLocation();
+    return static_cast<float>(std::hypot(from.X - to.X, from.Y - to.Y));
+}
+
+// The log says it when an officer's answer changes.
+void SayCheck(const SDK::UBaseActivity* activity, int count, bool may) {
+    static std::map<const SDK::UBaseActivity*, bool> said;
+    if (const auto [last, first] = said.try_emplace(activity, may); !first) {
+        if (last->second == may) return;
+        last->second = may;
+    }
+    const auto* owner = Read<const Officer*>(activity, kActivityCharacter);
+    if (!game::IsAlive(owner)) return;
+    Log("Officers: %s %s (Move and Clear given to %d)", game::Name(owner).c_str(),
+        may ? "goes in" : "waits at the door", count);
+}
+
+std::uint8_t __fastcall CanBreachDetour(SDK::UBaseActivity* activity) {
+    std::uint8_t* data = nullptr;
+    __try {
+        if (Active() && Cfg().waitForTeam) data = Read<std::uint8_t*>(activity, kActivityTeamState);
+        if (data && (data[kOrderBreach] != kBreachMove || data[kOrderCount] <= kNoShortcut)) data = nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+        data = nullptr;
+    }
+    if (!data) return g_canBreach(activity);
+
+    const std::uint8_t count = data[kOrderCount];
+    std::uint8_t may = 0;
+    data[kOrderCount] = kNoShortcut;
+    __try {
+        may = g_canBreach(activity);
+    } __finally {
+        data[kOrderCount] = count;
+    }
+    __try {
+        SayCheck(activity, count, may != 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+    return may;
 }
 
 using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);
@@ -539,6 +608,13 @@ void InstallHooks() {
              reinterpret_cast<void*>(&CharacterTrapDetour), reinterpret_cast<void**>(&g_characterTrap),
              "a trap found at a door");
     if (!after || !traps) Log("What follows from an order may reach officers it was not given to");
+    g_doorOf = reinterpret_cast<DoorFn>(
+        Code(0x4F1BBE0, "48 83 EC 28 48 83 C1 50 E8 ?? ?? ?? ?? 48 8B C8", "the door of an order"));
+    if (!Hook(0x4D757B0, "40 55 53 56 57 48 8B EC 48 83 EC 68 48 8B F9 48 8B 89 ?? ?? ?? ??",
+              reinterpret_cast<void*>(&CanBreachDetour), reinterpret_cast<void**>(&g_canBreach),
+              "the check before going in")) {
+        Log("The first in line may go in ahead of the others, as in the game");
+    }
     if (!Hook(0x4D8EAD0, "40 55 53 56 57 48 8D 6C 24 C1 48 81 EC E8 00 00 00 0F 29 B4 24 D0 00 00 00 48 8B F1",
               reinterpret_cast<void*>(&SearchDetour), reinterpret_cast<void**>(&g_search), "a search")) {
         Log("A search may leave officers standing at things they cannot deal with");
@@ -581,6 +657,44 @@ void* LookThrough(int type, void* looked, SDK::FHitResult& beyond) {
     return through ? &beyond : looked;
 }
 
+// What a stack-up or clear activity reads of its order, for the log and the tests: who the
+// leader waits for is everyone under the same number who has not arrived.
+struct OrderNumbers {
+    std::uint32_t number = 0;  // the first of the order's 16 bytes that name it
+    int slot = -1, arrived = -1, count = -1, listed = -1, entering = -1, status = -2;
+    float stack = -1;  // cm from the officer to their place in the stack
+    float door = -1;   // ...and from that place to the door
+};
+
+OrderNumbers OrderOf(const SDK::UBaseActivity* activity) {
+    OrderNumbers out;
+    if (!activity || !activity->Class || activity->Class->Size < 0x260 ||
+        !game::IsA(activity, SDK::UTeamBaseActivity::StaticClass())) {
+        return out;
+    }
+    __try {
+        out.slot = Read<std::uint8_t>(activity, 0x240);
+        out.arrived = Read<std::uint8_t>(activity, 0x25B);
+        if (const auto* machine = Read<const std::uint8_t*>(activity, 0x210)) {
+            if (const auto* state = Read<const std::uint8_t*>(machine, 0x38)) out.status = Read<std::int32_t>(state, 0x68);
+        }
+        if (const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState)) {
+            out.number = Read<std::uint32_t>(data, 0x08);
+            out.count = Read<std::uint8_t>(data, 0x49);
+            out.listed = Read<std::int32_t>(data, 0x70);
+            out.entering = Read<std::int32_t>(data, 0x100);
+        }
+        const auto* place = Read<const SDK::AActor*>(activity, kActivityStackPlace);
+        const auto* officer = Read<const Officer*>(activity, kActivityCharacter);
+        if (game::IsAlive(place) && game::IsAlive(officer)) out.stack = Apart(officer, place);
+        const auto* record = Read<const std::uint8_t*>(activity, kActivityTeamState);
+        const SDK::AActor* door = record && g_doorOf ? g_doorOf(record) : nullptr;
+        if (game::IsAlive(place) && game::IsAlive(door)) out.door = Apart(place, door);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return out;
+}
+
 std::vector<std::string> Report(SDK::UWorld* world) {
     std::vector<std::string> out;
     SDK::USWATManager* manager = Manager(world);
@@ -615,17 +729,20 @@ std::vector<std::string> Report(SDK::UWorld* world) {
         const int walking = controller ? static_cast<int>(controller->GetMoveStatus()) : -1;
         const SDK::FVector velocity = officer->GetVelocity();
         const std::string inside = Inside(world, officer);
-        char line[768];
+        const OrderNumbers on = OrderOf(activity);
+        char line[1024];
         snprintf(line, sizeof line,
                  "name=%s team=%d alone=%d pos=%s room=%d held=%s activity=%s queued=%d goal=%s order=%s "
-                 "securables=%d target=%s roomonly=%d clear=%s move=%d speed=%.0f inside=%s",
+                 "securables=%d target=%s roomonly=%d clear=%s move=%d speed=%.0f inside=%s "
+                 "number=%08x slot=%d arrived=%d count=%d listed=%d entering=%d status=%d stack=%.0f door=%.0f",
                  game::Name(officer).c_str(), static_cast<int>(officer->GetTeam()),
                  static_cast<int>(g_orders.Alone(Id(officer))),
                  Where(at).c_str(), rooms::RoomOf(world, at),
                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-",
                  activity ? game::ClassName(activity).c_str() : "-", controller ? controller->ActivityQueue.Num() : 0,
                  goal.c_str(), state.c_str(), securables, target.c_str(), roomOnly,
-                 Clearing(activity, officer).c_str(), walking, std::hypot(velocity.X, velocity.Y), inside.c_str());
+                 Clearing(activity, officer).c_str(), walking, std::hypot(velocity.X, velocity.Y), inside.c_str(),
+                 on.number, on.slot, on.arrived, on.count, on.listed, on.entering, on.status, on.stack, on.door);
         out.push_back(line);
     }
     return out;

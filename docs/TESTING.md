@@ -355,9 +355,12 @@ on several maps. To look for yourself:
    thing to the next, hiding places included, and none stands about by a bag of contraband.
 6. Order `Move & Clear` and follow them in with your sights up: nobody on the clear steps aside or
    stops for you, and all of them finish it.
+7. With the squad well back from a door, order `Move & Clear`: nobody goes in until all four
+   are stacked, then all four go. The same for one team (both of them), and for one officer
+   (they go at once).
 
-`[Officers] FallInSecures=1`, `FollowUps=0`, `MoveThroughDoorways=0` and `SearchPassesOver=0` give
-the game its own ways back. If the log says
+`[Officers] FallInSecures=1`, `FollowUps=0`, `WaitForTeam=0`, `MoveThroughDoorways=0` and
+`SearchPassesOver=0` give the game its own ways back. If the log says
 `Officers: a fault`, send it.
 
 ## Pulling a door

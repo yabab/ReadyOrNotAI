@@ -817,6 +817,22 @@ A follow-up goes to whoever got the order it follows from, and has not been told
 since: an order to Red does not bring Blue in after it, and an order to one officer is theirs alone.
 Their "Focus" lines and "Turn Around" do not count.
 
+**Nobody goes in ahead of the order** (`WaitForTeam=1`). The game's own fault, read in its
+check before going in (`4D757B0`), which every officer of a Move and Clear passes on their own.
+For an order that counts three or more officers (`FSharedTeamData::NumInTeam`), of breach type
+Move, with no breach item and no shield, it has a shortcut ahead of its ordinary test:
+
+* it says yes as soon as the first and the second in line are stacked (or two firsts, one of
+  each team), so the third and fourth are not waited for;
+* it says no to everyone while any officer it looks at, of any order, is more than 3 m from where
+  they are headed, which the first in line is once on the way in. Those still at the door are
+  then held there.
+
+The ordinary test wants everyone under the order's number, the dead and the downed aside, at the
+"stacked" stage or past it, and it is what one team or one officer gets already. So for the length
+of the check an order of three or more counts two, and the shortcut is not taken. "Stacked" is the
+game's word for it: the officer is at the place in the stack the game gave them.
+
 **Move To through a doorway** (`MoveThroughDoorways=1`). A doorway, with a door or without, has
 a box across it. The command menu's trace meets that box, and Move To goes half a metre short of
 what was met: the near side, where the squad already stands. For Move To (not the other orders) the
