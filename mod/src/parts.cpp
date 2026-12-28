@@ -28,11 +28,11 @@ int ReportFault(Part part, const EXCEPTION_POINTERS* info) {
     }
     const wchar_t* slash = std::wcsrchr(path, L'\\');
     const bool memory = record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2;
-    Log("FAULT in %s at step '%s': code %08lx at %ls+%llx, touching %llx", kNames[static_cast<int>(part)], g_step,
-        record.ExceptionCode, slash ? slash + 1 : path,
-        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(record.ExceptionAddress) -
-                                        reinterpret_cast<std::uintptr_t>(module)),
-        memory ? static_cast<unsigned long long>(record.ExceptionInformation[1]) : 0ULL);
+    LogAlways("FAULT in %s at step '%s': code %08lx at %ls+%llx, touching %llx", kNames[static_cast<int>(part)], g_step,
+              record.ExceptionCode, slash ? slash + 1 : path,
+              static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(record.ExceptionAddress) -
+                                              reinterpret_cast<std::uintptr_t>(module)),
+              memory ? static_cast<unsigned long long>(record.ExceptionInformation[1]) : 0ULL);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -41,9 +41,9 @@ bool RunCpp(Part part, void (*body)(void*), void* context) {
         body(context);
         return true;
     } catch (const std::exception& error) {
-        Log("C++ exception in %s at step '%s': %s", kNames[static_cast<int>(part)], g_step, error.what());
+        LogAlways("C++ exception in %s at step '%s': %s", kNames[static_cast<int>(part)], g_step, error.what());
     } catch (...) {
-        Log("Unknown C++ exception in %s at step '%s'", kNames[static_cast<int>(part)], g_step);
+        LogAlways("Unknown C++ exception in %s at step '%s'", kNames[static_cast<int>(part)], g_step);
     }
     return false;
 }
@@ -89,7 +89,7 @@ bool Cleanup(Part part, const char* step, void (*body)(void*), void* context) {
     g_step = outer;
     if (!ran && !g_off[which]) {
         g_off[which] = true;
-        Log("The %s part of NeoAI is off until the game restarts; the rest keeps running", kNames[which]);
+        LogAlways("The %s part of NeoAI is off until the game restarts; the rest keeps running", kNames[which]);
     }
     return ran;
 }

@@ -106,7 +106,7 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.
   Someone looking the other way who had you handed to them by a friend now has to see you first.
 * If someone who plainly sees you just stands there, that is a fault: note the level, turn on
-  `SensesLog=1` and send the log.
+  `Log=1` and `SensesLog=1` and send the log.
 
 ## Whom they fight, and looking for you
 
@@ -386,14 +386,14 @@ handed the key back to the game: send the log.
 | | |
 | --- | --- |
 | **Insert** | every behaviour change off / on (`[General] MasterKey`) |
-| **Home** | readout off / on (`[General] OverlayKey`) |
+| **Home** | readout on / off (`[General] OverlayKey`; it starts hidden, `Overlay=1` to start with it) |
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
 | One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
-| Stance, stress and wounds spoil your own aim too | `[Features] PlayerPenalties=1` (off) |
+| Stance, stress and wounds do not spoil your own aim | `[Features] PlayerPenalties=0` (on) |
 | Rounds put down and kill as the game has it | `[Features] Wounds=0`; battle rifle limbs `BattleRifleLimbs=0`; no arrest for the incapacitated `IncapArrest=0` (numbers under `[Wounds]`) |
 | How soon someone out of sight is lost | `[Mod] LostSightSeconds` (1.0) |
 | Leaning | `[Lean]`: how far suspects and civilians bend; `[Placement]`: range, how far they move, traces a frame |
@@ -413,7 +413,9 @@ delete the file and reinstall). The other new settings take their defaults witho
 
 ## Log
 
-`<game>\ReadyOrNot\Binaries\Win64\NeoAI\neoai.log`, rewritten each launch. It always has one block
+`<game>\ReadyOrNot\Binaries\Win64\NeoAI\neoai.log`, rewritten each launch. As it ships (`[Debug] Log=0`)
+it holds only the line saying NeoAI loaded and whatever is not working. **Wherever this guide says to
+set `Trace=1` or `SensesLog=1`, set `Log=1` as well.** With `Log=1` it has one block
 per weapon type handed out (the values read from it, and what NeoAI filled in) and a `cost over N
 frames` line every 30 s, a `placement:` line when anyone placed themselves, and up to 60 `PEEK`
 lines a level saying who chose what (all of them with `Trace=1`). With targeting active it also

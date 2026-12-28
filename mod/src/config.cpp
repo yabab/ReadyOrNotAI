@@ -88,7 +88,7 @@ void ReadKey(const wchar_t* section, const wchar_t* key, int& out) {
     if (text.empty()) return;
     const int code = neoai::orders::KeyCode(Narrow(text));
     if (code) out = code;
-    else Log("NeoAI.ini: \"%s\" is not a key, keeping %s", Narrow(text).c_str(), neoai::orders::KeyName(out).c_str());
+    else LogAlways("NeoAI.ini: \"%s\" is not a key, keeping %s", Narrow(text).c_str(), neoai::orders::KeyName(out).c_str());
 }
 
 // A colour as "FFF455", or 0 for none.
@@ -98,7 +98,7 @@ void ReadColour(const wchar_t* section, const wchar_t* key, std::optional<std::a
     std::array<float, 3> colour{};
     if (text == "0") out.reset();
     else if (neoai::orders::ParseColour(text, colour)) out = colour;
-    else Log("NeoAI.ini: \"%s\" is not a colour (RRGGBB, or 0)", text.c_str());
+    else LogAlways("NeoAI.ini: \"%s\" is not a colour (RRGGBB, or 0)", text.c_str());
 }
 
 // Two of NeoAI's own keys on one key would both act.
@@ -112,8 +112,8 @@ void CheckKeys(const Config& c) {
     for (std::size_t i = 0; i < keys.size(); ++i) {
         for (std::size_t j = i + 1; j < keys.size(); ++j) {
             if (keys[i].second != keys[j].second) continue;
-            Log("NeoAI.ini: %s and %s are both %s", keys[i].first, keys[j].first,
-                neoai::orders::KeyName(keys[i].second).c_str());
+            LogAlways("NeoAI.ini: %s and %s are both %s", keys[i].first, keys[j].first,
+                      neoai::orders::KeyName(keys[i].second).c_str());
         }
     }
 }
@@ -141,7 +141,7 @@ void LoadSkills() {
         if (ParseSkill(Trimmed(entry.substr(equals + 1)), skill)) {
             g_skills[Narrow(Trimmed(entry.substr(0, equals)))] = skill;
         } else {
-            Log("NeoAI.ini [Skills]: cannot read \"%s\"", Narrow(entry).c_str());
+            LogAlways("NeoAI.ini [Skills]: cannot read \"%s\"", Narrow(entry).c_str());
         }
     }
 }
@@ -155,7 +155,7 @@ void LoadWeapons() {
         if (swscanf(text.c_str(), L"%f , %f , %f", &v[0], &v[1], &v[2]) == 3) {
             g_weapons[kind] = v;
         } else {
-            Log("NeoAI.ini [WeaponClass] %s needs three numbers", Narrow(kKindNames[kind]).c_str());
+            LogAlways("NeoAI.ini [WeaponClass] %s needs three numbers", Narrow(kKindNames[kind]).c_str());
         }
     }
 }
@@ -225,7 +225,7 @@ void ReadPattern(const wchar_t* section, std::vector<neoai::AimOffset>& out) {
             if (end == std::wstring::npos) end = text.size();
             float pitch = 0, yaw = 0;
             if (swscanf(text.substr(start, end - start).c_str(), L"%f / %f", &pitch, &yaw) < 1) {
-                Log("NeoAI.ini [%s] Pattern: cannot read it, kept the built-in one", Narrow(section).c_str());
+                LogAlways("NeoAI.ini [%s] Pattern: cannot read it, kept the built-in one", Narrow(section).c_str());
                 return;
             }
             pattern.push_back({yaw, pitch});
@@ -269,7 +269,7 @@ void LoadTuning() {
     neoai::Tuning tuning;  // fresh, so a deleted line returns to its default
     std::vector<std::string> errors;
     neoai::ParseTuning(text, tuning, &errors, true);
-    for (const std::string& error : errors) Log("NeoAI.ini %s", error.c_str());
+    for (const std::string& error : errors) LogAlways("NeoAI.ini %s", error.c_str());
     neoai::SetTuning(tuning);
 }
 
@@ -409,12 +409,14 @@ void Load() {
     if (const std::wstring level = Text(L"Mod", L"DefianceLevel"); !level.empty()) c.defianceLevel = Narrow(level);
     Read(L"Mod", L"TraceBudget", c.traceBudget);
     Read(L"Mod", L"DecisionsPerFrame", c.decisionsPerFrame);
+    Read(L"Debug", L"Log", c.log);
     Read(L"Debug", L"Trace", c.trace);
     Read(L"Debug", L"Survey", c.survey);
     Read(L"Debug", L"ShotLog", c.shotLog);
     Read(L"Debug", L"Stage", c.stage);
     Read(L"Debug", L"SensesLog", c.sensesLog);
     g_config = c;
+    LogEverything(c.log);
     LoadSkills();
     LoadWeapons();
     LoadWeights();
@@ -439,7 +441,7 @@ void ConfigInit(const std::wstring& path) {
     } else {
         LoadWeights();
         LoadRecoil();
-        Log("No NeoAI.ini found, using defaults");
+        LogAlways("No NeoAI.ini found, using defaults");
     }
 }
 

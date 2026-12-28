@@ -127,7 +127,7 @@ bool Guarded(void* system, const char* name, Mode mode, void** sound) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_member = -1;
         g_ready = false;
-        Log("FAULT cutting a voice line: the codenames are not said until the game restarts");
+        LogAlways("FAULT cutting a voice line: the codenames are not said until the game restarts");
         return false;
     }
 }
@@ -158,7 +158,7 @@ bool Install() {
     if (!found || MH_CreateHook(create, reinterpret_cast<void*>(&CreateDetour), reinterpret_cast<void**>(&g_create)) !=
                       MH_OK ||
         MH_EnableHook(create) != MH_OK) {
-        Log("Could not hook FMOD's createSound: the player keeps the game's team lines");
+        LogAlways("Could not hook FMOD's createSound: the player keeps the game's team lines");
         return false;
     }
     Log("Detoured FMOD's createSound");

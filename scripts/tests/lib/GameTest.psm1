@@ -115,7 +115,8 @@ function Start-GameTest {
         # and civilian modules change who moves where, how fast and how; company changes their
         # stress and morale, and defiance whether and when they give up: checks of other
         # things run without them unless they ask.
-        $all = @{ 'Debug/Stage' = 1; 'Features/CoverFire' = 0; 'Features/Tactics' = 0; 'Features/Throwables' = 0
+        $all = @{ 'Debug/Stage' = 1; 'Debug/Log' = 1; 'Features/PlayerPenalties' = 0
+            'Features/CoverFire' = 0; 'Features/Tactics' = 0; 'Features/Throwables' = 0
             'Features/Movement' = 0; 'Features/Yield' = 0; 'Features/CrouchUnderFire' = 0; 'Features/Civilians' = 0
             'Features/Company' = 0; 'Features/Defiance' = 0 }
         foreach ($name in $Settings.Keys) { $all[$name] = $Settings[$name] }

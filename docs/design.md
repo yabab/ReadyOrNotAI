@@ -45,7 +45,7 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
 A `bUseLowReady` weapon closer to a wall than `GetLowReadyRange()` cannot be fired: chance 0.
 Stress and the other factors shake the hands; they do not widen the barrel's spread.
 
-**The player's own rounds** (`[Features] PlayerPenalties`, off). The game gives the player no
+**The player's own rounds** (`[Features] PlayerPenalties`, on). The game gives the player no
 stance, lean, stress or injury term. When on, NeoAI works out the player's stress as it does an
 AI's, and turns each round off its line by the part those factors add to the hands: with
 m = crouch × lean × stress × injury, an error of hand × √(max(m² − 1, 0)), hand being
@@ -791,7 +791,7 @@ for some of a team are treated the same way.
 order menus only, until the game is restarted: the hooks then pass straight through, the squad
 list is put back whole (in a `__finally`, since a fault skips destructors), the open menu is
 closed and the rest of NeoAI runs on. The log says `FAULT in the order menus at step '...'`, and
-with `[Debug] Trace=1` it also lists the steps leading there. An order whose recipient could not
+with `[Debug] Log=1` and `Trace=1` it also lists the steps leading there. An order whose recipient could not
 be worked out is dropped rather than given to a whole team.
 
 `4CC1680` closes the menu, `E77DF0` reads a weak pointer (`FWeakObjectPtr::Get`, 8 bytes).

@@ -55,7 +55,7 @@ bool Active() {
 
 void Fault() {
     g_off = true;
-    Log("Officers: a fault; orders and what follows from them are the game's until it restarts");
+    LogAlways("Officers: a fault; orders and what follows from them are the game's until it restarts");
 }
 
 SDK::USWATManager* Manager(SDK::UWorld* world) {
@@ -619,7 +619,7 @@ void InstallHooks() {
         Hook(0x4B32780, "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 54 41 55 41 56 41 57 48 8D 6C 24 D1",
              reinterpret_cast<void*>(&CharacterTrapDetour), reinterpret_cast<void**>(&g_characterTrap),
              "a trap found at a door");
-    if (!after || !traps) Log("What follows from an order may reach officers it was not given to");
+    if (!after || !traps) LogAlways("What follows from an order may reach officers it was not given to");
     g_doorOf = reinterpret_cast<DoorFn>(
         Code(0x4F1BBE0, "48 83 EC 28 48 83 C1 50 E8 ?? ?? ?? ?? 48 8B C8", "the door of an order"));
     if (!Hook(0x4D757B0, "40 55 53 56 57 48 8B EC 48 83 EC 68 48 8B F9 48 8B 89 ?? ?? ?? ??",
@@ -629,7 +629,7 @@ void InstallHooks() {
     }
     if (!Hook(0x4D8EAD0, "40 55 53 56 57 48 8D 6C 24 C1 48 81 EC E8 00 00 00 0F 29 B4 24 D0 00 00 00 48 8B F1",
               reinterpret_cast<void*>(&SearchDetour), reinterpret_cast<void**>(&g_search), "a search")) {
-        Log("A search may leave officers standing at things they cannot deal with");
+        LogAlways("A search may leave officers standing at things they cannot deal with");
     }
     Hook(0x4E07830, "40 55 53 56 41 54 48 8D AC 24 28 FD FF FF 48 81 EC D8 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4",
          reinterpret_cast<void*>(&MoveDetour), reinterpret_cast<void**>(&g_move), "Move To");

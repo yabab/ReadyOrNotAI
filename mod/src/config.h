@@ -158,6 +158,7 @@ struct Config {
     bool beforeContact = true;      // suspects who have heard something, or wait, set up on a way in
 
     // [Debug]
+    bool log = false;                  // neoai.log gets everything, not only what is not working
     bool trace = false;                // log hook events and every AI shot
     bool survey = false;               // log every AI's raw game state periodically
     bool shotLog = false;              // one record per AI round: odds, conditions, what it hit

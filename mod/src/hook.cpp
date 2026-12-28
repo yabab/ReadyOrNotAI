@@ -33,9 +33,9 @@ bool g_busy = false;  // game thread only: our own calls into the engine re-ente
 int ReportFault(const char* where, EXCEPTION_POINTERS* info) {
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     const auto at = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
-    Log("FAULT in %s: code %08lx at %p (game base %p, offset %llx)", where, info->ExceptionRecord->ExceptionCode,
-        info->ExceptionRecord->ExceptionAddress, reinterpret_cast<void*>(base),
-        static_cast<unsigned long long>(at - base));
+    LogAlways("FAULT in %s: code %08lx at %p (game base %p, offset %llx)", where, info->ExceptionRecord->ExceptionCode,
+              info->ExceptionRecord->ExceptionAddress, reinterpret_cast<void*>(base),
+              static_cast<unsigned long long>(at - base));
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -43,9 +43,9 @@ bool GuardedCpp(const SDK::UObject* object, SDK::UFunction* function, void* para
     try {
         return OnProcessEvent(object, function, params);
     } catch (const std::exception& error) {
-        Log("C++ exception: %s", error.what());
+        LogAlways("C++ exception: %s", error.what());
     } catch (...) {
-        Log("Unknown C++ exception");
+        LogAlways("Unknown C++ exception");
     }
     Disable("exception");
     return false;
@@ -64,9 +64,9 @@ bool CallCpp(bool (*body)(void*), void* context) {
     try {
         return body(context);
     } catch (const std::exception& error) {
-        Log("C++ exception: %s", error.what());
+        LogAlways("C++ exception: %s", error.what());
     } catch (...) {
-        Log("Unknown C++ exception");
+        LogAlways("Unknown C++ exception");
     }
     Disable("exception");
     return false;
@@ -150,7 +150,7 @@ bool InstallHook() {
 
     g_gameThread = WaitForGameThread();
     if (!g_gameThread) {
-        Log("The game window never appeared, not hooking");
+        LogAlways("The game window never appeared, not hooking");
         return false;
     }
 
@@ -159,14 +159,14 @@ bool InstallHook() {
     bool verified = false;
     for (int i = 0; i < 600 && !(verified = VtableMatches(target)); ++i) Sleep(500);
     if (!verified) {
-        Log("ProcessEvent is not where the SDK says it is, not hooking");
+        LogAlways("ProcessEvent is not where the SDK says it is, not hooking");
         return false;
     }
 
     if (MH_Initialize() != MH_OK ||
         MH_CreateHook(target, reinterpret_cast<void*>(&Detour), reinterpret_cast<void**>(&g_original)) != MH_OK ||
         MH_EnableHook(target) != MH_OK) {
-        Log("MinHook failed, not hooking");
+        LogAlways("MinHook failed, not hooking");
         return false;
     }
     Log("Hooked ProcessEvent, game thread %lu", g_gameThread);
@@ -195,7 +195,7 @@ void AsTheGame(void (*body)(void*), void* context) {
 
 void Disable(const char* reason) {
     if (g_disabled.exchange(true)) return;
-    Log("NeoAI disabled for this session: %s. Stock AI continues.", reason);
+    LogAlways("NeoAI disabled for this session: %s. Stock AI continues.", reason);
     SetSuspectCoverCap(true);
 }
 

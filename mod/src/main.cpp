@@ -16,10 +16,10 @@ DWORD WINAPI Start(LPVOID module) {
     folder.erase(folder.find_last_of(L'\\') + 1);
 
     mod::LogOpen(folder + L"neoai.log");
-    mod::Log("NeoAI loaded (built " __DATE__ " " __TIME__ ")");
+    mod::LogAlways("NeoAI loaded (built " __DATE__ " " __TIME__ ")");
     mod::ConfigInit(folder + L"NeoAI.ini");
     if (!mod::Cfg().enabled) {
-        mod::Log("Enabled=0 in NeoAI.ini: not hooking");
+        mod::LogAlways("Enabled=0 in NeoAI.ini: not hooking");
         return 0;
     }
     mod::InstallHook();

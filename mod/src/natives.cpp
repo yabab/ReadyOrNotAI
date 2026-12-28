@@ -681,7 +681,7 @@ bool Matches(const std::uint8_t* at, const char* pattern) {
 void* Code(std::uintptr_t rva, const char* bytes, const char* what) {
     auto* target = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)) + rva;
     if (Matches(target, bytes)) return target;
-    Log("%s does not match its signature, not touched", what);
+    LogAlways("%s does not match its signature, not touched", what);
     return nullptr;
 }
 
@@ -689,7 +689,7 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
     void* target = Code(rva, bytes, what);
     if (!target) return false;
     if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
-        Log("Could not detour %s", what);
+        LogAlways("Could not detour %s", what);
         return false;
     }
     Log("Detoured %s", what);
@@ -762,13 +762,13 @@ void SetSuspectCoverCap(bool stock) {
         looked = true;
         auto* code = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)) + kCoverCapRva;
         if (Matches(code, kCoverCapBytes) && code[kCoverCapJump] == kCapped) at = code + kCoverCapJump;
-        else Log("The damage cap through cover does not match its signature, not touched");
+        else LogAlways("The damage cap through cover does not match its signature, not touched");
     }
     const std::uint8_t want = stock ? kCapped : kUncapped;
     if (!at || *at == want) return;
     DWORD old = 0;
     if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old)) {
-        Log("Could not change the damage cap through cover");
+        LogAlways("Could not change the damage cap through cover");
         at = nullptr;
         return;
     }

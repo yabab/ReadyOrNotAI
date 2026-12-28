@@ -232,18 +232,18 @@ int ReportFault(const EXCEPTION_POINTERS* info) {
     }
     const wchar_t* slash = std::wcsrchr(path, L'\\');
     const bool memory = record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2;
-    Log("FAULT in the order menus at step '%s': code %08lx at %ls+%llx, touching %llx", g_step, record.ExceptionCode,
-        slash ? slash + 1 : path,
-        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(record.ExceptionAddress) -
-                                        reinterpret_cast<std::uintptr_t>(module)),
-        memory ? static_cast<unsigned long long>(record.ExceptionInformation[1]) : 0ULL);
+    LogAlways("FAULT in the order menus at step '%s': code %08lx at %ls+%llx, touching %llx", g_step, record.ExceptionCode,
+              slash ? slash + 1 : path,
+              static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(record.ExceptionAddress) -
+                                              reinterpret_cast<std::uintptr_t>(module)),
+              memory ? static_cast<unsigned long long>(record.ExceptionInformation[1]) : 0ULL);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
 void SwitchOff() {
     if (g_off) return;
     g_off = g_tidy = true;
-    Log("The order menus are the game's own until it restarts; the rest of NeoAI keeps running");
+    LogAlways("The order menus are the game's own until it restarts; the rest of NeoAI keeps running");
 }
 
 // False when `body` faulted. A fault skips destructors: what must be put back uses

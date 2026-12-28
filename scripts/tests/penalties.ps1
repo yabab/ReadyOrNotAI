@@ -1,5 +1,5 @@
 # The posture, stress and injury penalties on the player's own rounds ([Features]
-# PlayerPenalties). Off, which is how it ships, no round is touched. On, a stressed and hurt
+# PlayerPenalties). Off, no round is touched. On, a stressed and hurt
 # player's rounds leave off what they aimed at; calm and unhurt, standing, they do not.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -40,7 +40,7 @@ try {
     Assert-That (@(@(Get-SessionLog) -match 'Detoured the spawning of a round').Count -ge 1) 'the round hook is in'
 
     $off = @(Get-Penalties 6 'stress=1 health=0.3')
-    Assert-That ($off.Count -eq 0) "as shipped (0), no round of a stressed, hurt player is touched ($($off.Count))"
+    Assert-That ($off.Count -eq 0) "off (0), no round of a stressed, hurt player is touched ($($off.Count))"
 
     Set-Setting 'Features' 'PlayerPenalties' 1
     $calm = @(Get-Penalties 6 'stress=0 health=1 crouch=0')

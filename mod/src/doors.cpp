@@ -254,7 +254,7 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
         if (!leaves[i]) continue;
         const float after = Target(leaves[i]);
         if (std::fabs(after - leaves[i]->GetTargetAngle()) > 0.01f) {
-            Log("Doors: the door's target angle is not where it is expected; left as the game has it");
+            LogAlways("Doors: the door's target angle is not where it is expected; left as the game has it");
             return;
         }
         float turned = neoai::door::Towards(before[i], after);
