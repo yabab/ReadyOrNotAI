@@ -25,6 +25,10 @@ bool Hooked();
 bool Failed();
 // Runs `body` with only `officer` on the squad list, as for an order that reaches them alone.
 void AsOne(SDK::USWATManager* manager, SDK::ASWATCharacter* officer, void (*body)(void*), void* context);
+// Runs `body`, an order the game gives `told` alone of the squad: what the others are still
+// working from stays as it was. The squad list must be whole on entry.
+void KeepingOthers(SDK::USWATManager* manager, SDK::ASWATCharacter* const* told, int count, void (*body)(void*),
+                   void* context);
 // Once a frame. `live`: in a level NeoAI may change.
 void Frame(SDK::UWorld* world, bool live);
 // The game is about to build its controls screen (W_Options_Controls_UE5): the four member

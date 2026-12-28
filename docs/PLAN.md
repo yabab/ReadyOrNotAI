@@ -225,3 +225,14 @@ the game. A full pass of every check on one build is the last thing before the m
 Also fixed along the way: grenade launchers, grenades thrown by suspects who had not been seen,
 civilians kicking doors, the flash before entering a room, characters out of view keeping their
 poses.
+
+## Found in live play (2026-12-28, your words)
+
+- "ALPHA was told to STACK UP against a threshold and his order never changed. But he started
+  moving on his own and eventually got killed. That's the bug: why was ALPHA moving if his order
+  was to STACK UP and he was already stacked up."
+
+  Cause: Bravo, ALPHA's teammate, was given Open and Clear on their own afterwards. The game
+  writes that order's door into the red team's one stack up record, which ALPHA's order reads, and
+  NeoAI's one-officer orders did not keep that record apart (`docs/design.md`, "An order to one
+  officer"). Fixed and unit tested (`neoai.records`); not yet seen in the game.

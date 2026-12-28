@@ -243,7 +243,19 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
             orders::AsOne(manager, alone, body, context);
         } else if (kept.count > 0) {
             if (Cfg().trace) Log("Officers: %s goes to the %d still on the order", what, kept.count);
-            WithList(reinterpret_cast<Array&>(manager->SwatAI), kept, body, context);
+            struct Call {
+                SDK::USWATManager* manager;
+                const Kept* kept;
+                void (*body)(void*);
+                void* context;
+            } call{manager, &kept, body, context};
+            orders::KeepingOthers(
+                manager, kept.members, kept.count,
+                [](void* data) {
+                    const Call& one = *static_cast<const Call*>(data);
+                    WithList(reinterpret_cast<Array&>(one.manager->SwatAI), *one.kept, one.body, one.context);
+                },
+                &call);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Fault();

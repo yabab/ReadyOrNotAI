@@ -19,6 +19,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "SDK/W_Options_Controls_UE5_classes.hpp"
 #include "SDK/W_SWATTeamStatus_V2_classes.hpp"
 #include <neoai/names.h>
+#include <neoai/records.h>
 
 namespace mod::orders {
 namespace {
@@ -184,6 +186,10 @@ Ref g_pending;                            // the member whose key is opening the
 std::map<int, Preference> g_preferred;    // by the officer's object index
 std::map<std::pair<int, int>, std::array<std::uint8_t, kSlotSize>> g_ownSlots;  // officer, slot
 int g_restricting = 0;                    // inside an order that reaches one officer
+struct alignas(16) OwnRecord {
+    neoai::records::Bytes bytes;
+};
+std::map<std::tuple<int, int, int>, OwnRecord> g_ownRecords;  // officer, kind, team
 std::map<std::string, SDK::FText> g_texts;
 
 // ---------------------------------------------------------------------------------------
@@ -520,6 +526,45 @@ bool Holder(const std::vector<Officer*>& squad, const Officer* subject, const co
 // overwrites, gets its old data back, and the officer's activity reads a copy of the new:
 // others of the team keep following what they were told.
 
+// The game's other records of a team's order (stack up, breach, fall in: records.h) it writes
+// the same way. Those of them that officers who are not being told are still working from are
+// set aside for the call, and whoever is told reads a copy of what it wrote.
+namespace records = neoai::records;
+
+struct Aside {
+    std::uint8_t* manager;
+    std::array<std::array<bool, records::kTeams>, records::kKinds.size()> is;
+    std::array<std::array<records::Bytes, records::kTeams>, records::kKinds.size()> saved;
+};
+
+bool Among(const Officer* officer, Officer* const* told, int count) {
+    return std::find(told, told + count, officer) != told + count;
+}
+
+// The record an officer's activity reads its order from.
+const std::uint8_t* DataOf(const SDK::UObject* activity) {
+    if (!game::IsAlive(activity) || !activity->Class ||
+        activity->Class->Size < static_cast<int>(kActivityTeamState + sizeof(void*))) {
+        return nullptr;
+    }
+    return *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(activity) +
+                                                         kActivityTeamState);
+}
+
+// Another of the squad is still working from this record.
+bool StillOn(SDK::USWATManager* manager, Officer* const* told, int count, const std::uint8_t* record) {
+    for (Officer* officer : manager->SwatAI) {
+        if (!game::IsAlive(officer) || Among(officer, told, count) || officer->IsDeadOrUnconscious()) continue;
+        SDK::ASWATController* controller = Controller(officer);
+        if (!controller) continue;
+        if (DataOf(controller->CurrentActivity) == record) return true;
+        for (SDK::UBaseActivity* queued : controller->ActivityQueue) {
+            if (DataOf(queued) == record) return true;
+        }
+    }
+    return false;
+}
+
 // What has been changed, to be put back. All zero: nothing.
 struct Restriction {
     std::uint8_t* manager;
@@ -530,6 +575,7 @@ struct Restriction {
     SDK::ETeamType team;
     bool slots, counted;
     std::array<std::array<std::uint8_t, kSlotSize>, 3> before;
+    Aside others;
 };
 
 std::uint8_t* Slot(std::uint8_t* manager, int i) {
@@ -557,9 +603,44 @@ void Repoint(const Officer* officer, const std::uint8_t* from, std::uint8_t* to)
     for (SDK::UBaseActivity* queued : controller->ActivityQueue) point(queued);
 }
 
+// `manager`'s squad list must still be the whole squad.
+void SetRecordsAside(Aside& aside, SDK::USWATManager* manager, Officer* const* told, int count) {
+    aside.manager = reinterpret_cast<std::uint8_t*>(manager);
+    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        if (*reinterpret_cast<const std::int32_t*>(aside.manager + records::CountAt(kind)) != records::kTeams) continue;
+        for (int team = 0; team < records::kTeams; ++team) {
+            std::uint8_t* record = aside.manager + records::RecordAt(kind, team);
+            if (!StillOn(manager, told, count, record)) continue;
+            records::SetAside(kind, record, aside.saved[k][team]);
+            aside.is[k][team] = true;
+        }
+    }
+}
+
+void PutRecordsBack(const Aside& aside, Officer* const* told, int count) {
+    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        for (int team = 0; team < records::kTeams; ++team) {
+            if (!aside.is[k][team]) continue;
+            std::uint8_t* record = aside.manager + records::RecordAt(kind, team);
+            records::Bytes written;
+            if (!records::PutBack(kind, record, aside.saved[k][team], written)) continue;
+            auto& own = g_ownRecords[{told[0]->Index, static_cast<int>(k), team}];
+            own.bytes = written;
+            for (int i = 0; i < count; ++i) Repoint(told[i], record, own.bytes.data());
+            if (Cfg().trace) {
+                Log("Orders: others are still on the team's %s data; what %s was told is kept beside it", kind.name,
+                    Codename(told[0]));
+            }
+        }
+    }
+}
+
 void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, Widget* widget) {
     held.manager = reinterpret_cast<std::uint8_t*>(manager);
     held.officer = officer;
+    SetRecordsAside(held.others, manager, &held.officer, 1);
     Array& list = AsArray(manager->SwatAI);
     auto* members = reinterpret_cast<Officer**>(list.data);
     for (int i = 0; i < list.num; ++i) {
@@ -606,6 +687,7 @@ void Restore(const Restriction& held) {
         std::memcpy(slot, held.before[i].data(), kSlotSize);
         Repoint(held.officer, slot, own.data());
     }
+    PutRecordsBack(held.others, &held.officer, 1);
 }
 
 // Runs `body` with only `officer` on the squad list. __finally also runs when a fault
@@ -1711,6 +1793,17 @@ void FaultNext() {
 
 void AsOne(SDK::USWATManager* manager, SDK::ASWATCharacter* officer, void (*body)(void*), void* context) {
     WithOnly(manager, officer, nullptr, body, context);
+}
+
+void KeepingOthers(SDK::USWATManager* manager, SDK::ASWATCharacter* const* told, int count, void (*body)(void*),
+                   void* context) {
+    Aside aside{};
+    __try {
+        SetRecordsAside(aside, manager, told, count);
+        body(context);
+    } __finally {
+        PutRecordsBack(aside, told, count);
+    }
 }
 
 void Frame(SDK::UWorld* world, bool live) {

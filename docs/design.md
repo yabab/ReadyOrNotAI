@@ -776,6 +776,17 @@ only that officer. The order also overwrites the team's slot in the manager (thr
 blue and gold, which the officers' activities read), so the slot gets its old data back and the
 officer's activity is pointed at a copy: the rest of the team keeps following what it was told.
 
+The manager keeps three more records per team that orders write and activities read: stack up
+(`+0x698`, `FSharedStackUpData`), breach and clear (`+0x2D8`, `FSharedBreachData`) and fall in
+(`+0x8F0`, `FSharedFallInData`). Breach and clear (`4E027E0`) also writes its door into the
+team's stack up record, so an Open and Clear to Bravo walked Alpha, stacked up at another door,
+towards Bravo's. Such a record is set aside for the call and put back, and whoever is told is
+pointed at a copy, when a living officer who is not being told still works from it (current or
+queued activity). Its lists are taken out of it first: the game empties and refills them where
+they are (`core/include/neoai/records.h`). A record nobody else is on is left to the game, so
+that a lone officer's Stack Up and then breach go as in the stock game. The game's follow-ups
+for some of a team are treated the same way.
+
 **Faults.** A crash-type error in this code, or in a game function it calls, switches off the
 order menus only, until the game is restarted: the hooks then pass straight through, the squad
 list is put back whole (in a `__finally`, since a fault skips destructors), the open menu is
