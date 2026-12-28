@@ -366,9 +366,32 @@ bool OnRed(const Officer* officer) {
     return team != SDK::ETeamType::TT_SERT_BLUE && Position(officer) >= 2;
 }
 
+// Everyone who has had a codename in this level, the fallen among them.
+core::Codenames g_codenames;
+std::vector<Ref> g_named;
+
+void TakeCodenames(const std::vector<Officer*>& squad) {
+    // Those of a level that has gone, first.
+    for (std::size_t i = g_named.size(); i-- > 0;) {
+        if (g_named[i].Get<Officer>()) continue;
+        g_codenames.Forget(g_named[i].object);
+        g_named.erase(g_named.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    std::vector<core::Codenames::Living> living;
+    for (const Officer* officer : squad) living.push_back({officer, Position(officer), OnRed(officer)});
+    g_codenames.Look(living);
+    for (const Officer* officer : squad) {
+        const bool listed = std::any_of(g_named.begin(), g_named.end(),
+                                        [&](const Ref& one) { return one.object == officer; });
+        if (listed || g_codenames.Of(officer) < 0) continue;
+        g_named.emplace_back();
+        g_named.back().Set(officer);
+    }
+}
+
 // Which codename is theirs, 0 (Alpha) to 3, or -1.
 int Member(const Officer* officer) {
-    return core::CodenameIndex(Position(officer), OnRed(officer));
+    return g_codenames.Of(officer);
 }
 
 const char* Codename(const Officer* officer) {
@@ -1494,23 +1517,30 @@ void OrderTeams(SDK::USwatCommandStatusWidget* first, SDK::USwatCommandStatusWid
 // The game writes a name once and may write it again at any time, so this looks often.
 void NameSquadList(SDK::UWorld* world, bool wanted) {
     const std::vector<SDK::USwatCommandStatusWidget*> rows = StatusRows(world);
-    // By squad position. The dead leave the squad but not the list: as the game sets it up,
-    // blue holds the first two positions.
-    std::array<int, 4> member{2, 3, 0, 1};
-    for (const Officer* officer : Officers(Manager())) {
-        if (Position(officer) >= 0) member[Position(officer)] = Member(officer);
+    // A row is known by the name in it: the dead stay on the list, and the game's positions
+    // move when somebody falls.
+    std::vector<std::pair<std::string, int>> names;
+    for (const Ref& one : g_named) {
+        const Officer* officer = one.Get<Officer>();
+        if (officer) names.emplace_back(LastName(officer), Member(officer));
     }
+    std::vector<int> member(rows.size(), -1);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         if (!rows[i]) continue;
         const std::string shown = Shown(rows[i]->SwatName_Text);
-        const std::string named = core::WithCodename(shown, wanted ? member[i % 4] : -1);
+        const std::string bare = core::WithCodename(shown, -1);  // in capitals on the list
+        for (const auto& [name, theirs] : names) {
+            if (neoai::names::Is(name, bare)) member[i] = theirs;
+        }
+        const std::string named = core::WithCodename(shown, wanted ? member[i] : -1);
         if (named == shown) continue;
         Show(rows[i]->SwatName_Text, Kept(named));
         static int said = 0;
         if (said < 40 && ++said) Log("Orders: the squad list says %s", named.c_str());
     }
     for (std::size_t list = 0; list + 3 < rows.size(); list += 4) {
-        OrderTeams(rows[list], rows[list + 2], wanted && member[2] < member[0]);
+        const int first = member[list], third = member[list + 2];
+        OrderTeams(rows[list], rows[list + 2], wanted && first >= 0 && third >= 0 && third < first);
     }
 }
 
@@ -1688,6 +1718,11 @@ void Frame(SDK::UWorld* world, bool live) {
     static ULONGLONG named = 0;
     std::vector<int> keys;  // every key that opens a menu
     if (g_ready && !g_off) {
+        // Before anything asks for one: the names are given while the squad is whole.
+        Shielded([&] {
+            Step("codenames");
+            TakeCodenames(Officers(Manager()));
+        });
         Shielded([&] {
             Step("member keys");
             DefaultKeys();

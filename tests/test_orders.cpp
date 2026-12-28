@@ -231,6 +231,23 @@ TEST(orders, back_switches_pages_only_where_there_is_a_context) {
     CHECK(!pages.Show(true));
 }
 
+TEST(orders, a_codename_stays_with_its_officer_when_another_falls) {
+    const int a = 0, b = 0, c = 0, d = 0;
+    orders::Codenames names;
+    // They come in one at a time: the first in is not Alpha for that.
+    names.Look({{&b, 0, true}});
+    names.Look({{&a, 2, true}, {&b, 3, true}});
+    names.Look({{&a, 2, true}, {&b, 3, true}, {&c, 0, false}, {&d, 1, false}});
+    CHECK(names.Of(&a) == 0 && names.Of(&b) == 1 && names.Of(&c) == 2 && names.Of(&d) == 3);
+    // Alpha falls and the game numbers the others from the head of the line again.
+    names.Look({{&c, 0, false}, {&d, 1, false}, {&b, 2, true}});
+    names.Look({{&b, 0, true}, {&c, 1, false}, {&d, 2, false}});
+    CHECK(names.Of(&b) == 1 && names.Of(&c) == 2 && names.Of(&d) == 3);
+    CHECK(names.Of(&a) == 0);  // the fallen keep theirs: the squad list still shows them
+    names.Forget(&a);
+    CHECK(names.Of(&a) == -1);
+}
+
 TEST(orders, the_squad_list_names_each_member_once) {
     // Red (the game's third and fourth squad positions) is Alpha and Bravo, blue Charlie and Delta.
     CHECK(orders::CodenameIndex(2, true) == 0);

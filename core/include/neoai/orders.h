@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neoai::orders {
@@ -30,6 +31,23 @@ std::string GameKeyName(int code);
 int CodenameIndex(int squadPosition, bool red);
 // "Alpha" to "Delta" for 0..3, or nullptr.
 const char* MemberName(int member);
+// Who goes by which codename. The game drops the fallen from the squad and numbers the rest
+// from the head of the line again, so a codename worked out from the place each time would
+// pass to another officer: each keeps the one they had while the squad was whole.
+class Codenames {
+public:
+    struct Living {
+        const void* officer;
+        int position;  // ESquadPosition as the game has it now
+        bool red;
+    };
+    void Look(const std::vector<Living>& squad);  // everyone in the squad now
+    int Of(const void* officer) const;            // 0..3, or -1 for one never seen
+    void Forget(const void* officer);             // gone with its level
+
+private:
+    std::vector<std::pair<const void*, int>> known_;
+};
 // `text` with the codename of member `member` before it, as the squad list shows a name and
 // the menus head one: "ALPHA: Djz", in capitals as the list has it. A codename already there is replaced; -1 only takes it
 // off. No name, no codename.

@@ -731,6 +731,11 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   team order data are one line. Codenames go by team: red is Alpha and Bravo, blue
   Charlie and Delta, the first of each team first. The game's `ESquadPosition` has names of its
   own (`SP_Alpha`, `SP_Beta`, ...) that are not these: its first two positions are blue.
+  An officer keeps their codename for the level. `USWATManager`'s tick drops the dead from
+  `SwatAI` and writes the survivors' `SquadPosition` afresh from 0, so a codename worked out
+  from the position would move to somebody else (with Alpha dead, Bravo was taken for Alpha,
+  and Charlie and Delta changed places). Names are given while the squad is whole, and a row
+  of the squad list is matched to its officer by the name written in it.
   The squad list draws blue's box over red's, so the two boxes are shifted past each other
   (`SetRenderTranslation`; the game's widgets stay as it built them) to read Alpha to Delta.
   The squad list at the bottom right of the screen has it before each name, as the menus head an officer: "ALPHA: NAME". The widget keeps what

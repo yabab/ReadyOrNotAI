@@ -153,6 +153,42 @@ const char* MemberName(int member) {
     return member >= 0 && member < 4 ? names[member] : nullptr;
 }
 
+void Codenames::Look(const std::vector<Living>& squad) {
+    // Whole: nobody seen before is missing, so the game's places still say who is who.
+    bool whole = true;
+    for (const auto& [officer, member] : known_) {
+        whole = whole && std::any_of(squad.begin(), squad.end(),
+                                     [&, who = officer](const Living& one) { return one.officer == who; });
+    }
+    bool more = false;
+    for (const Living& one : squad) {
+        const int member = CodenameIndex(one.position, one.red);
+        if (member < 0 || Of(one.officer) >= 0) continue;
+        known_.emplace_back(one.officer, member);
+        more = true;
+    }
+    // The squad is still coming in: the places of those already in it may have moved.
+    if (!whole || !more) return;
+    for (auto& [officer, member] : known_) {
+        for (const Living& one : squad) {
+            const int now = CodenameIndex(one.position, one.red);
+            if (one.officer == officer && now >= 0) member = now;
+        }
+    }
+}
+
+int Codenames::Of(const void* officer) const {
+    for (const auto& [who, member] : known_) {
+        if (who == officer) return member;
+    }
+    return -1;
+}
+
+void Codenames::Forget(const void* officer) {
+    known_.erase(std::remove_if(known_.begin(), known_.end(), [&](const auto& one) { return one.first == officer; }),
+                 known_.end());
+}
+
 std::string WithCodename(const std::string& text, int member) {
     // The list keeps what it is given in capitals, so the codename is written that way and
     // known again in any: taken for part of the name, it would be added to on every look.
