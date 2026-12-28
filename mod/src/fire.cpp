@@ -17,6 +17,7 @@
 #include "perf.h"
 #include "senses.h"
 #include "shotlog.h"
+#include "weapons.h"
 
 namespace mod::fire {
 namespace {
@@ -96,8 +97,7 @@ float& Cooldown(SDK::ABaseMagazineWeapon* weapon) {
 }
 
 int Loaded(const SDK::ABaseMagazineWeapon* weapon) {
-    return weapon->MagIndex >= 0 && weapon->MagIndex < weapon->Magazines.Num() ? weapon->Magazines[weapon->MagIndex].Ammo
-                                                                              : 0;
+    return weapons::Ammo(weapon).loaded;
 }
 
 bool Friendly(const Agent& shooter, const Agent& other) {

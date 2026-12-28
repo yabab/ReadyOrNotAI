@@ -99,16 +99,10 @@ Gun ReadGun(const Agent& agent, double now) {
     gun.name = info.name;
     gun.profile = neoai::BuildWeaponProfile(weapons::Filled(info), fallback);
 
-    const int count = std::min(weapon->Magazines.Num(), 32);
-    for (int i = 0; i < count; ++i) {
-        const int ammo = weapon->Magazines[i].Ammo;
-        gun.total += ammo;
-        if (i == weapon->MagIndex) {
-            gun.rounds = ammo;
-        } else if (ammo > 0) {
-            ++gun.spares;
-        }
-    }
+    const neoai::ammo::Count ammo = weapons::Ammo(weapon);
+    gun.rounds = ammo.loaded;
+    gun.total = ammo.total;
+    gun.spares = ammo.spares;
     return gun;
 }
 

@@ -68,6 +68,11 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   of the G3A3 (what a squad member would carry, and some suspects) has a 200 cm extra in the game's
   data, which would stop its owner firing within about 2.7 m of a wall. It is left out, giving the
   G3A3 the suspects' figure (about 0.7 m). `G3A3LowReady=1` under `[Features]` obeys it.
+* **Officers use up what they carry** (`OfficerAmmo`): a reload takes a magazine or shell from
+  them, as yours does; a magazine with rounds left in it is kept. The game on its own fills an
+  officer's gun from nowhere. To see it, press Home and watch an officer's `ammo` line through a
+  reload, or set `Log=1` and look for `reload:` lines. With nothing left for the gun in hand
+  they keep it, and in a fight the game has them draw the other one.
 * **Your own low ready** (`LowReadyByLength`): the mod sets each weapon you carry to be lowered
   within its own length of a wall: the muzzle and the game's 5 cm, further by whatever a silencer
   or barrel sticks out (a short barrel takes some off), a pistol by its length and 20 cm for the

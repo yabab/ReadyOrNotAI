@@ -18,6 +18,7 @@
 #include "log.h"
 #include "orders.h"
 #include "sdk.h"
+#include "weapons.h"
 #include "wounds.h"
 
 namespace mod {
@@ -659,6 +660,114 @@ void __fastcall LineShownDetour(void* widget, char shown, int line) {
     if (line == 3 && (!shown || Ours(widget))) line = 4;
     g_lineShown(widget, shown, line);
 }
+// Officers' reloads (OfficerAmmo). To put in a magazine, a shotgun shell or a pepperball hopper
+// the game first asks whether the owner is police and, if so, fills the gun and takes nothing
+// from what they carry. Answering no to that one question sends them the way everyone else goes.
+constexpr std::uintptr_t kMagazineRva = 0x49A62E0;
+constexpr const char* kMagazineBytes =
+    "48 89 5C 24 20 57 48 83 EC 20 48 8B B9 ?? ?? ?? ?? 48 8B D9 48 85 FF 0F 84 ?? ?? ?? ?? E8";
+constexpr std::uintptr_t kShellRva = 0x4A4C4B0;
+constexpr const char* kShellBytes = "40 53 55 56 57 41 57 48 83 EC 20 48 8B 99";
+constexpr std::uintptr_t kHopperRva = 0x4A4C3D0;
+constexpr const char* kHopperBytes = "40 53 48 83 EC 20 8B 81 ?? ?? ?? ?? 48 8B D9 FF C0";
+// bool AReadyOrNotCharacter::..(): on a police team.
+constexpr std::uintptr_t kPoliceRva = 0x4E9BA30;
+constexpr const char* kPoliceBytes =
+    "40 53 48 83 EC 20 48 8B 01 48 8B D9 FF 90 ?? ?? ?? ?? 84 C0 74 ?? 48 8B 03 48 8B CB FF 90 ?? ?? ?? ?? 3C 04";
+// bool UBaseCombatActivity::ShouldReload(), and the reload the AI start on their own.
+constexpr std::uintptr_t kShouldReloadRva = 0x4CFC7D0;
+constexpr const char* kShouldReloadBytes = "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 8B";
+constexpr std::uintptr_t kStartReloadRva = 0x4D15A90;
+constexpr const char* kStartReloadBytes = "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B D9 48 8B FA 48 8B 89";
+constexpr std::uintptr_t kTacticalReload = 0x1769;  // ABaseMagazineWeapon: keep the magazine taken out
+
+using PoliceFn = bool(__fastcall*)(const void* character);
+using NextLoadFn = void(__fastcall*)(void* weapon);
+using ShouldReloadFn = bool(__fastcall*)(void* activity);
+using StartReloadFn = void(__fastcall*)(void* activity, void* target);
+PoliceFn g_police = nullptr;
+NextLoadFn g_magazine = nullptr, g_shell = nullptr, g_hopper = nullptr;
+ShouldReloadFn g_shouldReload = nullptr;
+StartReloadFn g_startReload = nullptr;
+thread_local const void* g_asAnyone = nullptr;  // answered "not police" the next time it is asked about
+
+bool __fastcall PoliceDetour(const void* character) {
+    if (character && character == g_asAnyone) {
+        g_asAnyone = nullptr;
+        return false;
+    }
+    return g_police(character);
+}
+
+// An AI officer, while what they carry is to run out.
+bool Rationed(const SDK::UObject* who) {
+    return Cfg().officerAmmo && director::Changing() && game::IsA(who, SDK::ACyberneticCharacter::StaticClass()) &&
+           g_police(who);
+}
+
+struct Reload {
+    const SDK::ABaseMagazineWeapon* weapon;
+    const SDK::AActor* officer;
+    neoai::ammo::Count before;
+};
+
+bool Reloading(void* context) {
+    auto* reload = static_cast<Reload*>(context);
+    const SDK::AActor* owner = reload->weapon->Owner;
+    if (!Rationed(owner)) return false;
+    reload->officer = owner;
+    reload->before = weapons::Ammo(reload->weapon);
+    return true;
+}
+
+bool Reloaded(void* context) {
+    const auto* reload = static_cast<const Reload*>(context);
+    const neoai::ammo::Count now = weapons::Ammo(reload->weapon);
+    Log("reload: %s with %s: %d in the gun and %d carried, from %d and %d", game::Name(reload->officer).c_str(),
+        game::ClassName(reload->weapon).c_str(), now.loaded, now.total - now.loaded, reload->before.loaded,
+        reload->before.total - reload->before.loaded);
+    return true;
+}
+
+void NextLoad(void* weapon, NextLoadFn original, bool magazine) {
+    Reload reload{static_cast<const SDK::ABaseMagazineWeapon*>(weapon), nullptr, {}};
+    if (!Guard(&Reloading, &reload)) return original(weapon);
+    std::uint8_t& keep = static_cast<std::uint8_t*>(weapon)[kTacticalReload];
+    const std::uint8_t was = keep;
+    // As a tap of the player's reload key: a magazine with rounds left in it is kept.
+    if (magazine) keep = reload.before.loaded > 0;
+    g_asAnyone = reload.officer;
+    original(weapon);
+    g_asAnyone = nullptr;
+    keep = was;
+    // The free reload also said the reload was over. Say so still: the other way leaves it to an
+    // animation, and whether an officer's says it is not known.
+    if (magazine) static_cast<SDK::ABaseMagazineWeapon*>(weapon)->bReloading = false;
+    Guard(&Reloaded, &reload);
+}
+
+void __fastcall MagazineDetour(void* weapon) { NextLoad(weapon, g_magazine, true); }
+void __fastcall ShellDetour(void* weapon) { NextLoad(weapon, g_shell, false); }
+void __fastcall HopperDetour(void* weapon) { NextLoad(weapon, g_hopper, true); }
+
+// An officer carrying nothing to reload from does not start to: the stock rules never had to
+// ask, and a reload that cannot happen would be tried over and over.
+bool OutOfSpares(void* activity) {
+    auto* who = *reinterpret_cast<SDK::AReadyOrNotCharacter**>(static_cast<std::uint8_t*>(activity) + kActivityCharacter);
+    if (!Rationed(who)) return false;
+    const SDK::ABaseMagazineWeapon* weapon = who->GetEquippedWeapon();
+    return game::IsAlive(weapon) && weapons::Ammo(weapon).spares == 0;
+}
+
+bool __fastcall ShouldReloadDetour(void* activity) {
+    return g_shouldReload(activity) && !Guard(&OutOfSpares, activity);
+}
+
+void __fastcall StartReloadDetour(void* activity, void* target) {
+    if (Guard(&OutOfSpares, activity)) return;
+    g_startReload(activity, target);
+}
+
 }  // namespace
 
 namespace {
@@ -722,6 +831,21 @@ void InstallNativeHooks() {
                          reinterpret_cast<void**>(&g_melee), "AI_DoMelee");
     Hook(kGateRva, kGateBytes, reinterpret_cast<void*>(&GateDetour), reinterpret_cast<void**>(&g_gate),
          "the action gates");
+
+    // Without the police question, reloading stays as the game has it.
+    if (Hook(kPoliceRva, kPoliceBytes, reinterpret_cast<void*>(&PoliceDetour), reinterpret_cast<void**>(&g_police),
+             "whether a character is police")) {
+        Hook(kMagazineRva, kMagazineBytes, reinterpret_cast<void*>(&MagazineDetour),
+             reinterpret_cast<void**>(&g_magazine), "a magazine's reload");
+        Hook(kShellRva, kShellBytes, reinterpret_cast<void*>(&ShellDetour), reinterpret_cast<void**>(&g_shell),
+             "a shotgun shell's loading");
+        Hook(kHopperRva, kHopperBytes, reinterpret_cast<void*>(&HopperDetour), reinterpret_cast<void**>(&g_hopper),
+             "a pepperball hopper's change");
+        Hook(kShouldReloadRva, kShouldReloadBytes, reinterpret_cast<void*>(&ShouldReloadDetour),
+             reinterpret_cast<void**>(&g_shouldReload), "ShouldReload");
+        Hook(kStartReloadRva, kStartReloadBytes, reinterpret_cast<void*>(&StartReloadDetour),
+             reinterpret_cast<void**>(&g_startReload), "the start of an AI's reload");
+    }
 
     if (Cfg().trace || Cfg().stage) {
         Hook(kDamageRva, kDamageBytes, reinterpret_cast<void*>(&DamageDetour), reinterpret_cast<void**>(&g_damage),

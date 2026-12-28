@@ -40,6 +40,7 @@ struct Config {
     bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
+    bool officerAmmo = true;      // officers' reloads use up what they carry
 
     // [Doors] (docs/design-doors.md)
     float doorHoldSeconds = 0.45f;   // how long a hold is; the game's own for Check Lock

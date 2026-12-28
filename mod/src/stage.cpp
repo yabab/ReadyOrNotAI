@@ -66,6 +66,7 @@ struct Held {
     bool hold = false;              // stand where put
     bool crouch = false, crouchSet = false;
     float stress = -1, suppression = -1, health = -1, morale = -1;
+    float nerve = -1;               // the game's own morale, kept at this share of full
     bool walk = false;              // at a steady velocity (cm/s), for the swing tests
     float walkX = 0, walkY = 0;
     bool strafe = false;
@@ -2048,6 +2049,36 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     Reply(c, "ok", "row=%s rows=%s", row.c_str(), rows.c_str());
                 }
             }
+        } else if (c.verb == "gun") {
+            // The shells of who's shotgun, held or not, as the game stores them: in the gun, and
+            // in each slot they carry. spares= leaves them that many; nopistol=1 empties every
+            // other gun they carry, so that they stay with the shotgun.
+            SDK::AShotgun* shotgun = nullptr;
+            SDK::UInventoryComponent* inventory = who ? who->actor->InventoryComp : nullptr;
+            const int items = game::IsAlive(inventory) ? inventory->InventoryItems.Num() : 0;
+            for (int i = 0; i < std::min(items, 32); ++i) {
+                SDK::ABaseItem* item = inventory->InventoryItems[i];
+                if (!game::IsAlive(item) || !game::IsA(item, SDK::ABaseMagazineWeapon::StaticClass())) continue;
+                if (game::IsA(item, SDK::AShotgun::StaticClass())) {
+                    shotgun = static_cast<SDK::AShotgun*>(item);
+                } else if (c.Number("nopistol", 0) > 0) {
+                    auto* other = static_cast<SDK::ABaseMagazineWeapon*>(item);
+                    for (int m = 0; m < other->Magazines.Num(); ++m) other->Magazines[m].Ammo = 0;
+                }
+            }
+            if (!shotgun) Reply(c, "fail", "no shotgun");
+            else {
+                const int spares = static_cast<int>(c.Number("spares", -1));
+                std::string slots;
+                for (int i = 0; i < std::clamp(shotgun->Magazines.Num(), 0, 32); ++i) {
+                    if (spares >= 0) shotgun->Magazines[i].Ammo = static_cast<std::uint16_t>(i ? 0 : spares);
+                    slots += (i ? "," : "") + std::to_string(shotgun->Magazines[i].Ammo);
+                }
+                Reply(c, "ok", "gun=%s held=%d shells=%d slots=%s reloading=%d fired=%d",
+                      game::ClassName(shotgun).c_str(), static_cast<int>(who->actor->GetEquippedWeapon() == shotgun),
+                      shotgun->Shells.Num(), slots.empty() ? "-" : slots.c_str(),
+                      static_cast<int>(shotgun->bReloading), who->fired);
+            }
         } else if (c.verb == "quarry") {
             // Names whom an investigator is after, as the game does when it ties a noise to
             // somebody: it then walks to where that character really is.
@@ -2546,14 +2577,14 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
               totals.reported, totals.civilians, totals.civArrested, totals.civKilled, totals.injured);
         return true;
     }
-    if (c.verb == "god") {
-        Agent* player = Player(*roster);
-        if (!player) {
-            Reply(c, "fail", "no player");
+    if (c.verb == "god") {  // the player's, or who='s
+        Agent* who = Named(*roster, c.Text("who", "player"));
+        if (!who) {
+            Reply(c, "fail", "no such character");
             return true;
         }
-        player->actor->bGodMode = c.Number("on", 1) > 0;
-        Reply(c, "ok", "god=%d", static_cast<int>(player->actor->bGodMode));
+        who->actor->bGodMode = c.Number("on", 1) > 0;
+        Reply(c, "ok", "god=%d", static_cast<int>(who->actor->bGodMode));
         return true;
     }
     if (c.verb == "release") {
@@ -2608,6 +2639,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         held.suppression = c.Number("suppression", held.suppression);
         held.health = c.Number("health", held.health);
         held.morale = c.Number("morale", held.morale);
+        held.nerve = c.Number("nerve", held.nerve);
         // The character's own too: what NeoAI reads of it is read again every frame. Written to
         // the pool itself: the game's DecreaseHealth faults on someone who has never been hit.
         // Never on the dead: bringing the player back would hide that the mission has ended.
@@ -2817,6 +2849,11 @@ void Tick(SDK::UWorld* world, Roster& roster, double now) {
         if (held.suppression >= 0) agent->suppression = held.suppression;
         if (held.health >= 0) agent->health = held.health;
         if (held.morale >= 0) agent->morale = held.morale;
+        if (held.nerve >= 0 && agent->ai) {
+            SDK::ACyberneticController* brain = BrainOf(*agent);
+            SDK::UMoraleComponent* pool = brain ? brain->MoraleComponent : nullptr;
+            if (game::IsAlive(pool)) pool->Resource = pool->MaxResource * std::clamp(held.nerve, 0.0f, 1.0f);
+        }
         if (held.walk) {
             if (game::IsAlive(actor->CharacterMovement)) {
                 actor->CharacterMovement->Velocity.X = held.walkX;

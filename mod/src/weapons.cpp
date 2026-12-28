@@ -129,10 +129,14 @@ neoai::WeaponData Data(SDK::ABaseMagazineWeapon* w) {
     d.secondsPerShot = w->FireRate;
     d.refireDelay = w->RefireDelay;
 
-    // An extended magazine shows in the magazines themselves.
-    d.magazineCapacity = static_cast<int>(w->AmmoMax);
-    const int magazines = std::clamp(w->Magazines.Num(), 0, 32);
-    for (int i = 0; i < magazines; ++i) d.magazineCapacity = std::max<int>(d.magazineCapacity, w->Magazines[i].Ammo);
+    // An extended magazine shows in the magazines themselves. A shotgun's are its spare shells.
+    if (game::IsA(w, SDK::AShotgun::StaticClass())) {
+        d.magazineCapacity = static_cast<const SDK::AShotgun*>(w)->MaxShellsInWeapon;
+    } else {
+        d.magazineCapacity = static_cast<int>(w->AmmoMax);
+        const int magazines = std::clamp(w->Magazines.Num(), 0, 32);
+        for (int i = 0; i < magazines; ++i) d.magazineCapacity = std::max<int>(d.magazineCapacity, w->Magazines[i].Ammo);
+    }
 
     d.projectiles = w->CurrentAmmoType.ProjectileCount ? w->CurrentAmmoType.ProjectileCount : w->SpawnProjectileCount;
     d.ammoSpread = {static_cast<float>(w->CurrentAmmoType.SpreadPattern.X),
@@ -242,6 +246,16 @@ void LogValues(SDK::ABaseMagazineWeapon* w, const Info& info) {
 }
 
 }  // namespace
+
+neoai::ammo::Count Ammo(const SDK::ABaseMagazineWeapon* weapon) {
+    int rounds[32];
+    const int count = std::clamp(weapon->Magazines.Num(), 0, 32);
+    for (int i = 0; i < count; ++i) rounds[i] = weapon->Magazines[i].Ammo;
+    if (!game::IsA(weapon, SDK::AShotgun::StaticClass())) {
+        return neoai::ammo::Magazines(rounds, count, weapon->MagIndex);
+    }
+    return neoai::ammo::Shells(static_cast<const SDK::AShotgun*>(weapon)->Shells.Num(), rounds, count);
+}
 
 WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon) {
     switch (weapon->ItemClass) {

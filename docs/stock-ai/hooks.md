@@ -17,6 +17,21 @@ Function names that are not reflected UFunctions are **my labels**, not symbols 
 | `4D05DE0` | GetFireInterval | `float (UBaseCombatActivity*, ABaseWeapon*)` | C |
 | `49D3500` | Weapon FireFromMuzzle | `void (ABaseMagazineWeapon*)` | C |
 
+## 1b. Reloading (game thread)
+
+Each way of putting ammunition in a gun asks `4E9BA30` whether the owner is police and, for an AI
+that is, fills it and takes nothing from what they carry. `CanReload` of a magazine weapon only
+asks for a second magazine; a shotgun's says yes to any AI. Shotguns: the shells in the gun are
+`Shells` (+0x19A0), and `Magazines` holds the carried ones, in slots.
+
+| RVA | Label | Prototype | Status |
+|---|---|---|---|
+| `49A62E0` | NextMagazine (weapon vtable +0xA48; the taser calls it too) | `void (ABaseMagazineWeapon*)` | C |
+| `4A4C4B0` | AShotgun's: one shell | `void (AShotgun*)` | C |
+| `4A4C3D0` | APepperballGun's: the next hopper | `void (APepperballGun*)` | C |
+| `4E9BA30` | on a police team (not none, suspect or civilian) | `bool (AReadyOrNotCharacter*)` | C |
+| `4D15A90` | the reload an AI starts on their own | `void (UBaseCombatActivity*, AActor*)` | C |
+
 ```
 4D02610  48 8B C4 48 89 58 10 55 56 57 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC B0 01 00 00 48 83 B9 ?? ?? ?? ?? 00
 4CFDB50  48 8B C4 55 53 56 57 41 54 41 55 41 56 48 8D A8 ?? ?? ?? ?? 48 81 EC E0 05 00 00

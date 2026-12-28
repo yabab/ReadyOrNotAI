@@ -9,7 +9,7 @@ file wins when both set a key is **not known**.
 
 | # | Complaint | Verdict | Evidence |
 |---|---|---|---|
-| 1 | No ammo count | **Wrong** (C) | AI weapons hold real magazines; the shared server fire path removes a round per shot and nothing refills them. Infinite ammo only in scripted cases. |
+| 1 | No ammo count | **Right for SWAT, wrong for suspects** (C) | AI weapons hold real magazines and each shot takes a round, but a police AI's reload fills the gun from nowhere and takes nothing from what they carry ([hooks.md](hooks.md) 1b). Suspects use theirs up. |
 | 2 | No "will this shot land?" | **Right** (C) | No estimate anywhere on the fire path. |
 | 3 | So they always fire | **Mostly right** (C) | Once a fire action wins, they shoot whenever the gates pass: ammo, weapon up long enough, time on target, roughly aimed, not a friendly in line, strafing flag, cooldown. None looks at odds. |
 | 4 | No free lean | **Partly right** (C) | SWAT already quick-lean and use the player anim blueprint. Suspects and civilians use an anim blueprint that ignores lean. No AI uses free lean. |

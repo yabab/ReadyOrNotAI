@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include <neoai/ammo.h>
 #include <neoai/core.h>
 
 #include "config.h"
@@ -25,6 +26,10 @@ const Info& Read(SDK::ABaseMagazineWeapon* weapon, double now);
 // Which kind of weapon this is. The game files PDWs with submachine guns and battle rifles
 // with assault rifles; what the gun is chambered for tells them apart.
 WeaponKind KindOf(const SDK::ABaseMagazineWeapon* weapon);
+
+// The rounds in the gun and what there is to reload it with. A shotgun's are not where a
+// magazine weapon's are.
+neoai::ammo::Count Ammo(const SDK::ABaseMagazineWeapon* weapon);
 
 // The weapon's numbers with NeoAI.ini's fill-ins where the game leaves them unset: a
 // weight, and a recoil block for the machine guns. `note`, when given, says what was filled.
