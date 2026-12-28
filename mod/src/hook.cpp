@@ -12,6 +12,7 @@
 #include "natives.h"
 #include "officers.h"
 #include "orders.h"
+#include "routes.h"
 #include "sdk.h"
 
 namespace mod {
@@ -172,6 +173,7 @@ bool InstallHook() {
     InstallNativeHooks();
     orders::InstallHooks();
     officers::InstallHooks();
+    routes::InstallHooks();
     return true;
 }
 

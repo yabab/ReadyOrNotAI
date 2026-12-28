@@ -24,6 +24,7 @@
 #include "lean.h"
 #include "placement.h"
 #include "resolve.h"
+#include "routes.h"
 #include "search.h"
 #include "log.h"
 #include "lowready.h"
@@ -138,6 +139,7 @@ void EnterWorld(const SDK::UWorld* world) {
     search::Reset();
     tactics::Reset();
     resolve::Reset();
+    routes::Reset();
     ambush::Reset();
     movement::Reset();
     civilian::Reset();
@@ -569,6 +571,10 @@ void Frame() {
     if (g_announced == 0 && g_roster.All().size() > 1) {
         g_announced = g_roster.All().size();
         Log("Level %s: %zu characters", game::Name(world).c_str(), g_announced);
+    }
+    // The level's actors are all in once its characters are.
+    if (g_announced != 0) {
+        parts::Run(parts::Part::Routes, "the ways found", [&] { routes::Frame(world, g_change); });
     }
 
     for (Agent* agent : g_roster.All()) {

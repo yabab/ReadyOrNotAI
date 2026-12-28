@@ -90,6 +90,7 @@ add_library(NeoAI SHARED
     src/placement.cpp
     src/pose.cpp
     src/resolve.cpp
+    src/routes.cpp
     src/rooms.cpp
     src/search.cpp
     src/senses.cpp

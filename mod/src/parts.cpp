@@ -12,7 +12,7 @@ namespace mod::parts {
 namespace {
 
 constexpr const char* kNames[kParts] = {"tactics", "rooms", "throwing", "cover fire", "defiance",
-                                        "ambush", "doors"};
+                                        "ambush", "doors", "routes"};
 
 bool g_off[kParts] = {};
 bool g_faultNext[kParts] = {};

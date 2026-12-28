@@ -978,6 +978,22 @@ arrested in the counts; killed afterwards, it is taken back. Somebody the missio
 up keeps the arrest the game gave them, and gets no other. Penalties for unjustified force are the
 game's.
 
+## Ways found: gates and closed doors
+
+`mod/src/routes.cpp`. Two faults seen together at the blue shutter of Greased Palms, where an
+officer sent to cuff somebody just behind it walked up to the outside and stayed there.
+
+- The game's breakable gates stop a body but do not affect its navmesh, so the way found ran
+  straight through them (stock officers do the same). At the start of a level their blocking
+  parts are made to affect navigation; the navmesh is fully dynamic and rebuilds round them.
+  A gate that is broken loses its collision and with it its place in the map. The master
+  switch takes them out again.
+- The officers' route rules (`NavQuery_Swat*`) rule out every closed door. With the gate
+  shut in the map, the way left to that civilian was 274 m round the building, past a single
+  door beside them. So an officer on a restrain job is given the civilians' route rules, which
+  take closed doors but no locked or trapped one, when their own way is missing or more than
+  twice that plus 10 m. They open the door as they come to it. Other jobs keep the game's rules.
+
 ## Default ini
 ```ini
 [accuracy]
