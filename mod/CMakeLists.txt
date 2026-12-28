@@ -107,4 +107,5 @@ target_compile_definitions(NeoAI PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECUR
 target_link_libraries(NeoAI PRIVATE neoai_sdk neoai_core minhook user32)
 # Symbols beside each build (NeoAI.pdb), so a fault's "NeoAI.dll+offset" can be traced to a line.
 target_compile_options(NeoAI PRIVATE $<$<CONFIG:Release>:/Zi>)
-target_link_options(NeoAI PRIVATE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+target_link_options(NeoAI PRIVATE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>
+    $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>)  # no folder of the build PC in the DLL

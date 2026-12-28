@@ -1,0 +1,7 @@
+NeoAI contains the following third party work.
+
+Dumper-7 (https://github.com/Encryqed/Dumper-7): NeoAI is compiled against the SDK headers it
+generates from the game.
+
+MinHook (https://github.com/TsudaKageyu/minhook), under this licence:
+

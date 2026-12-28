@@ -97,8 +97,8 @@ bool SameBuild() {
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     if (nt->FileHeader.TimeDateStamp == kBuildStamp && nt->OptionalHeader.SizeOfImage == kImageSize) return true;
-    Log("Unsupported game build (stamp %08lx, size %08lx). Regenerate the SDK. Stock AI is untouched.",
-        nt->FileHeader.TimeDateStamp, nt->OptionalHeader.SizeOfImage);
+    LogAlways("This NeoAI is for Ready or Not v1.6.1, not this build (stamp %08lx, size %08lx): the game is stock.",
+              nt->FileHeader.TimeDateStamp, nt->OptionalHeader.SizeOfImage);
     return false;
 }
 
