@@ -198,32 +198,25 @@ the player's own walking speed (`4B50C60`, at `4B50D27` and `4B50D79`), not for 
 only scales what counts as "running".
 
 ## 3. Perceived chance (`PerceivedHitChance`)
-The misjudgement is added in log-odds, so the result stays in 0..1 and still rises with the truth:
+What a shooter believes lies around the true chance, as often below it as above:
 
-    perceived = logistic( logit(true) + size_over × (1 + stress_widening × stress) )   guessing high
-    perceived = logistic( logit(true) − size_under )                                    guessing low
+    perceived = true + u x reach,    u drawn evenly from -1..1
+    reach     = min( band x (1 + stress_widening x stress), true, 1 - true )
 
-A shooter guesses high with probability `overconfidence`; `size` is drawn between `over_min` and
-`over_max`, or `under_min` and `under_max`. Both come from the seed (`MixSeed(shooter, target)`),
-so they do not jitter. Stress only ever raises a hopeful guess. 0 and 1 are never misjudged. A true
-63% is seen as:
+`band` is by experience, in points of chance, and `u` comes from the shooter's own seed
+(`BeliefSeed`), so each has their own, the same against every target, and it does not jitter. Stress widens the band both ways.
+Near 0 and 1 the band narrows to what fits on both sides, so it stays even there too; 0 and 1
+themselves are never misjudged. A true 63% is seen as:
 
 | untrained | amateur | trained | professional | elite |
 | --- | --- | --- | --- | --- |
-| 30–56% or 88–100% | 41–58% or 76–97% | 52–79% | 58–68% | 61–65% |
+| 33–93% | 43–83% | 53–73% | 58–68% | 60–66% |
 
-A poor shot can look like a sure thing to the green. Of untrained shooters facing a true 10%,
-about two in three call it even odds or better and one in three 80% or better; of amateurs, one in
-five call it even odds or better; nobody trained and calm puts it above 20%.
+For a burst or string the shooter is as many points out as about one round of it, to the same
+side, within what fits.
 
-For a burst or string the single-shot misjudgement carries over as the same log-odds bias, and the
-inexperienced also lean toward counting each round as a fresh chance (`naive_belief`).
-
-**What the misjudgement starts from** (`JudgedHitChance`) is not the true chance for a shaken
-shooter. They do not allow for their own hands: it is moved from the true chance toward the chance
-the same shot would have with no stress, by the stress itself. Stress costs more accuracy at range
-than it takes off the minimum (section 6), so judged from the true chance the badly stressed held
-their fire where the calm shot (seen in the game at 36 m: none against 24 rounds).
+Stress does not tilt the belief. It brings poor shots because the true chance falls, the band
+widens, and the odds a shooter will settle for drop (section 6).
 
 ## 4. Senses, memory, surprise
 `Observe` keeps one contact per source. Uncertainty starts at the radius for that sense or noise (plus
@@ -820,9 +813,9 @@ Officers holding or covering still take it, and reports and call-outs are left a
 | `4E11D50` | the clear of the next room, after that search |
 | `4E06AC0` | disarming a trap found while breaching (`4D95E20`) or at a door (`4B32780`) |
 
-An officer who was last told something of their own keeps its follow-ups to themselves, and is left
-out of the team's until the team is given an order again. Their "Focus" lines and "Turn Around" do
-not count.
+A follow-up goes to whoever got the order it follows from, and has not been told anything else
+since: an order to Red does not bring Blue in after it, and an order to one officer is theirs alone.
+Their "Focus" lines and "Turn Around" do not count.
 
 **Move To through a doorway** (`MoveThroughDoorways=1`). A doorway, with a door or without, has
 a box across it. The command menu's trace meets that box, and Move To goes half a metre short of
@@ -1058,7 +1051,6 @@ jitter = 0.3
 
 [firemode]
 aim_correlation = 0.93
-naive_belief = 0.8, 0.5, 0.15, 0, 0
 round_price = 0.03
 scarcity_price = 2
 spray_reach = 4000, 2000, 1200, 1500, 1500
@@ -1068,11 +1060,7 @@ risk_weight = 0, 1, 2, 3, 4
 max_risk = 1, 0.2, 0.08, 0.04, 0.02
 
 [perception]
-over_min = 1.5, 0.6, 0.15, 0, 0
-over_max = 5, 2.8, 0.8, 0.2, 0.1
-under_min = 0.3, 0.2, 0.1, 0, 0
-under_max = 1.4, 0.9, 0.45, 0.2, 0.1
-overconfidence = 0.8, 0.7, 0.55, 0.5, 0.5
+band = 0.30, 0.20, 0.10, 0.05, 0.03
 stress_widening = 0.5
 
 [memory]

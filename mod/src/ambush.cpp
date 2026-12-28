@@ -43,6 +43,7 @@ constexpr float kClose = 300.0f;      // an enemy this near, from whatever side,
 constexpr float kOpening = 120.0f;    // cm: the width taken for a passageway with no door
 constexpr float kSameAim = 50.0f;     // cm: a focal point this near what they watch is on it
 constexpr int kPerFrame = 3;          // places weighed in a frame, all told
+constexpr double kRestance = 1.0;    // s between telling the animation of the fighting stance again
 constexpr double kRearm = 3.0;        // s between asking one with nothing in hand to draw
 constexpr float kAngles[] = {25, -25, 45, -45, 65, -65, 80, -80};  // off straight out of a doorway
 constexpr float kReach[] = {250, 400, 600, 850};
@@ -624,11 +625,14 @@ void Hold(Agent& agent, double now) {
     // taken to be in a fight, and some it has let put the gun away.
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (!character->bIsStrafing) character->bIsStrafing = s.strafed = true;
-    // The animation goes by the movement style's own flag, not the character's.
+    // The animation goes by the movement style's own flag, not the character's. Said again now
+    // and then: one the game stops posing and then wakes starts over with the gun lowered.
     SDK::URoNMoveStyleComponent* style = character->MoveStyle;
-    if (game::IsAlive(style) && !style->bIsStrafing) {
-        style->bIsStrafing = s.strafed = true;
+    if (game::IsAlive(style) && (!style->bIsStrafing || now - s.stanceAt > kRestance)) {
+        if (!style->bIsStrafing) s.strafed = true;
+        style->bIsStrafing = true;
         style->OnRep_IsStrafing();
+        s.stanceAt = now;
     }
     if (now - s.armedAt > kRearm && !game::IsAlive(agent.actor->GetEquippedItem())) {
         s.armedAt = now;

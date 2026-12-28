@@ -245,11 +245,6 @@ struct TargetView {
 // The shot is assumed to be pointed where SolveAim says.
 float TrueHitChance(const ShooterState& shooter, const TargetView& target);
 
-// The chance a shooter goes by (before their own misjudgement): a shaken one does not allow
-// for their own hands, and the more stressed, the nearer to what it would be with steady
-// ones. Without this, stress costs more accuracy than it takes off what they ask of a shot,
-// and the stressed hold their fire where the calm shoot.
-float JudgedHitChance(const ShooterState& shooter, const TargetView& target);
 
 struct AimSolution {
     float hitChance = 0;                // of one shot at this point; TrueHitChance
@@ -273,12 +268,15 @@ float SwingSeconds(const ShooterState& shooter, float degrees);
 // Too close to a wall to bring this weapon to bear.
 bool WeaponBlocked(const ShooterState& shooter);
 
-// What the shooter believes that probability is. Skilled shooters are nearly right.
-// `seed` keeps one shooter's misjudgement of one target stable instead of jittering.
+// What the shooter believes that probability is: somewhere around it, high or low alike,
+// closer the more experienced. `seed` is the shooter's own (BeliefSeed), so it does not
+// jitter.
 float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint64_t seed);
 
 // The seed to hand PerceivedHitChance (and friends) for a shooter/target pair.
 std::uint64_t MixSeed(std::uint64_t a, std::uint64_t b);
+// The seed of one shooter's judgement: their own, and the same whoever they look at.
+std::uint64_t BeliefSeed(std::uint64_t shooter);
 
 // Standard deviation, in degrees per axis, of where this shooter's next shot goes.
 // TrueHitChance is computed from this spread, so AI shots must be scattered by it

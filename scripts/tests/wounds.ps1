@@ -364,10 +364,17 @@ try {
     Set-Chances 3 1 1 1 0
     Set-Weapon 'Primary_M4A1' '556x45FMJ'
     # A large pool, so that only the count can kill whatever the third round strikes.
-    $d = Get-Fresh 1000
-    $first = @(Get-Shot $d $limb 'arm|leg|hand|foot')
+    # Another try when a round meant for a limb went into the body: it counts all the same, and
+    # would make the next one the third.
+    foreach ($try in 1..3) {
+        $d = Get-Fresh 1000
+        $first = @(Get-Shot $d $limb 'arm|leg|hand|foot')
+        $second = @(Get-Shot $d $limb 'arm|leg|hand|foot')
+        if ($second -and $second[-1].ap -eq 2) { break }
+        Write-Host "note not two rounds in the limbs: $(Show $first) / $(Show $second)"
+        if ($try -lt 3) { Remove-Target $d }
+    }
     Assert-That ($first -and $first[-1].status -eq 3) "a round in a limb puts them down ($(Show $first))"
-    $second = @(Get-Shot $d $limb 'arm|leg|hand|foot')
     Assert-That ($second -and $second[-1].status -eq 3 -and $second[-1].ap -eq 2) "a second leaves them alive ($(Show $second))"
     $before = Get-Totals
     $sheet = Invoke-Cuffs $d
@@ -538,7 +545,7 @@ try {
     Start-Sleep -Seconds 1
     Set-Weapon 'Primary_M14' '762x51FMJ'
     Set-Range $i
-    $hits = @(Get-Shot $i $chest 'torso')
+    $hits = @(Get-Shot $i $chest 'torso' -FromBehind)  # raised arms hang in front
     Assert-That ($hits -and $hits[-1].status -eq 4) "off: the torso round that would kill does ($(Show $hits))"
     Set-Range $j
     $hits = @(Get-Shot $j $leg 'leg')

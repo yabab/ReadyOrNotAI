@@ -7,6 +7,8 @@
 #   search   Search and Secure reaches what there is to secure;
 #   shield   after Equip, Deploy Shield leaves the shield in their hands;
 #   yield    an officer on no job still gets out of the player's way and line of fire.
+#   wait     Move -> Clear: nobody goes in before all it was given to are there; one officer
+#            alone waits for nobody.
 # No result counts while the player stood in the officers' way (the staging puts the player
 # behind them, and says so from where they all are).
 # One mission with everyone but the officers parked, ordered through the game's own menu.
@@ -14,7 +16,8 @@
 # switch off, to tell the mod's faults from the game's. Exit 1 on any failure; what could not
 # be staged is said so and is not a pass.
 param([string[]]$Only = @('fallin', 'yield', 'moveto', 'passage', 'alone', 'search', 'shield'), [switch]$Stock,
-    [string]$Map = '', [string]$Into = '', [double]$Above = 0, [switch]$Follow, [switch]$FromBehind)
+    [string]$Map = '', [string]$Into = '', [double]$Above = 0, [switch]$Follow, [switch]$FromBehind, [int]$Team = 5, [switch]$Vanilla, [switch]$Aim, [int]$ThenHold = 0,
+    [string]$Cases = '')   # wait: only the cases whose name matches
 $ErrorActionPreference = 'Stop'
 $Only = @($Only -split ',' | Where-Object { $_ })   # "a,b" also arrives as one string with -File
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -62,14 +65,15 @@ function Use-Order($Menu, [int[]]$Types) {
     }
     return ''
 }
-# The whole squad's menu, or with -Member one officer's, over whatever the player looks at.
-function Open-Order([int]$Member = -1) {
+# The whole squad's menu (or -Team 1, red, or 2, blue), or with -Member one officer's, over
+# whatever the player looks at.
+function Open-Order([int]$Member = -1, [int]$Of = 5) {
     Close-Menu
     if ($script:master) {
         if ($Member -ge 0) { return Invoke-Menu 'member' "pos=$Member" }
-        [void](Invoke-Menu 'team' 'team=5'); return Get-Menu
+        [void](Invoke-Menu 'team' "team=$Of"); return Get-Menu
     }
-    [void](Invoke-Menu 'team' 'team=5')   # off: only picks the team
+    [void](Invoke-Menu 'team' "team=$Of")   # off: only picks the team
     return Invoke-Menu 'open'
 }
 function Set-Master([bool]$On) {
@@ -479,9 +483,9 @@ function Get-Passages($Ways) {
     }
     @($found | Sort-Object @{ e = { [int]($_.Ways -ne 2) } }, Far)
 }
-function Invoke-Clear($Way, [int]$Member = -1) {
+function Invoke-Clear($Way, [int]$Member = -1, [int]$Of = 5) {
     Set-View $Way.From $Way.Mid
-    $menu = Open-Order $Member
+    $menu = Open-Order $Member $Of
     $text = Use-Order $menu 37, 43, 49
     Close-Menu
     if (-not $text) { Note "no clear order offered: $(Format-Menu $menu)" }
@@ -618,8 +622,29 @@ function Test-Into {
         Set-AtWay $way -Walked
         $from = @(Get-SessionLog).Count
         Reset-Player
-        if (-not (Invoke-Clear $way)) { Note "into $($label): no clear order there"; continue }
-        Step-Back $way
+        # -Vanilla: the order given by the game itself, to compare with.
+        if ($Vanilla) { Set-Master $false }
+        $ordered = @(Get-Officers | Where-Object { $Team -eq 5 -or [int]$_.team -eq $Team } | ForEach-Object name)
+        Note "told to clear: $(if ($Vanilla) { 'vanilla, ' })team $Team, $(($ordered -replace '.*_C_', '') -join ', ')"
+        if (-not (Invoke-Clear $way -Of $Team)) { Note "into $($label): no clear order there"; continue }
+        # -Aim: the player stays at the door, sights up the way through it, which puts whoever
+        # goes ahead "in their way". Else they stand behind everyone, out of it.
+        if ($Aim) {
+            # 1 m short of the door: aiming counts as through it only within 1.5 m.
+            Set-View (Get-Back $way.From $way.Mid -50) $way.Beyond
+            [void](Send-Stage 'set who=player aim=1')
+        }
+        else { Step-Back $way }
+        # -ThenHold <team>: with the squad on its way, that team is told something else.
+        if ($ThenHold) {
+            Start-Sleep -Seconds 1
+            [void](Send-Stage 'face who=player pos=0,0,0 pitch=85')
+            $menu = Open-Order -Of $ThenHold
+            if (-not (Use-Order $menu 8)) { Skip-Check "into: no Hold for team ${ThenHold}: $(Format-Menu $menu)" }
+            Close-Menu
+            $ordered = @(Get-Officers | Where-Object { [int]$_.team -ne $ThenHold } | ForEach-Object name)
+            Note "then told to Hold: team $ThenHold, which leaves $(($ordered -replace '.*_C_', '') -join ', ') on the clear"
+        }
         $script:highest = @{}; $script:trail = @{}; $script:walks = 0
         $seen = Watch-Clear $way.Other $from -Seconds 180 -Meanwhile {
             param($now)
@@ -641,15 +666,26 @@ function Test-Into {
                 }
             }
         }
+        # Those the order was not given to have no business in there.
+        $pulled = @($seen.Officers | Where-Object { $who = $_.name; $who -notin $ordered -and @($seen.Rooms[$who].Keys | Where-Object { $_ -in $target }).Count })
+        $given = @($seen.Followed | Where-Object { $_.Name -notin $ordered })
+        $seen.Officers = @($seen.Officers | Where-Object { $_.name -in $ordered })
         $in = @($seen.Officers | Where-Object { $who = $_.name; @($seen.Rooms[$who].Keys | Where-Object { $_ -in $target }).Count })
         $where = ($seen.Officers | ForEach-Object { $who = $_.name; "$($who -replace '.*_C_', '') were in $(($seen.Rooms[$who].Keys | Sort-Object | ForEach-Object { $names[$_] }) -join '+'), ends at $($_.pos) doing $($_.activity)" }) -join '; '
         Note "into $($label): $where"
-        if ($Follow) {
+        if ($Aim) { [void](Send-Stage 'set who=player aim=0') }
+        if ($Follow -or $Aim) {
             $aside = @(@(Get-SessionLog) | Select-Object -Skip $from | Where-Object { $_ -match 'movement: CyberneticsSwat\S+ (steps to|waits for a line of fire)' })
-            Note "the player followed: $($script:walks) moves, ending at $(Format-Vec (Get-Player)); steps aside or holds: $($aside.Count)"
+            Note "the player moved $($script:walks) times, ending at $(Format-Vec (Get-Player)); steps aside or holds: $($aside.Count)"
             foreach ($line in $aside | Select-Object -First 4) { Note "  $line" }
         }
         Assert-That ($in.Count -eq $seen.Officers.Count) "all of them get into $($(if ($FromBehind) { 'the far room' } else { 'it' })): $label ($($in.Count) of $($seen.Officers.Count))"
+        if ($ThenHold) {
+            Assert-That ($given.Count -eq 0) "the team told to Hold is given no follow-up ($(($given.Name -replace '.*_C_', '' | Sort-Object -Unique) -join ', ') given)"
+        }
+        elseif ($Team -ne 5) {
+            Assert-That ($pulled.Count -eq 0 -and $given.Count -eq 0) "nobody it was not given to goes in or is given a follow-up ($(($pulled.name -replace '.*_C_', '') -join ', ') in; $(($given.Name -replace '.*_C_', '' | Sort-Object -Unique) -join ', ') given)"
+        }
         # -Above: a place reached by stairs is only got to once that high.
         if ($Above) {
             $up = @($seen.Officers | Where-Object { $script:highest[$_.name] -gt $Above })
@@ -886,6 +922,166 @@ function Test-Shield {
     Assert-That ($held[-1] -gt 0) 'after Equip, the shield stays out when deployed'
 }
 
+# Where a late officer can start from: on the near side of the way, a good walk from it.
+function Get-FarPlaces($Way, $Ways) {
+    $places = @($Ways | Where-Object { $_.Room -eq $Way.Room -and $_.Door -ne $Way.Door } | ForEach-Object { , $_.From }) +
+        @($script:homes)
+    @($places | Where-Object {
+            (Get-Flat $_ $Way.Mid) -gt 600 -and (Get-Flat $_ $Way.Mid) -lt 1200 -and
+            [Math]::Abs($_[2] - $Way.Mid[2]) -lt 150 -and (Get-Past $_ $Way.Mid $Way.Beyond) -lt -150
+        } | Sort-Object { -(Get-Flat $_ $Way.Mid) })
+}
+# The officers named `$Names`: the first of them at the way, the others far back from it, so
+# that they cannot get there together. Returns how many of the others were placed far.
+function Set-Spread($Way, $Ways, [string[]]$Names) {
+    Set-AtWay $Way
+    $far = @(Get-FarPlaces $Way $Ways)
+    $placed = 0; $taken = [System.Collections.ArrayList]@()
+    $late = @($script:squad | Where-Object { $_.name -in $Names } | Select-Object -Skip 1)
+    foreach ($officer in $late) {
+        foreach ($place in $far) {
+            $near = @(@(0, 0), @(100, 0), @(0, 100), @(-100, 0), @(0, -100))
+            $done = $false
+            foreach ($step in $near) {
+                $to = @(($place[0] + $step[0]), ($place[1] + $step[1]), $place[2])
+                $reply = Send-Stage "teleport who=$($officer.id) pos=$(Format-Vec $to) nav=1" -AllowFail
+                if (-not $reply.Ok) { continue }
+                $there = Get-Vec (ConvertFrom-StageText $reply.Message).pos
+                if ((Get-Flat $there $Way.Mid) -lt 500 -or (Get-Past $there $Way.Mid $Way.Beyond) -gt -100) { continue }
+                if (@($taken | Where-Object { (Get-Flat $_ $there) -lt 90 }).Count) { continue }
+                if (-not (Test-Reaches $officer.id $Way.From)) { continue }
+                [void]$taken.Add($there); $placed++; $done = $true; break
+            }
+            if ($done) { break }
+        }
+    }
+    Start-Sleep -Seconds 1
+    return $placed
+}
+function Format-Order($Officer, $Way) {
+    $at = Get-Vec $Officer.pos
+    "$($Officer.name -replace '.*_C_', '') past=$([int](Get-Past $at $Way.Mid $Way.Beyond)) from=$([int](Get-Flat $at $Way.Mid)) " +
+        "$($Officer.activity -replace 'Activity.*', '') arr=$($Officer.arrived) slot=$($Officer.slot) num=$($Officer.number) " +
+        "on=$($Officer.count) listed=$($Officer.listed) entering=$($Officer.entering) st=$($Officer.status) $($Officer.order) stack=$($Officer.stack) place-door=$($Officer.door) " +
+        "goal=$(if ($Officer.goal -in '-', '0,0,0') { 'none' } else { [int](Get-Flat $at (Get-Vec $Officer.goal)) }) spd=$($Officer.speed) move=$($Officer.move)$(if ($Officer.inside -ne '-') { " inside=$($Officer.inside)" })"
+}
+# Watches the way until everyone on the order is through it. `Early` is who was not there yet
+# when the first went through: none may be.
+function Watch-Entry($Way, [string[]]$Names, [int]$Seconds = 60) {
+    $went = [System.Collections.Generic.List[string]]::new()
+    $early = @(); $firstAt = $null; $tick = 0
+    $started = Get-Date
+    do {
+        Start-Sleep -Milliseconds 150
+        $now = @(Get-Officers | Where-Object { $_.name -in $Names })
+        foreach ($officer in $now) {
+            if ($officer.name -in $went -or (Get-Past (Get-Vec $officer.pos) $Way.Mid $Way.Beyond) -le 70) { continue }
+            $went.Add($officer.name)
+            if ($null -ne $firstAt) { continue }
+            $firstAt = ((Get-Date) - $started).TotalSeconds
+            $early = @($now | Where-Object { $_.name -notin $went -and (Get-Flat (Get-Vec $_.pos) $Way.Mid) -gt 450 } |
+                    ForEach-Object { $_.name })
+            Note "  first through at $([Math]::Round($firstAt, 1)) s: $($officer.name -replace '.*_C_', '')"
+            foreach ($one in $now) { Note "    $(Format-Order $one $Way)" }
+        }
+        if (($tick++ % 8) -eq 0 -or $tick -le 4) { foreach ($one in $now) { Note "  t+$([Math]::Round(((Get-Date) - $started).TotalSeconds, 1)) $(Format-Order $one $Way)" } }
+    } while ($went.Count -lt $Names.Count -and ((Get-Date) - $started).TotalSeconds -lt $Seconds)
+    if ($went.Count -lt $Names.Count) { foreach ($one in $now) { Note "  left: $(Format-Order $one $Way) to $($one.goal) path status $($one.move)" } }
+    [pscustomobject]@{ Went = @($went); Early = $early; First = $firstAt }
+}
+# Move -> Clear waits for everyone it was given to: the squad, a team of two, and one officer
+# (who waits for nobody). The squad's order again after one officer had an order of their own,
+# which is where the mod comes into the game's order. -Vanilla: the mod is switched off as soon
+# as the order is given, and the one-officer cases are left out, there being no such order.
+function Test-Wait {
+    $ways = @(Get-Ways)
+    $doors = @($ways | Where-Object { $_.Door -ge 0 -and @(Get-FarPlaces $_ $ways).Count })
+    Note "$($doors.Count) doors with room behind to start far from"
+    # More than one of each: whether the game would have let anyone go early depends on the door.
+    $cases = @(
+        @{ Name = 'the squad'; Of = 5; Member = -1 }
+        @{ Name = 'red'; Of = 1; Member = -1 }
+        @{ Name = 'the squad again'; Of = 5; Member = -1 }
+        @{ Name = 'blue'; Of = 2; Member = -1 }
+        @{ Name = 'the squad a third time'; Of = 5; Member = -1 }
+        @{ Name = 'one officer'; Of = 5; Member = 0 }
+        @{ Name = 'the squad, after one officer had an order'; Of = 5; Member = -1; After = $true }
+        @{ Name = 'red, one of the two then called away'; Of = 1; Member = -1; Away = $true })
+    if ($Vanilla) { $cases = @($cases | Where-Object { $_.Member -lt 0 -and -not $_.After }) }
+    if ($script:Cases) { $cases = @($cases | Where-Object { $_.Name -match $script:Cases }) }
+    $rooms = @{}; $next = 0
+    foreach ($case in $cases) {
+        $staged = $false; $tries = 0
+        while (-not $staged -and $next -lt $doors.Count -and $tries++ -lt 5) {
+            $way = $doors[$next++]
+            if ($rooms[$way.Other]) { continue }   # a cleared room stays cleared
+            Set-Master $true
+            Release-All
+            Open-Way $way
+            $team = @(Get-Officers | Where-Object { $case.Of -eq 5 -or [int]$_.team -eq $case.Of } | ForEach-Object name)
+            if ($case.After) {
+                # One officer told to Move and Clear somewhere else first, and then left to it.
+                $other = @($doors | Where-Object { $_.Door -ne $way.Door -and -not $rooms[$_.Other] })[0]
+                if (-not $other) { break }
+                Open-Way $other
+                Set-AtWay $other
+                if (-not (Invoke-Clear $other -Member 0)) { continue }
+                Step-Back $other
+                Start-Sleep -Seconds 12
+                $rooms[$other.Other] = 1
+                Set-Master $true
+                Release-All
+            }
+            $late = Set-Spread $way $ways $team
+            if ($case.Member -lt 0 -and $late -lt $team.Count - 1) { continue }
+            Set-View $way.From $way.Mid
+            $menu = Open-Order $case.Member $case.Of
+            if (-not @($menu.Lines | Where-Object { @(37, 43, 49) -contains $_.Type }).Count) { Close-Menu; continue }
+            [void](Use-Order $menu 37, 43, 49)
+            Close-Menu
+            # Off without Set-Master's wait: what is measured starts now.
+            if ($Vanilla) { [void](Send-Stage 'master on=0'); $script:master = $false }
+            Start-Sleep -Milliseconds 300
+            $names = $team
+            if ($case.Member -ge 0) { $names = @(Get-Officers | Where-Object { $_.alone -eq '1' } | ForEach-Object name) }
+            # Counted only when all it went to have the order to clear: a door may offer something else.
+            $without = @(Get-Officers | Where-Object { $_.name -in $names -and $_.activity -notlike 'TeamBreachAndClear*' })
+            if ($names.Count -and $without.Count) {
+                Note "$($case.Name): door $($way.Door) gave $(($without.activity | Sort-Object -Unique) -join ', ') to $($without.Count), trying another"
+                Set-Master $true
+                Release-All
+                continue
+            }
+            if ($case.Away) {
+                # Told to fall in on their own before the two have met: the other is not to wait.
+                $menu = Open-Order 0
+                [void](Use-Order $menu 2, 3, 4, 5, 6)
+                Close-Menu
+                $gone = @(Get-Officers | Where-Object { $_.alone -eq '1' -and $_.name -in $names } | ForEach-Object name)
+                if (-not $gone.Count) { Skip-Check "wait, $($case.Name): the first member key is not one of theirs" }
+                $names = @($names | Where-Object { $_ -notin $gone })
+            }
+            Step-Back $way
+            $staged = $true; $rooms[$way.Other] = 1
+            Note "$($case.Name): door $($way.Door), $($names.Count) ordered ($(($names -replace '.*_C_', '') -join ', ')), $late far back"
+            if (-not $names.Count) { Skip-Check "wait, $($case.Name): nobody marked as sent"; break }
+            $seen = Watch-Entry $way $names
+            if ($case.Member -ge 0) {
+                Assert-That ($null -ne $seen.First -and $seen.First -lt 15) "$($case.Name) goes in without waiting for anyone (after $([Math]::Round([double]$seen.First, 1)) s)"
+            }
+            elseif ($case.Away) {
+                Assert-That ($null -ne $seen.First -and $seen.First -lt 30) "$($case.Name): the one left goes in without them (after $([Math]::Round([double]$seen.First, 1)) s)"
+            }
+            else {
+                Assert-That ($null -ne $seen.First -and -not $seen.Early.Count) "$($case.Name): nobody goes in before all on the order are there ($(($seen.Early -replace '.*_C_', '') -join ', ') still away)"
+            }
+            Assert-That ($seen.Went.Count -eq $names.Count) "$($case.Name): all on the order get through ($($seen.Went.Count) of $($names.Count))"
+            Start-Sleep -Seconds 5
+        }
+        if (-not $staged) { Skip-Check "wait, $($case.Name): no door to stage it at" }
+    }
+}
+
 # ---- The mission ------------------------------------------------------------------------------
 $script:master = $true
 try {
@@ -922,7 +1118,7 @@ try {
 
     $checks = @{ fallin = { Test-FallIn }; moveto = { Test-MoveTo }; passage = { Test-Passage }
         alone = { Test-Alone }; search = { Test-Search }; shield = { Test-Shield }; yield = { Test-Yield }
-        into = { Test-Into } }
+        into = { Test-Into }; wait = { Test-Wait } }
     foreach ($name in $Only) {
         Write-Host "---- $name ----"
         try { & $checks[$name] }

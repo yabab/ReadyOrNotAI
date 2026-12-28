@@ -52,6 +52,7 @@ struct State {
     bool squared = false;  // walking the last step onto the spot, for room before the gun
     bool strafed = false;  // put into the fighting stance by us, for the gun to be raised
     double armedAt = -100; // last asked to draw the gun they had put away
+    double stanceAt = -100;  // last told the animation they are in the fighting stance
 };
 
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.

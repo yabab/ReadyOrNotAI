@@ -344,6 +344,13 @@ try {
                     $k++
                 }
                 Move-To 'player' $base
+                # Nobody armed in sight of this: the officers would see to them first.
+                foreach ($gunman in $script:gunmen) {
+                    if ((Fields "state who=$gunman").down -ne '0') { continue }
+                    if (-not (Stage "hide who=$gunman from=$who min=2500 max=4000" 120).Ok) {
+                        [void](Stage "hide who=$gunman from=$who min=1500 max=2500" 120)
+                    }
+                }
                 Start-Sleep -Seconds 1
                 [void](Stage "order kind=restrain target=$who")
                 $until = (Get-Date).AddSeconds(60)

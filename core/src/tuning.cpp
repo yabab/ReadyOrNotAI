@@ -110,7 +110,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
 
     auto& v = t.modes;
     one("firemode", "aim_correlation", v.aimCorrelation, 0, 1);
-    many("firemode", "naive_belief", v.naiveBelief, 0, 1);
     one("firemode", "round_price", v.roundPrice, 0, 1);
     one("firemode", "scarcity_price", v.scarcityPrice, 0, 100);
     many("firemode", "spray_reach", v.sprayReach, 1, kBig);
@@ -120,11 +119,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("firemode", "max_risk", v.maxRisk, 0, 1);
 
     auto& p = t.perception;
-    many("perception", "over_min", p.overMin, 0, 20);
-    many("perception", "over_max", p.overMax, 0, 20);
-    many("perception", "under_min", p.underMin, 0, 20);
-    many("perception", "under_max", p.underMax, 0, 20);
-    many("perception", "overconfidence", p.overconfidence, 0, 1);
+    many("perception", "band", p.band, 0, 1);
     one("perception", "stress_widening", p.stressWidening, 0, 10);
 
     auto& m = t.memory;

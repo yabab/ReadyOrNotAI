@@ -725,37 +725,24 @@ int SilhouetteHit(const TargetView& target, AimOffset at) {
     return -1;
 }
 
-float JudgedHitChance(const ShooterState& shooter, const TargetView& target) {
-    const float chance = TrueHitChance(shooter, target);
-    const float stress = Clamp01(shooter.stress);
-    if (stress <= 0) return chance;
-    ShooterState steady = shooter;
-    steady.stress = 0;
-    return chance + (TrueHitChance(steady, target) - chance) * stress;
-}
-
 float PerceivedHitChance(float trueChance, Skill skill, float stress, std::uint64_t seed) {
     const auto& p = GetTuning().perception;
     const float chance = Clamp01(trueChance);
     // Nobody is wrong about certainties: an unseen target cannot be hit.
     if (chance <= 0.0f || chance >= 1.0f) return chance;
 
-    const std::size_t i = detail::Index(skill);
-    const bool over = detail::Uniform(seed, 1) < p.overconfidence[i];
-    const float least = over ? p.overMin[i] : p.underMin[i];
-    const float most = over ? p.overMax[i] : p.underMax[i];
-    const float size = least + (most - least) * detail::Uniform(seed, 2);
-    // Stress swells a hopeful guess and leaves a doubtful one as it was.
-    const float error = over ? size * (1.0f + p.stressWidening * Clamp01(stress)) : -size;
-
-    // The error is added to the log-odds, so the result stays within 0..1 and still
-    // rises with the true chance.
-    return Clamp01(detail::Logistic(std::log(chance / (1.0f - chance)) + error));
+    // Around the truth, as far to one side as to the other: experience narrows the band,
+    // stress widens it, and it never reaches past what there is room for on the nearer end.
+    const float band = p.band[detail::Index(skill)] * (1.0f + p.stressWidening * Clamp01(stress));
+    const float reach = std::min(band, std::min(chance, 1.0f - chance));
+    return Clamp01(chance + reach * (2.0f * detail::Uniform(seed, 1) - 1.0f));
 }
 
 std::uint64_t MixSeed(std::uint64_t a, std::uint64_t b) {
     return detail::SplitMix64(detail::SplitMix64(a) ^ b);
 }
+
+std::uint64_t BeliefSeed(std::uint64_t shooter) { return MixSeed(shooter, 0xBE11EFull); }
 
 AimOffset SampleAimError(float errorDegrees, std::uint64_t seed) {
     const float sigma = Clamp(errorDegrees, 0, 90);

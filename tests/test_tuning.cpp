@@ -15,14 +15,14 @@ TEST(tuning, parses_sections_comments_and_lists) {
         "[ stress ]\r\n"
         "shouted_at = 0.5, 100, 200\r\n"
         "[perception]\r\n"
-        "over_max=2,1.5,1,0.5,0.25",
+        "band=0.5,0.4,0.3,0.2,0.1",
         t, &errors);
     CHECK(ok);
     CHECK(errors.empty());
     CHECK_OP(t.accuracy.handErrorDegrees, ==, 2.5f);
     CHECK_OP(t.stress.shoutedAt[0], ==, 0.5f);
     CHECK_OP(t.stress.shoutedAt[2], ==, 200.0f);
-    CHECK_OP(t.perception.overMax[4], ==, 0.25f);
+    CHECK_OP(t.perception.band[4], ==, 0.1f);
     CHECK_OP(t.accuracy.fullSpeed, ==, Tuning{}.accuracy.fullSpeed);
 }
 

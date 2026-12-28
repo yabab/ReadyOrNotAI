@@ -191,7 +191,7 @@ Judged Judge(SDK::UWorld* world, const Agent& attacker, const Agent& target) {
 
     j.chance = neoai::TrueMeleeHitChance(j.attacker, j.target);
     j.perceived =
-        neoai::PerceivedMeleeHitChance(j.chance, j.attacker, neoai::MixSeed(attacker.id, target.id));
+        neoai::PerceivedMeleeHitChance(j.chance, j.attacker, neoai::BeliefSeed(attacker.id));
     j.minimum = neoai::MinMeleeChance(j.attacker);
     return j;
 }

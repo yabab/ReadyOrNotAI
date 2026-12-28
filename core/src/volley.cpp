@@ -158,19 +158,16 @@ FirePlan PlanFire(const FireInput& input) {
         for (int i = 0; i < longest; ++i) safe[static_cast<std::size_t>(i)] *= 1.0f - stray.any[static_cast<std::size_t>(i)];
     }
 
-    // The shooter's misjudgement of one shot carries over to the string, and the
-    // inexperienced also count the rounds as if each were a fresh chance.
+    // The shooter is as far out about a string as about one shot of it, to the same side.
     const float one = odds.any[0];
     const float told = Clamp01(input.perceivedChance);
-    const bool biased = one > 1e-4f && one < 0.9999f && told > 1e-4f && told < 0.9999f;
-    const float bias = biased ? Logit(told) - Logit(one) : 0.0f;
+    const bool judged = one > 1e-4f && one < 0.9999f && told > 1e-4f && told < 0.9999f;
+    const float off = judged ? told - one : 0.0f;
     auto perceived = [&](int rounds) {
         if (rounds == 1) return told;
         const float truth = odds.any[static_cast<std::size_t>(rounds - 1)];
-        const float fresh = 1.0f - std::pow(1.0f - one, static_cast<float>(rounds));
-        const float believed = Clamp01(truth + v.naiveBelief[skill] * std::max(fresh - truth, 0.0f));
-        if (believed <= 1e-4f || believed >= 0.9999f) return believed;
-        return Clamp01(detail::Logistic(Logit(believed) + bias));
+        const float reach = Clamp01(std::min(truth, 1.0f - truth));
+        return truth + Clamp(off, -reach, reach);
     };
 
     // What an extra round has to buy: more when ammunition is short and when the target

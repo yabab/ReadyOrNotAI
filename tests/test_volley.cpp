@@ -221,11 +221,17 @@ TEST(volley, short_of_ammunition_they_fire_fewer) {
 }
 
 TEST(volley, the_untrained_spray_where_the_trained_do_not) {
-    // Judged truthfully, but counting every round as a fresh chance.
+    // Judged truthfully: it is nerve and schooling that keep the finger off the trigger.
     const FireInput wild = Engaging(22, Skill::Untrained), drilled = Engaging(22, Skill::Trained);
     CHECK_OP(PlanFire(wild).rounds, >=, 5);
     CHECK_OP(PlanFire(drilled).rounds, ==, 1);
-    CHECK_OP(PlanFire(wild).perceivedChance, >, PlanFire(wild).hitChance);
+    // A string is believed as near its true chance as one shot is.
+    CHECK_NEAR(PlanFire(wild).perceivedChance, PlanFire(wild).hitChance, 1e-4f);
+    FireInput hopeful = wild, doubtful = wild;
+    hopeful.perceivedChance += 0.1f;
+    doubtful.perceivedChance -= 0.1f;
+    CHECK_OP(PlanFire(hopeful).perceivedChance, >, PlanFire(hopeful).hitChance);
+    CHECK_OP(PlanFire(doubtful).perceivedChance, <, PlanFire(doubtful).hitChance);
     // Fright makes the difference smaller between a round spent and a round saved.
     FireInput calm = Engaging(15, Skill::Amateur), panicked = calm;
     panicked.shooter.stress = 0.9f;

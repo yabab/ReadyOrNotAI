@@ -1,7 +1,9 @@
 # What a shooter believes about a shot, and whether stress makes them take poor ones, seen in
 # the game. Suspects with a pistol watch the player from a distance.
 #
-#   - Untrained, at 25 m: how far what they believed was from the true chance.
+#   - Untrained, at 25 m: what each believed lies around the true chance, within their band, some
+#     over it and some under. Read from every shooter, whether or not they fired: those who fire
+#     are the hopeful ones.
 #   - Trained, at 36 m: rounds fired calm and then badly stressed. The range matters: a calm
 #     trained shooter wants 35%, a badly stressed one about 20%, so only a shot between the two
 #     can tell them apart.
@@ -23,6 +25,7 @@ function Set-Setting($Section, $Key, $Value) {
 }
 
 $script:seed = 40
+$script:weighed = @()
 # One spell: the shooter at a fresh spot with the given stress; returns the rounds they fired.
 function Invoke-Spell([int]$Id, [double]$Stress, [int]$Range = 2500, [double]$Seconds = 9) {
     [void](Send-Stage "set who=$Id stress=$Stress")
@@ -31,7 +34,17 @@ function Invoke-Spell([int]$Id, [double]$Stress, [int]$Range = 2500, [double]$Se
     $script:seed++
     $placed = Send-Stage "place shooter=$Id target=player dist=$Range tol=0.15 covermin=0.9 seed=$script:seed" -AllowFail -Seconds 120
     if (-not $placed.Ok) { return $null }
-    Start-Sleep -Seconds $Seconds
+    Start-Sleep -Seconds ($Seconds - 1)
+    # What they make of the shot just now, fired or not.
+    for ($i = 0; $i -lt 8; $i++) {
+        $mind = ConvertFrom-StageText (Send-Stage "mind who=$Id").Message
+        if ([double]$mind.chance -ge 0) {
+            $script:weighed += [pscustomobject]@{ Id = $Id; True = [double]$mind.chance; Said = [double]$mind.believed
+                Stress = $Stress }
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
     $log = @(Get-SessionLog)
     $rounds = @($log | Select-Object -Skip $from | ForEach-Object {
             if ($_ -match 'shot-record (\{.*\})\s*$') { $Matches[1] | ConvertFrom-Json } } |
@@ -78,7 +91,17 @@ try {
         Write-Host ('     shooter {0}: true {1:P0}, believed {2:P0} ({3} rounds)' -f $group.Name,
             (Get-Mean $group.Group 'pred'), (Get-Mean $group.Group 'perceived'), $group.Count) }
     Assert-That ($poor.Count -ge 10) "enough long shots were fired to judge by ($($poor.Count))"
-    Assert-That ($sure.Count -gt 0) "some took a poor shot for a near certainty ($($sure.Count))"
+    foreach ($w in $script:weighed) {
+        Write-Host ('     shooter {0}: true {1:P0}, believed {2:P0}' -f $w.Id, $w.True, $w.Said)
+    }
+    # Untrained: up to 30 points, and stress 0.3 widens that by 15%.
+    $judged = @($script:weighed | Where-Object { $_.True -gt 0.02 -and $_.True -lt 0.98 })
+    $outside = @($judged | Where-Object { [Math]::Abs($_.Said - $_.True) -gt 0.35 })
+    $over = @($judged | Where-Object { $_.Said -gt $_.True }).Count
+    $under = @($judged | Where-Object { $_.Said -lt $_.True }).Count
+    Assert-That ($judged.Count -ge 4) "enough shooters were weighing a shot ($($judged.Count))"
+    Assert-That ($outside.Count -eq 0) "each believes within their band of the truth ($($outside.Count) outside it)"
+    Assert-That ($over -gt 0 -and $under -gt 0) "some think it better than it is, and some worse ($over over, $under under)"
 
     # ---- the trained: calm against stressed -------------------------------------
     foreach ($a in $archetypes) { Set-Setting 'Skills' $a 'Trained' }
@@ -98,7 +121,9 @@ try {
         $calm.Count, $calmShooters, (Get-Mean $calm 'pred'), (Get-Mean (Get-Decided $calm) 'perceived'))
     Write-Host ('info trained, stressed: {0} rounds by {1} shooters, mean true chance {2:P0}, believed {3:P0}' -f
         $shaken.Count, $shakenShooters, (Get-Mean $shaken 'pred'), (Get-Mean (Get-Decided $shaken) 'perceived'))
-    Assert-That ($shaken.Count -gt $calm.Count) "stressed they fire more of these long shots ($($shaken.Count) against $($calm.Count))"
+    $poorCalm = @($calm | Where-Object { $_.pred -lt 0.3 }).Count
+    $poorShaken = @($shaken | Where-Object { $_.pred -lt 0.3 }).Count
+    Assert-That ($poorShaken -gt $poorCalm) "stressed they take more poor shots ($poorShaken against $poorCalm)"
     Assert-That ($shaken.Count -eq 0 -or $calm.Count -eq 0 -or (Get-Mean $shaken 'pred') -lt (Get-Mean $calm 'pred')) 'and at poorer odds'
 
     $faults = @(@(Get-SessionLog) -cmatch 'FAULT|NeoAI disabled|C\+\+ exception')

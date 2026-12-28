@@ -130,7 +130,6 @@ struct Tuning {
     struct Modes {
         float aimCorrelation = 0.93f;           // share of the aiming error rounds have in common
         // How far the shooter counts each round as a fresh chance (they are not).
-        PerSkill naiveBelief{0.8f, 0.5f, 0.15f, 0.0f, 0.0f};
         float roundPrice = 0.03f;               // gain an extra round must bring
         float scarcityPrice = 2.0f;             // x (1 + f * how short of ammunition)
         PerSkill sprayReach{4000, 2000, 1200, 1500, 1500};  // cm, price x (1 + (d / this)^4)
@@ -141,17 +140,12 @@ struct Tuning {
     } modes;
 
     struct Perception {
-        // Size of the misjudgement in log-odds, drawn between min and max per seed. The
-        // green mostly guess high, and by far more than they ever guess low: a poor shot
-        // can look like a sure thing to them.
-        PerSkill overMin{1.5f, 0.6f, 0.15f, 0.0f, 0.0f};
-        PerSkill overMax{5.0f, 2.8f, 0.8f, 0.2f, 0.1f};
-        PerSkill underMin{0.3f, 0.2f, 0.1f, 0.0f, 0.0f};
-        PerSkill underMax{1.4f, 0.9f, 0.45f, 0.2f, 0.1f};
-        PerSkill overconfidence{0.8f, 0.7f, 0.55f, 0.5f, 0.5f};  // share that guess too high
-        // A guess that is too high is x (1 + f * stress). Stress never makes anyone think
-        // their chances worse.
-        float stressWidening = 0.5f;
+        // The most a shooter's idea of a chance is off from the true one, as points of chance
+        // (0.05: a true 63% is seen as 58..68). Theirs is drawn evenly from -band to +band, so
+        // it is as often too low as too high. Near 0 and 1 the band narrows to what fits on
+        // both sides.
+        PerSkill band{0.30f, 0.20f, 0.10f, 0.05f, 0.03f};
+        float stressWidening = 0.5f;            // the band is x (1 + f * stress), both ways
     } perception;
 
     struct Memory {

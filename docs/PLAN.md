@@ -51,10 +51,11 @@ are under "Found in live play".
   for one lost from sight, and suspects setting up on the way in before anyone turns up.
 - **Accuracy:** guns, and melee with hands or a knife. Predicted odds match hit rates in staged
   fights (design.md, "Measured in game"). Hits the game lets through cover are not modelled.
-- **Experience:** common suspects are Untrained. At a true 63% an untrained one sees 30-56% or
-  88-100% (never near the truth), a trained one 52-79%, a professional 58-68%. The green mostly
-  overrate: two in three call a 10% shot even odds or better. Stress only ever makes a shot look
-  better, and lowers the odds they will settle for.
+- **Experience:** what a shooter believes is the true chance plus or minus a band, high and low
+  alike: 30 points for the untrained (common suspects), 20 amateur, 10 trained, 5 professional
+  (your officers, soldiers), 3 elite. Each draws their own. Stress widens the band both ways.
+  (Until 2026-12-27 the untrained mostly guessed high and stress only ever raised a guess, which
+  is not what you asked for.)
 - **Moving:** spoils aim by kind of weapon: pistol least, then PDW, submachine gun, shotgun,
   rifle, battle rifle, machine gun.
 - **Placement and leaning:** all six directions, after contact and before it.
@@ -88,7 +89,7 @@ are under "Found in live play".
 | --- | --- |
 | The true chance is honoured | Walking shooters: 23% predicted, 26% hit, over 622 rounds. One spot, peeking past a corner, was predicted wrongly; fixed. The full `accuracy.ps1` run is still to do |
 | Moving spoils aim by kind of weapon | Met: a unit test holds the order, and the game matched the walking odds within sampling error |
-| The inexperienced take poor shots for sure ones | Met: at 25 m the untrained believed 79% of shots that were 16% true; the trained 48% of 41% |
+| The inexperienced misjudge shots, the experienced barely | Believed lies within the band around the true chance, unit tests and `judgement.ps1` |
 | Stress brings more poor shots | **Not shown.** At 25 m calm and stressed both fire. `judgement.ps1` now asks at 36 m; if the stressed fire no more there, the rule needs changing |
 
 **To run in the game, on the current build:** `judgement`, `accuracy`, `accuracy -Plan moving`,
@@ -194,35 +195,33 @@ are under "Found in live play".
 
 **Untried:** the order menus have only been tried with keyboard and mouse.
 
-## Where the live-play items stand (2026-12-27, merged on `suspect-tactics`)
+## Where the live-play items stand (2026-12-27, `suspect-tactics`)
 
-The items in order, as listed under "Found in live play". "Seen" means staged in the game on the
-branch that did the work. **The merged build has passed its 21 unit test groups and has not run in
-the game at all.** You asked for other maps than Valley of the Dolls ("that map doesn't have all of
-the level design features the game has").
+The items in order, as listed under "Found in live play" and added since. "Seen" means staged in
+the game. A full pass of every check on one build is the last thing before the merge into `main`.
 
 | # | item | where it stands |
 | --- | --- | --- |
-| 1 | Focus and Cover | The two differ in the game's code, so both stay |
+| 1 | Focus and Cover | The two differ in the game's code (Cover leaves the line and takes cover, Focus stays and turns), so both stay |
 | 2 | Move to Exit | Fixed: NeoAI's own forced surrender left civilians stuck. Seen on Valley only |
-| 3 | Menu titles | Done; the order checks have still to confirm it |
-| 4 | Order flash in yellow | Done; same |
-| 5 | Swap With codenames | Done; same |
+| 3 | Menu titles | Done, seen |
+| 4 | Order flash in yellow | Done, seen |
+| 5 | Swap With codenames | Done, seen |
 | 6 | Fall In secures nothing | Seen on Meth, Hospital, Dealer |
 | 7 | Shield after Equip | Seen on Valley, Meth, Dealer |
-| 8 | Move To past a threshold | Seen on Hospital, Dealer. The last Meth run failed (one officer turned back); its fix has never run |
-| 9 | Codename voice lines | Done and on (`CodenameVoice=1`): you have heard it. English only |
-| 10 | AP and JHP | Third AP round kills, seen in torso and legs (arm only: not shown). One or two in limbs put down more often than they kill (tallied). The same third-round rule for JHP has not run |
-| 11 | Hold to pull, and double tap to check a lock | Seen on Tower (71/0), Hospital; Wet Market and Port with 2 failures each from the check's own door reset, since fixed |
-| 12 | Move, Clear through a passageway | Clears on Meth, Dealer, Hospital finished once the officers stopped stepping aside. Your exact case (three waiting) was not reproduced |
-| 13 | Company lowers stress | Suspects: passes `surrender.ps1`. Civilians' share not run |
+| 8 | Move To past a threshold | Seen on Valley, Meth, Hospital, Dealer, the squad's order and one officer's |
+| 9 | Codename voice lines | Done and on (`CodenameVoice=1`); heard by you. English only |
+| 10 | AP and JHP | Third AP round kills, seen in torso and legs (arm only: not shown). One or two in limbs put down more often than they kill. The same third-round rule for JHP has not been staged |
+| 11 | Hold to pull, and double tap to check a lock | Seen on Tower, Hospital; on Wet Market and Port all but the check's own door reset, since fixed |
+| 12 | Move, Clear through a passageway | Reproduced on Meth's attic (order from the room at the foot of the stairs, player aiming up them): as at your session 1 of 4 gets up, now 4 of 4. The cause was officers on a clear being stepped aside and held for lines of fire |
+| 13 | Company lowers stress | Suspects: seen. Civilians' share not staged |
 | 14 | A lone officer's follow-up | Seen on Meth, Hospital, Dealer |
-| 15 | Search Room, Area, and Search and Secure | Room and Area seen on Meth, Dealer, Hospital (2 of 4 officers there). Search and Secure at a real level end not shown |
-| 16 | Suspect ambushes | Seen on Tower (19 of 21 in place). Wet Market and Pier only on an older build, with aim faults |
+| 15 | Search Room, Area, and Search and Secure | Room and Area seen on Meth, Dealer, Hospital. Search and Secure at a real level end not staged |
+| 16 | Suspect ambushes | Seen on Tower; rifles come onto the player in sight. Some wait with the rifle lowered until then, and some hold fire for seconds with you lined up |
 | 17 | Surrender by difficulty | Passes `surrender.ps1`. Whether HARD is stubborn enough is yours to judge |
 | 18 | Battle rifle limb damage | Seen on legs; arms by unit test only |
-| 19 | More kinds force locked doors | Seen on Tower; Wet Market in part; Pier not run |
+| 19 | More kinds force locked doors | Seen on Tower, Wet Market, Pier |
 
-**Still to run in the game:** `officers.ps1 -Only moveto` (Meth, Dealer, Hospital), `wounds.ps1`
-(Tower), `civorders.ps1` and `civrefuge.ps1` (Tower, Hospital), `ambush.ps1` and `breach.ps1` (Wet
-Market, Pier), then everything under "What is left" on the merged build.
+Also fixed along the way: grenade launchers, grenades thrown by suspects who had not been seen,
+civilians kicking doors, the flash before entering a room, characters out of view keeping their
+poses.

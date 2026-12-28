@@ -105,7 +105,8 @@ try {
         $gap = Gap (Point $state.pos) $watch
         if ([int]$a.doorid -ge 0) { $doorWays++ } else { $openWays++ }
         $floors[[int][math]::Round($spot[2] / 300.0)] = $true
-        $awake = (Fields "status who=$id").relevant -eq '1'
+        # Posed: the game animates them (seen by the player), or the mod does (within 20 m).
+        $awake = (Fields "status who=$id").relevant -eq '1' -and (Gap (Point $state.pos) (Point (Fields 'state who=player').pos)) -lt 1900
         # One just woken is still turning onto it.
         for ($n = 0; $awake -and $n -lt 8 -and ([double]$a.off -lt 0 -or [double]$a.off -gt 25); $n++) {
             Start-Sleep -Milliseconds 500

@@ -44,7 +44,23 @@ TEST(following, a_team_order_brings_them_back) {
     orders.Team({1, 2}, kFallIn);  // the red team only
     CHECK(!orders.Alone(2));
     CHECK(orders.Alone(4));
-    CHECK(Names(orders.Choose(1, kSquad)) == "123");
+    CHECK(Names(orders.Choose(1, kSquad)) == "12");  // 3 was not told to
+}
+
+TEST(following, one_teams_order_is_not_the_others) {
+    Following orders;
+    orders.Team(kSquad, kFallIn);
+    orders.Team({1, 2}, kMoveAndClear);
+    CHECK(Names(orders.Choose(1, kSquad)) == "12");
+    CHECK(Names(orders.Choose(3, kSquad)) == "34");  // still on what all were told
+    orders.Team({3, 4}, kMoveAndClear);              // the same words, another order
+    CHECK(Names(orders.Choose(2, kSquad)) == "12");
+}
+
+TEST(following, a_dead_owners_team_carries_on) {
+    Following orders;
+    orders.Team({1, 2}, kMoveAndClear);
+    CHECK(Names(orders.Choose(1, {2, 3, 4})) == "2");  // 3 and 4 had no part in it
 }
 
 TEST(following, their_own_menu_takes_them_off_only_when_it_moves_them) {
@@ -62,8 +78,8 @@ TEST(following, a_focus_given_to_one_officer_is_not_a_team_order) {
     CHECK(orders.Alone(2));
 }
 
-TEST(following, an_owner_who_is_gone_is_not_followed_up) {
+TEST(following, an_owner_who_is_gone_takes_nobody_along) {
     Following orders;
     orders.One(9, true, kMoveAndClear);
-    CHECK(Names(orders.Choose(9, kSquad)) == "1234");
+    CHECK(Names(orders.Choose(9, kSquad)) == "");
 }
