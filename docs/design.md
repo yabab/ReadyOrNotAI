@@ -846,6 +846,9 @@ records aside, copying them back) kept leaving cases over. Now nothing is read f
 * After it, whatever was written is moved into a record of NeoAI's, noted for those told, and
   their activities are pointed at it, those that read their last one of that kind too (the game
   would have had them read the record just written). Those not told keep theirs.
+  A team breach and clear keeps the pointer twice: at its `+0x248`, and again in a block of its
+  own (`+0x2C8`, filled by `4D85DA0` as the activity starts) that its steps read. Both are
+  pointed there, or the team writes one record and waits on the other, stacked at an open door.
 * A menu about someone is built with their records in the places, which are then put back.
 
 It covers every order: the team's too, queued orders, and the game's follow-ups. Records are

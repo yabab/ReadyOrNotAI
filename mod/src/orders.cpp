@@ -68,6 +68,11 @@ constexpr std::size_t kHoldPage = 0x300;
 constexpr std::size_t kInputBlocked = 0x30D9;  // player: no order keys while set
 constexpr std::size_t kActivityCharacter = 0x208;
 constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
+// A team breach and clear keeps that pointer twice: its steps read it from a block of its own,
+// filled as the activity starts (the game's 4D85DA0).
+constexpr std::size_t kClearBlock = 0x2C8;  // UTeamBreachAndClearActivity: the block...
+constexpr std::size_t kBlockActivity = 0x0;  // ...whose activity this is...
+constexpr std::size_t kBlockData = 0x8;      // ...and the second pointer
 // The SWAT controller's members that hold activities, first and last of each run. Other
 // data lies between them, so nothing else may be read as one.
 constexpr std::pair<std::size_t, std::size_t> kActivityRuns[] = {
@@ -75,8 +80,6 @@ constexpr std::pair<std::size_t, std::size_t> kActivityRuns[] = {
     {0x09A0, 0x09A0},   // CombatActivity
     {0x0A08, 0x0A40},   // MoveTo ... EscortedCharacter
     {0x0A90, 0x0B68}};  // FallIn ... EngageLessLethal
-// USWATManager: the data of the last order to each team, three fixed slots (red, blue,
-// gold) that the officers' activities read.
 
 Command* At(const Array& list, int i) {
     return reinterpret_cast<Command*>(list.data + static_cast<std::size_t>(i) * sizeof(Command));
@@ -594,14 +597,31 @@ struct Seen {  // the manager's places as they were before a menu was shown some
 Seen g_seen;
 bool g_looking = false;
 
+// Whether an activity is one that can have an order's data.
+bool HoldsData(const SDK::UObject* activity) {
+    return game::IsAlive(activity) && activity->Class &&
+           activity->Class->Size >= static_cast<int>(kActivityTeamState + sizeof(void*));
+}
+
 // The record an officer's activity reads its order from.
 const std::uint8_t* DataOf(const SDK::UObject* activity) {
-    if (!game::IsAlive(activity) || !activity->Class ||
-        activity->Class->Size < static_cast<int>(kActivityTeamState + sizeof(void*))) {
-        return nullptr;
-    }
+    if (!HoldsData(activity)) return nullptr;
     return *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(activity) +
                                                          kActivityTeamState);
+}
+
+// Calls `each` with every place the activity keeps that pointer: whatever moves the one has to
+// move the other, or the team writes one record and waits on another.
+template <class Each>
+void DataPointers(SDK::UObject* activity, Each&& each) {
+    if (!HoldsData(activity)) return;
+    auto* bytes = reinterpret_cast<std::uint8_t*>(activity);
+    each(reinterpret_cast<std::uint8_t**>(bytes + kActivityTeamState));
+    if (!activity->IsA(SDK::UTeamBreachAndClearActivity::StaticClass())) return;
+    auto* block = *reinterpret_cast<std::uint8_t**>(bytes + kClearBlock);
+    if (block && *reinterpret_cast<SDK::UObject**>(block + kBlockActivity) == activity) {
+        each(reinterpret_cast<std::uint8_t**>(block + kBlockData));
+    }
 }
 
 // Calls `each` with what the officer is working from: now, next, and in the stack at a door
@@ -771,29 +791,35 @@ OrderData* Take(std::uint8_t* manager, std::size_t k, int entry) {
 using Moved = std::array<std::array<OrderData*, records::kTeams>, kKindCount>;
 Moved Detach(std::uint8_t* manager) {
     Moved moved{};
-    std::vector<const std::uint8_t**> uses;  // activities' data that is in the manager
+    std::vector<std::uint8_t**> uses;  // activities' pointers into the manager
+    int second = 0;                    // ...and how many of them are a breach's second one
     const SDK::UClass* type = SDK::UBaseActivity::StaticClass();
     auto* objects = SDK::UObject::GObjects.GetTypedPtr();
     for (int i = 0; i < objects->Num(); ++i) {
         SDK::UObject* object = objects->GetByIndex(i);
         if (!game::IsAlive(object) || !object->IsA(type)) continue;
-        const std::uint8_t* data = DataOf(object);
-        if (data > manager && data < manager + records::kCurrent.at) {
-            uses.push_back(reinterpret_cast<const std::uint8_t**>(reinterpret_cast<std::uint8_t*>(object) +
-                                                                  kActivityTeamState));
-        }
+        DataPointers(object, [&](std::uint8_t** use) {
+            if (*use <= manager || *use >= manager + records::kCurrent.at) return;
+            uses.push_back(use);
+            second += use != reinterpret_cast<std::uint8_t**>(reinterpret_cast<std::uint8_t*>(object) +
+                                                              kActivityTeamState);
+        });
     }
     for (std::size_t k = 0; k < kKindCount && !uses.empty(); ++k) {
         for (int entry = 0; entry < records::kTeams; ++entry) {
             const std::uint8_t* place = manager + records::RecordAt(records::kKinds[k], entry);
-            if (std::none_of(uses.begin(), uses.end(), [&](const std::uint8_t** use) { return *use == place; })) {
+            if (std::none_of(uses.begin(), uses.end(), [&](std::uint8_t** use) { return *use == place; })) {
                 continue;
             }
             moved[k][entry] = Take(manager, k, entry);
-            for (const std::uint8_t** use : uses) {
+            for (std::uint8_t** use : uses) {
                 if (*use == place) *use = moved[k][entry]->bytes.data();
             }
         }
+    }
+    if (!uses.empty()) {
+        Log("Orders: moved %d pointers to order data, %d of them a breach and clear's second",
+            static_cast<int>(uses.size()), second);
     }
     return moved;
 }
@@ -803,8 +829,9 @@ void Repoint(const Officer* officer, const std::uint8_t* from, std::uint8_t* to)
     SDK::ASWATController* controller = Controller(officer);
     if (!controller) return;
     const auto point = [&](SDK::UObject* activity) {
-        if (DataOf(activity) != from) return;
-        *reinterpret_cast<std::uint8_t**>(reinterpret_cast<std::uint8_t*>(activity) + kActivityTeamState) = to;
+        DataPointers(activity, [&](std::uint8_t** use) {
+            if (*use == from) *use = to;
+        });
     };
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(controller);
     for (const auto& [first, last] : kActivityRuns) {
