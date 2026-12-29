@@ -356,6 +356,7 @@ constexpr std::size_t kSpotHolder = 0x2B8;  // OccupiedBy
 constexpr std::size_t kOrderWhere = 0x18;   // the order's data: where it was given
 constexpr std::size_t kOrderList = 0x68;    // ...StackUpSortedSwat
 constexpr std::size_t kOrderStyle = 0x98;   // ...EStackUpStyle
+constexpr std::size_t kOrderFlags = 0xA4;   // ...1: a new order, 2: given from the door's other side
 constexpr float kSameSpot = 50.0f;          // cm: a double door's two halves can share a place
 
 using SeatFn = void(__fastcall*)(std::uint8_t* activity);
@@ -406,8 +407,7 @@ bool SeatBehind(std::uint8_t* activity) {
     SDK::UWorld* world = SDK::UWorld::GetWorld();
     if (!game::IsAlive(officer) || !data || !world) return false;
     SDK::AActor* actor = g_doorOf(data);
-    SDK::USWATManager* manager = Manager(world);
-    if (!manager || !game::IsAlive(actor) || !game::IsA(actor, SDK::ADoor::StaticClass())) return false;
+    if (!game::IsAlive(actor) || !game::IsA(actor, SDK::ADoor::StaticClass())) return false;
     const Array list = Read<Array>(data, kOrderList);
     if (list.num <= 0 || list.num > kSquadLimit) return false;
     auto* const* listed = static_cast<Officer* const*>(list.data);
@@ -433,7 +433,13 @@ bool SeatBehind(std::uint8_t* activity) {
     };
     std::vector<Other> others;
     bool outsider = false;
-    for (Officer* one : manager->SwatAI) {
+    // Every officer in the level, not the squad list: while an order to some of them is being
+    // given that list holds only those, and the game reseats a stack inside that, as when one
+    // already stacked is sent across.
+    SDK::TArray<SDK::AActor*> officers{};
+    SDK::UGameplayStatics::GetAllActorsOfClass(world, SDK::ASWATCharacter::StaticClass(), &officers);
+    for (SDK::AActor* each : officers) {
+        auto* one = static_cast<Officer*>(each);
         if (one == officer || !game::IsAlive(one) || one->IsDeadOrUnconscious()) continue;
         const std::uint8_t* theirs = Stacking(one);
         auto* spot = theirs ? Read<SDK::AActor*>(theirs, kActivityStackPlace) : nullptr;
@@ -500,6 +506,21 @@ bool StackUpOnly(const std::uint8_t* activity) {
            !game::IsA(object, SDK::UTeamBreachAndClearActivity::StaticClass());
 }
 
+// Every seating, for the trace: who was seated, by whom, how many the squad list held at that
+// moment and where it left them.
+void TraceSeat(const std::uint8_t* activity, bool ours) {
+    const auto* officer = Read<const Officer*>(activity, kActivityCharacter);
+    const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
+    SDK::UWorld* world = SDK::UWorld::GetWorld();
+    SDK::USWATManager* manager = world ? Manager(world) : nullptr;
+    if (!game::IsAlive(officer) || !data || !manager) return;
+    auto* spot = Read<SDK::AActor*>(activity, kActivityStackPlace);
+    Log("Officers: seating %s by %s: squad list %d, order list %d, style %d, flags %02x, area %d, spot %s",
+        game::Name(officer).c_str(), ours ? "NeoAI" : "the game", manager->SwatAI.Num(),
+        Read<Array>(data, kOrderList).num, data[kOrderStyle], data[kOrderFlags],
+        Read<std::uint8_t>(activity, kSide), game::IsAlive(spot) ? game::Name(spot).c_str() : "none");
+}
+
 void __fastcall SeatDetour(std::uint8_t* activity) {
     bool seated = false;
     __try {
@@ -508,6 +529,11 @@ void __fastcall SeatDetour(std::uint8_t* activity) {
         Fault();
     }
     if (!seated) g_seat(activity);
+    __try {
+        if (Cfg().trace && Active()) TraceSeat(activity, seated);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
 }
 
 using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);

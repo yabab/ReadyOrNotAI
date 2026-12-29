@@ -937,6 +937,10 @@ at only as many of the side's spots as that list is long. When they arrive it re
 (`4D8B970`): every spot at the door is freed, whoever holds it, and the list alone is seated again.
 An officer sent on their own has a list of one, so took the front spot from whoever had it.
 
+An officer already stacked who is sent across is reseated while the order is still being given,
+when the squad list holds only those it is for (below), so who else is at the door is asked of the
+level and not of that list.
+
 Where somebody outside an officer's order is stacked at the door, NeoAI picks the spot at that
 seating instead (`core/include/neoai/stacking.h`): the front-most free one on the side asked for,
 the other side when that one is full, the side with fewer on it for a plain Stack Up. The others'

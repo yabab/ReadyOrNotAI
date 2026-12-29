@@ -331,6 +331,8 @@ and stairs, so run them on more than one. To look for yourself:
    see that it takes all of them, and that the single officer's order did not change the others.
    From two members' menus in turn, `Stack Up Left` at the same door: the second queues behind
    the first, and neither pushes the other off their spot.
+   Then send one of them across and back (`Stack Up Right`, `Stack Up Left`) with someone on both
+   sides: they take a free place each time. `scripts\tests\stacking.ps1` does this by itself.
 4. With the team stacked up, or fallen in, open an officer's menu: queue places read `2. Delta`,
    not `Bravo`. The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
@@ -382,7 +384,7 @@ of it, posting your bound keys to the game's window only; to look for yourself:
    `Double tap <key> to Check Lock`. Tap twice: the handle is tried and the door does not move.
    Tap once: it peeks, a quarter of a second after the key comes up. If your double taps come out
    as peeks, raise `[Doors] DoubleTapSeconds`.
-3. Peek a shut door with a tap, then look at its handle: `Open`, and `Hold <key> to Close Door`.
+3. Peek a shut door with a tap, then look at its middle: `Open`, and `Hold <key> to Close Door`.
    Hold: it shuts. Peek it again and tap at the handle: it opens.
 4. Listen and watch: does the step back feel right, and do the handle and your hands look right
    as the door comes? (The game's own animation is for pushing.)
