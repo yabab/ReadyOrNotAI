@@ -17,6 +17,9 @@ $ini = Get-Content -LiteralPath $iniPath
 foreach ($key in 'Overlay', 'Log', 'Trace', 'Survey', 'ShotLog', 'Stage', 'SensesLog') {
     if (-not ($ini -match "^$key=0\b")) { $problems += "mod\NeoAI.ini: $key is not 0" }
 }
+foreach ($key in 'LeanTest', 'LeanTestRole') {
+    if (-not ($ini -match "^$key=\s*(;|$)")) { $problems += "mod\NeoAI.ini: $key is not empty" }
+}
 
 # The binaries say nothing about the PC that built them.
 foreach ($name in 'version.dll', 'NeoAI.dll') {

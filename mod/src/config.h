@@ -16,7 +16,7 @@ namespace mod {
 struct Config {
     // [General]
     bool enabled = true;          // 0: the DLL loads but hooks nothing
-    bool overlay = true;          // overlay visible at start
+    bool overlay = false;         // overlay visible at start
     int overlayKey = 0x24;        // Home
     int masterKey = 0x2D;         // Insert: turns every behaviour change off and on
 

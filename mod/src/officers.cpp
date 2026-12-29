@@ -794,7 +794,7 @@ void WatchBreach(SDK::UWorld* world) {
 void Frame(SDK::UWorld* world) {
     static ULONGLONG next = 0;
     static bool faulted = false;  // only a log: it stops, and nothing else does
-    if (faulted || GetTickCount64() < next || !Active()) return;
+    if (faulted || !Cfg().log || GetTickCount64() < next || !Active()) return;
     next = GetTickCount64() + kBreachLook;
     __try {
         WatchBreach(world);
