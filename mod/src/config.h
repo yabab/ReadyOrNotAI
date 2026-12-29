@@ -90,6 +90,7 @@ struct Config {
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
     bool followUps = true;         // what follows from an order stays with whoever got it
     bool waitForTeam = true;       // a Move and Clear: nobody goes in until all ordered are stacked
+    bool stackBehind = true;       // sent to a door where others stack, they take a free place
     bool moveThroughDoorways = true;  // Move To looked through an open doorway goes beyond it
     bool searchPassesOver = true;     // a search leaves alone what officers cannot deal with
 

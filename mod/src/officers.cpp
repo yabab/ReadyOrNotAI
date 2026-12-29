@@ -2,6 +2,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include <neoai/following.h>
+#include <neoai/stacking.h>
 
 #include "config.h"
 #include "director.h"
@@ -331,6 +333,183 @@ std::uint8_t __fastcall CanBreachDetour(SDK::UBaseActivity* activity) {
     return may;
 }
 
+// ---------------------------------------------------------------------------------------
+// Nobody shares a place in a stack (docs\design.md, "SWAT officers")
+//
+// An order's data lists whom it was given to, and the game seats an officer among those alone:
+// it looks at as many spots as the list is long, and when they arrive it frees every spot at
+// the door and seats the list again. One sent on their own to a door where others stand so
+// took the front spot from whoever had it. Where somebody outside an officer's order is
+// stacked at the door, NeoAI picks their spot; otherwise the game does.
+
+constexpr std::size_t kActivityController = 0x200;  // UBaseActivity: whose orders it takes
+constexpr std::size_t kPlace = 0x240;               // UTeamBaseActivity: the place in line
+constexpr std::size_t kPlaceBefore = 0x241;
+constexpr std::size_t kOneDepth = 0x258;    // UTeamStackUpActivity: its side's spots are one deep
+constexpr std::size_t kSomeBehind = 0x259;  // ...there is a spot behind theirs
+constexpr std::size_t kSeatOff = 0x25A;     // ...it is not to be seated
+constexpr std::size_t kSideBefore = 0x291;
+constexpr std::size_t kSide = 0x292;        // EStackupGenArea
+constexpr std::size_t kSpotDepth = 0x2A8;   // AStackUpActor
+constexpr std::size_t kSpotPlace = 0x2A9;
+constexpr std::size_t kSpotHolder = 0x2B8;  // OccupiedBy
+constexpr std::size_t kOrderWhere = 0x18;   // the order's data: where it was given
+constexpr std::size_t kOrderList = 0x68;    // ...StackUpSortedSwat
+constexpr std::size_t kOrderStyle = 0x98;   // ...EStackUpStyle
+constexpr float kSameSpot = 50.0f;          // cm: a double door's two halves can share a place
+
+using SeatFn = void(__fastcall*)(std::uint8_t* activity);
+using FrontFn = bool(__fastcall*)(SDK::AActor* door, const SDK::FVector* at);
+SeatFn g_seat = nullptr;
+FrontFn g_inFront = nullptr;  // the game's: whether a place is on the door's front side
+
+template <class T>
+void Write(void* object, std::size_t at, T value) {
+    std::memcpy(static_cast<std::uint8_t*>(object) + at, &value, sizeof value);
+}
+
+// The activity an officer is stacking up or breaching with, now or next, or null.
+std::uint8_t* Stacking(const Officer* officer) {
+    SDK::ASWATController* controller = Controller(officer);
+    if (!controller) return nullptr;
+    auto stack = [](SDK::UBaseActivity* activity) {
+        return game::IsAlive(activity) && game::IsA(activity, SDK::UTeamStackUpActivity::StaticClass());
+    };
+    if (stack(controller->CurrentActivity)) return reinterpret_cast<std::uint8_t*>(controller->CurrentActivity);
+    for (SDK::UBaseActivity* queued : controller->ActivityQueue) {
+        if (stack(queued)) return reinterpret_cast<std::uint8_t*>(queued);
+    }
+    return nullptr;
+}
+
+// An officer who left a stack is still noted at their spot there, and sent back would walk to
+// it whoever has it by now: it is forgotten, so that they are seated as the first time.
+void LeaveSpot(const Officer* officer) {
+    SDK::ASWATController* controller = Controller(officer);
+    if (!controller || !game::IsAlive(controller->StackUpActivity) || Stacking(officer)) return;
+    auto* activity = reinterpret_cast<std::uint8_t*>(controller->StackUpActivity);
+    auto* spot = Read<SDK::AActor*>(activity, kActivityStackPlace);
+    if (!game::IsAlive(spot)) return;
+    if (Read<SDK::AController*>(spot, kSpotHolder) == controller) {
+        Write<SDK::AController*>(spot, kSpotHolder, nullptr);
+    }
+    Write<SDK::AActor*>(activity, kActivityStackPlace, nullptr);
+}
+
+// Seats the officer of `activity` when somebody outside their order is stacked at its door.
+// False: the game's seating stands.
+bool SeatBehind(std::uint8_t* activity) {
+    namespace stacking = neoai::stacking;
+    if (Read<std::uint8_t>(activity, kSeatOff)) return false;
+    const auto* officer = Read<const Officer*>(activity, kActivityCharacter);
+    const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
+    SDK::UWorld* world = SDK::UWorld::GetWorld();
+    if (!game::IsAlive(officer) || !data || !world) return false;
+    SDK::AActor* actor = g_doorOf(data);
+    SDK::USWATManager* manager = Manager(world);
+    if (!manager || !game::IsAlive(actor) || !game::IsA(actor, SDK::ADoor::StaticClass())) return false;
+    const Array list = Read<Array>(data, kOrderList);
+    if (list.num <= 0 || list.num > kSquadLimit) return false;
+    auto* const* listed = static_cast<Officer* const*>(list.data);
+
+    auto* door = static_cast<SDK::ADoor*>(actor);
+    const SDK::TArray<SDK::AStackUpActor*>* sides[] = {&door->FrontLeftStackUpPoints, &door->FrontRightStackUpPoints,
+                                                       &door->BackLeftStackUpPoints, &door->BackRightStackUpPoints};
+    std::vector<SDK::AStackUpActor*> spots;
+    std::vector<stacking::Spot> places;
+    for (int area = 1; area <= 4; ++area) {
+        for (SDK::AStackUpActor* spot : *sides[area - 1]) {
+            if (!game::IsAlive(spot)) continue;
+            const SDK::AActor* holder = Read<SDK::AController*>(spot, kSpotHolder);
+            const bool player = game::IsAlive(holder) && game::IsA(holder, SDK::APlayerController::StaticClass());
+            spots.push_back(spot);
+            places.push_back({area, Read<std::uint8_t>(spot, kSpotPlace), player, Apart(officer, spot)});
+        }
+    }
+
+    struct Other {
+        SDK::AActor* spot;
+        SDK::AController* controller;
+    };
+    std::vector<Other> others;
+    bool outsider = false;
+    for (Officer* one : manager->SwatAI) {
+        if (one == officer || !game::IsAlive(one) || one->IsDeadOrUnconscious()) continue;
+        const std::uint8_t* theirs = Stacking(one);
+        auto* spot = theirs ? Read<SDK::AActor*>(theirs, kActivityStackPlace) : nullptr;
+        if (!game::IsAlive(spot)) continue;
+        bool here = false;
+        for (std::size_t i = 0; i < spots.size(); ++i) {
+            if (Apart(spot, spots[i]) > kSameSpot) continue;
+            places[i].taken = true;
+            here = true;
+        }
+        if (!here) continue;
+        others.push_back({spot, one->Controller});
+        outsider = outsider || std::find(listed, listed + list.num, one) == listed + list.num;
+    }
+    if (!outsider) return false;
+
+    const SDK::FVector where = Read<SDK::FVector>(data, kOrderWhere);
+    const bool front = g_inFront(door, &where);
+    const int taken = stacking::Seat(places, front, data[kOrderStyle], Read<std::uint8_t>(activity, kSideBefore));
+    if (taken < 0) return false;
+
+    SDK::AActor* spot = spots[taken];
+    auto* controller = Read<SDK::AController*>(activity, kActivityController);
+    auto* old = Read<SDK::AActor*>(activity, kActivityStackPlace);
+    if (game::IsAlive(old) && Read<SDK::AController*>(old, kSpotHolder) == controller) {
+        Write<SDK::AController*>(old, kSpotHolder, nullptr);
+    }
+    // A re-seating of their order frees every spot at the door: the others hold theirs.
+    for (const Other& other : others) Write(other.spot, kSpotHolder, other.controller);
+    Write(spot, kSpotHolder, controller);
+
+    const auto area = static_cast<std::uint8_t>(places[taken].area);
+    const auto place = static_cast<std::uint8_t>(places[taken].place);
+    const std::uint8_t depth = Read<std::uint8_t>(spot, kSpotDepth);
+    bool oneDepth = true, behind = false;
+    for (std::size_t i = 0; i < spots.size(); ++i) {
+        if (places[i].area != area) continue;
+        const bool level = Read<std::uint8_t>(spots[i], kSpotDepth) == depth;
+        oneDepth = oneDepth && level;
+        behind = behind || (level && places[i].place > place);
+    }
+    Write(activity, kActivityStackPlace, spot);
+    Write(activity, kPlace, place);
+    Write(activity, kPlaceBefore, place);
+    Write(activity, kSide, area);
+    Write(activity, kSideBefore, area);
+    Write<std::uint8_t>(activity, kOneDepth, oneDepth);
+    if (behind) Write<std::uint8_t>(activity, kSomeBehind, 1);
+
+    // The game seats them again as they arrive: said when it changes.
+    static std::map<const void*, const void*> said;
+    if (said[activity] != spot) {  // in the plain log, beside the order that led to it
+        said[activity] = spot;
+        Log("Officers: %s takes place %d on the %s, with %d already at the door", game::Name(officer).c_str(),
+            place + 1, area == stacking::LeftArea(front) ? "left" : "right", static_cast<int>(others.size()));
+    }
+    return true;
+}
+
+// A plain stack up's: a breach's steps wait on whoever is first in its own order.
+bool StackUpOnly(const std::uint8_t* activity) {
+    const auto* object = reinterpret_cast<const SDK::UObject*>(activity);
+    return game::IsAlive(object) && game::IsA(object, SDK::UTeamStackUpActivity::StaticClass()) &&
+           !game::IsA(object, SDK::UTeamBreachAndClearActivity::StaticClass());
+}
+
+void __fastcall SeatDetour(std::uint8_t* activity) {
+    bool seated = false;
+    __try {
+        seated = Active() && Cfg().stackBehind && StackUpOnly(activity) && SeatBehind(activity);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Fault();
+    }
+    if (!seated) g_seat(activity);
+}
+
 using FinishedFn = void(__fastcall*)(SDK::USWATManager* manager, std::uint8_t* activity, void* extra);
 using TrapFn = void(__fastcall*)(std::uint8_t* activity, void* a, void* b, void* c);
 using CharacterTrapFn = std::uint64_t(__fastcall*)(Officer* character, void* a, std::uint64_t b, std::uint64_t c,
@@ -576,8 +755,12 @@ std::string Clearing(const SDK::UBaseActivity* activity, const Officer* officer)
 }  // namespace
 
 void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamType team, int type) {
+    auto told = [](Officer* officer) {
+        movement::Ordered(officer);
+        if (Active() && Cfg().stackBehind) LeaveSpot(officer);
+    };
     if (one) {
-        movement::Ordered(one);
+        told(one);
         g_orders.One(Id(one), marked, type);
         return;
     }
@@ -585,7 +768,7 @@ void Ordered(SDK::USWATManager* manager, Officer* one, bool marked, SDK::ETeamTy
     std::vector<Following::Officer> members;
     for (Officer* officer : manager->SwatAI) {
         if (game::IsAlive(officer) && (team == SDK::ETeamType::TT_SQUAD || officer->GetTeam() == team)) {
-            movement::Ordered(officer);
+            told(officer);
             members.push_back(Id(officer));
         }
     }
@@ -630,6 +813,13 @@ void InstallHooks() {
               reinterpret_cast<void*>(&CanBreachDetour), reinterpret_cast<void**>(&g_canBreach),
               "the check before going in")) {
         Log("The first in line may go in ahead of the others, as in the game");
+    }
+    g_inFront = reinterpret_cast<FrontFn>(Code(
+        0x4A10580, "4C 8B DC 48 81 EC B8 00 00 00 48 8B 81 ?? ?? ?? ?? 48 85 C0", "which side of a door"));
+    if (!g_inFront || !g_doorOf ||
+        !Hook(0x4D72CE0, "48 8B C4 48 89 48 08 55 41 56 48 8D A8 ?? ?? ?? ?? 48 81 EC B8 01 00 00",
+              reinterpret_cast<void*>(&SeatDetour), reinterpret_cast<void**>(&g_seat), "the seating of a stack")) {
+        LogAlways("An officer sent to a door may take the place of one already stacked there");
     }
     if (!Hook(0x4D8EAD0, "40 55 53 56 57 48 8D 6C 24 C1 48 81 EC E8 00 00 00 0F 29 B4 24 D0 00 00 00 48 8B F1",
               reinterpret_cast<void*>(&SearchDetour), reinterpret_cast<void**>(&g_search), "a search")) {

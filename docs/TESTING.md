@@ -329,6 +329,8 @@ and stairs, so run them on more than one. To look for yourself:
    first: `Alpha: Name` to `Delta: Name`.
 3. From a member's menu at a door, `Stack Up`: only they go. Then give the whole team an order and
    see that it takes all of them, and that the single officer's order did not change the others.
+   From two members' menus in turn, `Stack Up Left` at the same door: the second queues behind
+   the first, and neither pushes the other off their spot.
 4. With the team stacked up, or fallen in, open an officer's menu: queue places read `2. Delta`,
    not `Bravo`. The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.

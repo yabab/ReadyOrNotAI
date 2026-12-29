@@ -380,6 +380,30 @@ try {
             Assert-That ($others.Count -eq 0) "the others carry on as before ($(($others | ForEach-Object { $_.Codename }) -join ', '))"
         }
 
+        # ---- Two sent one at a time to the same side ------------------------------------
+        [void](Send-Stage "atdoor who=player id=$($door.Id) side=$($door.Side) dist=150")
+        Start-Sleep -Seconds 1
+        $sent = @()
+        foreach ($codename in @($names | Where-Object { $_ -in 'Alpha', 'Bravo' })) {
+            $menu = Invoke-Menu 'member' "pos=$($positions[$codename])"
+            $left = Find-Order $menu 21   # Stack Up Left
+            if (-not $left) { Close-Menu; continue }
+            Press-Path $left.Path
+            [void](Wait-Stacked @($codename))
+            Start-Sleep -Seconds 8
+            $sent += $codename
+        }
+        if ($sent.Count -eq 2) {
+            $pair = @(Get-Squad | Where-Object { $sent -contains $_.Codename })
+            $from = $pair[0].Position -split ','; $to = $pair[1].Position -split ','
+            $apart = [math]::Sqrt([math]::Pow([double]$from[0] - [double]$to[0], 2) +
+                [math]::Pow([double]$from[1] - [double]$to[1], 2))
+            Assert-That ($pair[0].Area -ne 0 -and $pair[0].Area -eq $pair[1].Area -and
+                $pair[0].Place -ne $pair[1].Place -and $apart -gt 40) `
+                "sent left one at a time, they queue there ($(Format-Queue $pair), $([int]$apart) cm apart)"
+        }
+        else { Write-Host "     not tried: no Stack Up Left on a member's menu at this door" }
+
         # ---- Places in the queue --------------------------------------------------------
         [void](Send-Stage "atdoor who=player id=$($door.Id) side=$($door.Side) dist=250")
         Start-Sleep -Seconds 1

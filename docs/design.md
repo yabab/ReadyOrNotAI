@@ -931,6 +931,22 @@ The ordinary test wants everyone under the order's number, the dead and the down
 of the check an order of three or more counts two, and the shortcut is not taken. "Stacked" is the
 game's word for it: the officer is at the place in the stack the game gave them.
 
+**Nobody shares a place in a stack** (`StackBehind=1`). The game's own fault. An order's data
+lists whom it was given to (`StackUpSortedSwat`), and its seating of an officer (`4D72CE0`) looks
+at only as many of the side's spots as that list is long. When they arrive it re-forms the stack
+(`4D8B970`): every spot at the door is freed, whoever holds it, and the list alone is seated again.
+An officer sent on their own has a list of one, so took the front spot from whoever had it.
+
+Where somebody outside an officer's order is stacked at the door, NeoAI picks the spot at that
+seating instead (`core/include/neoai/stacking.h`): the front-most free one on the side asked for,
+the other side when that one is full, the side with fewer on it for a plain Stack Up. The others'
+claims on their spots are put back. It writes what the game's seating writes (the spot, the place
+in line, the side), and the game does the walking. A breach's officers are seated by the game,
+since its steps wait on whoever is first in its own order; they count as standing there.
+
+The game also remembers an officer's spot after they leave a stack (only a reseating or another
+door forgets it), so an order to one who is not stacked forgets it first.
+
 **Move To through a doorway** (`MoveThroughDoorways=1`). A doorway, with a door or without, has
 a box across it. The command menu's trace meets that box, and Move To goes half a metre short of
 what was met: the near side, where the squad already stands. For Move To (not the other orders) the
