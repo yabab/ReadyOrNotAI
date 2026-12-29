@@ -4,6 +4,14 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.1.1
+  Fixed: officers sent to a door one at a time, or told to change sides there, could end up
+  standing in each other's place. Each now takes a free one (StackBehind).
+  A door standing peeked away from you can be shut: hold the use key at its middle. A press
+  there still opens it.
+  Fixed: a door you pull peeked can be opened from its middle again: hold for Pull Door
+  Open. A press closes it.
+
 NEW IN 1.1.0
   NeoAI now decides when suspects and officers open fire, not the game. The harder the
   difficulty, the less a suspect hesitates. Officers follow NeoAI's rules of engagement.
