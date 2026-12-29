@@ -63,6 +63,8 @@ static_assert(sizeof(Command) == 0x60);
 constexpr std::size_t kSubCommands = 0x50;   // TArray<FSwatCommand>, unreflected
 constexpr std::size_t kContextHit = 0x500;   // widget: weak pointer to what is looked at
 constexpr std::size_t kGamepad = 0x8B1;      // widget
+// widget: the page under the first stays up whatever is looked at (set from the entry chosen)
+constexpr std::size_t kHoldPage = 0x300;
 constexpr std::size_t kInputBlocked = 0x30D9;  // player: no order keys while set
 constexpr std::size_t kActivityCharacter = 0x208;
 constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
@@ -153,6 +155,8 @@ using EquipWeaponFn = std::uint64_t(__fastcall*)(void* activity);
 using EquipItemFn = std::uint64_t(__fastcall*)(void* activity, std::uint8_t category);
 using QueueFn = void(__fastcall*)(void* widget, Command* command);
 using QueuedForFn = std::uint8_t(__fastcall*)(const void* manager, std::uint8_t position);
+using WidgetFn = void(__fastcall*)(void* widget);
+using SetTeamFn = void(__fastcall*)(void* widget, std::uint8_t team);
 
 SetPageFn g_setPage = nullptr;
 TickFn g_tick = nullptr;
@@ -167,6 +171,10 @@ EquipWeaponFn g_equipWeapon = nullptr;
 EquipItemFn g_equipItem = nullptr;
 QueueFn g_queue = nullptr;
 QueuedForFn g_queuedFor = nullptr;
+WidgetFn g_execute = nullptr;  // the execute key's order
+WidgetFn g_build = nullptr;    // the menu's builder, which also picks that order
+SetTeamFn g_setTeam = nullptr;  // the menu's team, which drops it back to its first page
+int g_building = 0;            // inside the menu's builder
 bool g_ready = false;
 
 // ---------------------------------------------------------------------------------------
@@ -178,6 +186,8 @@ struct Menu {
     Ref member;           // a member key's menu is about them
     SDK::ETeamType team{};  // the team picked when it was opened
     std::string title;      // over a menu about one officer
+    bool individual = false;  // the page shown is about one officer: it gets their colour
+    bool held = false;        // and/or ours: its submenus stay up whatever is looked at
 };
 
 struct Preference {
@@ -187,6 +197,7 @@ struct Preference {
 
 Menu g_menu;
 bool g_labelled = false;  // the bottom line carries our words: outlasts the menu it was put on
+bool g_painted = false;   // the menu's lines carry our colour
 Ref g_pending;                            // the member whose key is opening the menu
 std::map<int, Preference> g_preferred;    // by the officer's object index
 std::map<std::pair<int, int>, std::array<std::uint8_t, kSlotSize>> g_ownSlots;  // officer, slot
@@ -779,6 +790,17 @@ bool HasWaiting(const SDK::USWATManager* manager, const Officer* officer) {
            Holds(found->second.map.data());
 }
 
+// The living officers of `team` (everyone, for gold) with an order waiting.
+std::vector<Officer*> Waiters(SDK::USWATManager* manager, SDK::ETeamType team) {
+    std::vector<Officer*> out;
+    if (!manager || g_waitingOn != manager) return out;
+    for (Officer* officer : Officers(manager)) {
+        const bool theirs = team == SDK::ETeamType::TT_SQUAD || (team == SDK::ETeamType::TT_SERT_RED) == OnRed(officer);
+        if (theirs && HasWaiting(manager, officer)) out.push_back(officer);
+    }
+    return out;
+}
+
 // Runs `body` with the officer's map where the game looks for the teams', and their team as
 // the one picked: the game keeps an order under the picked team.
 void WithQueueOf(SDK::USWATManager* manager, Officer* officer, Widget* widget, void (*body)(void*), void* context) {
@@ -984,6 +1006,7 @@ void Arrange(Page& page) {
     Officer* looked =
         AsOfficer(g_game.weakGet(reinterpret_cast<const std::uint8_t*>(widget) + kContextHit), squad);
 
+    g_menu.individual = g_menu.held = false;
     Officer* member = g_menu.member.Get<Officer>();
     if (g_menu.member.object && (!AsOfficer(member, squad) || widget->ActiveTeamType != g_menu.team)) {
         g_menu.member = {};  // they fell, or another team was picked
@@ -994,6 +1017,7 @@ void Arrange(Page& page) {
     if (holder && HasWaiting(manager, holder)) {
         Step("menu page: the officer's waiting order");
         g_menu.title = core::MemberTitle(Member(holder), LastName(holder));
+        g_menu.individual = true;
         g_menu.pages.Show(false);
         Array fresh;
         WithQueue(manager, holder, widget, [&] { g_game.buildQueued(widget, &fresh); });
@@ -1017,12 +1041,14 @@ void Arrange(Page& page) {
 
     Officer* about = looked;
     if (member) {
+        g_menu.individual = true;
         about = member;
         // A door or a suspect has its own page, told to the member alone.
         const bool contextual = page.context == 3 || (page.context == 2 && !looked);
         if (g_menu.pages.Show(contextual) || !contextual) {
             Array fresh = MemberPage(widget, member, manager);
             Replace(*page.list, fresh);
+            g_menu.held = true;
             if (contextual || waiting) page.context = 0;
         } else {
             Mark(*page.list, member);
@@ -1032,10 +1058,12 @@ void Arrange(Page& page) {
         Step("menu page: the team's in place of the context's");
         g_game.buildTeam(widget, &team);
         Replace(*page.list, team);
+        g_menu.held = true;
         page.context = 0;
     } else if (page.context == 2 && looked) {
         Array fresh = MemberPage(widget, looked, manager);
         Replace(*page.list, fresh);
+        g_menu.individual = g_menu.held = true;
     }
     NamePlaces(*page.list, about, squad);
 }
@@ -1092,6 +1120,58 @@ void Untitle(Widget* widget) {
     g_titled = false;
 }
 
+SDK::FLinearColor Shade(const std::array<float, 3>& colour, float alpha) {
+    return {colour[0], colour[1], colour[2], alpha};
+}
+
+bool Shaded(const SDK::FLinearColor& now, const std::array<float, 3>& colour) {
+    return now.R == colour[0] && now.G == colour[1] && now.B == colour[2];
+}
+
+void Tint(SDK::UImage* image, const std::array<float, 3>& colour) {
+    if (game::IsAlive(image) && !Shaded(image->ColorAndOpacity, colour)) {
+        image->SetColorAndOpacity(Shade(colour, image->ColorAndOpacity.A));
+    }
+}
+
+// The four parts of a menu line that the game gives a team's colour: border, icon and words.
+void PaintEntry(SDK::USwatCommandEntryWidget* entry, const std::array<float, 3>& colour) {
+    if (!game::IsAlive(entry)) return;
+    SDK::UBorder* border = entry->EntryBorder;
+    if (game::IsAlive(border) && border->BrushColor.A > 0 && !Shaded(border->BrushColor, colour)) {  // none on a last line
+        border->SetBrushColor(Shade(colour, border->BrushColor.A));
+    }
+    Tint(entry->ExtendedImage, colour);
+    for (SDK::UTextWidget* text : {entry->CommandText, entry->KeybindText}) {
+        if (!game::IsAlive(text) || !game::IsAlive(text->txt_Text)) continue;
+        auto* block = reinterpret_cast<SDK::UTextBlock*>(text->txt_Text);
+        SDK::FSlateColor shade = block->ColorAndOpacity;
+        if (Shaded(shade.SpecifiedColor, colour)) continue;
+        shade.SpecifiedColor = Shade(colour, shade.SpecifiedColor.A);
+        block->SetColorAndOpacity(shade);
+    }
+}
+
+// A menu about one officer is in the colour of orders to one officer throughout. The game
+// colours it by the team picked, and white while an officer, suspect or civilian is looked at.
+void PaintMenu(Widget* widget) {
+    const auto& colour = Cfg().individualColour;
+    if (Active() && colour && g_menu.widget.object == widget && g_menu.individual) {
+        for (SDK::USwatCommandEntryWidget* entry :
+             {widget->SwatCommandEntry_1, widget->SwatCommandEntry_2, widget->SwatCommandEntry_3,
+              widget->SwatCommandEntry_4, widget->SwatCommandEntry_5, widget->SwatCommandEntry_6,
+              widget->SwatCommandEntry_7, widget->SwatCommandEntry_8, widget->SwatCommandEntry_9,
+              widget->SwatCommandEntry_10, widget->Back, widget->PlacePing}) {
+            PaintEntry(entry, *colour);
+        }
+        Tint(widget->DivTop, *colour);
+        Tint(widget->DivBottom, *colour);
+        g_painted = true;
+    } else if (std::exchange(g_painted, false)) {
+        g_game.refresh(widget);  // the game's own colours again
+    }
+}
+
 // The bottom line of the menu is the game's BACK entry, which it hides on a first page.
 void Dress(Widget* widget) {
     if (g_menu.widget.object != widget) return;
@@ -1123,6 +1203,8 @@ void __fastcall TickDetour(void* widget, void* geometry, float seconds) {
         Guarded([&] {
             Step("menu tick");
             Dress(static_cast<Widget*>(widget));
+            Step("menu tick: colour");
+            PaintMenu(static_cast<Widget*>(widget));
         });
     }
 }
@@ -1248,25 +1330,9 @@ void Weigh(Order& order) {
 // from the menu it opens by looking at an officer) as the order is given: painted over here.
 void PaintFlash(Widget* widget) {
     const auto& colour = Cfg().individualColour;
-    SDK::USwatCommandEntryWidget* flash = widget->SwatCommandIssued;
-    if (!colour || !game::IsAlive(flash)) return;
+    if (!colour) return;
     Step("order given: paint the flash");
-    const auto paint = [&](float alpha) {
-        return SDK::FLinearColor{(*colour)[0], (*colour)[1], (*colour)[2], alpha};
-    };
-    if (game::IsAlive(flash->EntryBorder) && flash->EntryBorder->BrushColor.A > 0) {  // none on a last line
-        flash->EntryBorder->SetBrushColor(paint(flash->EntryBorder->BrushColor.A));
-    }
-    if (game::IsAlive(flash->ExtendedImage)) {
-        flash->ExtendedImage->SetColorAndOpacity(paint(flash->ExtendedImage->ColorAndOpacity.A));
-    }
-    for (SDK::UTextWidget* text : {flash->CommandText, flash->KeybindText}) {
-        if (!game::IsAlive(text) || !game::IsAlive(text->txt_Text)) continue;
-        auto* block = reinterpret_cast<SDK::UTextBlock*>(text->txt_Text);
-        SDK::FSlateColor shade = block->ColorAndOpacity;
-        shade.SpecifiedColor = paint(shade.SpecifiedColor.A);
-        block->SetColorAndOpacity(shade);
-    }
+    PaintEntry(widget->SwatCommandIssued, *colour);
 }
 
 // Whom an order reaches, for what follows from it (officers.h). From a member's menu it is
@@ -1281,14 +1347,24 @@ void Record(const Order& order) {
                       static_cast<int>(order.command->CommandType));
 }
 
+void RunWaiting(Widget* widget);
+
 std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_t queued, std::uint8_t extra) {
     Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false, false};
     Officer* own = nullptr;  // whose waiting order an Execute or Cancel is about
+    bool teams = false;      // the team's Execute: the officers' waiting orders go with it
     if (Active() && widget && command) {
         Guarded([&] {
             NewPress("order given");
-            Weigh(order);
             const int type = static_cast<int>(command->CommandType);
+            // The stack-up a queued door order sends ahead is carried out a moment later, when
+            // the squad of one has been undone: only the mark keeps it to them.
+            if (g_queueOwner && !queued && type != kExecute && type != kCancel && !IsNineBangEntry(command) &&
+                !g_game.weakGet(&command->CommandTarget2)) {
+                Log("Order: sent ahead to %s alone, type %d", Codename(g_queueOwner), type);
+                g_game.weakSet(&command->CommandTarget2, g_queueOwner);
+            }
+            Weigh(order);
             if (!order.done && order.officer && (type == kExecute || type == kCancel)) {
                 // From one officer's page, so about their order: with none waiting it would be
                 // taken for their team's, and is dropped.
@@ -1301,6 +1377,7 @@ std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_
                 order.officer = nullptr;  // a squad of one is DoCommand's to arrange
             }
             if (!order.done && !own && !queued && order.manager && (!g_restricting || g_queueOwner)) Record(order);
+            teams = !order.done && !own && !order.officer && type == kExecute && !g_restricting && !g_queueOwner;
         });
         // After a fault it is not known whom it was for: nobody gets it.
         order.done = order.done || g_off;
@@ -1329,6 +1406,7 @@ std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_
         });
     }
     if (order.single) Shielded([&] { PaintFlash(order.widget); });
+    if (teams) RunWaiting(order.widget);
     return result;
 }
 
@@ -1369,11 +1447,91 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
             return;
         }
         Step("order carried out: by one officer");
+        const int type = static_cast<int>(command->CommandType);
+        if (type != kExecute) {
+            Log("Order: %s alone carries out type %d%s", Codename(order.officer), type,
+                fromQueue ? ", which waited" : "");
+        }
         const auto own = static_cast<std::uint8_t>(order.officer->GetTeam());
         Only(order.manager, order.officer, order.widget,
              [&] { result = g_doCommand(widget, command, fromQueue, own, context); });
     });
     return result;
+}
+
+// The officers of the team picked who have an order waiting are each told to Execute theirs, as
+// from their own menu.
+void RunWaiting(Widget* widget) {
+    std::vector<Officer*> waiting;
+    Guarded([&] { waiting = Waiters(Manager(), widget->ActiveTeamType); });
+    for (Officer* officer : waiting) {
+        Shielded([&] {
+            Step("execute: an officer's waiting order");
+            alignas(Command) std::uint8_t room[sizeof(Command)];
+            auto* command = reinterpret_cast<Command*>(room);
+            SDK::FText text = MakeText("Execute");
+            g_game.makeCommand(command, &text, kExecute, nullptr, 0, 1, 0, 0);
+            g_game.weakSet(&command->CommandTarget2, officer);
+            IssueDetour(widget, command, 0, 0);  // which destroys it
+        });
+    }
+}
+
+// The execute key. It runs officers' waiting orders as well as the team's; with none of the
+// team's own, the key was for theirs, and the game's default order is not given as well.
+void __fastcall ExecuteDetour(void* widget) {
+    bool theirsOnly = false;
+    if (Active() && widget && !g_queueOwner && !g_restricting) {
+        auto* menu = static_cast<Widget*>(widget);
+        Guarded([&] {
+            theirsOnly = !Waiters(Manager(), menu->ActiveTeamType).empty() &&
+                         !menu->HasQueuedCommandForTeam(menu->ActiveTeamType);
+        });
+        RunWaiting(menu);
+    }
+    if (!theirsOnly) g_execute(widget);
+}
+
+void BuildInside(void* widget) {
+    ++g_building;
+    __try {
+        g_build(widget);
+    } __finally {
+        --g_building;
+    }
+}
+
+// The builder drops a page under the first as soon as what is looked at is no longer what was
+// looked at when it was entered. Its reticle trace passes through people while such a page is
+// up, so one entered while looking at an officer was dropped at once. Ours are held.
+//
+// And while an officer of the team picked has an order waiting, the execute key's order is
+// Execute, as it is for a team's: the game's own choice would go to the whole team.
+void __fastcall BuildDetour(void* widget) {
+    if (Active() && widget) {
+        Guarded([&] {
+            auto* menu = static_cast<Widget*>(widget);
+            if (g_menu.widget.object == widget && g_menu.held && menu->LastSubCommandPageIndex > 0) {
+                static_cast<std::uint8_t*>(widget)[kHoldPage] = 1;
+            }
+        });
+    }
+    BuildInside(widget);
+    if (Active() && widget && !g_queueOwner && !g_waiting.empty()) {
+        Guarded([&] {
+            SDK::USWATManager* manager = Manager();
+            if (manager && !Waiters(manager, static_cast<Widget*>(widget)->ActiveTeamType).empty()) {
+                manager->CurrentDefaultCommand = static_cast<SDK::ESwatCommand>(kExecute);
+            }
+        });
+    }
+}
+
+// The builder picks the team stacked on a door that is looked at, or another when a team is
+// gone. A member's menu stays theirs; the team keys still change it.
+void __fastcall SetTeamDetour(void* widget, std::uint8_t team) {
+    if (g_building && g_menu.widget.object == widget && g_menu.member.object && Active()) return;
+    g_setTeam(widget, team);
 }
 
 // The one officer a queued order is about: marked for them, from their menu, or aimed at them.
@@ -1954,6 +2112,17 @@ void InstallHooks() {
         if (!Detour(0x4DFFB30, "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 56 41 57 48 8D 6C 24 B9",
                     reinterpret_cast<void*>(&QueuedForDetour), g_queuedFor, "what an officer has waiting")) {
             Log("The squad display does not show an officer's own waiting order");
+        }
+        if (!Detour(0x4CD2D30, "40 55 53 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 80 07 00 00",
+                    reinterpret_cast<void*>(&ExecuteDetour), g_execute, "the execute key's order")) {
+            Log("The execute key does not run an officer's waiting order: their own menu does");
+        }
+        if (!Detour(0x4CE95E0, "48 89 4C 24 08 55 56 48 8D AC 24 38 FA FF FF 48 81 EC C8 06 00 00",
+                    reinterpret_cast<void*>(&BuildDetour), g_build, "the menu's builder")) {
+            Log("A submenu entered while looking at an officer may drop back, as in the game");
+        } else if (!Detour(0x4CDF5A0, "48 89 5C 24 18 56 48 83 EC 20 0F B6 81 ?? ?? ?? ??",
+                           reinterpret_cast<void*>(&SetTeamDetour), g_setTeam, "the menu's team")) {
+            Log("An officer's menu may turn into a team's at a door, as in the game");
         }
     } else {
         Log("An officer's queued order takes their team's place, as in the game");

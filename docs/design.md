@@ -731,15 +731,25 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
 * **A queued order** is each officer's own. One queued from a member's menu, or aimed at an
   officer looked at, waits for that officer alone: the team's waiting order and the other
   officers' are untouched. Their menu then shows Execute and Cancel, for theirs only, and the
-  squad display shows it at their place. A team's Execute runs the team's order only. A door order
-  still has the officer stack up as it is queued, them alone. While the team picked has an order
+  squad display shows it at their place. The execute key and a team's Execute also run the waiting
+  orders of that team's officers (gold: everyone's), so several queued one by one go together. A
+  door order still has the officer stack up as it is queued, them alone. While the team picked has an order
   waiting, a member without one still gets their own page; the command key shows the team's Execute
   and Cancel even when an officer is looked at, since the game returns before it works out what is
   looked at.
 * **Headings.** Every menu about one officer (their key, looking at them, at a door, and the
   TO GENERIC page of those) is headed `Codename: Name`, the name being the one the game puts over
   an officer's own menu. The team's menus have no member's name.
-* **The flash of an order to one officer** is yellow, `[Orders] IndividualColour`, whatever their
+* **A menu about one officer is yellow** (`[Orders] IndividualColour`, not the gold team's): their
+  lines and the two dividers, painted after the game. The game coloured it by the team picked, and
+  white whenever an officer, suspect or civilian was looked at, so it changed with the reticle.
+  A team's menu keeps the game's colours.
+* **A submenu stays up.** While one is open the game's reticle trace passes through people, so one
+  entered while looking at an officer no longer saw them and was dropped to the first page at once.
+  The builder (`4CE95E0`) is told to hold the page (widget `+0x300`, the game's
+  `bHoldPageUntilExecute`) on the pages NeoAI makes. A member's menu also no longer turns into
+  another team's when a door with a stacked team is looked at (`4CDF5A0`, ignored from the builder).
+* **The flash of an order to one officer** is the same yellow, whatever their
   team: every order from a member's menu, and the officer's own from the menu of an officer looked
   at. The game dresses the flash (`SwatCommandIssued`) in a team's colour, or white, as the order
   is given, and its parts are painted over straight after. A team's order flashes as before.
@@ -802,6 +812,13 @@ layout). Addresses are of this build, each checked against its bytes before use:
 puts it in the manager's place around the calls that queue (`4CDCCA0`), Execute or Cancel an order
 of theirs, so those are the game's own code working on theirs alone. `4CBA830` builds their
 Execute and Cancel page; `4DFFB30`, which the squad display asks per position, answers with theirs.
+
+The game does not carry an order out as it is given: `4CC81B0` sets a timer that calls DoCommand
+a moment later, after any squad of one has been undone. What keeps an order to one officer is the
+mark on it, so whatever the queue step sends ahead is marked too. The execute key (`4CD2D30`)
+reads the teams' map only: it is hooked to run the officers' as well, and after each build of the
+menu (`4CE95E0`) the default order is set to Execute while one of the team's officers has one
+waiting.
 
 A first page is rebuilt by the game every 0.15 s from `4CE95E0`, which hands it to `4CDF510` with
 a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.
