@@ -1,11 +1,11 @@
-// The game keeps the data of a team's order in one record per team and kind of order, and an
-// officer's activity reads it for as long as they follow that order (docs/design.md, "SWAT
-// orders"). An order to one officer writes the same record, so whoever of the team was still on
-// it would follow the new one: the record is set aside for the length of the order and put back
-// after it. The part that needs no engine.
+// The game keeps what an order is about in one record per team and kind of order, in the squad
+// manager, and an officer's activity reads it there for as long as they follow the order
+// (docs/design.md, "SWAT orders"): an order to anyone writes over what the others are working
+// from. NeoAI makes it the officers' own instead. What an order wrote is moved into a record of
+// NeoAI's, read by those who were told; before an order, those being told have theirs copied
+// into the manager, where the game looks for it. The part that needs no engine.
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +13,7 @@
 
 namespace neoai::records {
 
-constexpr int kTeams = 3;  // entries in each of USWATManager's maps
+constexpr int kTeams = 3;  // entries in each of USWATManager's maps: gold, red and blue
 constexpr std::size_t kLargest = 0x120;
 constexpr std::size_t kListBytes = 16;  // a TArray: data, count, capacity
 
@@ -22,20 +22,48 @@ struct Kind {
     std::size_t at;                    // the map in USWATManager
     std::size_t stride;                // of its entries
     std::size_t size;                  // of a record
-    std::array<std::size_t, 2> lists;  // the TArrays a record owns; 0: none
+    std::array<std::size_t, 2> lists;  // the TArrays of officers a record owns; 0: none
+    std::size_t checker;               // one officer it names, the door checker; 0: none
 };
 
-constexpr std::array<Kind, 3> kKinds{{
-    {"stack up", 0x698, 0xB8, 0xA8, {0x68, 0}},     // FSharedStackUpData
-    {"breach", 0x2D8, 0x130, 0x120, {0x68, 0xF8}},  // FSharedBreachData
-    {"fall in", 0x8F0, 0x68, 0x58, {0, 0}},         // FSharedFallInData
+constexpr std::array<Kind, 4> kKinds{{
+    {"team", 0xA58, 0x60, 0x50, {0, 0}, 0},               // FSharedTeamData
+    {"stack up", 0x698, 0xB8, 0xA8, {0x68, 0}, 0x60},     // FSharedStackUpData
+    {"breach", 0x2D8, 0x130, 0x120, {0x68, 0xF8}, 0x60},  // FSharedBreachData
+    {"fall in", 0x8F0, 0x68, 0x58, {0, 0}, 0},            // FSharedFallInData
 }};
 
-// Where the map says how many entries it has, and where one entry's record is.
+// The map of each team's current order: a pointer to one of the records above, or null.
+constexpr Kind kCurrent{"current order", 0xBA8, 0x18, 8, {0, 0}, 0};
+
+// Where a map says how many entries it has, and where one entry's record is.
 constexpr std::size_t CountAt(const Kind& kind) { return kind.at + kTeams * kind.stride; }
-constexpr std::size_t RecordAt(const Kind& kind, int team) { return kind.at + team * kind.stride + 8; }
+constexpr std::size_t RecordAt(const Kind& kind, int entry) { return kind.at + entry * kind.stride + 8; }
+
+// Which entry of the map is `team`'s (ETeamType), or -1. All three are made as a level starts.
+inline int EntryOf(const Kind& kind, const std::uint8_t* manager, std::uint8_t team) {
+    std::int32_t count = 0;
+    std::memcpy(&count, manager + CountAt(kind), sizeof count);
+    if (count != kTeams) return -1;
+    for (int entry = 0; entry < kTeams; ++entry) {
+        if (manager[kind.at + entry * kind.stride] == team) return entry;
+    }
+    return -1;
+}
 
 using Bytes = std::array<std::uint8_t, kLargest>;
+
+struct List {  // a TArray of officers
+    const void** data;
+    std::int32_t count, capacity;
+};
+static_assert(sizeof(List) == kListBytes);
+
+inline List ListOf(const std::uint8_t* record, std::size_t at) {
+    List list;
+    std::memcpy(&list, record + at, sizeof list);
+    return list;
+}
 
 inline void EmptyLists(const Kind& kind, std::uint8_t* record) {
     for (const std::size_t list : kind.lists) {
@@ -43,29 +71,72 @@ inline void EmptyLists(const Kind& kind, std::uint8_t* record) {
     }
 }
 
-// Before the order. The game empties and refills a record's lists where they are, so they are
-// taken out of it: the order makes new ones and `saved` keeps the old.
-inline void SetAside(const Kind& kind, std::uint8_t* live, Bytes& saved) {
-    std::memcpy(saved.data(), live, kind.size);
-    EmptyLists(kind, live);
+// Moves a record, its lists with it: `from` is left with empty ones.
+inline void Move(const Kind& kind, std::uint8_t* from, std::uint8_t* to) {
+    std::memcpy(to, from, kind.size);
+    EmptyLists(kind, from);
 }
 
-// After the order: `saved` goes back. What the order wrote goes to `written` first, and true is
-// returned; false when the order left the record alone.
-inline bool PutBack(const Kind& kind, std::uint8_t* live, const Bytes& saved, Bytes& written) {
-    Bytes untouched = saved;
-    EmptyLists(kind, untouched.data());
-    const bool wrote = std::memcmp(live, untouched.data(), kind.size) != 0;
-    if (wrote) std::memcpy(written.data(), live, kind.size);
-    std::memcpy(live, saved.data(), kind.size);
-    return wrote;
+// Frees a record's lists and leaves them empty.
+template <class Release>
+void Drop(const Kind& kind, std::uint8_t* record, Release&& release) {
+    for (const std::size_t at : kind.lists) {
+        if (!at) continue;
+        if (const List list = ListOf(record, at); list.data) release(list.data);
+    }
+    EmptyLists(kind, record);
 }
 
-// What an officer was told on their own goes back to the team's place for their next order: the
-// game looks there to see, for one, whether those told are already stacked at its door. What was
-// there goes to their buffer. Swapped, so that each list keeps one owner.
-inline void Exchange(const Kind& kind, std::uint8_t* live, Bytes& own) {
-    std::swap_ranges(live, live + kind.size, own.data());
+// A copy of `from` in `to`, with lists of its own (`to` must own none) that name only the
+// officers `keep` says, and no door checker but one of them.
+template <class Keep, class Allocate>
+void Copy(const Kind& kind, const std::uint8_t* from, std::uint8_t* to, Keep&& keep, Allocate&& allocate) {
+    std::memcpy(to, from, kind.size);
+    EmptyLists(kind, to);
+    for (const std::size_t at : kind.lists) {
+        if (!at) continue;
+        const List all = ListOf(from, at);
+        if (all.count <= 0) continue;
+        List own{static_cast<const void**>(allocate(all.count * sizeof(void*))), 0, all.count};
+        if (!own.data) continue;
+        for (int i = 0; i < all.count; ++i) {
+            if (keep(all.data[i])) own.data[own.count++] = all.data[i];
+        }
+        std::memcpy(to + at, &own, sizeof own);
+    }
+    if (kind.checker) {
+        const void* checker = nullptr;
+        std::memcpy(&checker, to + kind.checker, sizeof checker);
+        if (checker && !keep(checker)) std::memset(to + kind.checker, 0, sizeof checker);
+    }
+}
+
+// Whether `record` says anything else than Copy(from, keep) would put there.
+template <class Keep>
+bool Changed(const Kind& kind, const std::uint8_t* record, const std::uint8_t* from, Keep&& keep) {
+    Bytes now{}, then{};
+    std::memcpy(now.data(), record, kind.size);
+    std::memcpy(then.data(), from, kind.size);
+    EmptyLists(kind, now.data());
+    EmptyLists(kind, then.data());
+    if (kind.checker) {
+        const void* checker = nullptr;
+        std::memcpy(&checker, then.data() + kind.checker, sizeof checker);
+        if (checker && !keep(checker)) std::memset(then.data() + kind.checker, 0, sizeof checker);
+    }
+    if (now != then) return true;
+    for (const std::size_t at : kind.lists) {
+        if (!at) continue;
+        const List a = ListOf(record, at), b = ListOf(from, at);
+        int i = 0;
+        for (int j = 0; j < b.count; ++j) {
+            if (!keep(b.data[j])) continue;
+            if (i >= a.count || a.data[i] != b.data[j]) return true;
+            ++i;
+        }
+        if (i != a.count) return true;
+    }
+    return false;
 }
 
 }  // namespace neoai::records

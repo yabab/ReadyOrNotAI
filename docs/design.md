@@ -826,27 +826,32 @@ a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.
 **An order to one officer.** The game's orders go to a team: whoever of `USWATManager::SwatAI` is
 on it. A command for one officer carries them in its `CommandTarget2`, which the team's commands
 leave empty and which travels with it into the queue. For the length of the call the list holds
-only that officer. The order also overwrites the team's slot in the manager (three of them, red,
-blue and gold, which the officers' activities read), so the slot gets its old data back and the
-officer's activity is pointed at a copy: the rest of the team keeps following what it was told.
+only that officer.
 
-The manager keeps three more records per team that orders write and activities read: stack up
-(`+0x698`, `FSharedStackUpData`), breach and clear (`+0x2D8`, `FSharedBreachData`) and fall in
-(`+0x8F0`, `FSharedFallInData`). Breach and clear (`4E027E0`) also writes its door into the
-team's stack up record, so an Open and Clear to Bravo walked Alpha, stacked up at another door,
-towards Bravo's. Such a record is set aside for the call and put back, and whoever is told is
-pointed at a copy, when a living officer who is not being told still works from it (current or
-queued activity). Its lists are taken out of it first: the game empties and refills them where
-they are (`core/include/neoai/records.h`). A record nobody else is on is left to the game, so
-that a lone officer's Stack Up and then breach go as in the stock game. The game's follow-ups
-for some of a team are treated the same way.
+**What an order is about is the officer's own** (`core/include/neoai/records.h`, `orders.cpp`).
+The manager keeps it per team (gold, red and blue): a record of each of four kinds, the team's
+plain data (`+0xA58`, `FSharedTeamData`), stack up (`+0x698`), breach and clear (`+0x2D8`) and fall
+in (`+0x8F0`), and at `+0xBA8` a pointer to the one the team is on. An order writes there and the
+officers' activities read it there (their `+0x248`), and the order functions look there to decide
+what is already done: breach and clear (`4E027E0`) takes those told for stacked only when the
+stack up record names its door and is the current one. So an order to one officer changed what
+the others were doing and what the game believed about them. Patching that case by case (setting
+records aside, copying them back) kept leaving cases over. Now nothing is read from the manager:
 
-The copy has to come back. The breach order (`4E027E0`) takes those told for stacked only when
-the team's stack up record names its door; else it starts over. With Alpha stacked at one door
-and Bravo at another, one of the two is in that record and the other in a copy, so an order to the
-other found the wrong door, and they stood at their own for good. For an order (not for building
-their menu) an officer's copy is swapped into the team's place first, and goes back to them
-after.
+* Each officer has, for each team, the last record of each kind they were told and which one
+  they are on: what the game keeps for a team.
+* Before an order, the team's places are filled with those of the officers being told: of each
+  kind the one they have, if those who have one have the same, else the record as it was before
+  any order (and no current one, unless they are all on the same). Lists name only those told.
+* After it, whatever was written is moved into a record of NeoAI's, noted for those told, and
+  their activities are pointed at it, those that read their last one of that kind too (the game
+  would have had them read the record just written). Those not told keep theirs.
+* A menu about someone is built with their records in the places, which are then put back.
+
+It covers every order: the team's too, queued orders, and the game's follow-ups. Records are
+kept until the level ends. The game does not report a record's object references to its garbage
+collector (the class has no hook of its own), so these are no worse off than the game's.
+The two lists (`StackUpSortedSwat`, `ClearingSortedSwat`) are the only memory a record owns.
 
 **Faults.** A crash-type error in this code, or in a game function it calls, switches off the
 order menus only, until the game is restarted: the hooks then pass straight through, the squad

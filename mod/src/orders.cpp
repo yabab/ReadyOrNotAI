@@ -17,9 +17,9 @@
 #include <cwchar>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -77,8 +77,6 @@ constexpr std::pair<std::size_t, std::size_t> kActivityRuns[] = {
     {0x0A90, 0x0B68}};  // FallIn ... EngageLessLethal
 // USWATManager: the data of the last order to each team, three fixed slots (red, blue,
 // gold) that the officers' activities read.
-constexpr std::size_t kTeamSlots = 0x0A58, kSlotStride = 0x60, kSlotValue = 8, kSlotSize = 0x50;
-constexpr std::size_t kSlotCount = 0x0B78;
 
 Command* At(const Array& list, int i) {
     return reinterpret_cast<Command*>(list.data + static_cast<std::size_t>(i) * sizeof(Command));
@@ -134,7 +132,7 @@ struct Functions {
     void(__fastcall* destroy)(void* command);
     void(__fastcall* grow)(Array* list, std::int32_t oldNum);
     void(__fastcall* free)(void* memory);
-    void*(__fastcall* realloc)(void* original, std::size_t size, std::uint32_t alignment);  // may be missing
+    void*(__fastcall* realloc)(void* original, std::size_t size, std::uint32_t alignment);
     void(__fastcall* destroyText)(SDK::FText* text);
     void(__fastcall* weakSet)(void* weak, const SDK::UObject* object);
     SDK::UObject*(__fastcall* weakGet)(const void* weak);  // FWeakObjectPtr::Get, reads 8 bytes
@@ -200,12 +198,7 @@ bool g_labelled = false;  // the bottom line carries our words: outlasts the men
 bool g_painted = false;   // the menu's lines carry our colour
 Ref g_pending;                            // the member whose key is opening the menu
 std::map<int, Preference> g_preferred;    // by the officer's object index
-std::map<std::pair<int, int>, std::array<std::uint8_t, kSlotSize>> g_ownSlots;  // officer, slot
 int g_restricting = 0;                    // inside an order that reaches one officer
-struct alignas(16) OwnRecord {
-    neoai::records::Bytes bytes;
-};
-std::map<std::tuple<int, int, int>, OwnRecord> g_ownRecords;  // officer, kind, team
 std::map<std::string, SDK::FText> g_texts;
 
 // An officer's own waiting order. The game holds one for each team, in a map on the squad
@@ -550,27 +543,56 @@ bool Holder(const std::vector<Officer*>& squad, const Officer* subject, const co
 }
 
 // ---------------------------------------------------------------------------------------
-// An order that reaches one officer
+// What an order is about (records.h)
 //
-// The game's orders go to a team: whoever of USWATManager::SwatAI is on it. For the length
-// of the call that list holds only the officer meant. The team's slot, which the order
-// overwrites, gets its old data back, and the officer's activity reads a copy of the new:
-// others of the team keep following what they were told.
+// The game keeps it per team in the squad manager: the last record of each kind, and which of
+// them the team is on. An officer's activity reads it there, so an order to anyone writes over
+// what the others are working from. Here each officer has that of their own. Whatever an order
+// wrote is moved into a record of NeoAI's, noted for those who were told, and read by their
+// activities. The manager's places are only for the game to work in: before an order, or a menu,
+// they are filled with what those it is about were last told.
 
-// The game's other records of a team's order (stack up, breach, fall in: records.h) it writes
-// the same way. Those of them that officers who are not being told are still working from are
-// set aside for the call, and whoever is told reads a copy of what it wrote.
 namespace records = neoai::records;
+constexpr std::size_t kKindCount = records::kKinds.size();
+constexpr int kMostTold = 16;
+using Told = std::array<Officer*, kMostTold>;
 
-struct Aside {
-    std::uint8_t* manager;
-    std::array<std::array<bool, records::kTeams>, records::kKinds.size()> is;
-    std::array<std::array<records::Bytes, records::kTeams>, records::kKinds.size()> saved;
+struct alignas(16) OrderData {
+    records::Bytes bytes;
+    std::size_t kind;
+    std::uint8_t team;  // in whose place in the manager it was written
+};
+using Sources = std::array<const OrderData*, kKindCount>;
+
+// What an officer has been told, as the game notes it for a team.
+struct Notes {
+    Sources last{};                      // of each kind
+    const OrderData* current = nullptr;  // the one they are on
 };
 
-bool Among(const Officer* officer, Officer* const* told, int count) {
-    return std::find(told, told + count, officer) != told + count;
-}
+std::vector<std::unique_ptr<OrderData>> g_orderData;  // for the level: anything may still read one
+std::map<std::pair<int, std::uint8_t>, Notes> g_notes;  // by the officer's object index, and team
+Ref g_orderDataOf;                                    // ...of this squad manager
+std::array<std::array<records::Bytes, records::kTeams>, kKindCount> g_blank;  // before any order
+
+struct Under {  // the outermost order under way
+    std::uint8_t team;
+    Told told;
+    int count;
+    bool everyone;  // its lists keep all they name, not only those told
+    Sources from;   // what the places were filled from
+    std::uint8_t* current;  // and the current order put beside them
+};
+Under g_under;
+int g_ordering = 0;  // orders under way, one inside another
+
+struct Seen {  // the manager's places as they were before a menu was shown someone's
+    std::uint8_t* manager;
+    std::array<std::array<records::Bytes, records::kTeams>, kKindCount> records;
+    std::array<std::uint8_t*, records::kTeams> current;
+};
+Seen g_seen;
+bool g_looking = false;
 
 // The record an officer's activity reads its order from.
 const std::uint8_t* DataOf(const SDK::UObject* activity) {
@@ -582,48 +604,207 @@ const std::uint8_t* DataOf(const SDK::UObject* activity) {
                                                          kActivityTeamState);
 }
 
-// Another of the squad is still working from this record.
-bool StillOn(SDK::USWATManager* manager, Officer* const* told, int count, const std::uint8_t* record) {
-    for (Officer* officer : manager->SwatAI) {
-        if (!game::IsAlive(officer) || Among(officer, told, count) || officer->IsDeadOrUnconscious()) continue;
-        SDK::ASWATController* controller = Controller(officer);
-        if (!controller) continue;
-        if (DataOf(controller->CurrentActivity) == record) return true;
-        for (SDK::UBaseActivity* queued : controller->ActivityQueue) {
-            if (DataOf(queued) == record) return true;
+// Calls `each` with what the officer is working from: now, next, and in the stack at a door
+// they hold a place in.
+template <class Each>
+void Working(const Officer* officer, Each&& each) {
+    SDK::ASWATController* controller = Controller(officer);
+    if (!controller) return;
+    each(DataOf(controller->CurrentActivity));
+    for (SDK::UBaseActivity* queued : controller->ActivityQueue) each(DataOf(queued));
+    Stacked stacked;
+    if (StackOf(officer, stacked)) each(DataOf(controller->StackUpActivity));
+}
+
+bool Reads(const Officer* officer, const std::uint8_t* record) {
+    bool found = false;
+    Working(officer, [&](const std::uint8_t* data) { found = found || data == record; });
+    return found;
+}
+
+const OrderData* OurData(const std::uint8_t* data) {
+    for (const auto& one : g_orderData) {
+        if (one->bytes.data() == data) return one.get();
+    }
+    return nullptr;
+}
+
+Notes NotesOf(const Officer* officer, std::uint8_t team) {
+    const auto found = g_notes.find({officer->Index, team});
+    return found == g_notes.end() ? Notes{} : found->second;
+}
+
+// The team in whose places the order the officer is working on was written, else their own.
+std::uint8_t TeamOf(const Officer* officer) {
+    const OrderData* found = nullptr;
+    Working(officer, [&](const std::uint8_t* data) {
+        if (!found) found = OurData(data);
+    });
+    return found ? found->team : static_cast<std::uint8_t>(officer->GetTeam());
+}
+
+// Those of `team` who can be told: everyone, for gold.
+int TeamMembers(SDK::USWATManager* manager, std::uint8_t team, Told& out) {
+    int count = 0;
+    for (Officer* officer : Officers(manager)) {
+        const bool of = team == static_cast<std::uint8_t>(SDK::ETeamType::TT_SQUAD) ||
+                        team == static_cast<std::uint8_t>(officer->GetTeam());
+        if (of && count < kMostTold) out[count++] = officer;
+    }
+    return count;
+}
+
+std::uint8_t* BytesOf(SDK::USWATManager* manager) {
+    return reinterpret_cast<std::uint8_t*>(manager);
+}
+
+void* Allocate(std::size_t size) {
+    return g_game.realloc(nullptr, size, 0);
+}
+
+void Release(const void* memory) {
+    g_game.free(const_cast<void*>(memory));
+}
+
+bool Everyone(const void*) {
+    return true;
+}
+
+// Whom the order under way is for.
+bool ToldNow(const void* officer) {
+    const auto last = g_under.told.begin() + g_under.count;
+    return g_under.everyone || std::find(g_under.told.begin(), last, officer) != last;
+}
+
+// False when this squad's data cannot be kept: its orders then write it as in the game.
+bool Keeping(SDK::USWATManager* manager) {
+    if (!g_game.realloc || !manager) return false;
+    if (g_orderDataOf.Get<SDK::USWATManager>() == manager) return true;
+    std::uint8_t* bytes = BytesOf(manager);
+    constexpr auto kRed = static_cast<std::uint8_t>(SDK::ETeamType::TT_SERT_RED);
+    if (records::EntryOf(records::kCurrent, bytes, kRed) < 0) return false;  // the level is still starting
+    for (const records::Kind& kind : records::kKinds) {
+        if (records::EntryOf(kind, bytes, kRed) < 0) return false;
+    }
+    for (const auto& data : g_orderData) {  // the last level's
+        records::Drop(records::kKinds[data->kind], data->bytes.data(), Release);
+    }
+    g_orderData.clear();
+    g_notes.clear();
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        for (int entry = 0; entry < records::kTeams; ++entry) {
+            std::memcpy(g_blank[k][entry].data(), bytes + records::RecordAt(kind, entry), kind.size);
+            records::EmptyLists(kind, g_blank[k][entry].data());
         }
     }
-    return false;
+    g_orderDataOf.Set(manager);
+    return true;
 }
 
-// What has been changed, to be put back. All zero: nothing.
-struct Restriction {
-    std::uint8_t* manager;
-    Officer* officer;
-    Widget* widget;      // its team was changed
-    std::uint8_t* data;  // SwatAI's, to see that it is still the same list
-    int swapped, count;
-    SDK::ETeamType team;
-    bool slots, counted;
-    std::array<std::array<std::uint8_t, kSlotSize>, 3> before;
-    Aside others;
-};
-
-std::uint8_t* Slot(std::uint8_t* manager, int i) {
-    return manager + kTeamSlots + i * kSlotStride + kSlotValue;
+// Fills `team`'s places with what `of` were last told: of each kind the record they have, if
+// those who have one have the same, and otherwise what was there before any order. `keep` says
+// whom its lists name. For an order the lists are copied; for a menu, which only reads, they
+// are shared.
+template <class Keep>
+Sources Load(std::uint8_t* manager, std::uint8_t team, Officer* const* of, int count, Keep&& keep, bool forAnOrder) {
+    Sources from{};
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        const int entry = records::EntryOf(kind, manager, team);
+        if (entry < 0) continue;
+        bool differ = false;
+        for (int i = 0; i < count; ++i) {
+            const OrderData* one = NotesOf(of[i], team).last[k];
+            if (!one) continue;
+            differ = differ || (from[k] && from[k] != one);
+            from[k] = one;
+        }
+        if (differ) from[k] = nullptr;
+        const std::uint8_t* source = from[k] ? from[k]->bytes.data() : g_blank[k][entry].data();
+        std::uint8_t* place = manager + records::RecordAt(kind, entry);
+        // What one of them still reads straight from the place stays, for a menu. (An order has
+        // moved it out before this.)
+        if (!forAnOrder && std::any_of(of, of + count, [&](const Officer* officer) { return Reads(officer, place); })) {
+            continue;
+        }
+        if (forAnOrder) {
+            records::Drop(kind, place, Release);
+            records::Copy(kind, source, place, keep, Allocate);
+        } else {
+            std::memcpy(place, source, kind.size);
+        }
+    }
+    // The team's current order: theirs, when they are all on the one.
+    const int at = records::EntryOf(records::kCurrent, manager, team);
+    if (at < 0) return from;
+    const OrderData* now = count > 0 ? NotesOf(of[0], team).current : nullptr;
+    for (int i = 1; i < count && now; ++i) {
+        if (NotesOf(of[i], team).current != now) now = nullptr;
+    }
+    std::uint8_t* current = nullptr;
+    if (now) {
+        const records::Kind& kind = records::kKinds[now->kind];
+        const int entry = records::EntryOf(kind, manager, team);
+        if (entry >= 0) current = manager + records::RecordAt(kind, entry);
+    }
+    std::memcpy(manager + records::RecordAt(records::kCurrent, at), &current, sizeof current);
+    return from;
 }
 
+// Moves a place's record into one of NeoAI's. The place keeps the same to read, for what of
+// the game looks there on its own.
+OrderData* Take(std::uint8_t* manager, std::size_t k, int entry) {
+    const records::Kind& kind = records::kKinds[k];
+    std::uint8_t* place = manager + records::RecordAt(kind, entry);
+    auto data = std::make_unique<OrderData>();
+    data->kind = k;
+    data->team = manager[kind.at + entry * kind.stride];
+    records::Move(kind, place, data->bytes.data());
+    records::Copy(kind, data->bytes.data(), place, Everyone, Allocate);
+    g_orderData.push_back(std::move(data));
+    return g_orderData.back().get();
+}
+
+// Moves whatever is read straight from the manager's places into records of NeoAI's, so that no
+// order to another writes over it. Returns the new ones, by kind and entry.
+using Moved = std::array<std::array<OrderData*, records::kTeams>, kKindCount>;
+Moved Detach(std::uint8_t* manager) {
+    Moved moved{};
+    std::vector<const std::uint8_t**> uses;  // activities' data that is in the manager
+    const SDK::UClass* type = SDK::UBaseActivity::StaticClass();
+    auto* objects = SDK::UObject::GObjects.GetTypedPtr();
+    for (int i = 0; i < objects->Num(); ++i) {
+        SDK::UObject* object = objects->GetByIndex(i);
+        if (!game::IsAlive(object) || !object->IsA(type)) continue;
+        const std::uint8_t* data = DataOf(object);
+        if (data > manager && data < manager + records::kCurrent.at) {
+            uses.push_back(reinterpret_cast<const std::uint8_t**>(reinterpret_cast<std::uint8_t*>(object) +
+                                                                  kActivityTeamState));
+        }
+    }
+    for (std::size_t k = 0; k < kKindCount && !uses.empty(); ++k) {
+        for (int entry = 0; entry < records::kTeams; ++entry) {
+            const std::uint8_t* place = manager + records::RecordAt(records::kKinds[k], entry);
+            if (std::none_of(uses.begin(), uses.end(), [&](const std::uint8_t** use) { return *use == place; })) {
+                continue;
+            }
+            moved[k][entry] = Take(manager, k, entry);
+            for (const std::uint8_t** use : uses) {
+                if (*use == place) *use = moved[k][entry]->bytes.data();
+            }
+        }
+    }
+    return moved;
+}
+
+// Points the officer's activities that read `from` at `to`.
 void Repoint(const Officer* officer, const std::uint8_t* from, std::uint8_t* to) {
     SDK::ASWATController* controller = Controller(officer);
     if (!controller) return;
     const auto point = [&](SDK::UObject* activity) {
-        if (!game::IsAlive(activity) || !activity->Class ||
-            activity->Class->Size < static_cast<int>(kActivityTeamState + sizeof(void*))) {
-            return;
-        }
-        auto*& state =
-            *reinterpret_cast<const std::uint8_t**>(reinterpret_cast<std::uint8_t*>(activity) + kActivityTeamState);
-        if (state == from) state = to;
+        if (DataOf(activity) != from) return;
+        *reinterpret_cast<std::uint8_t**>(reinterpret_cast<std::uint8_t*>(activity) + kActivityTeamState) = to;
     };
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(controller);
     for (const auto& [first, last] : kActivityRuns) {
@@ -634,79 +815,165 @@ void Repoint(const Officer* officer, const std::uint8_t* from, std::uint8_t* to)
     for (SDK::UBaseActivity* queued : controller->ActivityQueue) point(queued);
 }
 
-// `manager`'s squad list must still be the whole squad.
-void SetRecordsAside(Aside& aside, SDK::USWATManager* manager, Officer* const* told, int count) {
-    aside.manager = reinterpret_cast<std::uint8_t*>(manager);
-    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
-        const records::Kind& kind = records::kKinds[k];
-        if (*reinterpret_cast<const std::int32_t*>(aside.manager + records::CountAt(kind)) != records::kTeams) continue;
-        for (int team = 0; team < records::kTeams; ++team) {
-            std::uint8_t* record = aside.manager + records::RecordAt(kind, team);
-            if (!StillOn(manager, told, count, record)) continue;
-            records::SetAside(kind, record, aside.saved[k][team]);
-            aside.is[k][team] = true;
-        }
+// The start of an order to `told`, written in `team`'s places. `open` is set when End must
+// follow. One inside another is part of it.
+void Begin(bool& open, SDK::USWATManager* manager, std::uint8_t team, Officer* const* told, int count, bool everyone) {
+    if (g_off || g_looking) return;
+    if (!g_ordering) {
+        if (count <= 0 || !Keeping(manager)) return;
+        g_under = {team, {}, std::min(count, kMostTold), everyone, {}};
+        std::copy(told, told + g_under.count, g_under.told.begin());
     }
-}
-
-// The officer is working from `record`: now, next, or in the stack they hold a place in.
-bool Reads(const Officer* officer, const std::uint8_t* record) {
-    SDK::ASWATController* controller = Controller(officer);
-    if (!controller) return false;
-    if (DataOf(controller->CurrentActivity) == record) return true;
-    for (SDK::UBaseActivity* queued : controller->ActivityQueue) {
-        if (DataOf(queued) == record) return true;
-    }
-    Stacked stacked;
-    return StackOf(officer, stacked) && DataOf(controller->StackUpActivity) == record;
-}
-
-// The team's records hold one door, one stack and so on, and an order reads them: the game takes
-// an officer for stacked at its door only if the team's stack up record names that door. So one
-// working from a copy of their own has it put in the team's place for the order, or the game
-// does not know where they are, and they stand at their door for good. After SetRecordsAside,
-// which keeps the team's where another is on it; PutRecordsBack then returns theirs to them.
-void BringOwnRecords(SDK::USWATManager* manager, Officer* officer) {
-    auto* bytes = reinterpret_cast<std::uint8_t*>(manager);
-    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
-        const records::Kind& kind = records::kKinds[k];
-        if (*reinterpret_cast<const std::int32_t*>(bytes + records::CountAt(kind)) != records::kTeams) continue;
-        for (int team = 0; team < records::kTeams; ++team) {
-            const auto found = g_ownRecords.find({officer->Index, static_cast<int>(k), team});
-            if (found == g_ownRecords.end() || !Reads(officer, found->second.bytes.data())) continue;
-            std::uint8_t* record = bytes + records::RecordAt(kind, team);
-            records::Exchange(kind, record, found->second.bytes);
-            Repoint(officer, found->second.bytes.data(), record);
-            Log("Orders: %s's own %s data is in the team's place for this order", Codename(officer), kind.name);
-        }
-    }
-}
-
-void PutRecordsBack(const Aside& aside, Officer* const* told, int count) {
-    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
-        const records::Kind& kind = records::kKinds[k];
-        for (int team = 0; team < records::kTeams; ++team) {
-            if (!aside.is[k][team]) continue;
-            std::uint8_t* record = aside.manager + records::RecordAt(kind, team);
-            records::Bytes written;
-            if (!records::PutBack(kind, record, aside.saved[k][team], written)) continue;
-            auto& own = g_ownRecords[{told[0]->Index, static_cast<int>(k), team}];
-            own.bytes = written;
-            for (int i = 0; i < count; ++i) Repoint(told[i], record, own.bytes.data());
-            if (Cfg().trace) {
-                Log("Orders: others are still on the team's %s data; what %s was told is kept beside it", kind.name,
-                    Codename(told[0]));
+    open = true;
+    if (g_ordering++) return;
+    Step("order: the data of those told");
+    std::uint8_t* bytes = BytesOf(manager);
+    // Whatever is still read from a place was written by a path not seen here: theirs who read it.
+    const Moved stray = Detach(bytes);
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        for (const OrderData* data : stray[k]) {
+            if (!data) continue;
+            for (const Officer* officer : Officers(manager)) {
+                if (Reads(officer, data->bytes.data())) g_notes[{officer->Index, data->team}].last[k] = data;
             }
         }
     }
+    g_under.from = Load(bytes, team, g_under.told.data(), g_under.count, ToldNow, true);
+    g_under.current = nullptr;
+    if (const int at = records::EntryOf(records::kCurrent, bytes, team); at >= 0) {
+        std::memcpy(&g_under.current, bytes + records::RecordAt(records::kCurrent, at), sizeof g_under.current);
+    }
+    Log("Orders: an order to %d of team %d, from their own data:%s%s%s%s", g_under.count, team,
+        g_under.from[0] ? " team" : "", g_under.from[1] ? " stack-up" : "", g_under.from[2] ? " breach" : "",
+        g_under.from[3] ? " fall-in" : "");
 }
 
+// The end of it: what it wrote is those told's own.
+void End(SDK::USWATManager* manager) {
+    if (--g_ordering) return;
+    std::uint8_t* bytes = BytesOf(manager);
+    const std::uint8_t team = g_under.team;
+    const Moved moved = Detach(bytes);
+    // With nobody named it went to whom the game picked: what it wrote is the team's.
+    const std::vector<Officer*> theirs =
+        g_under.everyone ? [&] {
+            Told all{};
+            const int count = TeamMembers(manager, team, all);
+            return std::vector<Officer*>(all.begin(), all.begin() + count);
+        }()
+                         : std::vector<Officer*>(g_under.told.begin(), g_under.told.begin() + g_under.count);
+    std::uint8_t* current = nullptr;
+    if (const int at = records::EntryOf(records::kCurrent, bytes, team); at >= 0) {
+        std::memcpy(&current, bytes + records::RecordAt(records::kCurrent, at), sizeof current);
+    }
+    int now = -1;  // the kind the order made current
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        const int entry = records::EntryOf(kind, bytes, team);
+        if (entry < 0) continue;
+        const std::uint8_t* place = bytes + records::RecordAt(kind, entry);
+        const OrderData* from = g_under.from[k];
+        const OrderData* wrote = moved[k][entry];
+        const std::uint8_t* before = from ? from->bytes.data() : g_blank[k][entry].data();
+        // Written where it lay, with no new activity for it, is written all the same.
+        if (!wrote && records::Changed(kind, place, before, ToldNow)) wrote = Take(bytes, k, entry);
+        if (current == place && (wrote || current != g_under.current)) now = static_cast<int>(k);
+        if (!wrote) continue;
+        for (const Officer* officer : theirs) {
+            g_notes[{officer->Index, team}].last[k] = wrote;
+            // As in the game, where what they were told before is the very record just written.
+            if (from) Repoint(officer, from->bytes.data(), const_cast<std::uint8_t*>(wrote->bytes.data()));
+        }
+    }
+    if (now < 0 && current == g_under.current) return;  // left as it was
+    for (const Officer* officer : theirs) {
+        Notes& notes = g_notes[{officer->Index, team}];
+        notes.current = now < 0 ? nullptr : notes.last[now];
+    }
+}
+
+// For a menu about `of`: `team`'s places show what they are working from until LookAway.
+void Look(bool& looking, SDK::USWATManager* manager, std::uint8_t team, Officer* const* of, int count) {
+    if (g_off || g_ordering || g_looking || count <= 0 || !Keeping(manager)) return;
+    std::uint8_t* bytes = BytesOf(manager);
+    g_seen.manager = bytes;
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        for (int entry = 0; entry < records::kTeams; ++entry) {
+            std::memcpy(g_seen.records[k][entry].data(), bytes + records::RecordAt(records::kKinds[k], entry),
+                        records::kKinds[k].size);
+        }
+    }
+    for (int entry = 0; entry < records::kTeams; ++entry) {
+        std::memcpy(&g_seen.current[entry], bytes + records::RecordAt(records::kCurrent, entry), sizeof(void*));
+    }
+    looking = g_looking = true;
+    Load(bytes, team, of, count, Everyone, false);
+}
+
+void LookAway() {
+    std::uint8_t* bytes = g_seen.manager;
+    for (std::size_t k = 0; k < kKindCount; ++k) {
+        for (int entry = 0; entry < records::kTeams; ++entry) {
+            std::memcpy(bytes + records::RecordAt(records::kKinds[k], entry), g_seen.records[k][entry].data(),
+                        records::kKinds[k].size);
+        }
+    }
+    for (int entry = 0; entry < records::kTeams; ++entry) {
+        std::memcpy(bytes + records::RecordAt(records::kCurrent, entry), &g_seen.current[entry], sizeof(void*));
+    }
+    g_looking = false;
+}
+
+// Runs `body` as an order to `told`. __finally also runs when a fault unwinds through here.
+void WithOrder(SDK::USWATManager* manager, std::uint8_t team, Officer* const* told, int count, bool everyone,
+               void (*body)(void*), void* context) {
+    bool open = false;
+    __try {
+        Shielded([&] { Begin(open, manager, team, told, count, everyone); });
+        body(context);
+    } __finally {
+        if (open) Shielded([&] { End(manager); });
+    }
+}
+
+// An order to all of `team`.
+template <class Body>
+void OfTeam(SDK::USWATManager* manager, std::uint8_t team, Body&& body) {
+    using Type = std::remove_reference_t<Body>;
+    Told told{};
+    int count = 0;
+    Shielded([&] { count = TeamMembers(manager, team, told); });
+    WithOrder(manager, team, told.data(), count, false,
+              [](void* context) { (*static_cast<Type*>(context))(); }, &body);
+}
+
+// ---------------------------------------------------------------------------------------
+// An order that reaches one officer
+//
+// The game's orders go to a team: whoever of USWATManager::SwatAI is on it. For the length
+// of the call that list holds only the officer meant.
+
+// What has been changed, to be put back. All zero: nothing.
+struct Restriction {
+    SDK::USWATManager* manager;
+    Officer* officer;
+    Widget* widget;      // its team was changed
+    std::uint8_t* data;  // SwatAI's, to see that it is still the same list
+    int swapped, count;
+    SDK::ETeamType team;
+    bool counted, ordering, looking;
+};
+
 // `ordered`: for an order, not only to see what the officer could be told.
-void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, Widget* widget, bool ordered) {
-    held.manager = reinterpret_cast<std::uint8_t*>(manager);
+void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, Widget* widget, std::uint8_t team,
+              bool ordered) {
+    held.manager = manager;
     held.officer = officer;
-    SetRecordsAside(held.others, manager, &held.officer, 1);
-    if (ordered) BringOwnRecords(manager, officer);
+    if (ordered) {
+        Begin(held.ordering, manager, team, &held.officer, 1, false);
+    } else {
+        Look(held.looking, manager, team, &held.officer, 1);
+    }
     Array& list = AsArray(manager->SwatAI);
     auto* members = reinterpret_cast<Officer**>(list.data);
     for (int i = 0; i < list.num; ++i) {
@@ -723,10 +990,6 @@ void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, W
         held.widget = widget;
         widget->ActiveTeamType = officer->GetTeam();
     }
-    if (*reinterpret_cast<const std::int32_t*>(held.manager + kSlotCount) == 3) {
-        for (int i = 0; i < 3; ++i) std::memcpy(held.before[i].data(), Slot(held.manager, i), kSlotSize);
-        held.slots = true;
-    }
     ++g_restricting;
     held.counted = true;
 }
@@ -735,7 +998,7 @@ void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, W
 void Restore(const Restriction& held) {
     if (held.counted) --g_restricting;
     if (held.data) {
-        Array& list = AsArray(reinterpret_cast<SDK::USWATManager*>(held.manager)->SwatAI);
+        Array& list = AsArray(held.manager->SwatAI);
         if (list.data == held.data && list.num == 1) {
             auto* members = reinterpret_cast<Officer**>(list.data);
             list.num = held.count;
@@ -745,24 +1008,17 @@ void Restore(const Restriction& held) {
         }
     }
     if (held.widget) held.widget->ActiveTeamType = held.team;
-    for (int i = 0; held.slots && i < 3; ++i) {
-        std::uint8_t* slot = Slot(held.manager, i);
-        if (std::memcmp(held.before[i].data(), slot, kSlotSize) == 0) continue;
-        auto& own = g_ownSlots[{held.officer->Index, i}];
-        std::memcpy(own.data(), slot, kSlotSize);
-        std::memcpy(slot, held.before[i].data(), kSlotSize);
-        Repoint(held.officer, slot, own.data());
-    }
-    PutRecordsBack(held.others, &held.officer, 1);
+    if (held.ordering) End(held.manager);
+    if (held.looking) LookAway();
 }
 
 // Runs `body` with only `officer` on the squad list. __finally also runs when a fault
 // unwinds through here to a Shield.
-void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, void (*body)(void*), void* context,
-              bool ordered = true) {
+void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, std::uint8_t team, void (*body)(void*),
+              void* context, bool ordered = true) {
     Restriction held{};
     __try {
-        Restrict(held, manager, officer, widget, ordered);
+        Restrict(held, manager, officer, widget, team, ordered);
         body(context);
     } __finally {
         Restore(held);
@@ -772,7 +1028,8 @@ void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, void
 template <class Body>
 void Only(SDK::USWATManager* manager, Officer* officer, Widget* widget, Body&& body, bool ordered = true) {
     using Type = std::remove_reference_t<Body>;
-    WithOnly(manager, officer, widget, [](void* context) { (*static_cast<Type*>(context))(); }, &body, ordered);
+    WithOnly(manager, officer, widget, static_cast<std::uint8_t>(officer->GetTeam()),
+             [](void* context) { (*static_cast<Type*>(context))(); }, &body, ordered);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1432,7 +1689,12 @@ std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_
             WithQueue(order.manager, own, order.widget, [&] { result = g_issue(widget, command, queued, extra); });
         });
     } else if (!order.officer) {
-        result = g_issue(widget, command, queued, extra);
+        if (order.manager && !g_restricting) {
+            OfTeam(order.manager, static_cast<std::uint8_t>(order.widget->ActiveTeamType),
+                   [&] { result = g_issue(widget, command, queued, extra); });
+        } else {
+            result = g_issue(widget, command, queued, extra);
+        }
     } else {
         Shielded([&] {
             Only(order.manager, order.officer, order.widget, [&] {
@@ -1473,8 +1735,12 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
     }
     SDK::FHitResult beyond;  // a Move To through a doorway (officers.h)
     if (widget && command) context = officers::LookThrough(static_cast<int>(command->CommandType), context, beyond);
-    if (!order.officer) return g_doCommand(widget, command, fromQueue, team, context);
     std::uint64_t result = 0;
+    if (!order.officer) {
+        if (!order.manager || g_restricting) return g_doCommand(widget, command, fromQueue, team, context);
+        OfTeam(order.manager, team, [&] { result = g_doCommand(widget, command, fromQueue, team, context); });
+        return result;
+    }
     Shielded([&] {
         // Out of the game's way, which would read it as the breach's second officer.
         std::memset(&command->CommandTarget2, 0, sizeof command->CommandTarget2);
@@ -1528,11 +1794,30 @@ void __fastcall ExecuteDetour(void* widget) {
     if (!theirsOnly) g_execute(widget);
 }
 
+// For the menu being built: the team's places show what those it is about are working from.
+void ShowTheirs(bool& looking, Widget* widget) {
+    SDK::USWATManager* manager = Manager();
+    if (!manager) return;
+    Told of{};
+    int count = 0;
+    std::uint8_t team = static_cast<std::uint8_t>(widget->ActiveTeamType);
+    if (Officer* member = g_menu.widget.object == widget ? g_menu.member.Get<Officer>() : nullptr) {
+        of[count++] = member;
+        team = static_cast<std::uint8_t>(member->GetTeam());
+    } else {
+        count = TeamMembers(manager, team, of);
+    }
+    Look(looking, manager, team, of.data(), count);
+}
+
 void BuildInside(void* widget) {
+    bool looking = false;
     ++g_building;
     __try {
+        if (Active() && widget) Shielded([&] { ShowTheirs(looking, static_cast<Widget*>(widget)); });
         g_build(widget);
     } __finally {
+        if (looking) LookAway();
         --g_building;
     }
 }
@@ -1603,7 +1888,12 @@ void __fastcall QueueDetour(void* widget, Command* command) {
         return;
     }
     if (!officer) {
-        g_queue(widget, command);
+        if (manager) {
+            OfTeam(manager, static_cast<std::uint8_t>(static_cast<Widget*>(widget)->ActiveTeamType),
+                   [&] { g_queue(widget, command); });
+        } else {
+            g_queue(widget, command);
+        }
         return;
     }
     auto* menu = static_cast<Widget*>(widget);
@@ -2106,7 +2396,9 @@ void InstallHooks() {
         Find(f.equipSpecific, 0x4CFFC00, "48 89 5C 24 08 57 48 83 EC 30 48 8B D9 48 8B FA 48 8B 89 08 02 00 00",
              "the activity's equip") &
         Find(f.characterName, 0x4B186E0, "40 53 48 83 EC 30 48 8B DA 48 8B 91 A8 29 00 00 48 85 D2 74 18",
-             "the character's name");
+             "the character's name") &
+        Find(f.realloc, 0xB8B370, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D",
+             "FMemory::Realloc");
     if (!found) {
         Log("The SWAT order menus stay the game's");
         return;
@@ -2165,10 +2457,6 @@ void InstallHooks() {
     }
 
     // Without these the menus still work.
-    if (!Find(g_game.realloc, 0xB8B370, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D",
-              "FMemory::Realloc")) {
-        Log("The member keys are not listed on the controls screen: set them in NeoAI.ini");
-    }
     const bool keys = g_selectAt[0] && g_selectAt[1] && g_selectAt[2] &&
                       Detour(kSelectRva[0], kSelect[0], reinterpret_cast<void*>(&SelectDetour<0>), g_select[0],
                              "the red team key") &&
@@ -2220,18 +2508,21 @@ void FaultNext() {
 }
 
 void AsOne(SDK::USWATManager* manager, SDK::ASWATCharacter* officer, void (*body)(void*), void* context) {
-    WithOnly(manager, officer, nullptr, body, context);
+    WithOnly(manager, officer, nullptr, TeamOf(officer), body, context);
 }
 
-void KeepingOthers(SDK::USWATManager* manager, SDK::ASWATCharacter* const* told, int count, void (*body)(void*),
-                   void* context) {
-    Aside aside{};
-    __try {
-        SetRecordsAside(aside, manager, told, count);
+void FollowUp(SDK::USWATManager* manager, SDK::ASWATCharacter* owner, SDK::ASWATCharacter* const* told, int count,
+              void (*body)(void*), void* context) {
+    if (!g_ready || !game::IsAlive(owner)) {
         body(context);
-    } __finally {
-        PutRecordsBack(aside, told, count);
+        return;
     }
+    // The follow-up is about the owner's order. With nobody named it goes to whom the game would
+    // send it, and the order's lists stay whole.
+    const bool everyone = !told;
+    std::uint8_t team = 0;
+    Shielded([&] { team = TeamOf(owner); });
+    WithOrder(manager, team, told ? told : &owner, told ? count : 1, everyone, body, context);
 }
 
 void Frame(SDK::UWorld* world, bool live) {
@@ -2243,6 +2534,7 @@ void Frame(SDK::UWorld* world, bool live) {
         Shielded([&] {
             Step("codenames");
             TakeCodenames(Officers(Manager()));
+            Keeping(Manager());
         });
         Shielded([&] {
             Step("member keys");

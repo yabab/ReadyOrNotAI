@@ -233,7 +233,7 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
     const char* const before = g_following;
     g_following = what;
     if (!Chosen(manager, owner, alone, kept)) {
-        body(context);
+        orders::FollowUp(manager, owner, nullptr, 0, body, context);
         g_following = before;
         return;
     }
@@ -249,8 +249,8 @@ void Follow(SDK::USWATManager* manager, Officer* owner, void (*body)(void*), voi
                 void (*body)(void*);
                 void* context;
             } call{manager, &kept, body, context};
-            orders::KeepingOthers(
-                manager, kept.members, kept.count,
+            orders::FollowUp(
+                manager, owner, kept.members, kept.count,
                 [](void* data) {
                     const Call& one = *static_cast<const Call*>(data);
                     WithList(reinterpret_cast<Array&>(one.manager->SwatAI), *one.kept, one.body, one.context);
@@ -723,7 +723,8 @@ std::vector<std::string> Report(SDK::UWorld* world) {
             goal = Where(VectorAt(activity, kActivityGoal));
             if (game::IsA(activity, SDK::UTeamBaseActivity::StaticClass())) {
                 const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
-                // The squad's own order data lies in the manager; one officer's beside it.
+                // Order data is moved out of the manager as an order is given (orders.cpp): "team"
+                // is one that has not been yet.
                 if (data) state = data >= bytes && data < bytes + 0xD18 ? "team" : "own";
             }
         }

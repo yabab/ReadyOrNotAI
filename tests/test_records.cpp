@@ -2,30 +2,65 @@
 
 #include <neoai/records.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <set>
+#include <vector>
 
 using namespace neoai::records;
 
 namespace {
 
-constexpr std::size_t kDoor = 0x50;  // where a stack up record says which door
+constexpr std::size_t kDoor = 0x20;  // a field every kind has, standing for what an order is about
 
-struct List {
-    const int* data;
-    std::int32_t count, capacity;
-};
-static_assert(sizeof(List) == kListBytes);
+const int kAlpha = 0, kBravo = 1, kCharlie = 2;
 
-// A record as the game would hold it: a door and the lists it owns.
-void Fill(const Kind& kind, Bytes& record, int door, const int* first, const int* second) {
-    record = {};
-    std::memcpy(record.data() + kDoor, &door, sizeof(door));
-    const int* data[] = {first, second};
-    for (std::size_t i = 0; i < kind.lists.size(); ++i) {
-        const List list{data[i], 1, 4};
-        if (kind.lists[i]) std::memcpy(record.data() + kind.lists[i], &list, sizeof(list));
+// The engine's allocator, as far as records need one: what is held, to see that each list has
+// one owner and is freed once.
+struct Heap {
+    std::set<const void*> held;
+    int wrong = 0;  // frees of what was not held
+
+    void* Allocate(std::size_t size) {
+        void* memory = std::malloc(size);
+        held.insert(memory);
+        return memory;
     }
+    void Release(const void* memory) {
+        if (held.erase(memory)) {
+            std::free(const_cast<void*>(memory));
+        } else {
+            ++wrong;
+        }
+    }
+};
+
+auto Allocating(Heap& heap) {
+    return [&heap](std::size_t size) { return heap.Allocate(size); };
+}
+auto Releasing(Heap& heap) {
+    return [&heap](const void* memory) { heap.Release(memory); };
+}
+
+bool Everyone(const void*) {
+    return true;
+}
+
+// A record as the game would hold it: a door, the lists it owns and the door checker.
+Bytes Make(const Kind& kind, Heap& heap, int door, std::vector<const int*> officers, const int* checker = nullptr) {
+    Bytes record{};
+    std::memcpy(record.data() + kDoor, &door, sizeof(door));
+    for (const std::size_t at : kind.lists) {
+        if (!at) continue;
+        const int count = static_cast<int>(officers.size());
+        List list{static_cast<const void**>(heap.Allocate(count * sizeof(void*))), count, count};
+        for (int i = 0; i < count; ++i) list.data[i] = officers[i];
+        std::memcpy(record.data() + at, &list, sizeof(list));
+    }
+    if (kind.checker) std::memcpy(record.data() + kind.checker, &checker, sizeof(checker));
+    return record;
 }
 
 int DoorOf(const Bytes& record) {
@@ -34,97 +69,139 @@ int DoorOf(const Bytes& record) {
     return door;
 }
 
-List ListAt(const Bytes& record, std::size_t at) {
-    List list{};
-    std::memcpy(&list, record.data() + at, sizeof(list));
-    return list;
+std::vector<const void*> Named(const Bytes& record, std::size_t at) {
+    const List list = ListOf(record.data(), at);
+    return std::vector<const void*>(list.data, list.data + list.count);
+}
+
+const void* CheckerOf(const Kind& kind, const Bytes& record) {
+    const void* checker = nullptr;
+    std::memcpy(&checker, record.data() + kind.checker, sizeof(checker));
+    return checker;
 }
 
 }  // namespace
 
-// The offsets the game's own code reads the entry counts at.
+// The offsets the game's own code reads the entry counts at, and writes their limits after.
 TEST(records, counts_follow_the_three_entries) {
-    CHECK(CountAt(kKinds[0]) == 0x8C0);
-    CHECK(CountAt(kKinds[1]) == 0x668);
-    CHECK(CountAt(kKinds[2]) == 0xA28);
-    CHECK(RecordAt(kKinds[0], 0) == 0x6A0);
-    CHECK(RecordAt(kKinds[0], 1) == 0x758);
+    CHECK(CountAt(kKinds[0]) == 0xB78);
+    CHECK(CountAt(kKinds[1]) == 0x8C0);
+    CHECK(CountAt(kKinds[2]) == 0x668);
+    CHECK(CountAt(kKinds[3]) == 0xA28);
+    CHECK(CountAt(kCurrent) == 0xBF0);
+    CHECK(RecordAt(kKinds[1], 0) == 0x6A0);
+    CHECK(RecordAt(kKinds[1], 1) == 0x758);
     for (const Kind& kind : kKinds) CHECK(kind.size <= kLargest);
 }
 
-TEST(records, those_on_an_order_keep_it_when_another_order_writes_over_it) {
-    static constexpr int kOld = 1, kNew = 2;
-    for (const Kind& kind : kKinds) {
-        Bytes live, saved, written{}, before;
-        Fill(kind, live, 103, &kOld, &kOld);
-        before = live;
-        SetAside(kind, live.data(), saved);
-        for (const std::size_t list : kind.lists) {
-            if (list) CHECK(ListAt(live, list).data == nullptr);  // nothing of theirs to empty
-        }
-        Bytes order;
-        Fill(kind, order, 44, &kNew, &kNew);
-        live = order;
-        CHECK(PutBack(kind, live.data(), saved, written));
-        CHECK(live == before);
-        CHECK(DoorOf(written) == 44);
-        for (const std::size_t list : kind.lists) {
-            if (list) CHECK(ListAt(written, list).data == &kNew);
-        }
-    }
+TEST(records, a_teams_entry_is_found_by_its_key) {
+    std::vector<std::uint8_t> manager(0xC60, 0);
+    const Kind& kind = kKinds[1];
+    const std::uint8_t keys[kTeams] = {5, 1, 2};  // gold, red, blue
+    for (int entry = 0; entry < kTeams; ++entry) manager[kind.at + entry * kind.stride] = keys[entry];
+    CHECK(EntryOf(kind, manager.data(), 1) == -1);  // the map is not filled yet
+    const std::int32_t count = kTeams;
+    std::memcpy(manager.data() + CountAt(kind), &count, sizeof count);
+    CHECK(EntryOf(kind, manager.data(), 5) == 0);
+    CHECK(EntryOf(kind, manager.data(), 1) == 1);
+    CHECK(EntryOf(kind, manager.data(), 2) == 2);
+    CHECK(EntryOf(kind, manager.data(), 7) == -1);
 }
 
-TEST(records, an_order_that_leaves_the_record_alone_gets_no_copy) {
-    static constexpr int kOld = 1;
+TEST(records, moving_takes_the_lists_along) {
+    Heap heap;
     for (const Kind& kind : kKinds) {
-        Bytes live, saved, written, before;
-        Fill(kind, live, 103, &kOld, &kOld);
-        before = live;
-        written = {};
-        SetAside(kind, live.data(), saved);
-        CHECK(!PutBack(kind, live.data(), saved, written));
-        CHECK(live == before);
-        CHECK(written == Bytes{});
+        Bytes live = Make(kind, heap, 103, {&kAlpha, &kBravo});
+        const Bytes before = live;
+        Bytes own{};
+        Move(kind, live.data(), own.data());
+        CHECK(std::memcmp(own.data(), before.data(), kind.size) == 0);
+        CHECK(DoorOf(live) == 103);
+        for (const std::size_t at : kind.lists) {
+            if (at) CHECK(ListOf(live.data(), at).data == nullptr);
+        }
+        Drop(kind, own.data(), Releasing(heap));
     }
+    CHECK(heap.held.empty());
+    CHECK(heap.wrong == 0);
 }
 
-// Alpha's stack up is in the team's place, Bravo's in their own buffer. An order to Bravo must
-// find Bravo's door there, and leave Alpha's where it was.
-TEST(records, an_officers_own_record_is_in_the_teams_place_for_their_order) {
-    static constexpr int kAlpha = 1, kBravo = 2;
+// What the game is shown names only those it is shown for, in lists of its own.
+TEST(records, a_copy_names_only_those_it_is_for) {
+    Heap heap;
     for (const Kind& kind : kKinds) {
-        Bytes live, own, saved, written{}, before;
-        Fill(kind, live, 103, &kAlpha, &kAlpha);
-        Fill(kind, own, 44, &kBravo, &kBravo);
-        before = live;
-        SetAside(kind, live.data(), saved);
-        Exchange(kind, live.data(), own);
+        const Bytes theirs = Make(kind, heap, 44, {&kAlpha, &kBravo, &kCharlie}, &kAlpha);
+        const Bytes before = theirs;
+        Bytes live{};
+        const auto bravoAndCharlie = [](const void* officer) { return officer != &kAlpha; };
+        Copy(kind, theirs.data(), live.data(), bravoAndCharlie, Allocating(heap));
         CHECK(DoorOf(live) == 44);
-        for (const std::size_t list : kind.lists) {
-            if (list) CHECK(ListAt(live, list).data == &kBravo);
+        CHECK(theirs == before);
+        for (const std::size_t at : kind.lists) {
+            if (!at) continue;
+            CHECK(Named(live, at) == (std::vector<const void*>{&kBravo, &kCharlie}));
+            CHECK(ListOf(live.data(), at).data != ListOf(theirs.data(), at).data);
         }
-        // The order changes nothing there: it is still theirs, to be kept.
-        CHECK(PutBack(kind, live.data(), saved, written));
-        CHECK(live == before);
-        CHECK(DoorOf(written) == 44);
+        if (kind.checker) CHECK(CheckerOf(kind, live) == nullptr);  // Alpha is not of them
+        Bytes mine = theirs;
+        Drop(kind, live.data(), Releasing(heap));
+        Drop(kind, mine.data(), Releasing(heap));
     }
+    CHECK(heap.held.empty());
+    CHECK(heap.wrong == 0);
 }
 
-// With nobody else on the team's record, it stays theirs: what was there goes to their buffer,
-// lists and all.
-TEST(records, exchanging_leaves_every_list_with_one_owner) {
-    static constexpr int kStale = 1, kOwn = 2;
+TEST(records, a_change_is_told_from_the_copy_it_was_made_from) {
+    Heap heap;
     for (const Kind& kind : kKinds) {
-        Bytes live, own;
-        Fill(kind, live, 103, &kStale, &kStale);
-        Fill(kind, own, 44, &kOwn, &kOwn);
-        Exchange(kind, live.data(), own);
-        CHECK(DoorOf(live) == 44);
-        CHECK(DoorOf(own) == 103);
-        for (const std::size_t list : kind.lists) {
-            if (!list) continue;
-            CHECK(ListAt(live, list).data == &kOwn);
-            CHECK(ListAt(own, list).data == &kStale);
+        Bytes theirs = Make(kind, heap, 44, {&kAlpha, &kBravo}, &kBravo);
+        const auto bravo = [](const void* officer) { return officer == &kBravo; };
+        Bytes live{};
+        Copy(kind, theirs.data(), live.data(), bravo, Allocating(heap));
+        CHECK(!Changed(kind, live.data(), theirs.data(), bravo));
+        for (const std::size_t at : kind.lists) {
+            if (!at) continue;
+            const List list = ListOf(live.data(), at);
+            list.data[0] = &kCharlie;  // another name in the same list
+            CHECK(Changed(kind, live.data(), theirs.data(), bravo));
+            list.data[0] = &kBravo;
         }
+        CHECK(!Changed(kind, live.data(), theirs.data(), bravo));
+        live[kDoor] = 45;
+        CHECK(Changed(kind, live.data(), theirs.data(), bravo));
+        Drop(kind, live.data(), Releasing(heap));
+        Drop(kind, theirs.data(), Releasing(heap));
     }
+    CHECK(heap.held.empty());
+    CHECK(heap.wrong == 0);
+}
+
+// Alpha and Bravo stack up at two doors, one order each. Each then finds their own door in the
+// team's place, whichever goes first.
+TEST(records, each_officers_order_is_kept_apart) {
+    Heap heap;
+    const Kind& kind = kKinds[1];
+    Bytes place{};  // the team's, in the manager
+    Bytes alpha{}, bravo{};
+    const auto order = [&](Bytes& own, int door, const int* officer) {
+        Drop(kind, place.data(), Releasing(heap));
+        place = Make(kind, heap, door, {officer});
+        Move(kind, place.data(), own.data());
+        Copy(kind, own.data(), place.data(), Everyone, Allocating(heap));
+    };
+    order(alpha, 103, &kAlpha);
+    order(bravo, 44, &kBravo);
+    for (const Bytes* own : {&alpha, &bravo}) {
+        Drop(kind, place.data(), Releasing(heap));
+        Copy(kind, own->data(), place.data(), Everyone, Allocating(heap));
+        CHECK(DoorOf(place) == (own == &alpha ? 103 : 44));
+        CHECK(Named(place, kind.lists[0]) == Named(*own, kind.lists[0]));
+    }
+    CHECK(DoorOf(alpha) == 103);
+    CHECK(Named(alpha, kind.lists[0]) == (std::vector<const void*>{&kAlpha}));
+    Drop(kind, place.data(), Releasing(heap));
+    Drop(kind, alpha.data(), Releasing(heap));
+    Drop(kind, bravo.data(), Releasing(heap));
+    CHECK(heap.held.empty());
+    CHECK(heap.wrong == 0);
 }
