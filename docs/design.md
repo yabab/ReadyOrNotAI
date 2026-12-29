@@ -840,7 +840,7 @@ up record names its door and is the current one.
 * **A team's order is the game's own doing**, on the manager's places and nothing of NeoAI's. For a
   while every order was moved out into records of NeoAI's, the team's too. Teams then stayed stacked
   at the door they had breached. What broke was not found: on paper every pointer was moved. So the
-  team's orders were taken out of it again. (Not yet seen in the game that this cures it.)
+  team's orders were taken out of it again. Played on 2026-12-29, that cured it.
 * **An order to one officer has data of its own**, or it would write over what the others work from.
   For its length the team's places are set aside byte for byte (the others' activities read them
   there meanwhile) and filled with what that officer was last told on their own: of each kind their
