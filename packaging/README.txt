@@ -4,6 +4,15 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.1.0
+  NeoAI now decides when suspects and officers open fire, not the game. The harder the
+  difficulty, the less a suspect hesitates. Officers follow NeoAI's rules of engagement.
+  Suspects who hear you running nearby brace for contact: rarely on Casual, half the time on
+  Standard, nearly always on Hard. Walk if you do not want to be expected.
+  Each officer can have their own queued order, apart from their team's.
+  Fixed: a team's queued order took over every officer's own menu, and a door order queued
+  for one officer had the whole team stack up.
+
 INSTALL
   1. Close the game.
   2. Extract this zip straight into the game's folder:
