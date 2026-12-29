@@ -841,6 +841,13 @@ they are (`core/include/neoai/records.h`). A record nobody else is on is left to
 that a lone officer's Stack Up and then breach go as in the stock game. The game's follow-ups
 for some of a team are treated the same way.
 
+The copy has to come back. The breach order (`4E027E0`) takes those told for stacked only when
+the team's stack up record names its door; else it starts over. With Alpha stacked at one door
+and Bravo at another, one of the two is in that record and the other in a copy, so an order to the
+other found the wrong door, and they stood at their own for good. For an order (not for building
+their menu) an officer's copy is swapped into the team's place first, and goes back to them
+after.
+
 **Faults.** A crash-type error in this code, or in a game function it calls, switches off the
 order menus only, until the game is restarted: the hooks then pass straight through, the squad
 list is put back whole (in a `__finally`, since a fault skips destructors), the open menu is

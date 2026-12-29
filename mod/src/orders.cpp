@@ -649,6 +649,39 @@ void SetRecordsAside(Aside& aside, SDK::USWATManager* manager, Officer* const* t
     }
 }
 
+// The officer is working from `record`: now, next, or in the stack they hold a place in.
+bool Reads(const Officer* officer, const std::uint8_t* record) {
+    SDK::ASWATController* controller = Controller(officer);
+    if (!controller) return false;
+    if (DataOf(controller->CurrentActivity) == record) return true;
+    for (SDK::UBaseActivity* queued : controller->ActivityQueue) {
+        if (DataOf(queued) == record) return true;
+    }
+    Stacked stacked;
+    return StackOf(officer, stacked) && DataOf(controller->StackUpActivity) == record;
+}
+
+// The team's records hold one door, one stack and so on, and an order reads them: the game takes
+// an officer for stacked at its door only if the team's stack up record names that door. So one
+// working from a copy of their own has it put in the team's place for the order, or the game
+// does not know where they are, and they stand at their door for good. After SetRecordsAside,
+// which keeps the team's where another is on it; PutRecordsBack then returns theirs to them.
+void BringOwnRecords(SDK::USWATManager* manager, Officer* officer) {
+    auto* bytes = reinterpret_cast<std::uint8_t*>(manager);
+    for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
+        const records::Kind& kind = records::kKinds[k];
+        if (*reinterpret_cast<const std::int32_t*>(bytes + records::CountAt(kind)) != records::kTeams) continue;
+        for (int team = 0; team < records::kTeams; ++team) {
+            const auto found = g_ownRecords.find({officer->Index, static_cast<int>(k), team});
+            if (found == g_ownRecords.end() || !Reads(officer, found->second.bytes.data())) continue;
+            std::uint8_t* record = bytes + records::RecordAt(kind, team);
+            records::Exchange(kind, record, found->second.bytes);
+            Repoint(officer, found->second.bytes.data(), record);
+            Log("Orders: %s's own %s data is in the team's place for this order", Codename(officer), kind.name);
+        }
+    }
+}
+
 void PutRecordsBack(const Aside& aside, Officer* const* told, int count) {
     for (std::size_t k = 0; k < records::kKinds.size(); ++k) {
         const records::Kind& kind = records::kKinds[k];
@@ -668,10 +701,12 @@ void PutRecordsBack(const Aside& aside, Officer* const* told, int count) {
     }
 }
 
-void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, Widget* widget) {
+// `ordered`: for an order, not only to see what the officer could be told.
+void Restrict(Restriction& held, SDK::USWATManager* manager, Officer* officer, Widget* widget, bool ordered) {
     held.manager = reinterpret_cast<std::uint8_t*>(manager);
     held.officer = officer;
     SetRecordsAside(held.others, manager, &held.officer, 1);
+    if (ordered) BringOwnRecords(manager, officer);
     Array& list = AsArray(manager->SwatAI);
     auto* members = reinterpret_cast<Officer**>(list.data);
     for (int i = 0; i < list.num; ++i) {
@@ -723,10 +758,11 @@ void Restore(const Restriction& held) {
 
 // Runs `body` with only `officer` on the squad list. __finally also runs when a fault
 // unwinds through here to a Shield.
-void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, void (*body)(void*), void* context) {
+void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, void (*body)(void*), void* context,
+              bool ordered = true) {
     Restriction held{};
     __try {
-        Restrict(held, manager, officer, widget);
+        Restrict(held, manager, officer, widget, ordered);
         body(context);
     } __finally {
         Restore(held);
@@ -734,9 +770,9 @@ void WithOnly(SDK::USWATManager* manager, Officer* officer, Widget* widget, void
 }
 
 template <class Body>
-void Only(SDK::USWATManager* manager, Officer* officer, Widget* widget, Body&& body) {
+void Only(SDK::USWATManager* manager, Officer* officer, Widget* widget, Body&& body, bool ordered = true) {
     using Type = std::remove_reference_t<Body>;
-    WithOnly(manager, officer, widget, [](void* context) { (*static_cast<Type*>(context))(); }, &body);
+    WithOnly(manager, officer, widget, [](void* context) { (*static_cast<Type*>(context))(); }, &body, ordered);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -918,7 +954,7 @@ Array MemberPage(Widget* widget, Officer* officer, SDK::USWATManager* manager) {
             RaiseException(kTestFault, 0, 0, nullptr);
         }
         g_game.buildTeam(widget, &team);
-    });
+    }, false);  // to read what they could be told
     Mark(team, officer);
     Step("member page: their own orders");
     SDK::FString name;  // consumed; the game puts the officer's last name in the title

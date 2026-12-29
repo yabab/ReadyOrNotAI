@@ -87,3 +87,44 @@ TEST(records, an_order_that_leaves_the_record_alone_gets_no_copy) {
         CHECK(written == Bytes{});
     }
 }
+
+// Alpha's stack up is in the team's place, Bravo's in their own buffer. An order to Bravo must
+// find Bravo's door there, and leave Alpha's where it was.
+TEST(records, an_officers_own_record_is_in_the_teams_place_for_their_order) {
+    static constexpr int kAlpha = 1, kBravo = 2;
+    for (const Kind& kind : kKinds) {
+        Bytes live, own, saved, written{}, before;
+        Fill(kind, live, 103, &kAlpha, &kAlpha);
+        Fill(kind, own, 44, &kBravo, &kBravo);
+        before = live;
+        SetAside(kind, live.data(), saved);
+        Exchange(kind, live.data(), own);
+        CHECK(DoorOf(live) == 44);
+        for (const std::size_t list : kind.lists) {
+            if (list) CHECK(ListAt(live, list).data == &kBravo);
+        }
+        // The order changes nothing there: it is still theirs, to be kept.
+        CHECK(PutBack(kind, live.data(), saved, written));
+        CHECK(live == before);
+        CHECK(DoorOf(written) == 44);
+    }
+}
+
+// With nobody else on the team's record, it stays theirs: what was there goes to their buffer,
+// lists and all.
+TEST(records, exchanging_leaves_every_list_with_one_owner) {
+    static constexpr int kStale = 1, kOwn = 2;
+    for (const Kind& kind : kKinds) {
+        Bytes live, own;
+        Fill(kind, live, 103, &kStale, &kStale);
+        Fill(kind, own, 44, &kOwn, &kOwn);
+        Exchange(kind, live.data(), own);
+        CHECK(DoorOf(live) == 44);
+        CHECK(DoorOf(own) == 103);
+        for (const std::size_t list : kind.lists) {
+            if (!list) continue;
+            CHECK(ListAt(live, list).data == &kOwn);
+            CHECK(ListAt(own, list).data == &kStale);
+        }
+    }
+}

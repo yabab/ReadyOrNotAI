@@ -5,6 +5,7 @@
 // after it. The part that needs no engine.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,13 @@ inline bool PutBack(const Kind& kind, std::uint8_t* live, const Bytes& saved, By
     if (wrote) std::memcpy(written.data(), live, kind.size);
     std::memcpy(live, saved.data(), kind.size);
     return wrote;
+}
+
+// What an officer was told on their own goes back to the team's place for their next order: the
+// game looks there to see, for one, whether those told are already stacked at its door. What was
+// there goes to their buffer. Swapped, so that each list keeps one owner.
+inline void Exchange(const Kind& kind, std::uint8_t* live, Bytes& own) {
+    std::swap_ranges(live, live + kind.size, own.data());
 }
 
 }  // namespace neoai::records
