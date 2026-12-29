@@ -10,8 +10,10 @@ NEW IN 1.1.0
   Suspects who hear you running nearby brace for contact: rarely on Casual, half the time on
   Standard, nearly always on Hard. Walk if you do not want to be expected.
   Each officer can have their own queued order, apart from their team's.
-  Fixed: a team's queued order took over every officer's own menu, and a door order queued
-  for one officer had the whole team stack up.
+  Two officers of a team can be sent to different doors and told to go one by one.
+  Fixed: a team's queued order took over every officer's own menu, a door order queued for
+  one officer had the whole team stack up, one officer's menu kept dropping back to its first
+  page while you looked at an officer, and its colour kept changing.
 
 INSTALL
   1. Close the game.
