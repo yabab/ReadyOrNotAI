@@ -40,6 +40,21 @@ TEST(door, hold_is_offered_only_where_the_key_is_free_and_the_door_can_come) {
     CHECK(!Offered(o));
 }
 
+TEST(door, a_door_pulled_ajar_keeps_the_hold_and_goes_on_the_same_way) {
+    Offering o = Ordinary();
+    o.pressOpens = false;  // the prompt is Close
+    o.pulledAjar = true;
+    CHECK(Offered(o));
+    o.enabled = false;
+    CHECK(!Offered(o));
+
+    CHECK(Onward(15, 90, 90) == 90);
+    CHECK(Onward(-15, 90, 90) == -90);
+    CHECK(Onward(15, 90, 40) == 40);  // as far as leaves the player clear
+    CHECK(Onward(15, 90, 5) == 15);   // never back towards shut
+    CHECK(Onward(0, 90, 90) == 0);    // the other leaf of a pair, never pulled
+}
+
 namespace {
 
 // One step of a stroke taken afresh, where a double tap means nothing.

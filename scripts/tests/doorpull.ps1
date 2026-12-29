@@ -457,6 +457,25 @@ try {
             Assert-That ((Get-Swung (Get-Door $a.Id)) -eq 0) 'and a press closes the pulled peek'
         }
         Reset-Door $a.Id
+
+        # The middle of a pulled peek: the game says Close there, and the hold still pulls.
+        $now = Stand $a.Id $a.Side 100 'peek'
+        Send-Hold $key
+        $now = Stand $a.Id $a.Side 110 'open'
+        Show-Door 'at the middle of the pulled peek' $now
+        Assert-That ($now.offered -eq '1' -and (Test-Line $now 'pull_door_open')) `
+            "in the middle of a pulled peek the pull open is offered too ($($now.drawn))"
+        Save-Screen 'b3-middle-of-pulled-peek'
+        Send-Press $key
+        Assert-That ((Get-Swung (Get-Door $a.Id)) -eq 0) 'and a press there still closes it'
+        $now = Stand $a.Id $a.Side 100 'peek'
+        Send-Hold $key
+        [void](Stand $a.Id $a.Side 110 'open')
+        Send-Hold $key
+        $now = Get-Door $a.Id; Show-Door 'after a hold in the middle of the pulled peek' $now
+        Assert-That ((Get-Swung $now) -eq 1 -and [math]::Abs([double]$now.yaw) -gt 45) 'a hold there opens it fully towards the player'
+        Assert-That ([double]$now.clear -ge (Get-Radius $now) - 1) 'and the player is clear of it'
+        Reset-Door $a.Id
     }
 
     # ---- A lock nobody knows -----------------------------------------------------------------

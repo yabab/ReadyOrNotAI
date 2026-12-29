@@ -61,7 +61,15 @@ struct Press {
     float fill = 0;  // of the prompt's ring
 };
 
+// A leaf the player's own pull peek left ajar, for as long as it stays so.
+struct Ajar {
+    SDK::ADoor* door = nullptr;
+    int index = -1;
+    float angle = 0;  // the pull's: its sign is the way the leaf went
+};
+
 Press g_press;
+std::vector<Ajar> g_ajar;
 Kept g_lined;    // the spot whose fourth line is on show
 Kept g_doubled;  // the panel whose Check Lock line says a double tap
 
@@ -100,6 +108,29 @@ float& Target(SDK::ADoor* door) {
     return *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(door) + kTargetAngle);
 }
 
+// Not shut since, opened wide or swung across: a shove that moves it a little does not count.
+bool StillAjar(const Ajar& a) {
+    if (!game::IsAlive(a.door, a.index)) return false;
+    const float target = Target(a.door);
+    return target * a.angle > 0 && std::fabs(target) <= std::fabs(a.door->IncrementAngle) + 0.5f;
+}
+
+// The spot's leaves stand as the player's pull peek left them: at least one ajar by it, and any
+// other shut.
+bool PulledAjar(const Spot& spot) {
+    bool pulled = false;
+    for (SDK::ADoor* leaf : {spot.door, Other(spot)}) {
+        if (!leaf) continue;
+        if (std::any_of(g_ajar.begin(), g_ajar.end(),
+                        [leaf](const Ajar& a) { return a.door == leaf && StillAjar(a); })) {
+            pulled = true;
+        } else if (Target(leaf) != 0) {
+            return false;
+        }
+    }
+    return pulled;
+}
+
 bool IsName(const SDK::FName& name, const wchar_t* text) { return name == game::MakeName(text); }
 
 // The second line of a single door's panel is the game's Check Lock, a hold, which the mod
@@ -135,7 +166,12 @@ neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool
         o.pressOpens = door->CanPeekDoor(player) && door->CanOpenDoor(player) && door->CanPushDoor(player) &&
                        !door->IsOpen() && std::fabs(Target(door)) < std::fabs(door->IncrementAngle) / 2;
     } else {
-        o.pressOpens = door->CanOpenDoor(player) && !door->CanCloseDoor(player);
+        const bool opens = door->CanOpenDoor(player);
+        const bool closes = door->CanCloseDoor(player);
+        o.pressOpens = opens && !closes;
+        // Pulled ajar, the press closes it as the game has it and the hold opens it the rest of
+        // the way. From the other side the prompt is Open, and the pull is the ordinary one.
+        o.pulledAjar = opens && closes && PulledAjar(spot);
     }
     return o;
 }
@@ -237,8 +273,10 @@ void CheckLock(const Spot& spot) {
 }
 
 // The game opens or peeks the door as for a press, which is away from the player; the angle
-// it chose is then turned about, before the leaf has moved.
+// it chose is then turned about, before the leaf has moved. On a door pulled ajar the press
+// would close it, and the leaf is sent on the way it stands instead.
 void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
+    const bool onward = Read(spot, player, true).pulledAjar;
     SDK::ADoor* const leaves[] = {spot.door, Other(spot)};
     float before[2] = {};
     for (int i = 0; i < 2; ++i) {
@@ -257,10 +295,21 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
             LogAlways("Doors: the door's target angle is not where it is expected; left as the game has it");
             return;
         }
-        float turned = neoai::door::Towards(before[i], after);
-        if (turned == after) continue;  // locked, wedged or closing: nothing of ours
-        turned = std::copysign(std::min(std::fabs(turned), room), turned);
+        float turned = 0;
+        if (onward) {
+            if (after == before[i]) continue;  // the game left it: nothing of ours
+            turned = neoai::door::Onward(before[i], leaves[i]->MaxOpenClose, room);
+            if (turned == after) continue;
+        } else {
+            turned = neoai::door::Towards(before[i], after);
+            if (turned == after) continue;  // locked, wedged or closing: nothing of ours
+            turned = std::copysign(std::min(std::fabs(turned), room), turned);
+        }
         Target(leaves[i]) = turned;
+        if (spot.peek) {
+            std::erase_if(g_ajar, [&](const Ajar& a) { return a.door == leaves[i]; });
+            g_ajar.push_back({leaves[i], leaves[i]->Index, turned});
+        }
         Log("Doors: %s pulled %s: target %.0f in place of %.0f", game::Name(leaves[i]).c_str(),
             spot.peek ? "for a peek" : "open", turned, after);
     }
@@ -431,8 +480,10 @@ void Frame(SDK::UWorld* world, bool changing) {
         g_press = {};
         g_lined = {};
         g_doubled = {};
+        g_ajar.clear();
         return;
     }
+    std::erase_if(g_ajar, [](const Ajar& a) { return !StillAjar(a); });
     if (g_press.on.comp) Answer(world, player, changing);
     Show(player, changing);
 }

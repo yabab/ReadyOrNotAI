@@ -17,6 +17,7 @@ namespace neoai::door {
 struct Offering {
     bool enabled = false;       // the feature and the master switch
     bool pressOpens = false;    // the game's own prompt is to open or peek, not to close
+    bool pulledAjar = false;    // the player's pull peek left it ajar: the press is to close it
     bool oneWay = false;        // the frame lets it swing one way only
     bool bandageDue = false;    // a hold of the key already dresses a wound
 };
@@ -48,6 +49,10 @@ Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds,
 // towards them. `before` and `after` are the target around the game's own call; a target it
 // left alone, or a closing one, is left as it is.
 float Towards(float before, float after);
+
+// Where a leaf standing ajar at `ajar` goes when it is pulled the rest of the way: the same way
+// round, as far as `full` degrees or `room` allow, and never back. A shut one stays shut.
+float Onward(float ajar, float full, float room);
 
 // ---- The leaf ------------------------------------------------------------------------------
 

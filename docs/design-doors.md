@@ -43,6 +43,10 @@ lines are then the game's.
   and translates it itself. It is put back as soon as you look away.
 * For the pull it has the game open or peek the door as for a press, then turns the target angle
   about before the leaf has moved. Sounds, traps, locks, wedges and what the AI hear are the game's.
+* A pull peek leaves the door ajar towards you, so the game words the spot in the middle of the
+  door **Close Door** (after a press peek it says Open Door there). The press stays the game's and
+  closes it; under it NeoAI offers **Hold to Pull Door Open**, which sends the leaf on the way it
+  already stands. This is for a door you pull peeked yourself, until it is shut or opened wide.
 * If you stand where the leaf will come, you first step back and aside (about 0.2 s), never round
   behind the door. If something is in your way, the door opens only as far as leaves you clear.
   `[Doors] StepBack=0`: you stay, and the door opens as far as there is room.
@@ -51,7 +55,7 @@ lines are then the game's.
 
 | Where | Why |
 | --- | --- |
-| The prompt says Close, or a second peek would shut the door | there is nothing to open |
+| The prompt says Close (but for a door you pull peeked), or a second peek would shut the door | there is nothing to open |
 | A one-way frame | the door cannot come towards you, or a press already brings it |
 | You are bleeding and have a bandage | a hold of the use key dresses the wound |
 | Locked (and known to be), wedged, broken | the game offers no Open either |

@@ -53,7 +53,7 @@ bool Crosses(const std::vector<Leaf>& leaves, const Vec3& from, const Vec3& to, 
 }  // namespace
 
 bool Offered(const Offering& o) {
-    return o.enabled && o.pressOpens && !o.oneWay && !o.bandageDue;
+    return o.enabled && (o.pressOpens || o.pulledAjar) && !o.oneWay && !o.bandageDue;
 }
 
 Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds, double now, const StrokeTimes& times) {
@@ -81,6 +81,11 @@ Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds,
 
 float Towards(float before, float after) {
     return after == before || after == 0 ? after : -after;
+}
+
+float Onward(float ajar, float full, float room) {
+    if (ajar == 0) return 0;
+    return std::copysign(std::max(std::fabs(ajar), std::min(std::fabs(full), room)), ajar);
 }
 
 Leaf MakeLeaf(const Vec3& hinge, const Vec3& middle, const Vec3& player) {
