@@ -44,10 +44,6 @@ auto Releasing(Heap& heap) {
     return [&heap](const void* memory) { heap.Release(memory); };
 }
 
-bool Everyone(const void*) {
-    return true;
-}
-
 // A record as the game would hold it: a door, the lists it owns and the door checker.
 Bytes Make(const Kind& kind, Heap& heap, int door, std::vector<const int*> officers, const int* checker = nullptr) {
     Bytes record{};
@@ -176,32 +172,108 @@ TEST(records, a_change_is_told_from_the_copy_it_was_made_from) {
     CHECK(heap.wrong == 0);
 }
 
-// Alpha and Bravo stack up at two doors, one order each. Each then finds their own door in the
-// team's place, whichever goes first.
-TEST(records, each_officers_order_is_kept_apart) {
-    Heap heap;
-    const Kind& kind = kKinds[1];
-    Bytes place{};  // the team's, in the manager
-    Bytes alpha{}, bravo{};
-    const auto order = [&](Bytes& own, int door, const int* officer) {
-        Drop(kind, place.data(), Releasing(heap));
-        place = Make(kind, heap, door, {officer});
-        Move(kind, place.data(), own.data());
-        Copy(kind, own.data(), place.data(), Everyone, Allocating(heap));
-    };
-    order(alpha, 103, &kAlpha);
-    order(bravo, 44, &kBravo);
-    for (const Bytes* own : {&alpha, &bravo}) {
-        Drop(kind, place.data(), Releasing(heap));
-        Copy(kind, own->data(), place.data(), Everyone, Allocating(heap));
-        CHECK(DoorOf(place) == (own == &alpha ? 103 : 44));
-        CHECK(Named(place, kind.lists[0]) == Named(*own, kind.lists[0]));
+namespace {
+
+// A squad manager as far as records need one: the maps filled for gold, red and blue, with a door
+// of its own in every record and the lists a record owns.
+struct Manager {
+    std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(0xC60, 0);
+
+    explicit Manager(Heap& heap) {
+        const std::uint8_t keys[kTeams] = {5, 1, 2};
+        const std::int32_t count = kTeams;
+        const auto fill = [&](const Kind& kind) {
+            for (int entry = 0; entry < kTeams; ++entry) bytes[kind.at + entry * kind.stride] = keys[entry];
+            std::memcpy(bytes.data() + CountAt(kind), &count, sizeof count);
+        };
+        int door = 1;
+        for (const Kind& kind : kKinds) {
+            fill(kind);
+            for (int entry = 0; entry < kTeams; ++entry) {
+                const Bytes record = Make(kind, heap, door++, {&kAlpha, &kBravo, &kCharlie}, &kAlpha);
+                std::memcpy(bytes.data() + RecordAt(kind, entry), record.data(), kind.size);
+            }
+        }
+        fill(kCurrent);
     }
+    std::uint8_t* Place(std::size_t k, std::uint8_t team) {
+        return bytes.data() + RecordAt(kKinds[k], EntryOf(kKinds[k], bytes.data(), team));
+    }
+    void Free(Heap& heap) {
+        for (std::size_t k = 0; k < kKinds.size(); ++k) {
+            for (int entry = 0; entry < kTeams; ++entry) {
+                Drop(kKinds[k], bytes.data() + RecordAt(kKinds[k], entry), Releasing(heap));
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// The rest of the team go on working from their records while one of them is told something else:
+// every byte, and every list, is what it was.
+TEST(records, an_order_to_one_leaves_the_teams_as_they_were) {
+    Heap heap;
+    Manager manager(heap);
+    std::uint8_t* const stack = manager.Place(1, 1);
+    std::memcpy(manager.bytes.data() + RecordAt(kCurrent, 1), &stack, sizeof stack);
+    const std::vector<std::uint8_t> before = manager.bytes;
+    const std::set<const void*> held = heap.held;
+
+    // Alpha and Bravo, both red, are each sent to a door of their own.
+    const auto order = [&](int door, const int* officer) {
+        const auto told = [&](const void* one) { return one == officer; };
+        Aside aside{};
+        CHECK(SetAside(manager.bytes.data(), 1, aside));
+        CHECK(aside.current == stack);
+        for (std::size_t k = 0; k < kKinds.size(); ++k) {
+            Copy(kKinds[k], aside.records[k].data(), aside.places[k], told, Allocating(heap));
+            CHECK(!Changed(kKinds[k], aside.places[k], aside.records[k].data(), told));
+        }
+        std::memcpy(aside.places[1] + kDoor, &door, sizeof door);  // what the order writes
+        std::uint8_t* const breach = aside.places[2];
+        std::memcpy(aside.currentAt, &breach, sizeof breach);
+        CHECK(Changed(kKinds[1], aside.places[1], aside.records[1].data(), told));
+        Bytes own{};
+        Move(kKinds[1], aside.places[1], own.data());
+        for (std::size_t k = 0; k < kKinds.size(); ++k) Drop(kKinds[k], aside.places[k], Releasing(heap));
+        PutBack(aside);
+        return own;
+    };
+    Bytes alpha = order(103, &kAlpha);
+    CHECK(manager.bytes == before);
+    Bytes bravo = order(44, &kBravo);
+    CHECK(manager.bytes == before);
+
     CHECK(DoorOf(alpha) == 103);
-    CHECK(Named(alpha, kind.lists[0]) == (std::vector<const void*>{&kAlpha}));
-    Drop(kind, place.data(), Releasing(heap));
-    Drop(kind, alpha.data(), Releasing(heap));
-    Drop(kind, bravo.data(), Releasing(heap));
+    CHECK(DoorOf(bravo) == 44);
+    CHECK(Named(alpha, kKinds[1].lists[0]) == (std::vector<const void*>{&kAlpha}));
+    CHECK(Named(bravo, kKinds[1].lists[0]) == (std::vector<const void*>{&kBravo}));
+    Drop(kKinds[1], alpha.data(), Releasing(heap));
+    Drop(kKinds[1], bravo.data(), Releasing(heap));
+    CHECK(heap.held == held);
+    manager.Free(heap);
+    CHECK(heap.held.empty());
+    CHECK(heap.wrong == 0);
+}
+
+// Red's order leaves gold's and blue's places alone.
+TEST(records, only_that_teams_places_are_set_aside) {
+    Heap heap;
+    Manager manager(heap);
+    Aside aside{};
+    CHECK(SetAside(manager.bytes.data(), 1, aside));
+    for (std::size_t k = 0; k < kKinds.size(); ++k) CHECK(aside.places[k] == manager.Place(k, 1));
+    CHECK(aside.currentAt == manager.bytes.data() + RecordAt(kCurrent, 1));
+    // What an order writes for another team stays.
+    const int door = 77;
+    std::memcpy(manager.Place(1, 5) + kDoor, &door, sizeof door);
+    PutBack(aside);
+    int gold = 0;
+    std::memcpy(&gold, manager.Place(1, 5) + kDoor, sizeof gold);
+    CHECK(gold == 77);
+    CHECK(!SetAside(manager.bytes.data(), 7, aside));  // no such team
+    manager.Free(heap);
     CHECK(heap.held.empty());
     CHECK(heap.wrong == 0);
 }

@@ -1,9 +1,9 @@
 // The game keeps what an order is about in one record per team and kind of order, in the squad
 // manager, and an officer's activity reads it there for as long as they follow the order
-// (docs/design.md, "SWAT orders"): an order to anyone writes over what the others are working
-// from. NeoAI makes it the officers' own instead. What an order wrote is moved into a record of
-// NeoAI's, read by those who were told; before an order, those being told have theirs copied
-// into the manager, where the game looks for it. The part that needs no engine.
+// (docs/design.md, "SWAT orders"): an order to one officer writes over what the rest of the team
+// are working from. A team's own orders are left to work that way. For an order to one officer the
+// team's records are set aside and put back after it, and what it wrote is moved into a record of
+// NeoAI's that only they read. The part that needs no engine.
 #pragma once
 
 #include <array>
@@ -137,6 +137,38 @@ bool Changed(const Kind& kind, const std::uint8_t* record, const std::uint8_t* f
         if (i != a.count) return true;
     }
     return false;
+}
+
+// One team's places in the manager, as they were when set aside: byte for byte, so its lists are
+// still those very lists.
+struct Aside {
+    std::array<std::uint8_t*, kKinds.size()> places;  // where the records lie
+    std::array<Bytes, kKinds.size()> records;
+    std::uint8_t* currentAt;  // where the team's current order is noted
+    std::uint8_t* current;
+};
+
+// False, with nothing to put back, while the manager has no entry for the team.
+inline bool SetAside(std::uint8_t* manager, std::uint8_t team, Aside& out) {
+    const int noted = EntryOf(kCurrent, manager, team);
+    if (noted < 0) return false;
+    for (std::size_t k = 0; k < kKinds.size(); ++k) {
+        const int entry = EntryOf(kKinds[k], manager, team);
+        if (entry < 0) return false;
+        out.places[k] = manager + RecordAt(kKinds[k], entry);
+        std::memcpy(out.records[k].data(), out.places[k], kKinds[k].size);
+    }
+    out.currentAt = manager + RecordAt(kCurrent, noted);
+    std::memcpy(&out.current, out.currentAt, sizeof out.current);
+    return true;
+}
+
+// Whatever the places hold by then must own no lists.
+inline void PutBack(const Aside& aside) {
+    for (std::size_t k = 0; k < kKinds.size(); ++k) {
+        std::memcpy(aside.places[k], aside.records[k].data(), kKinds[k].size);
+    }
+    std::memcpy(aside.currentAt, &aside.current, sizeof aside.current);
 }
 
 }  // namespace neoai::records

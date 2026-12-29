@@ -32,6 +32,7 @@
 #include "mind.h"
 #include "movement.h"
 #include "natives.h"
+#include "officers.h"
 #include "orders.h"
 #include "overlay.h"
 #include "parts.h"
@@ -557,6 +558,7 @@ void Frame() {
     g_roster.Refresh(world, now);
     g_live = true;
     orders::Frame(world, true);
+    officers::Frame(world);
     parts::Run(parts::Part::Doors, "the door prompt and press", [&] { doors::Frame(world, g_change); });
     const bool acting = g_change && Cfg().senses;
     if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again

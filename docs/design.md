@@ -828,33 +828,45 @@ on it. A command for one officer carries them in its `CommandTarget2`, which the
 leave empty and which travels with it into the queue. For the length of the call the list holds
 only that officer.
 
-**What an order is about is the officer's own** (`core/include/neoai/records.h`, `orders.cpp`).
-The manager keeps it per team (gold, red and blue): a record of each of four kinds, the team's
-plain data (`+0xA58`, `FSharedTeamData`), stack up (`+0x698`), breach and clear (`+0x2D8`) and fall
-in (`+0x8F0`), and at `+0xBA8` a pointer to the one the team is on. An order writes there and the
-officers' activities read it there (their `+0x248`), and the order functions look there to decide
-what is already done: breach and clear (`4E027E0`) takes those told for stacked only when the
-stack up record names its door and is the current one. So an order to one officer changed what
-the others were doing and what the game believed about them. Patching that case by case (setting
-records aside, copying them back) kept leaving cases over. Now nothing is read from the manager:
+**What an order is about** (`core/include/neoai/records.h`, `orders.cpp`). The manager keeps it per
+team (gold, red and blue): a record of each of four kinds, the team's plain data (`+0xA58`,
+`FSharedTeamData`), stack up (`+0x698`), breach and clear (`+0x2D8`) and fall in (`+0x8F0`), and at
+`+0xBA8` a pointer to the one the team is on. An order writes there, and the officers' activities
+read it there (their `+0x248`) and write there how far they have got: a team's breach is a set of
+steps that wait on one another through that one record. The order functions look there too, to decide
+what is already done: breach and clear (`4E027E0`) takes those told for stacked only when the stack
+up record names its door and is the current one.
 
-* Each officer has, for each team, the last record of each kind they were told and which one
-  they are on: what the game keeps for a team.
-* Before an order, the team's places are filled with those of the officers being told: of each
-  kind the one they have, if those who have one have the same, else the record as it was before
-  any order (and no current one, unless they are all on the same). Lists name only those told.
-* After it, whatever was written is moved into a record of NeoAI's, noted for those told, and
-  their activities are pointed at it, those that read their last one of that kind too (the game
-  would have had them read the record just written). Those not told keep theirs.
-  A team breach and clear keeps the pointer twice: at its `+0x248`, and again in a block of its
-  own (`+0x2C8`, filled by `4D85DA0` as the activity starts) that its steps read. Both are
-  pointed there, or the team writes one record and waits on the other, stacked at an open door.
-* A menu about someone is built with their records in the places, which are then put back.
+* **A team's order is the game's own doing**, on the manager's places and nothing of NeoAI's. For a
+  while every order was moved out into records of NeoAI's, the team's too. Teams then stayed stacked
+  at the door they had breached. What broke was not found: on paper every pointer was moved. So the
+  team's orders were taken out of it again. (Not yet seen in the game that this cures it.)
+* **An order to one officer has data of its own**, or it would write over what the others work from.
+  For its length the team's places are set aside byte for byte (the others' activities read them
+  there meanwhile) and filled with what that officer was last told on their own: of each kind their
+  record, else the team's, the lists naming only them. Whatever the order changed is moved into a
+  record of NeoAI's, noted for them, and their activities are pointed at it, those that read their
+  last one of that kind too (the game would have had them read the record just written). Then the
+  team's places are put back.
+* **Back to the team.** When a team's order takes such an officer, what was noted for them is dropped.
+* **Follow-ups** (`officers.cpp`) go the way of the order they follow from: apart when that was one
+  officer's, or when they go to some of a team while others still work from its places.
+* **A menu about one officer** with data of their own is built with it in the team's places, which
+  are then put back. A team's menu is built from the team's places as they are.
 
-It covers every order: the team's too, queued orders, and the game's follow-ups. Records are
-kept until the level ends. The game does not report a record's object references to its garbage
-collector (the class has no hook of its own), so these are no worse off than the game's.
-The two lists (`StackUpSortedSwat`, `ClearingSortedSwat`) are the only memory a record owns.
+A team breach and clear keeps the pointer twice: at its `+0x248`, and again in a block of its own
+(`+0x2C8`, filled by `4D85DA0` as the activity starts) that its steps read. Both are moved together.
+Records are kept until the level ends. The game does not report a record's object references to its
+garbage collector (the class has no hook of its own), so these are no worse off than the game's. The
+two lists (`StackUpSortedSwat`, `ClearingSortedSwat`) are the only memory a record owns.
+
+**The log of a breach.** With `[Debug] Log=1` each officer on a team's breach and clear has a line
+`Breach: ...` whenever anything about it changes, and every 5 s while nothing does: their stage and
+place in the stack, whether they are changing places and how far they have to go, the game's own
+answer to "may they clear" (`4D75E70`), and what it goes by. That answer is no while the door is
+still being opened or breached (`+0xE0`, `+0xE8` of the record), before the door counts as breached
+(flag `0x10` of `+0x11C`), while a scan is wanted (`+0x109`), while anyone under the order is
+changing places, and with a shield on the order (`+0xC0`) until they stand first in the stack.
 
 **Faults.** A crash-type error in this code, or in a game function it calls, switches off the
 order menus only, until the game is restarted: the hooks then pass straight through, the squad

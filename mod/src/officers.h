@@ -23,6 +23,9 @@ void InstallHooks();
 // command's.
 void Ordered(SDK::USWATManager* manager, SDK::ASWATCharacter* one, bool marked, SDK::ETeamType team, int type);
 
+// Once a frame, in a level NeoAI may change: the log of how a breach is getting on.
+void Frame(SDK::UWorld* world);
+
 // What the game is to take an order of type `type` as looking at: `looked` is its FHitResult.
 // For a Move To through an open doorway, `beyond` is filled with what lies behind the doorway
 // and returned in its place.

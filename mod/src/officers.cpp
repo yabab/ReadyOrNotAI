@@ -283,6 +283,7 @@ using ReadyFn = std::uint8_t(__fastcall*)(SDK::UBaseActivity* activity);
 using DoorFn = SDK::AActor*(__fastcall*)(const std::uint8_t* data);
 DoorFn g_doorOf = nullptr;  // the game's: the door an order's data is about
 ReadyFn g_canBreach = nullptr;
+ReadyFn g_canClear = nullptr;  // the game's: whether an officer may go from the breach to the clear
 
 // How far apart, on the level.
 float Apart(const SDK::AActor* a, const SDK::AActor* b) {
@@ -622,6 +623,9 @@ void InstallHooks() {
     if (!after || !traps) LogAlways("What follows from an order may reach officers it was not given to");
     g_doorOf = reinterpret_cast<DoorFn>(
         Code(0x4F1BBE0, "48 83 EC 28 48 83 C1 50 E8 ?? ?? ?? ?? 48 8B C8", "the door of an order"));
+    g_canClear = reinterpret_cast<ReadyFn>(
+        Code(0x4D75E70, "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0",
+             "the check before clearing"));
     if (!Hook(0x4D757B0, "40 55 53 56 57 48 8B EC 48 83 EC 68 48 8B F9 48 8B 89 ?? ?? ?? ??",
               reinterpret_cast<void*>(&CanBreachDetour), reinterpret_cast<void**>(&g_canBreach),
               "the check before going in")) {
@@ -707,6 +711,99 @@ OrderNumbers OrderOf(const SDK::UBaseActivity* activity) {
     return out;
 }
 
+// ---------------------------------------------------------------------------------------
+// How a breach is getting on, for the log
+//
+// The steps of a team's breach wait on one another through the order's data: whoever opens the
+// door, the shield who goes to the front, those still changing places. A line says all of it for an
+// officer when any of it changes, and every few seconds while it does not.
+
+constexpr ULONGLONG kBreachLook = 250, kBreachRepeat = 5000;  // ms
+
+const Officer* OfficerAt(const std::uint8_t* data, std::size_t at) {
+    const auto* officer = Read<const Officer*>(data, at);
+    return game::IsAlive(officer) ? officer : nullptr;
+}
+
+std::string NameAt(const std::uint8_t* data, std::size_t at) {
+    const auto* object = Read<const SDK::UObject*>(data, at);
+    return game::IsAlive(object) ? game::Name(object) : "-";
+}
+
+// `apart` gets how far they are from where the breach has them go, -1 for nowhere.
+std::string BreachState(const SDK::USWATManager* manager, SDK::UBaseActivity* activity, const Officer* officer,
+                        float& apart) {
+    const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
+    if (!data) return {};
+    int stage = -1;
+    if (const auto* machine = Read<const std::uint8_t*>(activity, 0x210)) {
+        if (const auto* state = Read<const std::uint8_t*>(machine, 0x38)) stage = Read<std::int32_t>(state, 0x68);
+    }
+    const neoai::Vec3 goal = game::ToCore(Read<SDK::FVector>(activity, kActivityGoal));
+    const neoai::Vec3 at = game::Location(officer);
+    const bool headed = goal.x != 0 || goal.y != 0;
+    apart = headed ? std::hypot(goal.x - at.x, goal.y - at.y) : -1.0f;
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(manager);
+    const bool teams = data >= bytes && data < bytes + 0xD18;
+    const auto* door = g_doorOf ? g_doorOf(data) : nullptr;
+    char text[640];
+    snprintf(text, sizeof text,
+             "stage %d, place %d%s, may clear %d; order %08x (%s) type %d, told %d, stacked %d, going in %d, scan %d, "
+             "flags %02x; door %s, being opened by %s, breached by %s; opens %s, breaches %s, scans %s, shield %s",
+             stage, Read<std::uint8_t>(activity, 0x240),
+             Read<std::uint8_t>(activity, 0x242) ? " (changing places)" : "",
+             g_canClear && game::IsAlive(door) ? g_canClear(activity) : -1, Read<std::uint32_t>(data, 0x08),
+             teams ? "the team's" : "their own", data[kOrderBreach], data[kOrderCount], Read<std::int32_t>(data, 0x70),
+             Read<std::int32_t>(data, 0x100), data[0x109], data[0x11C],
+             game::IsAlive(door) ? game::Name(door).c_str() : "-", NameAt(data, 0xE0).c_str(),
+             NameAt(data, 0xE8).c_str(), NameAt(data, 0xA8).c_str(), NameAt(data, 0xB0).c_str(),
+             NameAt(data, 0xB8).c_str(), NameAt(data, 0xC0).c_str());
+    return text;
+}
+
+void WatchBreach(SDK::UWorld* world) {
+    struct Said {
+        std::string state;
+        ULONGLONG when = 0;
+    };
+    static std::map<int, Said> said;  // by the officer's object index
+    SDK::USWATManager* manager = Manager(world);
+    if (!manager) return;
+    const ULONGLONG now = GetTickCount64();
+    for (Officer* officer : manager->SwatAI) {
+        if (!game::IsAlive(officer)) continue;
+        SDK::ASWATController* controller = Controller(officer);
+        SDK::UBaseActivity* activity = controller ? controller->CurrentActivity : nullptr;
+        if (!game::IsAlive(activity) || !game::IsA(activity, SDK::UTeamBreachAndClearActivity::StaticClass())) {
+            if (said.erase(officer->Index)) {
+                Log("Breach: %s is done with it, now on %s", game::Name(officer).c_str(),
+                    game::IsAlive(activity) ? game::ClassName(activity).c_str() : "nothing");
+            }
+            continue;
+        }
+        float apart = -1;
+        const std::string state = BreachState(manager, activity, officer, apart);
+        Said& last = said[officer->Index];
+        if (state == last.state && now - last.when < kBreachRepeat) continue;
+        Log("Breach: %s %s%.0f cm to go: %s", game::Name(officer).c_str(), state == last.state ? "still " : "", apart,
+            state.c_str());
+        last = {state, now};
+    }
+}
+
+void Frame(SDK::UWorld* world) {
+    static ULONGLONG next = 0;
+    static bool faulted = false;  // only a log: it stops, and nothing else does
+    if (faulted || GetTickCount64() < next || !Active()) return;
+    next = GetTickCount64() + kBreachLook;
+    __try {
+        WatchBreach(world);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        faulted = true;
+        Log("Breach: a fault while looking at one; not looked at again");
+    }
+}
+
 std::vector<std::string> Report(SDK::UWorld* world) {
     std::vector<std::string> out;
     SDK::USWATManager* manager = Manager(world);
@@ -723,8 +820,8 @@ std::vector<std::string> Report(SDK::UWorld* world) {
             goal = Where(VectorAt(activity, kActivityGoal));
             if (game::IsA(activity, SDK::UTeamBaseActivity::StaticClass())) {
                 const auto* data = Read<const std::uint8_t*>(activity, kActivityTeamState);
-                // Order data is moved out of the manager as an order is given (orders.cpp): "team"
-                // is one that has not been yet.
+                // "team": the order is their team's, and its data in the manager. "own": it was given
+                // to them, or to some of the team, and has data of its own (orders.cpp).
                 if (data) state = data >= bytes && data < bytes + 0xD18 ? "team" : "own";
             }
         }
