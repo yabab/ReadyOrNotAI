@@ -442,6 +442,23 @@ try {
         $now = Get-Door $a.Id; Show-Door 'after a peek press' $now
         $peek = [math]::Abs([double]$now.yaw)
         Assert-That ((Get-Swung $now) -eq -1 -and $peek -lt 45) 'a press peeks it away from the player'
+        # In the middle of a peek the game says Open, and the hold closes.
+        $now = Stand $a.Id $a.Side 110 'open'
+        Show-Door 'at the middle of a peek' $now
+        Assert-That ($now.offered -eq '1' -and (Test-Line $now 'close_door')) `
+            "in the middle of a peek the hold offered is Close ($($now.drawn))"
+        Save-Screen 'b2-middle-of-peek'
+        Send-Hold $key
+        $now = Get-Door $a.Id; Show-Door 'after a hold in the middle of the peek' $now
+        Assert-That ((Get-Swung $now) -eq 0) 'and a hold there closes it'
+        $now = Look $a.Id 'open'
+        Assert-That ($now.offered -eq '1' -and (Test-Line $now 'pull_door_open')) `
+            "after which the line is the pull again ($($now.drawn))"
+        $now = Stand $a.Id $a.Side 100 'peek'
+        Send-Press $key
+        [void](Stand $a.Id $a.Side 110 'open')
+        Send-Press $key
+        Assert-That ([math]::Abs([double](Get-Door $a.Id).yaw) -gt 45) 'and a press there opens it, as ever'
         Reset-Door $a.Id
         $now = Stand $a.Id $a.Side 100 'peek'
         Send-Hold $key

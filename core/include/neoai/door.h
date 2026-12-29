@@ -18,10 +18,11 @@ struct Offering {
     bool enabled = false;       // the feature and the master switch
     bool pressOpens = false;    // the game's own prompt is to open or peek, not to close
     bool pulledAjar = false;    // the player's pull peek left it ajar: the press is to close it
+    bool pushedAjar = false;    // ajar away from the player, the press to open it: the hold closes it
     bool oneWay = false;        // the frame lets it swing one way only
     bool bandageDue = false;    // a hold of the key already dresses a wound
 };
-// Whether the hold that pulls is on offer.
+// Whether a hold is on offer: it pulls the door, or closes a pushedAjar one.
 bool Offered(const Offering& offering);
 
 // Where one use of the key stands while the mod answers it. A press shorter than the hold is done

@@ -53,7 +53,8 @@ bool Crosses(const std::vector<Leaf>& leaves, const Vec3& from, const Vec3& to, 
 }  // namespace
 
 bool Offered(const Offering& o) {
-    return o.enabled && (o.pressOpens || o.pulledAjar) && !o.oneWay && !o.bandageDue;
+    // Closing needs no side the door can swing to, pulling does.
+    return o.enabled && !o.bandageDue && (o.pushedAjar || ((o.pressOpens || o.pulledAjar) && !o.oneWay));
 }
 
 Use StrokeStep(Stroke& stroke, bool keyDown, bool stillThere, float heldSeconds, double now, const StrokeTimes& times) {

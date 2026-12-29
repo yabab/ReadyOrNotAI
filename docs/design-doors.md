@@ -1,8 +1,9 @@
 # Design: pulling a door towards you
 
 A **press** of the use key is the game's own: it opens or peeks a door away from you, or closes it.
-A **hold** opens or peeks it **towards** you. The hold has its own line in the game's prompt, worded
-as the game words its own holds: "Hold <key> to Pull Door Open" at the handle and "Hold <key> to
+A **hold** opens or peeks it **towards** you, or, in the middle of a door that stands peeked away
+from you, **closes** it. The hold has its own line in the game's prompt, worded as the game words
+its own holds: "Hold <key> to Pull Door Open" or "Close Door" at the handle and "Hold <key> to
 Pull Door Ajar" at the panel, with whatever key you have bound. A **double tap** checks the lock
 where the game offers **Check Lock**, which is a hold without this, and its line says so.
 
@@ -47,6 +48,9 @@ lines are then the game's.
   door **Close Door** (after a press peek it says Open Door there). The press stays the game's and
   closes it; under it NeoAI offers **Hold to Pull Door Open**, which sends the leaf on the way it
   already stands. This is for a door you pull peeked yourself, until it is shut or opened wide.
+* The other way about, at a door standing ajar away from you the game's press there is **Open
+  Door** and it has no Close, so the hold is **Close Door**, the game's own closing. Whoever left
+  it so: your peek, an officer's, or the level. One-way frames too.
 * If you stand where the leaf will come, you first step back and aside (about 0.2 s), never round
   behind the door. If something is in your way, the door opens only as far as leaves you clear.
   `[Doors] StepBack=0`: you stay, and the door opens as far as there is room.
@@ -56,7 +60,7 @@ lines are then the game's.
 | Where | Why |
 | --- | --- |
 | The prompt says Close (but for a door you pull peeked), or a second peek would shut the door | there is nothing to open |
-| A one-way frame | the door cannot come towards you, or a press already brings it |
+| A one-way frame (the pull; an ajar one still closes) | the door cannot come towards you, or a press already brings it |
 | You are bleeding and have a bandage | a hold of the use key dresses the wound |
 | Locked (and known to be), wedged, broken | the game offers no Open either |
 

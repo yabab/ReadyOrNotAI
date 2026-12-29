@@ -382,7 +382,9 @@ of it, posting your bound keys to the game's window only; to look for yourself:
    `Double tap <key> to Check Lock`. Tap twice: the handle is tried and the door does not move.
    Tap once: it peeks, a quarter of a second after the key comes up. If your double taps come out
    as peeks, raise `[Doors] DoubleTapSeconds`.
-3. Listen and watch: does the step back feel right, and do the handle and your hands look right
+3. Peek a shut door with a tap, then look at its handle: `Open`, and `Hold <key> to Close Door`.
+   Hold: it shuts. Peek it again and tap at the handle: it opens.
+4. Listen and watch: does the step back feel right, and do the handle and your hands look right
    as the door comes? (The game's own animation is for pushing.)
 
 If the line vanishes and the log says `The doors part of NeoAI is off`, the mod hit an error and

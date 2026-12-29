@@ -55,6 +55,19 @@ TEST(door, a_door_pulled_ajar_keeps_the_hold_and_goes_on_the_same_way) {
     CHECK(Onward(0, 90, 90) == 0);    // the other leaf of a pair, never pulled
 }
 
+TEST(door, a_door_ajar_away_offers_the_hold_that_closes_it) {
+    Offering o = Ordinary();  // the prompt is Open
+    o.pushedAjar = true;
+    CHECK(Offered(o));
+    o.oneWay = true;  // no pull there, but it closes all the same
+    CHECK(Offered(o));
+    o.bandageDue = true;
+    CHECK(!Offered(o));
+    o.bandageDue = false;
+    o.enabled = false;
+    CHECK(!Offered(o));
+}
+
 namespace {
 
 // One step of a stroke taken afresh, where a double tap means nothing.

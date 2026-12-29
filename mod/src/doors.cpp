@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <unordered_set>
 #include <vector>
 
 #include <neoai/door.h>
@@ -27,6 +28,7 @@ constexpr float kMargin = 10.0f;
 constexpr float kFarthestStep = 200.0f;  // cm
 constexpr float kStepSpeed = 350.0f;     // cm/s, a quick step back
 constexpr float kShortestStep = 0.15f;   // s
+constexpr float kShut = 0.5f;            // degrees: a leaf no further round than this is shut
 
 // A door's open or peek spot.
 struct Spot {
@@ -72,6 +74,7 @@ Press g_press;
 std::vector<Ajar> g_ajar;
 Kept g_lined;    // the spot whose fourth line is on show
 Kept g_doubled;  // the panel whose Check Lock line says a double tap
+std::unordered_set<const void*> g_closeWorded;  // the spots whose fourth line says Close Door
 
 SDK::APlayerCharacter* Player(SDK::UWorld* world) {
     SDK::APawn* pawn = world ? SDK::UGameplayStatics::GetPlayerPawn(world, 0) : nullptr;
@@ -172,6 +175,9 @@ neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool
         // Pulled ajar, the press closes it as the game has it and the hold opens it the rest of
         // the way. From the other side the prompt is Open, and the pull is the ordinary one.
         o.pulledAjar = opens && closes && PulledAjar(spot);
+        // Ajar away from them, as a peek leaves it: the game has Open to give and no Close.
+        o.pushedAjar = o.pressOpens && (std::fabs(Target(door)) > kShut ||
+                                        (other && std::fabs(Target(other)) > kShut));
     }
     return o;
 }
@@ -315,6 +321,25 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
     }
 }
 
+// The game's own closing, as the player's. The leaf comes no nearer than its frame, so there
+// is nothing to step out of.
+void Shut(const Spot& spot, SDK::APlayerCharacter* player) {
+    for (SDK::ADoor* leaf : {spot.door, Other(spot)}) {
+        if (!leaf || std::fabs(Target(leaf)) <= kShut) continue;
+        struct Call {
+            SDK::ADoor* door;
+            SDK::APlayerCharacter* by;
+        } call{leaf, player};
+        AsTheGame(
+            [](void* context) {
+                auto* c = static_cast<Call*>(context);
+                c->door->CloseDoor(c->by, false, true);
+            },
+            &call);
+        Log("Doors: %s closed from ajar", game::Name(leaf).c_str());
+    }
+}
+
 // The hold has been long enough: out of the leaf's way first, then the pull.
 void Begin(SDK::UWorld* world, const Spot& spot, SDK::APlayerCharacter* player) {
     const neoai::Vec3 at = game::Location(player);
@@ -348,7 +373,10 @@ void Step(SDK::UWorld* world, SDK::APlayerCharacter* player) {
     player->K2_AddActorWorldOffset(game::ToGame(by), true, &hit, false);
     if (share < 1.0f) return;
     Spot spot;
-    if (SpotOf(g_press.on.comp, spot) && Offered(Read(spot, player, true))) Pull(spot, player);
+    if (SpotOf(g_press.on.comp, spot)) {
+        const neoai::door::Offering o = Read(spot, player, true);
+        if (Offered(o) && !o.pushedAjar) Pull(spot, player);
+    }
     g_press = {};
 }
 
@@ -365,12 +393,13 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
     const Config& cfg = Cfg();
     const neoai::door::StrokeTimes times{cfg.doorHoldSeconds, g_press.checks ? cfg.doorTapSeconds : 0.0f};
     const float held = player->HoldingUseTime;
-    const bool offered = Offered(Read(spot, player, changing));
+    const neoai::door::Offering offering = Read(spot, player, changing);
+    const bool offered = Offered(offering);
     const bool first = !g_press.stroke.released;
     switch (neoai::door::StrokeStep(g_press.stroke, player->bHoldingUse, player->LastInteractableComponent == spot.comp,
                                     held, game::Time(world), times)) {
         case neoai::door::Use::Waiting:
-            // The ring fills towards the pull only: a second tap is not a hold.
+            // The ring fills towards the hold only: a second tap is not one.
             g_press.fill = offered && first && player->bHoldingUse ? std::clamp(held / times.hold, 0.0f, 1.0f) : 0.0f;
             if (offered) spot.comp->CurrentProgress = g_press.fill;
             return;
@@ -383,8 +412,12 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
         case neoai::door::Use::Hold:
             g_press.fill = 0;
             spot.comp->CurrentProgress = 0;
-            // No pull here (a one-way frame, say), switched off, or the door taken in hand by
-            // another since: the press it was.
+            // No hold of ours here (a one-way frame, say), switched off, or the door taken in
+            // hand by another since: the press it was.
+            if (offered && offering.pushedAjar) {
+                Shut(spot, player);
+                break;
+            }
             if (offered) {
                 Begin(world, spot, player);
                 return;
@@ -401,18 +434,24 @@ void Answer(SDK::UWorld* world, SDK::APlayerCharacter* player, bool changing) {
     g_press = {};
 }
 
-// The line's own words, written once: the component owns the text from then on. The game
-// puts "HOLD <key> TO" in front, with the key the player has bound, as for its own lines.
-void Write(const Spot& spot) {
+// The line's own words, written when they change: the component owns the text from then on.
+// The game puts "HOLD <key> TO" in front, with the key the player has bound, as for its own
+// lines. False when a line already worded now says something else.
+bool Write(const Spot& spot, bool closes) {
     SDK::FPlayerActionPromptSlot& slot = spot.comp->ActionSlot4;
-    if (!slot.InputActionName.IsNone()) return;
+    const bool written = !slot.InputActionName.IsNone();
+    if (written && g_closeWorded.contains(spot.comp) == closes) return true;
+    // The strings are made by the game, which will free what the component holds with it.
+    slot.ActionText = SDK::UKismetTextLibrary::Conv_StringToText(
+        SDK::FString(closes ? L"Close Door" : spot.peek ? L"Pull Door Ajar" : L"Pull Door Open"));
+    if (closes) g_closeWorded.insert(spot.comp);
+    else g_closeWorded.erase(spot.comp);
+    if (written) return false;
     const SDK::FPlayerActionPromptSlot& press = spot.peek ? spot.comp->ActionSlot1 : spot.comp->ActionSlot2;
     slot.InputActionName = game::MakeName(L"Use");
     slot.InputEvent = SDK::EInputEvent::IE_Repeat;
-    // Both strings are made by the game, which will free them with the component.
-    slot.ActionText = SDK::UKismetTextLibrary::Conv_StringToText(
-        SDK::FString(spot.peek ? L"Pull Door Ajar" : L"Pull Door Open"));
     slot.ColorLabel = SDK::UKismetStringLibrary::Concat_StrStr(press.ColorLabel, SDK::FString(L""));
+    return true;
 }
 
 // What the prompt's second or fourth line shows: markup taken out, spaces as underscores, "-"
@@ -456,12 +495,14 @@ void Show(SDK::APlayerCharacter* player, bool changing) {
         g_lined = {};
     }
     if (!looked) return;
-    const bool offered = Offered(Read(spot, player, changing));
-    if (offered) {
-        Write(spot);
+    const neoai::door::Offering o = Read(spot, player, changing);
+    bool show = Offered(o);
+    if (show) {
+        // New words go up a frame later, so that the prompt draws the line afresh.
+        show = Write(spot, o.pushedAjar);
         g_lined.Keep(spot.comp);
     }
-    if (g_lined.comp == spot.comp) spot.comp->ActionSlot4.bCondition = offered;
+    if (g_lined.comp == spot.comp) spot.comp->ActionSlot4.bCondition = show;
 }
 
 }  // namespace
