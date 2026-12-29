@@ -43,6 +43,11 @@ bool OwnsLine(const void* prompt);
 bool OnEvent(Event event, const SDK::UObject* object, void* params);
 // An AI is about to pull the trigger. Returns true to keep its finger off it.
 bool HoldTrigger(fire::Pull& pull);
+// Whether NeoAI's trigger is the one that fires for this shooter, so that the game's pull only
+// says whom it would shoot. Notes it.
+bool Takes(const fire::Pull& pull);
+// fire::Chamber for an owned pull.
+SDK::ABaseMagazineWeapon* Chamber(const fire::Pull& pull);
 // The game's trigger function has returned from a pull NeoAI is following.
 void AfterPull(fire::Pull& pull);
 // Once a frame, from the game's own tick: the rounds of running bursts that are ready to

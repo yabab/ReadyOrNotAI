@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "neoai/core.h"
+#include "neoai/resolve.h"
 
 namespace neoai {
 
@@ -29,8 +30,10 @@ struct Trouble {
     Vec3 where;            // where the latest sounded to be
     int episode = 0;       // 0: nothing heard yet
 };
-// Takes note of a noise. True when it starts an episode.
+// Takes note of a noise. True when it starts an episode: the first after `quietSeconds` of
+// nothing (without it, the ambush's own quiet_seconds).
 bool NoteTrouble(Trouble& trouble, const Vec3& where, double now);
+bool NoteTrouble(Trouble& trouble, const Vec3& where, double now, float quietSeconds);
 
 struct AmbushInput {
     Skill skill = Skill::Amateur;
@@ -73,6 +76,17 @@ struct AmbushSpot {
 };
 // The higher the better; negative: will not do.
 float AmbushSpotScore(const AmbushSpot& spot);
+
+// How long, s, someone who was waiting for this may dither once the enemy is in view before
+// they are made to act. Negative: as long as the game lets them (CASUAL).
+
+// s from seeing an enemy to opening on them, lying in wait or not: the game's own spread
+// ([trigger]) cut short at the difficulty's longest. The same for one suspect and occasion.
+float OpeningDelay(Difficulty difficulty, std::uint64_t seed, int sighting);
+
+// Whether someone who hears running close by stops and braces for whoever it is, this
+// episode. Numbers: Tuning::brace, under [brace].
+bool BracesForRunner(Difficulty difficulty, std::uint64_t seed, int episode);
 
 // Whether they stop waiting: nothing has been heard for long enough.
 bool AmbushStale(const Trouble& trouble, double heldSince, double now);

@@ -695,6 +695,31 @@ void Frame() {
     }
 }
 
+namespace {
+
+// Whether NeoAI's trigger is in charge at all: it needs the discipline and the aim it fires by.
+bool Owning() {
+    return g_change && Cfg().ownTrigger && Cfg().fireDiscipline && Cfg().aimModel && TriggerOwnable() &&
+           parts::On(parts::Part::Trigger);
+}
+
+}  // namespace
+
+bool Takes(const fire::Pull& pull) {
+    SDK::UWorld* world = Live();
+    if (!world || !Owning()) return false;
+    Agent* agent = g_roster.Find(pull.shooter);
+    const Agent* victim = g_roster.Find(pull.target);
+    if (!agent || !agent->ai || !victim) return false;
+    if (agent->role != neoai::Role::Suspect && agent->role != neoai::Role::Swat) return false;
+    fire::GameAsks(*agent, *victim, game::Time(world));
+    return true;
+}
+
+SDK::ABaseMagazineWeapon* Chamber(const fire::Pull& pull) {
+    return Live() ? fire::Chamber(g_roster, pull) : nullptr;
+}
+
 bool HoldTrigger(fire::Pull& pull) {
     const perf::Scope timed;
     if (!g_live) return false;
@@ -813,8 +838,10 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
     const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;
-    const bool lying = Cfg().ambush && Cfg().vetoStockMoves && SensesHooked() && move != tactics::Move::Other;
-    if (!suspects && !lying && !Cfg().civilians) return true;
+    const bool waiters = (Cfg().ambush || Cfg().brace) && Cfg().vetoStockMoves && SensesHooked();
+    const bool lying = waiters && move != tactics::Move::Other;
+    const bool dithering = waiters && resolve::Hesitation(action);
+    if (!suspects && !lying && !dithering && !Cfg().civilians) return true;
     SDK::UWorld* world = Live();
     if (!world) return true;
     const perf::Scope timed;
@@ -829,6 +856,7 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
         if (type && neoai::names::Has(game::Name(type), "KickDoor")) return false;
     }
     if (lying && !ambush::ActionWanted(*self, move)) return false;
+    if (dithering && !ambush::MayHesitate(*self, game::Time(world))) return false;
     return !suspects || tactics::ActionWanted(*self, move, game::Time(world));
 }
 
@@ -877,7 +905,7 @@ int GameTick(fire::Due* out, int capacity) {
     if (!world || world != g_world) return 0;
     movement::Tick(g_roster);  // before the stage, whose holds win
     stage::Tick(world, g_roster, game::Time(world));
-    return fire::DueRounds(g_roster, game::Time(world), g_change, out, capacity);
+    return fire::DueRounds(world, g_roster, game::Time(world), g_change, Owning(), out, capacity);
 }
 
 bool OnEvent(Event event, const SDK::UObject* object, void* params) {

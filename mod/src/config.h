@@ -27,6 +27,7 @@ struct Config {
     bool fireDiscipline = true;
     bool aimModel = true;
     bool fireModes = true;        // burst and automatic fire when the odds call for it
+    bool ownTrigger = true;       // NeoAI fires for suspects and officers; the game's pulls only say at whom
     bool lean = true;             // free lean in six directions for every AI
     bool placement = true;        // AI pick spots and leans from which to watch and shoot
     bool senses = true;           // AI target and move on what they saw and heard, not on the truth
@@ -39,6 +40,7 @@ struct Config {
     bool company = true;          // others of their side about calm them and lift their morale
     bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
+    bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
     bool officerAmmo = true;      // officers' reloads use up what they carry
 

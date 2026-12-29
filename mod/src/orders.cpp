@@ -138,6 +138,7 @@ struct Functions {
     SDK::UObject*(__fastcall* weakGet)(const void* weak);  // FWeakObjectPtr::Get, reads 8 bytes
     void(__fastcall* equipSpecific)(void* activity, SDK::ABaseItem* item);
     SDK::FText*(__fastcall* characterName)(const Officer* officer, SDK::FText* out);  // the last name
+    void(__fastcall* buildQueued)(void* widget, Array* out);  // the page of Execute and Cancel
 } g_game{};
 
 using SetPageFn = void(__fastcall*)(void* widget, Array* page, std::uint8_t context);
@@ -150,6 +151,8 @@ using DoCommandFn = std::uint64_t(__fastcall*)(void* widget, Command* command, s
 using SelectFn = void(__fastcall*)(void* player);
 using EquipWeaponFn = std::uint64_t(__fastcall*)(void* activity);
 using EquipItemFn = std::uint64_t(__fastcall*)(void* activity, std::uint8_t category);
+using QueueFn = void(__fastcall*)(void* widget, Command* command);
+using QueuedForFn = std::uint8_t(__fastcall*)(const void* manager, std::uint8_t position);
 
 SetPageFn g_setPage = nullptr;
 TickFn g_tick = nullptr;
@@ -162,6 +165,8 @@ void* g_selectAt[3] = {};  // red, blue, gold: called for the test stage, as the
 void* g_keyAt = nullptr;
 EquipWeaponFn g_equipWeapon = nullptr;
 EquipItemFn g_equipItem = nullptr;
+QueueFn g_queue = nullptr;
+QueuedForFn g_queuedFor = nullptr;
 bool g_ready = false;
 
 // ---------------------------------------------------------------------------------------
@@ -191,6 +196,21 @@ struct alignas(16) OwnRecord {
 };
 std::map<std::tuple<int, int, int>, OwnRecord> g_ownRecords;  // officer, kind, team
 std::map<std::string, SDK::FText> g_texts;
+
+// An officer's own waiting order. The game holds one for each team, in a map on the squad
+// manager. Each officer has such a map too, put in the manager's place while the game queues,
+// carries out or drops an order of theirs: the game's own code then works on theirs alone.
+constexpr std::size_t kQueueMap = 0x50;  // TMap<ETeamType, FQueuedSwatCommand>
+static_assert(sizeof(SDK::USWATManager::QueuedSwatCommandMap) == kQueueMap);
+constexpr std::size_t kQueueElement = 0x158, kQueuedType = 0x38;
+constexpr int kExecute = 0x66, kCancel = 0x67;
+struct alignas(8) Waiting {
+    std::array<std::uint8_t, kQueueMap> map;
+    Ref officer;
+};
+std::map<int, Waiting> g_waiting;       // by the officer's object index
+const void* g_waitingOn = nullptr;      // the squad manager they are with: a new level, another
+const Officer* g_queueOwner = nullptr;  // whose map is in the manager's place
 
 // ---------------------------------------------------------------------------------------
 // Faults
@@ -709,6 +729,84 @@ void Only(SDK::USWATManager* manager, Officer* officer, Widget* widget, Body&& b
 }
 
 // ---------------------------------------------------------------------------------------
+// An officer's waiting order
+
+// Whether a queue map has anything in it: slots used, less those freed.
+bool Holds(const std::uint8_t* map) {
+    std::int32_t slots, freed;
+    std::memcpy(&slots, map + 0x08, sizeof slots);
+    std::memcpy(&freed, map + 0x34, sizeof freed);
+    return slots > freed;
+}
+
+// The command type of what it holds: of the first slot whose allocation bit is set.
+std::uint8_t WaitingType(const std::uint8_t* map) {
+    const std::uint8_t* data;
+    const std::uint32_t* bits;
+    std::int32_t slots;
+    std::memcpy(&data, map, sizeof data);
+    std::memcpy(&slots, map + 0x08, sizeof slots);
+    std::memcpy(&bits, map + 0x20, sizeof bits);
+    if (!bits) bits = reinterpret_cast<const std::uint32_t*>(map + 0x10);  // still in the map itself
+    for (int i = 0; i < slots; ++i) {
+        if (bits[i / 32] >> (i % 32) & 1) return data[i * kQueueElement + kQueuedType];
+    }
+    return 0;
+}
+
+// The officer's map, made empty if they have none yet.
+Waiting& WaitingOf(SDK::USWATManager* manager, Officer* officer) {
+    if (g_waitingOn != manager) {
+        g_waiting.clear();
+        g_waitingOn = manager;
+    }
+    Waiting& own = g_waiting[officer->Index];
+    if (own.officer.Get<Officer>() != officer) {
+        // As the game makes an empty one: room for 128 allocation bits, no freed slot.
+        const std::int32_t bits = 128, none = -1;
+        own.map = {};
+        std::memcpy(own.map.data() + 0x2C, &bits, sizeof bits);
+        std::memcpy(own.map.data() + 0x30, &none, sizeof none);
+        own.officer.Set(officer);
+    }
+    return own;
+}
+
+bool HasWaiting(const SDK::USWATManager* manager, const Officer* officer) {
+    if (!manager || !officer || g_waitingOn != manager) return false;
+    const auto found = g_waiting.find(officer->Index);
+    return found != g_waiting.end() && found->second.officer.Get<Officer>() == officer &&
+           Holds(found->second.map.data());
+}
+
+// Runs `body` with the officer's map where the game looks for the teams', and their team as
+// the one picked: the game keeps an order under the picked team.
+void WithQueueOf(SDK::USWATManager* manager, Officer* officer, Widget* widget, void (*body)(void*), void* context) {
+    Waiting& own = WaitingOf(manager, officer);
+    auto* map = reinterpret_cast<std::uint8_t*>(&manager->QueuedSwatCommandMap);
+    const SDK::ETeamType team = widget->ActiveTeamType;
+    const SDK::ETeamType theirs = OnRed(officer) ? SDK::ETeamType::TT_SERT_RED : SDK::ETeamType::TT_SERT_BLUE;
+    bool swapped = false;
+    __try {
+        std::swap_ranges(map, map + kQueueMap, own.map.data());
+        swapped = true;
+        g_queueOwner = officer;
+        widget->ActiveTeamType = theirs;
+        body(context);
+    } __finally {
+        if (swapped) std::swap_ranges(map, map + kQueueMap, own.map.data());
+        g_queueOwner = nullptr;
+        widget->ActiveTeamType = team;
+    }
+}
+
+template <class Body>
+void WithQueue(SDK::USWATManager* manager, Officer* officer, Widget* widget, Body&& body) {
+    using Type = std::remove_reference_t<Body>;
+    WithQueueOf(manager, officer, widget, [](void* context) { (*static_cast<Type*>(context))(); }, &body);
+}
+
+// ---------------------------------------------------------------------------------------
 // Pages
 
 Command* Append(Array& list) {
@@ -878,10 +976,6 @@ void Arrange(Page& page) {
         g_menu = {};
         g_menu.widget.Set(widget);
     }
-    if (page.context == 1) {  // Execute and Cancel: nothing to change
-        g_menu.pages.Show(false);
-        return;
-    }
     Step("menu page: the squad");
     SDK::USWATManager* manager = Manager();
     if (!manager) return;
@@ -894,6 +988,27 @@ void Arrange(Page& page) {
     if (g_menu.member.object && (!AsOfficer(member, squad) || widget->ActiveTeamType != g_menu.team)) {
         g_menu.member = {};  // they fell, or another team was picked
         member = nullptr;
+    }
+    // One officer's own waiting order shows as a team's does: Execute and Cancel, no more.
+    Officer* holder = member ? member : page.context == 2 ? looked : nullptr;
+    if (holder && HasWaiting(manager, holder)) {
+        Step("menu page: the officer's waiting order");
+        g_menu.title = core::MemberTitle(Member(holder), LastName(holder));
+        g_menu.pages.Show(false);
+        Array fresh;
+        WithQueue(manager, holder, widget, [&] { g_game.buildQueued(widget, &fresh); });
+        Mark(fresh, holder);
+        Replace(*page.list, fresh);
+        page.context = 1;
+        return;
+    }
+    // Execute and Cancel are the team's. The game builds them, and nothing else, whenever the
+    // team picked has an order waiting, so also over one officer's menu: theirs stays theirs.
+    const bool waiting = page.context == 1;
+    if (waiting && !member) {
+        g_menu.title.clear();
+        g_menu.pages.Show(false);
+        return;
     }
 
     // A menu about one officer, by their key or by looking at them, is headed by them.
@@ -908,7 +1023,7 @@ void Arrange(Page& page) {
         if (g_menu.pages.Show(contextual) || !contextual) {
             Array fresh = MemberPage(widget, member, manager);
             Replace(*page.list, fresh);
-            if (contextual) page.context = 0;
+            if (contextual || waiting) page.context = 0;
         } else {
             Mark(*page.list, member);
         }
@@ -939,7 +1054,9 @@ bool Closed(void* widget) {
 void __fastcall SetPageDetour(void* widget, Array* list, std::uint8_t context) {
     std::uint8_t shown = context;
     bool ours = false;
-    if (Active() && widget && list) {
+    // With an officer's map in place the game may rebuild the page: that one is left as it is,
+    // and QueueDetour builds it again afterwards.
+    if (Active() && widget && list && !g_queueOwner) {
         // Arranged on a copy, so that a fault leaves the game its own page to show.
         Guarded([&] {
             if (Closed(widget)) return;
@@ -1156,18 +1273,34 @@ void PaintFlash(Widget* widget) {
 // theirs, whether or not it is marked.
 void Record(const Order& order) {
     Officer* one = order.officer;
+    // What a queued order sends ahead of itself is for the officer it waits for, alone.
+    const bool marked = one || g_queueOwner;
+    if (!one) one = const_cast<Officer*>(g_queueOwner);
     if (!one && g_menu.widget.object == order.widget) one = g_menu.member.Get<Officer>();
-    officers::Ordered(order.manager, one, order.officer != nullptr, order.widget->ActiveTeamType,
+    officers::Ordered(order.manager, one, marked, order.widget->ActiveTeamType,
                       static_cast<int>(order.command->CommandType));
 }
 
 std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_t queued, std::uint8_t extra) {
     Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false, false};
+    Officer* own = nullptr;  // whose waiting order an Execute or Cancel is about
     if (Active() && widget && command) {
         Guarded([&] {
             NewPress("order given");
             Weigh(order);
-            if (!order.done && !queued && order.manager && !g_restricting) Record(order);
+            const int type = static_cast<int>(command->CommandType);
+            if (!order.done && order.officer && (type == kExecute || type == kCancel)) {
+                // From one officer's page, so about their order: with none waiting it would be
+                // taken for their team's, and is dropped.
+                if (HasWaiting(order.manager, order.officer)) {
+                    own = order.officer;
+                    Log("Order: %s %s", Codename(own), type == kExecute ? "carries out what waited" : "drops it");
+                } else {
+                    order.done = true;
+                }
+                order.officer = nullptr;  // a squad of one is DoCommand's to arrange
+            }
+            if (!order.done && !own && !queued && order.manager && (!g_restricting || g_queueOwner)) Record(order);
         });
         // After a fault it is not known whom it was for: nobody gets it.
         order.done = order.done || g_off;
@@ -1180,7 +1313,12 @@ std::uint64_t __fastcall IssueDetour(void* widget, Command* command, std::uint8_
         return 0;
     }
     std::uint64_t result = 0;
-    if (!order.officer) {
+    if (own) {
+        Shielded([&] {
+            Step("order given: an officer's waiting one");
+            WithQueue(order.manager, own, order.widget, [&] { result = g_issue(widget, command, queued, extra); });
+        });
+    } else if (!order.officer) {
         result = g_issue(widget, command, queued, extra);
     } else {
         Shielded([&] {
@@ -1209,7 +1347,8 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
             WeighCommand(order);
             // A queued order takes them when it is carried out, not when it is given.
             if (fromQueue && order.manager && !g_restricting) {
-                officers::Ordered(order.manager, order.officer, order.officer != nullptr,
+                Officer* one = order.officer ? order.officer : const_cast<Officer*>(g_queueOwner);
+                officers::Ordered(order.manager, one, order.officer != nullptr,
                                   static_cast<SDK::ETeamType>(team), static_cast<int>(command->CommandType));
             }
         });
@@ -1235,6 +1374,77 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
              [&] { result = g_doCommand(widget, command, fromQueue, own, context); });
     });
     return result;
+}
+
+// The one officer a queued order is about: marked for them, from their menu, or aimed at them.
+Officer* Whose(const Widget* widget, Command* command, const std::vector<Officer*>& squad) {
+    Officer* officer = Marked(command, squad);
+    if (!officer && g_menu.widget.object == widget) officer = AsOfficer(g_menu.member.Get<Officer>(), squad);
+    if (!officer) officer = AsOfficer(g_game.weakGet(&command->CommandTarget), squad);
+    return officer;
+}
+
+// The game's "queue this order". One officer's goes into their own map, and what it sends
+// ahead of itself (a door order has them stack up) goes to them alone.
+void __fastcall QueueDetour(void* widget, Command* command) {
+    Officer* officer = nullptr;
+    SDK::USWATManager* manager = nullptr;
+    int type = 0;
+    bool theirPage = false;  // Execute or Cancel on one officer's page
+    if (Active() && widget && command && !g_restricting && !g_queueOwner) {
+        Guarded([&] {
+            NewPress("order queued");
+            manager = Manager();
+            if (!manager) return;
+            type = static_cast<int>(command->CommandType);
+            if (type == kExecute || type == kCancel) {
+                theirPage = Marked(command, Officers(manager)) != nullptr;
+            } else {
+                officer = Whose(static_cast<Widget*>(widget), command, Officers(manager));
+            }
+        });
+    }
+    if (theirPage) {  // done at once, queue key or not: the game would queue a Cancel itself
+        IssueDetour(widget, command, 0, 0);
+        return;
+    }
+    if (!officer) {
+        g_queue(widget, command);
+        return;
+    }
+    auto* menu = static_cast<Widget*>(widget);
+    Shielded([&] {
+        Step("order queued: for one officer");
+        WithQueue(manager, officer, menu, [&] {
+            Only(manager, officer, menu, [&] { g_queue(widget, command); });
+        });
+        if (HasWaiting(manager, officer)) Log("Order: %s has one waiting, type %d", Codename(officer), type);
+        PaintFlash(menu);
+    });
+    // The game rebuilt its page from within, on the officer's map: again, on the teams'.
+    Shielded([&] {
+        Step("order queued: the page again");
+        g_game.buildPage(widget);
+        g_game.assignKeys(widget, &AsArray(menu->ActiveCommandPage));
+        g_game.refresh(widget);
+    });
+}
+
+// The squad display asks what each officer has waiting.
+std::uint8_t __fastcall QueuedForDetour(const void* manager, std::uint8_t position) {
+    std::uint8_t type = 0;
+    if (Active() && manager && manager == g_waitingOn && !g_queueOwner) {
+        Guarded([&] {
+            for (const auto& [index, waiting] : g_waiting) {
+                Officer* officer = waiting.officer.Get<Officer>();
+                if (officer && !officer->IsDeadOrUnconscious() &&
+                    static_cast<std::uint8_t>(officer->SquadPosition) == position && Holds(waiting.map.data())) {
+                    type = WaitingType(waiting.map.data());
+                }
+            }
+        });
+    }
+    return type ? type : g_queuedFor(manager, position);
 }
 
 // The team keys pick a team; here they open its menu too.
@@ -1735,6 +1945,19 @@ void InstallHooks() {
         return;
     }
     g_ready = true;
+
+    // Without these an officer's queued order takes their team's place, as in the game.
+    if (Find(g_game.buildQueued, 0x4CBA830, "40 53 56 57 48 81 EC E0 00 00 00 48 8B F2 48 8B F9",
+             "the Execute and Cancel page") &&
+        Detour(0x4CDCCA0, "40 55 56 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 68 05 00 00",
+               reinterpret_cast<void*>(&QueueDetour), g_queue, "the order queued")) {
+        if (!Detour(0x4DFFB30, "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 56 41 57 48 8D 6C 24 B9",
+                    reinterpret_cast<void*>(&QueuedForDetour), g_queuedFor, "what an officer has waiting")) {
+            Log("The squad display does not show an officer's own waiting order");
+        }
+    } else {
+        Log("An officer's queued order takes their team's place, as in the game");
+    }
 
     // Without these the menus still work.
     if (!Find(g_game.realloc, 0xB8B370, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D",

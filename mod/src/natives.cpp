@@ -83,6 +83,14 @@ constexpr const char* kDamageBytes = "48 8B C4 57 41 56 48 81 EC 68 01 00 00 80 
 constexpr std::uintptr_t kSpawnRva = 0x49A7F20;
 constexpr const char* kSpawnBytes = "40 55 57 41 55 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 38 02 00 00 48 8B 05";
 
+// void ABaseMagazineWeapon::FireFromMuzzle(): the round itself, with none of TryFireWeapon's
+// refusals before it. For an AI it leaves along the trace cached on the shooter.
+constexpr std::uintptr_t kMuzzleRva = 0x49D3500;
+constexpr const char* kMuzzleBytes = "40 53 48 81 EC C0 00 00 00 F2 0F 10 05 ?? ?? ?? ??";
+// bool UBaseCombatActivity::CanFire(), virtual: whether their body can fire what is in its hands
+// now (loaded, not down, stunned or drawing it).
+constexpr std::size_t kCanFireSlot = 0x338 / 8;
+
 constexpr std::uintptr_t kActivityCharacter = 0x208;
 constexpr std::uintptr_t kActivityInfiniteAmmo = 0x280;  // set for scripted fire
 
@@ -145,7 +153,10 @@ constexpr const char* kUseUpBytes[] = {
 using TryFireFn = std::uint64_t(__fastcall*)(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo);
 using AimFn = bool(__fastcall*)(void* activity, SDK::AActor* target);
 using TickFn = void(__fastcall*)(void* gameMode, float seconds);
+using MuzzleFn = void(__fastcall*)(void* weapon);
+using CanFireFn = bool(__fastcall*)(const void* activity);
 TryFireFn g_tryFire = nullptr;
+MuzzleFn g_muzzle = nullptr;
 AimFn g_aim = nullptr;
 TickFn g_tick = nullptr;
 bool g_triggerHooked = false;
@@ -169,6 +180,17 @@ bool AimAtPlace(void* context) {
     return director::AimBlind(*static_cast<fire::Pull*>(context));
 }
 
+bool CanFire(const void* activity) {
+    return (*static_cast<const CanFireFn* const*>(activity))[kCanFireSlot](activity);
+}
+
+// NeoAI's trigger fires for them, so the game's pull is kept from doing it. One whose body cannot
+// fire goes through all the same: that is how the game comes to reload.
+bool Swallow(void* context) {
+    const auto* pull = static_cast<const fire::Pull*>(context);
+    return director::Takes(*pull) && CanFire(pull->activity);
+}
+
 std::uint64_t __fastcall TryFireDetour(void* activity, SDK::AActor* target, std::uint8_t infiniteAmmo) {
     fire::Pull pull;
     const auto* bytes = static_cast<const std::uint8_t*>(activity);
@@ -179,6 +201,7 @@ std::uint64_t __fastcall TryFireDetour(void* activity, SDK::AActor* target, std:
         pull.activityIndex = pull.activity->Index;
         pull.shooter = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityCharacter);
         pull.target = target;
+        if (Guard(&Swallow, &pull)) return 0;
     } else if (activity && !target && !infiniteAmmo && !bytes[kActivityInfiniteAmmo]) {
         // A round at a place: ours only while that shooter has a string through cover.
         pull.activity = static_cast<const SDK::UObject*>(activity);
@@ -317,6 +340,55 @@ void* __fastcall SpawnDetour(SDK::AActor* weapon, void* projectileClass, SDK::FT
     return spawned;
 }
 
+struct Shot {
+    fire::Pull pull;
+    SDK::ABaseMagazineWeapon* weapon = nullptr;
+    bool can = false;
+};
+
+bool Able(void* context) {
+    auto* shot = static_cast<Shot*>(context);
+    return CanFire(shot->pull.activity);
+}
+
+// Through NeoAI's own checks and aim: true when the round is to go.
+bool Aimed(void* context) {
+    auto* shot = static_cast<Shot*>(context);
+    shot->weapon = director::Chamber(shot->pull);
+    if (!shot->weapon) return false;
+    if (shot->pull.blind) return director::AimBlind(shot->pull);
+    return !director::HoldTrigger(shot->pull) && shot->pull.tracked;
+}
+
+bool Cycled(void* context) {
+    fire::Cycle(static_cast<Shot*>(context)->weapon);
+    return true;
+}
+
+// A round of NeoAI's own: no refusal of the game's stands between the decision and the gun.
+void Shoot(const fire::Due& due) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(due.activity);
+    auto* activity = const_cast<SDK::UObject*>(due.activity);
+    auto* target = static_cast<SDK::AActor*>(const_cast<SDK::UObject*>(due.target));
+    Shot shot;
+    shot.pull.owned = true;
+    shot.pull.activity = activity;
+    shot.pull.activityIndex = activity->Index;
+    shot.pull.shooter = *reinterpret_cast<const SDK::UObject* const*>(bytes + kActivityCharacter);
+    shot.pull.target = target;
+    if (!Guard(&Able, &shot)) {  // empty, most likely: the game's own function starts the reload
+        g_tryFire(activity, target, 0);
+        return;
+    }
+    if (!target && !Guard(&Claim, &shot.pull)) return;
+    if (Guard(&Aimed, &shot)) {
+        g_muzzle(shot.weapon);  // outside the guard, as below
+        Guard(&Cycled, &shot);
+    }
+    shot.pull.RestoreModes();
+    if (shot.pull.tracked || shot.pull.blind) Guard(&After, &shot.pull);
+}
+
 struct DueList {
     fire::Due rounds[32];
     int count = 0;
@@ -335,8 +407,13 @@ void __fastcall TickDetour(void* gameMode, float seconds) {
     Guard(&Collect, &due);
     // Outside the guard: the shot's own events must be seen like any other's.
     for (int i = 0; i < due.count && !Disabled() && g_tryFire; ++i) {
-        TryFireDetour(const_cast<SDK::UObject*>(due.rounds[i].activity),
-                      static_cast<SDK::AActor*>(const_cast<SDK::UObject*>(due.rounds[i].target)), 0);
+        const fire::Due& round = due.rounds[i];
+        if (round.owned && g_muzzle) {
+            Shoot(round);
+        } else {
+            TryFireDetour(const_cast<SDK::UObject*>(round.activity),
+                          static_cast<SDK::AActor*>(const_cast<SDK::UObject*>(round.target)), 0);
+        }
     }
 }
 
@@ -877,6 +954,9 @@ void InstallNativeHooks() {
     const bool tick = Hook(kTickRva, kTickBytes, reinterpret_cast<void*>(&TickDetour),
                            reinterpret_cast<void**>(&g_tick), "the game mode's tick");
     if (!trigger || !tick) Log("No bursts or automatic fire: one round at a time, mode chosen by the game");
+    if (trigger && tick) g_muzzle = reinterpret_cast<MuzzleFn>(Code(kMuzzleRva, kMuzzleBytes, "the weapon's own fire"));
+    if (g_muzzle) Log("NeoAI can fire for the AI ([Features] OwnTrigger)");
+    else LogAlways("NeoAI cannot fire for the AI here: the game fires and NeoAI can only refuse");
 }
 
 void SetSuspectCoverCap(bool stock) {
@@ -906,6 +986,10 @@ void SetSuspectCoverCap(bool stock) {
 
 bool SuspectCoverCapped() {
     return g_coverCapped;
+}
+
+bool TriggerOwnable() {
+    return g_muzzle && CanString();
 }
 
 bool TriggerHooked() {

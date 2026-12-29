@@ -1643,12 +1643,25 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                                   ? static_cast<int>(static_cast<SDK::ACyberneticController*>(brain)->GetAwarenessState())
                                   : -1;
             const SDK::UObject* held = who->actor->GetEquippedItem();
+            // body, view: how many degrees their body and their control rotation are off it.
+            const neoai::Vec3& to = who->ambush.watch;
+            const float want = std::atan2(to.y - who->location.y, to.x - who->location.x) * 57.29578f;
+            const float bodyOff = std::fabs(std::remainder(
+                want - static_cast<float>(who->actor->K2_GetActorRotation().Yaw), 360.0f));
+            const float viewOff =
+                game::IsAlive(brain)
+                    ? std::fabs(std::remainder(want - static_cast<float>(brain->GetControlRotation().Yaw), 360.0f))
+                    : -1.0f;
+            // said: the trigger's last verdict, and how long ago.
+            std::string said = who->decision.empty() ? "-" : who->decision;
+            std::replace(said.begin(), said.end(), ' ', '_');
             Reply(c, "ok", "%s off=%.0f room=%d doorid=%d mid=%.0f,%.0f,%.0f focus=%.0f look=%.0f,%.0f,%.0f place=%d "
-                  "aware=%d held=%s",
+                  "aware=%d held=%s said=%s ago=%.1f body=%.0f view=%.0f",
                   ambush::Status(*who).c_str(), off, rooms::RoomOf(world, who->location),
                   way && way->door ? way->doorIndex : -1, middle.x, middle.y, middle.z, looked, at.x, at.y, at.z,
                   static_cast<int>(who->place.phase), aware,
-                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-");
+                  game::IsAlive(held) ? game::ClassName(held).c_str() : "-", said.c_str(),
+                  game::Time(world) - who->decisionAt, bodyOff, viewOff);
         }
     } else if (c.verb == "doorinfo" || c.verb == "lookat") {
         // The door pull (doors.h): what the prompt and the door are doing; or turns the player

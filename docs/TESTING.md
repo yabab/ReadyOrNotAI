@@ -395,7 +395,7 @@ handed the key back to the game: send the log.
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `Brace`, `OwnTrigger`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds do not spoil your own aim | `[Features] PlayerPenalties=0` (on) |

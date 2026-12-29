@@ -76,6 +76,31 @@ struct Volley {
     double roundAt = 0;           // when the last round left, or the string began
 };
 
+// A trigger pull asked for from outside the game's own choosing (ambush.cpp), made from the frame
+// tick until `until` through the same checks as the game's.
+struct Urge {
+    neoai::ActorId target = 0;
+    double until = -100;
+    const char* why = nullptr;  // why it could not be made, as last logged
+};
+
+// NeoAI's own trigger (fire.cpp): whom they are on, when they may open on them, and what the
+// game's AI last pulled at.
+struct Engagement {
+    neoai::ActorId target = 0;
+    int sighting = 0;          // counts first sights, for the draw
+    double opensAt = -1;       // no round before this
+    double lawfulAt = -100;    // officers: last time the rules allowed a round at them
+    double seen = -100;        // last frame they were on this one
+    neoai::ActorId asked = 0;
+    double askedAt = -100;
+    double raisedAt = -1;      // when the gun was asked up for it; negative: it was up
+    double offSince = -1;      // the gun has been off them since; negative: it is on them
+    double turnedAt = -100;
+    const char* gate = "not asked";  // where the last round asked about stopped, for the log
+    std::string held;                // and why HoldTrigger last kept it
+};
+
 // What was last made out of the target; kept briefly, the traces are the dear part.
 struct BodyCache {
     neoai::ActorId target = 0;
@@ -131,6 +156,7 @@ struct Agent {
     double viewAt = -100;
     BodyCache look;
     Volley volley;
+    Urge urge;
     neoai::FireMode planMode = neoai::FireMode::Single;  // the last pull, for the readout
     int planRounds = 0;
     double planAt = -100;
@@ -185,6 +211,7 @@ struct Agent {
     double bangAt = -1000;
     neoai::Vec3 bangPlace;
     BlindString blind;
+    Engagement engage;
     std::map<neoai::ActorId, Seen> others;  // friends and civilians seen (senses.cpp)
     double nextAround = 0;                   // ...looked for again then
 

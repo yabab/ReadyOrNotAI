@@ -8,6 +8,7 @@
 #include <neoai/tactics.h>
 
 #include "agents.h"
+#include "body.h"
 #include "config.h"
 #include "game.h"
 #include "log.h"
@@ -15,6 +16,7 @@
 #include "parts.h"
 #include "perf.h"
 #include "placement.h"
+#include "resolve.h"
 #include "rooms.h"
 #include "search.h"
 #include "senses.h"
@@ -34,11 +36,16 @@ constexpr float kGunHunched = 95.0f;   // ...or aimed hunched, as suspects do (t
                                        // spot can lie some cm above the one stood on),
 constexpr float kGunSide = 18.0f;     // at the right shoulder,
 constexpr float kGunRoom = 90.0f;     // wanting this much clear before it
+constexpr float kUnknownBlockedCm = 80.0f;  // a gun not in hand to ask: a long one's low-ready range
 constexpr float kLookFor = 1.5f;      // s of the game's scripted look, renewed while they wait
 constexpr float kStepIn = 40.0f;      // cm into the room from an opening: who steps through it
 constexpr float kArrived = 60.0f;
 constexpr float kOnSpot = 20.0f;      // as near as a walk can be asked to end
 constexpr float kAdrift = 250.0f;     // taken this far from their place while waiting
+constexpr double kRoomAgain = 1.0;    // s between looks at the room before the gun
+constexpr int kSteps = 3;             // to make room, at most, in one wait
+constexpr float kStepSpare = 30.0f;   // further back than the room that is short
+constexpr float kStepAside = 60.0f;
 constexpr float kClose = 300.0f;      // an enemy this near, from whatever side, ends the waiting
 constexpr float kOpening = 120.0f;    // cm: the width taken for a passageway with no door
 constexpr float kSameAim = 50.0f;     // cm: a focal point this near what they watch is on it
@@ -53,9 +60,16 @@ constexpr float kUnseenPace = 150.0f;      // cm/s: the walk counted off for tho
 constexpr float kUnseenNearest = 1000.0f;  // no officer this near either end of it
 constexpr float kPosedNear = 2000.0f;      // cm from the player: waiting this near, kept posed
 constexpr double kWatchedFor = 60.0;       // s past its end that someone may go on looking
+constexpr double kListen = 0.25;           // s between listening for someone running
+constexpr double kTurnTo = 1.0;            // s between turning a braced one after the steps
+constexpr double kInItFor = 5.0;           // seen an enemy or been shot at within this: no bracing
+constexpr double kUrge = 0.3;              // s the pull of a late shot stays asked for
+constexpr float kTurnRate = 270.0f;        // degrees a second a braced one comes round
+constexpr float kTurnSlack = 10.0f;        // ...and near enough
 
 struct Tally {
     int heard = 0, joined = 0, declined = 0, nowhere = 0, set = 0, sprung = 0, left = 0;
+    int runners = 0, braced = 0, pressed = 0;
 };
 Tally g_tally;
 int g_logged = 0;
@@ -91,15 +105,17 @@ bool Suspect(const Agent& agent) { return agent.ai && agent.role == neoai::Role:
 // Still theirs to direct: standing, not giving up, not reeling.
 bool Free(const Agent& agent) { return tactics::Eligible(agent) && agent.Impairment() <= 0.5f; }
 
-// An enemy in view just now: how near the nearest is, or -1.
-float Sighted(const Roster& roster, const Agent& agent, double now) {
-    float nearest = -1;
+// The nearest enemy in view just now, or nullptr.
+const Agent* Nearest(const Roster& roster, const Agent& agent, double now) {
+    const Agent* nearest = nullptr;
     for (const auto& [id, sight] : agent.sights) {
         if (sight.visible <= 0 || now - sight.last > 0.6) continue;
         const Agent* other = roster.ById(id);
         if (!other || other->down || !IsThreat(agent, *other)) continue;
-        const float distance = game::Distance(agent.location, other->location);
-        if (nearest < 0 || distance < nearest) nearest = distance;
+        if (!nearest || game::Distance(agent.location, other->location) <
+                            game::Distance(agent.location, nearest->location)) {
+            nearest = other;
+        }
     }
     return nearest;
 }
@@ -141,7 +157,9 @@ void Unfocus(Agent& agent) {
     s.focused = false;
     Unlook(agent);
     auto* controller = ControllerOf(agent);
-    if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.watch) <= kSameAim) {
+    if (!controller) return;
+    const Vec3 looking = game::ToCore(controller->GetFocalPoint());
+    if (game::Distance(looking, s.watch) <= kSameAim || (s.pressed && game::Distance(looking, s.pressAt) <= kSameAim)) {
         controller->K2_ClearFocus();
     }
 }
@@ -153,6 +171,20 @@ void StopWalk(Agent& agent) {
     if (!controller) return;
     auto* path = controller->GetPathFollowingComponent();
     if (game::IsAlive(path) && Flat(game::ToCore(path->GetPathDestination()), s.spot) < 75.0f) controller->StopMovement();
+}
+
+// Brings their body round toward `at` as fast as a quick turn. One who was standing about, not
+// yet in any fight of the game's, has only their eyes turned by a focal point.
+void Face(Agent& agent, const Vec3& at, double now) {
+    State& s = agent.ambush;
+    const float passed = static_cast<float>(std::clamp(now - s.facedAt, 0.0, 0.1));
+    s.facedAt = now;
+    SDK::FRotator facing = agent.actor->K2_GetActorRotation();
+    const float want = std::atan2(at.y - agent.location.y, at.x - agent.location.x) * 57.29578f;
+    const float off = std::remainder(want - static_cast<float>(facing.Yaw), 360.0f);
+    if (std::fabs(off) <= kTurnSlack) return;
+    facing.Yaw += std::clamp(off, -kTurnRate * passed, kTurnRate * passed);
+    agent.actor->K2_SetActorRotation(facing, false);
 }
 
 // Back to their own devices. What they heard stays, and this episode is done with.
@@ -172,6 +204,10 @@ void End(Agent& agent) {
     s.strafed = false;
     Unfocus(agent);
     s.phase = Phase::Idle;
+    s.brace = false;
+    s.pressed = false;
+    s.limit = -1;
+    agent.urge = {};
     s.unseen = false;
     s.walk = {};
     s.candidates.clear();
@@ -409,7 +445,24 @@ float Shown(SDK::UWorld* world, const Agent& agent, const Vec3& view, const Vec3
     return shown;
 }
 
-// With a wall right before the muzzle the game lowers the gun or turns it aside.
+// Where their eyes would be, standing on `point`.
+Vec3 EyesAt(const Agent& agent, const Vec3& point) {
+    return Up(point, std::clamp(game::Eyes(agent.actor).z - Feet(agent).z, 90.0f, 180.0f));
+}
+
+// Free space before their eyes toward `watch`, cm, asked exactly as the trigger asks it
+// (body::Clearance, what fire.cpp holds a shot on); 0 when nothing is in the way.
+float Room(SDK::UWorld* world, const Agent& agent, const Vec3& eyes, const Vec3& watch, float blockedCm) {
+    const Vec3 line{watch.x - eyes.x, watch.y - eyes.y, watch.z - eyes.z};
+    const float length = std::max(game::Distance(eyes, watch), 1.0f);
+    const float wall = body::Clearance(world, agent.actor, eyes,
+                                       {line.x / length, line.y / length, line.z / length}, blockedCm);
+    return wall < length - 50.0f ? wall : 0.0f;
+}
+
+// With a wall right before them the game lowers the gun or turns it aside, and NeoAI's trigger
+// will not fire. Asked of the gun where it would be held, and the way the trigger asks it, so
+// that no place is picked that the trigger then refuses.
 bool Cramped(SDK::UWorld* world, const Agent& agent, const Vec3& point, const Vec3& watch) {
     const Vec3 ahead = Unit({watch.x - point.x, watch.y - point.y, 0});
     for (const float height : {kGun, kGunHunched}) {
@@ -417,7 +470,10 @@ bool Cramped(SDK::UWorld* world, const Agent& agent, const Vec3& point, const Ve
         const Vec3 muzzle{grip.x + ahead.x * kGunRoom, grip.y + ahead.y * kGunRoom, grip.z};
         if (!game::ClearLine(world, grip, muzzle, agent.actor, nullptr)) return true;
     }
-    return false;
+    const float blocked = agent.ambush.blockedCm;
+    if (!(blocked > 0)) return false;  // a gun the trigger never holds for a wall
+    const float room = Room(world, agent, EyesAt(agent, point), watch, blocked);
+    return room > 0 && room < blocked;
 }
 
 void Weigh(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& point) {
@@ -491,6 +547,15 @@ void Arrive(Agent& agent, double now) {
     s.strayed = false;
     ++g_tally.set;
     Note(agent, "in place %.0f cm from it, %.0f%% of them seen from there", Flat(s.spot, s.watch), s.shown * 100);
+}
+
+// Says how much room the gun has where they ended up, for the log.
+void NoteRoom(SDK::UWorld* world, const Agent& agent) {
+    const State& s = agent.ambush;
+    if (!Cfg().trace && !Cfg().stage) return;
+    const float eyes = game::Eyes(agent.actor).z - Feet(agent).z;
+    Note(agent, "eyes %.0f cm up, %.0f cm free before them toward it (0: all clear; under %.0f holds the shot)", eyes,
+         Room(world, agent, game::Eyes(agent.actor), s.watch, s.blockedCm), s.blockedCm);
 }
 
 void SetOff(SDK::UWorld* world, Agent& agent, double now) {
@@ -572,7 +637,8 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         if (now < s.deadline) return;
         if (Unwatched(world, roster, agent)) {
             Place(world, agent);
-            return Arrive(agent, now);
+            Arrive(agent, now);
+            return NoteRoom(world, agent);
         }
         if (now > s.deadline + kWatchedFor) Leave(agent, "watched all along");
         return;
@@ -583,7 +649,8 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
     if (off < kArrived && std::fabs(Feet(agent).z - s.spot.z) < 150) {
         // A step short of the spot a wall can be right before the gun, where on it there is room.
         if (off < kOnSpot || (s.squared && stopped) || !Cramped(world, agent, Feet(agent), s.watch)) {
-            return Arrive(agent, now);
+            Arrive(agent, now);
+            return NoteRoom(world, agent);
         }
         if (!s.squared) {
             s.squared = true;
@@ -603,11 +670,12 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
         Order(world, agent, true);  // the game's activity did not get them there
         return;
     }
-    // Stopped short: here will do if the opening is in view from it.
-    if (SeesWatch(world, agent)) {
+    // Stopped short: here will do if the opening is in view from it, with room for the gun.
+    if (SeesWatch(world, agent) && !Cramped(world, agent, Feet(agent), s.watch)) {
         StopWalk(agent);
         s.spot = Feet(agent);
-        return Arrive(agent, now);
+        Arrive(agent, now);
+        return NoteRoom(world, agent);
     }
     Leave(agent, "cannot get there");
 }
@@ -615,12 +683,17 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
 void Hold(Agent& agent, double now) {
     State& s = agent.ambush;
     parts::At("waiting in ambush");
-    if (neoai::AmbushStale(s.trouble, s.since, now)) return Leave(agent, "nothing heard for a long while");
+    if (s.brace) {
+        if (now - s.ranAt > neoai::GetTuning().brace.holdSeconds || now < s.ranAt) return Leave(agent, "no more steps");
+    } else if (neoai::AmbushStale(s.trouble, s.since, now)) {
+        return Leave(agent, "nothing heard for a long while");
+    }
     // Placement may work them a little way round their cover; anything else has taken them.
     if (agent.place.phase == placement::Phase::Idle && Flat(agent.location, s.spot) > kAdrift) {
         return Leave(agent, "taken elsewhere");
     }
     agent.aimUntil = std::max(agent.aimUntil, now + 0.6);  // the gun stays up
+    if (s.brace) Face(agent, s.watch, now);
     // Aiming alone leaves many holding it at the floor: the game raises it for those it has
     // taken to be in a fight, and some it has let put the gun away.
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
@@ -658,6 +731,205 @@ void Hold(Agent& agent, double now) {
     }
 }
 
+// ---- Room for the gun ---------------------------------------------------------
+
+// The trigger holds a shot while something is within the gun's length before their eyes, and a
+// place that was weighed as clear need not be: they end a walk beside it, or the enemy is off to
+// one side of what was watched. One who stands so steps to where it is not, back from what they
+// face or to a side, with that still in view.
+void MakeRoom(SDK::UWorld* world, Agent& agent, const Vec3& toward, double now) {
+    State& s = agent.ambush;
+    if (!(s.blockedCm > 0) || s.steps >= kSteps) return;
+    if (now - s.roomAt < kRoomAgain && now >= s.roomAt) return;
+    if (std::hypot(agent.velocity.x, agent.velocity.y) > 20 || !perf::HasTraces(8, Cfg().traceBudget)) return;
+    s.roomAt = now;
+    const float room = Room(world, agent, game::Eyes(agent.actor), toward, s.blockedCm);
+    if (!(room > 0 && room < s.blockedCm)) return;
+    auto* controller = ControllerOf(agent);
+    if (!controller) return;
+    ++s.steps;
+    const Vec3 feet = Feet(agent);
+    const Vec3 ahead = Unit({toward.x - feet.x, toward.y - feet.y, 0});
+    const Vec3 side{-ahead.y, ahead.x, 0};
+    const float back = s.blockedCm - room + kStepSpare;
+    const Vec3 moves[] = {{-ahead.x * back, -ahead.y * back, 0},
+                          {side.x * kStepAside, side.y * kStepAside, 0},
+                          {-side.x * kStepAside, -side.y * kStepAside, 0},
+                          {side.x * kStepAside - ahead.x * back, side.y * kStepAside - ahead.y * back, 0},
+                          {-side.x * kStepAside - ahead.x * back, -side.y * kStepAside - ahead.y * back, 0}};
+    for (const Vec3& move : moves) {
+        const Vec3 asked{feet.x + move.x, feet.y + move.y, feet.z};
+        Vec3 point;
+        if (!OnFloor(world, asked, point) || Flat(point, asked) > 20) continue;
+        const Vec3 eyes = EyesAt(agent, point);
+        if (!game::ClearLine(world, eyes, toward, agent.actor, nullptr)) continue;
+        const float left = Room(world, agent, eyes, toward, s.blockedCm);
+        if (left > 0 && left < s.blockedCm) continue;
+        controller->MoveToLocation(game::ToGame(point), 5.0f, false, true, false, true, {}, false);
+        s.spot = point;
+        Note(agent, "something %.0f cm before the gun: stepping %.0f cm to make room", room, Flat(feet, point));
+        return;
+    }
+    Note(agent, "something %.0f cm before the gun and nowhere to step to", room);
+}
+
+// ---- Running close by ---------------------------------------------------------
+
+// What they turn to for steps heard at `where`: the opening those would come in by, when it can
+// be seen from where they stand, else the sound itself.
+void TurnTo(SDK::UWorld* world, Agent& agent, const Vec3& where) {
+    State& s = agent.ambush;
+    s.way = -1;
+    s.watch = {where.x, where.y, Feet(agent).z + kChest};
+    const rooms::Building& building = rooms::Get(world);
+    const int mine = rooms::RoomOf(world, agent.location);
+    const int theirs = rooms::RoomOf(world, where);
+    if (mine < 0 || theirs < 0 || theirs == mine) return;
+    const neoai::Route route = neoai::FindRoute(building.portals, theirs, where, mine, agent.location);
+    if (!route.found || route.portals.empty()) return;
+    const int index = route.portals.back();
+    const Vec3 middle = building.ways[static_cast<std::size_t>(index)].middle;
+    const Vec3 side = rooms::SideOf(building, index, mine, 100);
+    const Vec3 into = Unit({side.x - middle.x, side.y - middle.y, 0});
+    const Vec3 opening{middle.x + into.x * 20, middle.y + into.y * 20, Feet(agent).z + kChest};
+    if (!game::ClearLine(world, game::Eyes(agent.actor), opening, agent.actor, nullptr)) return;
+    s.way = index;
+    s.watch = opening;
+}
+
+// Stops where they are and makes ready for whoever is coming: the waiting of an ambush, without
+// the walk to a place.
+void Brace(SDK::UWorld* world, Agent& agent, const Vec3& where, double now) {
+    State& s = agent.ambush;
+    parts::At("bracing for someone running");
+    if (s.phase == Phase::Going) StopWalk(agent);
+    activities::Mend(agent);
+    placement::Cancel(agent, now);
+    search::Cancel(agent);
+    if (auto* controller = ControllerOf(agent)) {
+        SDK::UBaseCombatActivity* combat = controller->CombatActivity;
+        if (game::IsAlive(combat) && game::IsAlive(combat->CombatMoveActivity)) combat->FinishCombatMove(false);
+        controller->StopMovement();
+        // Footsteps alone leave the game calling them only suspicious, and the gun carried so:
+        // some way off where they are looking.
+        if (controller->GetAwarenessState() != SDK::EAIAwarenessState::Alerted) {
+            controller->SetAwarenessState(SDK::EAIAwarenessState::Alerted);
+        }
+    }
+    Unfocus(agent);
+    s.brace = true;
+    s.turnedAt = now;
+    s.spot = Feet(agent);
+    {
+        const Gun gun = ReadGun(agent, now);
+        s.blockedCm = gun.weapon ? gun.profile.handling.blockedCm : kUnknownBlockedCm;
+    }
+    s.steps = 0;
+    s.roomAt = now;  // they are still stopping
+    s.unseen = false;
+    s.walk = {};
+    s.strayed = false;
+    s.candidates.clear();
+    TurnTo(world, agent, where);
+    Enter(agent, Phase::Holding, now);
+    agent.memory.Alarm(now, true);  // whoever comes is no surprise
+    ++g_tally.braced;
+}
+
+// A gun in hand, or one put away that Hold will draw.
+bool Armed(const Agent& agent, double now) {
+    if (ReadGun(agent, now).weapon) return true;
+    SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
+    return game::IsAlive(inventory) && game::IsAlive(inventory->GetLastEquippedWeapon());
+}
+
+// Someone of the other side running where they can hear it: once for each time it starts, they
+// make up their mind whether to brace, by the difficulty (neoai::BracesForRunner).
+void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    State& s = agent.ambush;
+    if (now - s.listenedAt < kListen && now >= s.listenedAt) return;
+    s.listenedAt = now;
+    if (s.phase == Phase::Sprung) return;
+    const bool busy =
+        now - agent.seenAt < kInItFor || now - agent.shotAtAt < kInItFor || now - agent.woundedAt < kInItFor;
+    const neoai::Tuning::Brace& tuning = neoai::GetTuning().brace;
+    // For the log: what is heard of anyone on the move nearby, and why it is let be.
+    if (Cfg().trace) {
+        for (const Agent* other : roster.All()) {
+            if (other == &agent || other->down || !IsThreat(agent, *other)) continue;
+            const float speed = std::hypot(other->velocity.x, other->velocity.y);
+            const float distance = game::Distance(agent.location, other->location);
+            if (speed <= 100 || distance > tuning.hearCm || now - s.saidAt < 0.5) continue;
+            s.saidAt = now;
+            Note(agent, "steps %.0f cm off at %.0f cm/s%s", distance, speed,
+                 busy ? ", but already in it" : "");
+        }
+    }
+    if (busy) return;
+    const Agent* runner = nullptr;
+    float heard = 0;
+    for (const Agent* other : roster.All()) {
+        if (other == &agent || other->down || !IsThreat(agent, *other)) continue;
+        if (std::hypot(other->velocity.x, other->velocity.y) <= tuning.runSpeed) continue;
+        float distance = game::Distance(agent.location, other->location);
+        if (distance > tuning.hearCm || (runner && distance >= heard)) continue;
+        // Through a wall it carries half as far.
+        if (distance > tuning.hearCm / 2) {
+            if (!perf::HasTraces(1, Cfg().traceBudget)) continue;
+            if (!game::ClearLine(world, game::Eyes(agent.actor), game::Eyes(other->actor), agent.actor, other->actor)) {
+                continue;
+            }
+        }
+        runner = other;
+        heard = distance;
+    }
+    if (!runner) return;
+    s.ranAt = now;
+    const bool fresh = neoai::NoteTrouble(s.runner, runner->location, now, tuning.quietSeconds);
+    const Vec3 where = senses::Placed(agent, *runner, neoai::Noise::Footstep, runner->location, heard, now);
+    if (s.phase == Phase::Holding) {
+        if (s.brace && now - s.turnedAt > kTurnTo) {  // the steps move on
+            s.turnedAt = now;
+            Unfocus(agent);
+            TurnTo(world, agent, where);
+        }
+        return;
+    }
+    if (!fresh || s.phase == Phase::Choosing) return;
+    ++g_tally.runners;
+    const neoai::Difficulty level = resolve::Level(world);
+    const bool cares = neoai::BracesForRunner(level, agent.id, s.runner.episode);
+    if (!cares || !Armed(agent, now)) {
+        Note(agent, "hears running %.0f cm off (%s): %s", heard, neoai::DifficultyName(level),
+             cares ? "nothing to meet it with" : "thinks nothing of it");
+        return;
+    }
+    Brace(world, agent, where, now);
+    Note(agent, "hears running %.0f cm off (%s): braces for it", heard, neoai::DifficultyName(level));
+}
+
+// ---- A late shot ----------------------------------------------------------------
+
+// Their allowance for dithering is spent and they have not fired: the trigger is pulled for them,
+// through NeoAI's own checks (fire::HoldTrigger), so a wall, a friend or an enemy not to be seen
+// still holds it.
+void Press(const Roster& roster, Agent& agent, double now) {
+    State& s = agent.ambush;
+    if (!Cfg().fireDiscipline || agent.lastShot >= s.since) return;  // they are at it
+    const Agent* enemy = Nearest(roster, agent, now);
+    if (!enemy) return;
+    if (!s.pressed) {
+        ++g_tally.pressed;
+        Note(agent, "no shot %.1f s after seeing them: pulling the trigger", now - s.since);
+    }
+    s.pressed = true;
+    s.pressAt = enemy->location;
+    if (auto* controller = ControllerOf(agent)) controller->K2_SetFocalPoint(game::ToGame(s.pressAt));
+    Face(agent, s.pressAt, now);
+    agent.urge.target = enemy->id;
+    agent.urge.until = now + kUrge;
+}
+
 void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weighed) {
     State& s = agent.ambush;
     if (s.phase == Phase::Idle) {
@@ -665,13 +937,24 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
         return;
     }
     // Found by the trouble, or in it: what they do about it is no longer this.
-    const float sighted = Sighted(roster, agent, now);
+    const Agent* enemy = Nearest(roster, agent, now);
+    const float sighted = enemy ? game::Distance(agent.location, enemy->location) : -1;
     if (s.phase == Phase::Sprung) {
         const bool behind = sighted >= 0 && sighted < kClose &&
                             game::BearingDegrees(game::Forward(agent.actor), agent.location, s.watch) > 90;
         if (behind) return Leave(agent, "someone is upon them");
         if (now - s.since > neoai::GetTuning().ambush.sprungSeconds) return Leave(agent, "it has started");
         agent.aimUntil = std::max(agent.aimUntil, now + 0.6);
+        if (enemy && agent.lastShot < s.since) MakeRoom(world, agent, enemy->location, now);
+        if (s.limit >= 0 && now - s.since >= s.limit) Press(roster, agent, now);
+        if (!s.told && agent.lastShot >= s.since) {
+            s.told = true;
+            Note(agent, "first round %.2f s after seeing them (their wait %.2f s)", agent.lastShot - s.since, s.limit);
+        } else if (!s.told && !s.late && now - s.since > s.limit + 0.75f) {
+            s.late = true;
+            Note(agent, "no round %.1f s after seeing them: %s; trigger: %s %s", now - s.since, agent.decision.c_str(),
+                 agent.engage.gate, agent.engage.held.c_str());
+        }
         return;
     }
     if (s.phase == Phase::Holding) {
@@ -679,10 +962,14 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
             Note(agent, "sprung: enemy in view %.0f cm off after %.1f s waiting", sighted, now - s.since);
             ++g_tally.sprung;
             Unlook(agent);  // the gun is the game's to aim now
+            s.limit = neoai::OpeningDelay(resolve::Level(world), agent.id, s.brace ? s.runner.episode
+                                                                                      : s.trouble.episode);
+            s.pressed = s.told = s.late = false;
             Enter(agent, Phase::Sprung, now);
             return;
         }
         if (agent.woundedAt > s.since) return Leave(agent, "hit");
+        if (now - s.since > kRoomAgain) MakeRoom(world, agent, s.watch, now);
         return Hold(agent, now);
     }
     if (sighted >= 0) return Leave(agent, "found them first");
@@ -695,6 +982,11 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
             // The game would not walk them: theirs to count off (move_unseen) or wait out.
             if (neoai::GetTuning().ambush.moveUnseen <= 0 && !game::Awake(world, agent.actor)) return;
             s.tried.clear();
+            {
+                const Gun gun = ReadGun(agent, now);
+                s.blockedCm = gun.weapon ? gun.profile.handling.blockedCm : kUnknownBlockedCm;
+            }
+            s.steps = 0;
             Enter(agent, Phase::Choosing, now);
             if (!Choose(world, roster, agent)) {
                 ++g_tally.nowhere;
@@ -744,7 +1036,8 @@ void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const Vec3
 }
 
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
-    const bool on = change && Cfg().ambush && Cfg().senses && SensesHooked() && parts::On(Part::Ambush);
+    const bool on =
+        change && (Cfg().ambush || Cfg().brace) && Cfg().senses && SensesHooked() && parts::On(Part::Ambush);
     const std::vector<Agent*>& all = roster.All();
     int weighed = 0;
     ++g_turn;
@@ -770,6 +1063,17 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             }
             s.decided = s.trouble.episode;  // nothing saved up for when it is on again
             continue;
+        }
+        // Either of the two switched off on its own: what is under way by it is dropped.
+        if (s.phase != Phase::Idle && !(s.brace ? Cfg().brace : Cfg().ambush)) {
+            parts::Cleanup(Part::Ambush, "standing down", [&] { End(agent); });
+            s.phase = Phase::Idle;
+        }
+        if (!Cfg().ambush) s.decided = s.trouble.episode;
+        if (Cfg().brace) {
+            parts::Run(Part::Ambush, "listening for someone running", [&] {
+                if (Free(agent)) ListenForRunners(world, roster, agent, now);
+            });
         }
         if (s.phase == Phase::Idle && (s.trouble.episode == 0 || s.trouble.episode == s.decided)) continue;
         parts::Run(Part::Ambush, "setting an ambush", [&] {
@@ -797,6 +1101,11 @@ bool ActionWanted(const Agent& agent, tactics::Move move) {
     return move == tactics::Move::Other || !Owns(agent);
 }
 
+bool MayHesitate(const Agent& agent, double now) {
+    const State& s = agent.ambush;
+    return s.phase != Phase::Sprung || s.limit < 0 || now - s.since < s.limit;
+}
+
 void Release(Agent& agent, const char* why) {
     if (agent.ambush.phase == Phase::Idle) return;
     parts::Cleanup(Part::Ambush, "letting them be", [&] { Leave(agent, why); });
@@ -812,31 +1121,35 @@ std::string Describe(const Agent& agent) {
     const State& s = agent.ambush;
     if (s.phase == Phase::Idle) return {};
     char line[120];
-    snprintf(line, sizeof line, "ambush: %s%s", PhaseName(s.phase),
-             s.phase == Phase::Holding || s.phase == Phase::Sprung ? " on a way in" : "");
+    snprintf(line, sizeof line, "%s: %s%s", s.brace ? "braced" : "ambush", PhaseName(s.phase),
+             s.brace                                                ? " for someone running"
+             : s.phase == Phase::Holding || s.phase == Phase::Sprung ? " on a way in"
+                                                                     : "");
     return line;
 }
 
 std::string Status(const Agent& agent) {
     const State& s = agent.ambush;
-    char line[320];
+    char line[360];
     // No spaces inside a value: the stage's replies are read word by word.
     snprintf(line, sizeof line,
              "phase=%d episode=%d decided=%d noise=%d heard=%.0f,%.0f,%.0f way=%d watch=%.0f,%.0f,%.0f "
-             "spot=%.0f,%.0f,%.0f shown=%.2f unseen=%d",
+             "spot=%.0f,%.0f,%.0f shown=%.2f unseen=%d brace=%d limit=%.2f pressed=%d",
              static_cast<int>(s.phase), s.trouble.episode, s.decided, static_cast<int>(s.noise), s.trouble.where.x,
              s.trouble.where.y, s.trouble.where.z, s.way, s.watch.x, s.watch.y, s.watch.z, s.spot.x, s.spot.y,
-             s.spot.z, s.shown, static_cast<int>(s.unseen));
+             s.spot.z, s.shown, static_cast<int>(s.unseen), static_cast<int>(s.brace), s.limit,
+             static_cast<int>(s.pressed));
     return line;
 }
 
 std::string Report() {
     const Tally& t = g_tally;
-    if (!t.heard && !t.joined && !t.declined && !t.set && !t.sprung && !t.left && !t.nowhere) return {};
-    char text[200];
+    if (!t.heard && !t.joined && !t.declined && !t.set && !t.sprung && !t.left && !t.nowhere && !t.runners) return {};
+    char text[320];
     snprintf(text, sizeof text,
-             "ambush: %d heard trouble, %d set out, %d did not, %d found nowhere, %d in place, %d sprung, %d left off",
-             t.heard, t.joined, t.declined, t.nowhere, t.set, t.sprung, t.left);
+             "ambush: %d heard trouble, %d set out, %d did not, %d found nowhere, %d in place, %d sprung, %d left off; "
+             "%d heard running, %d braced; %d shots pulled for them",
+             t.heard, t.joined, t.declined, t.nowhere, t.set, t.sprung, t.left, t.runners, t.braced, t.pressed);
     g_tally = {};
     return text;
 }

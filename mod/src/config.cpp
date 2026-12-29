@@ -319,6 +319,7 @@ void Load() {
     Read(L"Features", L"FireDiscipline", c.fireDiscipline);
     Read(L"Features", L"AimModel", c.aimModel);
     Read(L"Features", L"FireModes", c.fireModes);
+    Read(L"Features", L"OwnTrigger", c.ownTrigger);
     Read(L"Features", L"Lean", c.lean);
     Read(L"Features", L"Placement", c.placement);
     Read(L"Features", L"Senses", c.senses);
@@ -331,6 +332,7 @@ void Load() {
     Read(L"Features", L"Company", c.company);
     Read(L"Features", L"Defiance", c.defiance);
     Read(L"Features", L"Ambush", c.ambush);
+    Read(L"Features", L"Brace", c.brace);
     Read(L"Features", L"OfficerAmmo", c.officerAmmo);
     ReadRows(L"Breach", c.kickers, L"Kick");
     ReadRows(L"Breach", c.shooters, L"Shotgun");

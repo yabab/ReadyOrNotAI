@@ -421,6 +421,26 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("ambush", "give_up_seconds", trap.giveUpSeconds, 0, 3600);
     one("ambush", "sprung_seconds", trap.sprungSeconds, 0, 600);
     one("ambush", "move_unseen", trap.moveUnseen, 0, 1);
+
+    auto& br = t.brace;
+    many("brace", "chance", br.chance, 0, 1);
+    one("brace", "run_speed_cm", br.runSpeed, 100, 2000);
+    one("brace", "hear_cm", br.hearCm, 0, 10000);
+    one("brace", "quiet_seconds", br.quietSeconds, 1, 3600);
+    one("brace", "hold_seconds", br.holdSeconds, 1, 600);
+
+    auto& tr = t.trigger;
+    auto& roe = t.roe;
+    one("roe", "gun_on_degrees", roe.gunOnDegrees, 1, 90);
+    one("roe", "force_seconds", roe.forceSeconds, 0, 60);
+    one("roe", "threat_lasts_seconds", roe.threatLasts, 0, 60);
+    one("roe", "shout_seconds", roe.shoutSeconds, 0, 60);
+    one("trigger", "quick_min_seconds", tr.quickMin, 0, 60);
+    one("trigger", "quick_max_seconds", tr.quickMax, 0, 60);
+    one("trigger", "slow_share", tr.slowShare, 0, 1);
+    one("trigger", "slow_max_seconds", tr.slowMax, 0, 60);
+    many("trigger", "longest_seconds", tr.longest, 0, 60);
+    one("trigger", "forget_seconds", tr.forgetSeconds, 0.5f, 120);
 }
 
 std::string_view Trim(std::string_view text) {

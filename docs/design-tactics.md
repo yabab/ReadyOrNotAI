@@ -346,9 +346,13 @@ noise and not in the same room, armed, unhurt, and not having seen an enemy or b
 
 **Where.** A doorway or open passageway between the noise and them, or one of their own room or the
 rooms next to it; the ones on the way in first, and not all on the same one. Then a place off it:
-2 to 12 m back, reachable in 18 m of walking, clear line to the way, room for the gun (no wall within
-90 cm before it, or the game lowers it or turns it aside), and at most three quarters of them visible
-to someone stepping through. Nowhere like that, and they try the next way, then give up.
+2 to 12 m back, reachable in 18 m of walking, clear line to the way, room for the gun, and at most
+three quarters of them visible to someone stepping through. Nowhere like that, and they try the next
+way, then give up. Room for the gun is two tests, and a place has to pass both: no wall within 90 cm
+before the gun where it would be held (or the game lowers it or turns it aside), and the trigger's
+own question, asked the trigger's way (`body::Clearance` from their eyes toward the way, against
+their weapon's low-ready range). Without the second, a place could be picked that the trigger then
+held every shot from.
 
 **There.** The gun stays up on the way (leaning and crouching as placement does), their eyes are
 held on it (the focal point, and the game's own scripted look, dropped as they spring), and neither
@@ -359,6 +363,27 @@ the game's combat moves nor the mod's tactics or search march them off. It ends 
 * they are hit, or shot at from somewhere else;
 * four quiet minutes have passed;
 * they surrender, are stunned, or are otherwise out of it.
+
+**Dithering.** A threshold is a place where sight comes and goes, so a sprung ambush keeps its full
+8 s. How long they may dither once you are first in view is the wait every suspect has before
+opening fire (`neoai::OpeningDelay`, `[trigger]`, `docs/design.md` §7): the game's own spread, up to
+8 s, on CASUAL; never over 3.5 s on STANDARD or 1 s on HARD. After it the game's two hesitate
+actions are refused and NeoAI's own trigger fires. The gun comes up and round during the wait. On
+STANDARD and HARD the first round then no longer waits on aim or odds, only on their bare reaction
+time (`[reaction] base_seconds`: 0.28 s elite to 0.7 s untrained, from noticing) and on seeing them
+with no wall, friend or bystander in the way. The log says how long each took.
+With `OwnTrigger=0` the pull is asked of the game instead, which may still refuse it.
+
+**Running close by** (`[Features] Brace`, numbers under `[brace]`). A suspect who hears the other
+side running (faster than 295 cm/s: your walk is 240, 288 with the gun lowered, a sprint starts at
+320) within 12 m in the open, or 6 m through a wall, may stop where they are and make ready: the gun
+up, turned to the doorway those steps would come in by (or to the sound, in the same room), for 8 s
+after the last step. It is decided once each time the running starts, by difficulty: 15% on CASUAL,
+50% on STANDARD, 95% on HARD. Not by those who have seen an enemy or been shot at in the last 5 s,
+and not with nothing to draw. Bracing sets the game's awareness to alerted, which footsteps alone do
+not, and with it how the gun is carried. From there it is an ambush without the walk: the same look, stance,
+spring and allowance for dithering. The game does not turn a calm suspect who is standing still, so
+NeoAI turns their body.
 
 **Far from the player.** From about 19 m the game stops running a suspect (its significance
 manager): the mesh stops, movement ticks once a second, and neither a move activity nor a plain

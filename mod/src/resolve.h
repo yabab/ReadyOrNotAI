@@ -37,6 +37,8 @@ bool Standing(const Agent& agent, double now);
 // Whether this action of the game's is one the stand may hold off (a surrender, or for one
 // turning on the officer, a hesitation). Cheap: asked for every action the game weighs.
 bool Concerns(const SDK::FAIActionData& action);
+// Whether it is one of the game's hesitations, standing or moving.
+bool Hesitation(const SDK::FAIActionData& action);
 // ...and whether the stock AI may take it now. Asked about one after a new shout is when they
 // make up their mind.
 bool ActionWanted(SDK::UWorld* world, Roster& roster, Agent& agent, const SDK::FAIActionData& action);

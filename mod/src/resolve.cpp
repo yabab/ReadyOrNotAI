@@ -236,6 +236,10 @@ bool Concerns(const SDK::FAIActionData& action) {
     return KindOf(action) != Kind::Other;
 }
 
+bool Hesitation(const SDK::FAIActionData& action) {
+    return KindOf(action) == Kind::Hesitate;
+}
+
 bool ActionWanted(SDK::UWorld* world, Roster& roster, Agent& agent, const SDK::FAIActionData& action) {
     if (!Cfg().defiance || !agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return true;
     if (agent.surrenderLatched || Level(world) == Difficulty::Casual) return true;

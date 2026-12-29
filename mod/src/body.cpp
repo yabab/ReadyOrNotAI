@@ -167,6 +167,18 @@ float Clearance(SDK::UWorld* world, SDK::AReadyOrNotCharacter* shooter, const ne
             SDK::EDrawDebugTrace::None, &hit, true, none, none, 0.0f)) {
         return 0.0f;
     }
+    // A probe that begins against something has met what is beside the eyes, not what is ahead:
+    // leaning round a corner or on a door frame puts them there with the whole way clear. A line
+    // then says what is ahead.
+    if (hit.bStartPenetrating) {
+        hit = {};
+        perf::CountTrace();
+        if (!SDK::UKismetSystemLibrary::LineTraceSingleForObjects(world, game::ToGame(eyes), game::ToGame(end), objects,
+                                                                  false, ignore, SDK::EDrawDebugTrace::None, &hit, true,
+                                                                  none, none, 0.0f)) {
+            return 0.0f;
+        }
+    }
     SDK::UPrimitiveComponent* component = hit.Component.Get();
     SDK::AActor* actor = game::IsAlive(component) ? component->GetOwner() : nullptr;
     if (game::IsAlive(actor)) {

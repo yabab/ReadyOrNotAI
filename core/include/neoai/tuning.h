@@ -493,6 +493,33 @@ struct Tuning {
         // put in place at the end of it, out of anyone's sight; 0: they wait until woken.
         float moveUnseen = 1.0f;
     } ambush;
+
+    // Suspects who hear running close by bracing for whoever it is, under [brace].
+    struct Brace {
+        std::array<float, 3> chance{0.15f, 0.5f, 0.95f};  // CASUAL, STANDARD, HARD
+        float runSpeed = 295.0f;      // cm/s: faster is running (a walk is 240, gun lowered 288)
+        float hearCm = 1200.0f;       // how far running carries in the open; half through walls
+        float quietSeconds = 15.0f;   // of no running, and the next is a new episode
+        float holdSeconds = 8.0f;     // they stay braced this long after the last of it
+    } brace;
+    // The officers' rules of engagement (roe.h), under [roe].
+    struct Roe {
+        float gunOnDegrees = 15.0f;   // a gun this near to someone is on them
+        float forceSeconds = 4.0f;    // an attack this recent makes a threat (the score's own)
+        float threatLasts = 2.0f;     // once a threat, one for this long unless they give up
+        float shoutSeconds = 1.5f;    // in view and not complying before less-lethal is used
+    } roe;
+
+    // NeoAI's own trigger.
+    struct Trigger {
+        // s a suspect takes to open on an enemy newly come to see. The spread is the game's own
+        // AI's, measured over 122 ambush springs: most are quick, one in five waits much
+        // longer. Each difficulty then cuts it short at its longest (CASUAL, STANDARD, HARD).
+        float quickMin = 0.2f, quickMax = 1.9f;
+        float slowShare = 0.2f, slowMax = 8.0f;  // the share that waits past quickMax
+        std::array<float, 3> longest{8.0f, 3.5f, 1.0f};
+        float forgetSeconds = 4.0f;   // off them this long, seeing them again is a new first sight
+    } trigger;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a

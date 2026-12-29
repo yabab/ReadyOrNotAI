@@ -201,6 +201,10 @@ try {
             Start-Sleep -Milliseconds 400
         }
         Write-Host "  walked in on suspect $($one.id)$(if ($one.far) { ' (was far off)' }): sprung $sprung, fired $fired"
+        if ($sprung -and -not $fired) {
+            $a = Get-Ambush $one.id
+            Write-Host "    the trigger's last word: $($a.said) ($($a.ago) s ago), pulled for them $($a.pressed)"
+        }
         if ($gun.Count) {
             Write-Host "    gun off the player: $($gun -join '; ')"
             $walked++

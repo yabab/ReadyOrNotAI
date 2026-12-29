@@ -53,6 +53,20 @@ struct State {
     bool strafed = false;  // put into the fighting stance by us, for the gun to be raised
     double armedAt = -100; // last asked to draw the gun they had put away
     double stanceAt = -100;  // last told the animation they are in the fighting stance
+    float blockedCm = 0;   // their gun's low-ready range, for the places weighed
+    double roomAt = -100;  // when the room before the gun was last asked, where they stand
+    int steps = 0;         // taken to make room, this wait
+    // Once the enemy is in view.
+    float limit = -1;      // s they may dither before they are made to act; negative: the game's own
+    bool pressed = false;  // that time ran out and the trigger is being pulled for them
+    bool told = false, late = false;  // the log has their first round, or that none came
+    neoai::Vec3 pressAt;   // where they were turned to for it
+    // Bracing for someone heard running (neoai::BracesForRunner).
+    bool brace = false;    // holding for that, where they stood
+    neoai::Trouble runner;  // the running they have heard, one episode until it is quiet
+    double ranAt = -100, listenedAt = -100, turnedAt = -100;
+    double saidAt = -100;  // the last steps written to the log
+    double facedAt = -100;  // the body last turned toward what they make ready for
 };
 
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.
@@ -69,6 +83,8 @@ bool Owns(const Agent& agent);
 bool Watching(const Agent& agent, neoai::Vec3& at);
 // False: hold a stock move back.
 bool ActionWanted(const Agent& agent, tactics::Move move);
+// False: their allowance for dithering is spent, and the game's hesitating is held back.
+bool MayHesitate(const Agent& agent, double now);
 
 void Release(Agent& agent, const char* why);
 void Reset();

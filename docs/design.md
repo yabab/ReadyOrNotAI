@@ -408,7 +408,30 @@ and the log says so. CASUAL is left as it was. STANDARD and HARD (the pairs belo
   and gun on them; the game's own trigger). HARD turns on you far more often (`hard_choice`).
   Wounding, flashing, gassing or tasing them ends it at once.
 
-## 7. Fire discipline (`DecideEngagement`; `DecideFire` returns its decision)
+## 7. Who pulls the trigger (`[Features] OwnTrigger`)
+
+NeoAI does, for suspects and officers. The game's own pulls (`TryFireWeapon`) are swallowed and
+only say whom its AI would shoot. NeoAI's frame loop (`fire.cpp`, `Wanted`) picks the target and
+the moment, readies the gun, runs the discipline and aim below, and fires the weapon itself
+(`FireFromMuzzle`), so none of the game's refusals (time on target, its aim cone and timer, its
+weapon-up timer, its team checks) stands between the decision and the round. Kept from the game:
+whether the body can shoot at all (`CanFire`: loaded, not down, stunned or drawing), its reload,
+and its scripted fire.
+
+* **Suspects**, lying in wait or not, open on one newly seen after a wait, or at once if already
+  shooting, shot at or wounded. The wait is one spread for everyone, the game's own AI's as
+  measured over 122 ambush springs (median 1.2 s, one in five past 1.9 s and up to 8), cut short
+  by difficulty: not at all on CASUAL, at 3.5 s on STANDARD, at 1 s on HARD (`[trigger]`).
+* **Officers** follow NeoAI's rules of engagement (`core/include/neoai/roe.h`, `[roe]`), judged on
+  what they can see. Deadly force: at a suspect with a gun on someone, holding a hostage while
+  armed, who has been shooting, is going for a weapon or has just attacked. Never at one who has
+  given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce` says no.
+  Less-lethal: also at a suspect in view 1.5 s who has not complied, and at whom the player orders.
+  The game's officers have a rule of their own (RVA 4D38030), which is no longer asked.
+* A suspect shoots a bystander or hostage only when the game's AI pulls at them: hostage takers'
+  executions are part of the mission's script and are still the game's.
+
+## 7a. Fire discipline (`DecideEngagement`; `DecideFire` returns its decision)
 1. Empty magazine: Reload, or Hold without spares.
 2. Target unseen, out of range or weapon blocked by a wall: Hold; Reload if under
    `tactical_reload_fraction` and not under fire.
@@ -705,6 +728,14 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   told to them alone, then their own, then `Equip...`. A command the team menu already has is
   listed once; their "Move..." page takes the place of the plain "Move To". Lines past the ninth go
   behind `More...`.
+* **A queued order** is each officer's own. One queued from a member's menu, or aimed at an
+  officer looked at, waits for that officer alone: the team's waiting order and the other
+  officers' are untouched. Their menu then shows Execute and Cancel, for theirs only, and the
+  squad display shows it at their place. A team's Execute runs the team's order only. A door order
+  still has the officer stack up as it is queued, them alone. While the team picked has an order
+  waiting, a member without one still gets their own page; the command key shows the team's Execute
+  and Cancel even when an officer is looked at, since the game returns before it works out what is
+  looked at.
 * **Headings.** Every menu about one officer (their key, looking at them, at a door, and the
   TO GENERIC page of those) is headed `Codename: Name`, the name being the one the game puts over
   an officer's own menu. The team's menus have no member's name.
@@ -765,6 +796,12 @@ layout). Addresses are of this build, each checked against its bytes before use:
 | `4CFFC70` `4CFFA80` | an activity draws a weapon | draw the one chosen with Equip |
 
 `4B186E0` (called, not hooked) gives the officer's name for the heading.
+
+**Waiting orders.** The game keeps one per team, in `USWATManager::QueuedSwatCommandMap`
+(`+0xC68`, a `TMap` of `FQueuedSwatCommand` by team). NeoAI keeps such a map for each officer and
+puts it in the manager's place around the calls that queue (`4CDCCA0`), Execute or Cancel an order
+of theirs, so those are the game's own code working on theirs alone. `4CBA830` builds their
+Execute and Cancel page; `4DFFB30`, which the squad display asks per position, answers with theirs.
 
 A first page is rebuilt by the game every 0.15 s from `4CE95E0`, which hands it to `4CDF510` with
 a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.

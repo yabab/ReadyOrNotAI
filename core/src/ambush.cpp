@@ -11,7 +11,7 @@ namespace neoai {
 namespace {
 
 // Independent draws from one seed.
-constexpr std::uint64_t kJoin = 101, kDelay = 103, kChoke = 107;
+constexpr std::uint64_t kJoin = 101, kDelay = 103, kChoke = 107, kSlow = 109, kBrace = 113, kOpen = 127;
 
 // How much of a mark against a doorway nobody has to come through, or that someone else has.
 constexpr float kAside = 0.6f, kShared = 0.7f, kWalkCost = 0.5f, kChance = 0.3f;
@@ -47,9 +47,12 @@ bool HearsCommotion(Commotion what, float distance, bool clear) {
 }
 
 bool NoteTrouble(Trouble& trouble, const Vec3& where, double now) {
+    return NoteTrouble(trouble, where, now, GetTuning().ambush.quietSeconds);
+}
+
+bool NoteTrouble(Trouble& trouble, const Vec3& where, double now, float quietSeconds) {
     // The clock starting over (a new mission) is a new episode too.
-    const bool fresh =
-        trouble.episode == 0 || now - trouble.last > GetTuning().ambush.quietSeconds || now < trouble.last;
+    const bool fresh = trouble.episode == 0 || now - trouble.last > quietSeconds || now < trouble.last;
     if (fresh) {
         ++trouble.episode;
         trouble.since = now;
@@ -113,6 +116,22 @@ float AmbushSpotScore(const AmbushSpot& spot) {
     score -= 0.3f * std::min(std::fabs(spot.distance - a.spotIdealCm) / std::max(a.spotIdealCm, 1.0f), 1.5f);
     score -= 0.2f * spot.walk / std::max(a.walkMaxCm, 1.0f);
     return std::max(score, 0.0f);
+}
+
+float OpeningDelay(Difficulty difficulty, std::uint64_t seed, int occasion) {
+    const auto& t = GetTuning().trigger;
+    const std::uint64_t drawn = MixSeed(seed, static_cast<std::uint64_t>(occasion));
+    const float quick = std::max(t.quickMax, t.quickMin);
+    const bool slow = detail::Uniform(drawn, kSlow) < t.slowShare;
+    const float low = slow ? quick : t.quickMin;
+    const float high = slow ? std::max(t.slowMax, quick) : quick;
+    const float wait = low + (high - low) * detail::Uniform(drawn, kOpen);
+    return std::min(wait, t.longest[static_cast<std::size_t>(difficulty)]);
+}
+
+bool BracesForRunner(Difficulty difficulty, std::uint64_t seed, int episode) {
+    const float chance = GetTuning().brace.chance[static_cast<std::size_t>(difficulty)];
+    return detail::Uniform(MixSeed(seed, static_cast<std::uint64_t>(episode)), kBrace) < chance;
 }
 
 bool AmbushStale(const Trouble& trouble, double heldSince, double now) {

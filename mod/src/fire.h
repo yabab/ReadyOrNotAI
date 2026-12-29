@@ -17,6 +17,7 @@ struct Pull {
     const SDK::UObject* target = nullptr;
 
     bool blind = false;  // a round of a string at a place, not at someone
+    bool owned = false;  // NeoAI's own trigger: the round goes only when expressly allowed
 
     // Filled in when NeoAI lets the round go and has to see what became of it.
     bool tracked = false;
@@ -35,7 +36,17 @@ struct Pull {
 struct Due {
     const SDK::UObject* activity;
     const SDK::UObject* target;  // null: a blind round
+    bool owned;                  // NeoAI fires it; else it is asked of the game's trigger
 };
+
+// The game's AI has pulled at `target`, where NeoAI's trigger is the one that fires: noted as
+// what it would shoot.
+void GameAsks(Agent& shooter, const Agent& target, double now);
+// Readies an owned pull: writes the line its round would leave along (the muzzle's, until the
+// aim is worked out) and returns the gun; null when there is none.
+SDK::ABaseMagazineWeapon* Chamber(Roster& roster, const Pull& pull);
+// The least wait before the weapon's next round, after one NeoAI fired.
+void Cycle(SDK::ABaseMagazineWeapon* weapon);
 
 // Starts a string at `aim`: the game's own scripted fire brings the gun round to it, and
 // each round is pulled from the game's tick. False when the game cannot do it now.
@@ -58,9 +69,10 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& shooter, Agent& targ
 // and sets the weapon's cooldown for the next one.
 void AfterPull(Roster& roster, Pull& pull, double now);
 
-// The rounds of running strings that can be fired now. Ends the strings that no longer make
+// The rounds that can be fired now: those of running strings, and with `own` (NeoAI's trigger
+// is in charge) the first of whoever should be shooting. Ends the strings that no longer make
 // sense. Returns how many were written to `out`.
-int DueRounds(Roster& roster, double now, bool change, Due* out, int capacity);
+int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool own, Due* out, int capacity);
 
 // A shot is going out: `params` is BaseMagazineWeapon.Server_OnFire's. Who it frightens,
 // who hears it.

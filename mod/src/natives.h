@@ -27,6 +27,8 @@ void SetSuspectCoverCap(bool stock);
 // Whether the cap is in force now.
 bool SuspectCoverCapped();
 
+// Whether NeoAI can fire a gun itself: the weapon's fire function found and the frame tick running.
+bool TriggerOwnable();
 // False when AI fire could not be hooked: fire discipline and the aim model are then off.
 bool TriggerHooked();
 

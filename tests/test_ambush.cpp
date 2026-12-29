@@ -145,3 +145,50 @@ TEST(ambush, waits_long_then_gives_up) {
     NoteTrouble(t, {}, 200);  // still going on elsewhere: they stay
     CHECK(!AmbushStale(t, 110, 430));
 }
+
+TEST(ambush, the_harder_the_game_the_sooner_they_open_fire) {
+    float most[3] = {}, mean[3] = {};
+    int quickCasual = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const float casual = OpeningDelay(Difficulty::Casual, MixSeed(i, 5), 1);
+        const float standard = OpeningDelay(Difficulty::Standard, MixSeed(i, 5), 1);
+        const float hard = OpeningDelay(Difficulty::Hard, MixSeed(i, 5), 1);
+        CHECK_OP(hard, <=, standard);  // the same suspect, never slower on a harder game
+        CHECK_OP(standard, <=, casual);
+        CHECK_OP(hard, >=, 0.2f);
+        quickCasual += casual <= 1.9f;
+        const float waits[3] = {casual, standard, hard};
+        for (int level = 0; level < 3; ++level) {
+            most[level] = std::max(most[level], waits[level]);
+            mean[level] += waits[level] / 4000;
+        }
+    }
+    CHECK_OP(most[0], >, 7.0f);   // CASUAL is as lax as the game's own AI: now and then long
+    CHECK_OP(most[1], <=, 4.0f);  // "up to 3-4 seconds"
+    CHECK_OP(most[2], <=, 1.5f);  // "a second, maybe a second and a half"
+    CHECK_OP(mean[0] - mean[1], >, 0.3f);
+    CHECK_OP(mean[1] - mean[2], >, 0.3f);
+    CHECK_OP(quickCasual, >, 3000);  // and four times in five quick, as the game's is
+    CHECK_OP(quickCasual, <, 3400);
+}
+
+TEST(ambush, running_close_by_braces_them_more_often_the_harder_the_game) {
+    const auto share = [](Difficulty difficulty) {
+        int braced = 0;
+        for (int i = 0; i < 4000; ++i) braced += BracesForRunner(difficulty, MixSeed(i, 9), 1);
+        return braced / 4000.0f;
+    };
+    CHECK_OP(share(Difficulty::Casual), <, 0.2f);
+    CHECK_OP(share(Difficulty::Casual), >, 0.1f);
+    CHECK_OP(share(Difficulty::Standard), >, 0.45f);
+    CHECK_OP(share(Difficulty::Standard), <, 0.55f);
+    CHECK_OP(share(Difficulty::Hard), >, 0.92f);
+}
+
+TEST(ambush, running_is_one_time_until_it_has_been_quiet) {
+    Trouble t;
+    CHECK(NoteTrouble(t, {1, 0, 0}, 10, 15));
+    CHECK(!NoteTrouble(t, {2, 0, 0}, 20, 15));
+    CHECK(NoteTrouble(t, {3, 0, 0}, 36, 15));  // 16 s of quiet
+    CHECK_OP(t.episode, ==, 2);
+}
