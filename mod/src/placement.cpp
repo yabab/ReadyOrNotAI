@@ -50,8 +50,7 @@ constexpr int kLogLines = 60;    // decisions logged per level without [Debug] T
 constexpr double kFollowed = 0.2;  // s after a lean stops, the body is there too
 constexpr float kElsewhere = 40.0f;  // cm: further off than this they are doing something else
 constexpr float kSteady = 3.0f;    // cm of the head's way: not worth moving for
-constexpr int kAdjustTraces = 34;  // the most one adjustment is likely to cost
-constexpr int kCoverTraces = 10;   // and more of it, to see whether the lean is what covers them
+constexpr int kAdjustTraces = 39;  // the most one adjustment is likely to cost
 constexpr double kNotAwaited = 0.5;  // s a look waits for the traces to work it out
 
 Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -923,7 +922,7 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     };
     Belief threat;
     if (hide == peek || !StillKnown(roster, agent, now, threat)) return allTheWay();
-    if (g_adjusted || !perf::HasTraces(kAdjustTraces + (watches ? kCoverTraces : 0), Cfg().traceBudget)) {
+    if (g_adjusted || !perf::HasTraces(kAdjustTraces, Cfg().traceBudget)) {
         if (!s.fitted && now - s.lookAt > kNotAwaited) allTheWay();
         return;
     }
@@ -966,16 +965,25 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         return BodyAt(agent, amount, p) && (sees(p, threat.chest) || sees(p, threat.head));
     };
 
+    // How far the head has gone from hiding, along the whole way.
+    const Vec3 way = out.eye - hidden.eye;
+    const float length = std::max(std::hypot(way.x, way.y, way.z), 1.0f);
+    const auto gone = [&](const lean::Points& p) {
+        const Vec3 by = p.eye - hidden.eye;
+        return (by.x * way.x + by.y * way.y + by.z * way.z) / length;
+    };
+    const auto cmAt = [&](float share) {
+        lean::Points p;
+        return BodyAt(agent, lean::Between(hide, peek, share), p) ? gone(p) : share * length;
+    };
+
     const bool serving = s.fitted && (s.draw.judges ? serves(s.peekAt) : glimpses(s.peekAt));
     const bool fresh = !s.fitted || (point && !serving);
     if (s.fitted && fresh) s.draw = neoai::DrawLean(agent.traits, agent.Seed());  // that was no good
     lean::Amount to = s.peekAt;
     if (fresh || s.draw.judges) {
         s.enough = 1;
-        // Where the lean itself is what covers them, less of it would show more.
-        const bool covers = watches && Shown(world, agent, threat, out, agent.location, yaw, s.lower) <
-                                           Shown(world, agent, threat, hidden, agent.location, yaw, s.lower);
-        if (point && !covers && (s.draw.judges || Cfg().trace)) {
+        if (point && (s.draw.judges || Cfg().trace)) {
             float least = 0;
             for (int i = 0; i < 6; ++i) {
                 const float middle = (least + s.enough) / 2;
@@ -984,8 +992,7 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
             }
         }
         // Guessing, they come out from upright, or up from where they were down.
-        const float travel = game::Distance(hidden.eye, out.eye);
-        if (s.draw.judges) to = lean::Between(hide, peek, neoai::LeanTo(s.draw, s.enough, travel));
+        if (s.draw.judges) to = lean::Between(hide, peek, neoai::LeanTo(s.draw, s.enough, cmAt));
         else if (s.peek == Lean::None) to = lean::Between(hide, peek, s.draw.guess);
         else to = lean::Between({}, peek, s.draw.guess);
     }
@@ -993,10 +1000,15 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     if (!BodyAt(agent, to, there) || !BodyAt(agent, s.peekAt, was)) return allTheWay();
     if (serving && game::Distance(there.eye, was.eye) < kSteady) to = s.peekAt, there = was;
 
-    const Vec3 way = out.eye - hidden.eye, gone = there.eye - hidden.eye;
-    const float length = std::max(std::hypot(way.x, way.y, way.z), 1.0f);
-    s.past = (gone.x * way.x + gone.y * way.y + gone.z * way.z) / length - s.enough * length;
     s.shows = Shown(world, agent, threat, there, agent.location, yaw, s.lower);
+    // Leaning can be what covers them: where all the way shows less, that is how far it takes.
+    bool covers = false;
+    if (point && s.draw.judges && s.enough < 1) {
+        const float all = Shown(world, agent, threat, out, agent.location, yaw, s.lower);
+        covers = all < s.shows - 0.05f;
+        if (covers) to = peek, there = out, s.enough = 1, s.shows = all;
+    }
+    s.past = gone(there) - cmAt(s.enough);
     s.peekAt = to;
     s.fitted = true;
     // Nobody has moved and the body is where it was thought to be: no hurry.
@@ -1011,7 +1023,7 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     Log("LEAN %s: %s, %s, %s: it takes %.0f%% for %s, goes to %.0f cm past that, shows %.0f%% (all the way %.0f%%)",
         game::Name(agent.actor).c_str(), neoai::SkillName(agent.skill), lean::Name(s.peek),
         s.draw.judges ? "judges it" : "guesses", s.enough * 100,
-        !point ? "nothing" : shoots ? "a shot" : "a look", s.past, s.shows * 100,
+        !point ? "nothing" : covers ? "cover" : shoots ? "a shot" : "a look", s.past, s.shows * 100,
         Shown(world, agent, threat, out, agent.location, yaw, s.lower) * 100);
 }
 

@@ -114,7 +114,8 @@ A lean is an amount, anywhere from upright to the player's limits, not one of si
    Whoever does not judge it leans anything from 30% of a full lean to all of it. If that shows them
    anything they leave it at that; if not, they try again after the time in the last row.
    Where hiding is no better than looking they only watch, and the amount runs from upright instead.
-   If leaning is itself what covers them there, those who judge it go all the way.
+   Now and then leaning is itself what covers them, and a full lean shows less than one just far
+   enough: then those who judge it go all the way.
 3. **Keeping it up.** After that same time the skilled work it out again, so the lean follows a
    threat that moves. Less than 3 cm is not worth moving for, and when nobody has moved it is looked
    at once a second at most.
@@ -131,7 +132,7 @@ none that shows more of them than they show already.
 
 The aim penalty for leaning goes by how far too, for the player's own free lean as well.
 
-One adjustment is made a frame, about 25 traces (34 at most, 44 for one who only watches), out of `TraceBudget` and on top of
+One adjustment is made a frame, about 25 traces (39 at most), out of `TraceBudget` and on top of
 `[Placement] Traces`.
 
 ## Core additions

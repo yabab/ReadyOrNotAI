@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 #include "neoai/character.h"
 #include "neoai/core.h"
@@ -84,7 +85,8 @@ struct LeanDraw {
 };
 LeanDraw DrawLean(const Traits& traits, std::uint64_t seed);
 // Where one who judges it ends up between hidden (0) and as far out as that lean goes (1).
-// `enough` is the least that will do, and the head goes `travelCm` from 0 to 1.
-float LeanTo(const LeanDraw& draw, float enough, float travelCm);
+// `enough` is the least that will do, and `cmAt` how far the head has gone at a share of the way:
+// never back, but not evenly either.
+float LeanTo(const LeanDraw& draw, float enough, const std::function<float(float)>& cmAt);
 
 }  // namespace neoai

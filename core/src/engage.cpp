@@ -117,8 +117,17 @@ LeanDraw DrawLean(const Traits& traits, std::uint64_t seed) {
     return out;
 }
 
-float LeanTo(const LeanDraw& draw, float enough, float travelCm) {
-    return Clamp01(Clamp01(enough) + draw.pastCm / std::max(travelCm, 1.0f));
+float LeanTo(const LeanDraw& draw, float enough, const std::function<float(float)>& cmAt) {
+    enough = Clamp01(enough);
+    const float target = cmAt(enough) + draw.pastCm;
+    float low = draw.pastCm < 0 ? 0.0f : enough, high = draw.pastCm < 0 ? enough : 1.0f;
+    if (cmAt(low) >= target) return low;
+    if (cmAt(high) <= target) return high;
+    for (int i = 0; i < 10; ++i) {
+        const float middle = (low + high) / 2;
+        (cmAt(middle) < target ? low : high) = middle;
+    }
+    return (low + high) / 2;
 }
 
 }  // namespace neoai

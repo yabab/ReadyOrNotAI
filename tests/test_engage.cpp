@@ -245,6 +245,7 @@ TEST(engage, the_skilled_lean_no_further_than_it_takes) {
     // A corner half a lean away, 50 cm of the head's way in all.
     constexpr float kEnough = 0.5f, kTravel = 50.0f;
     constexpr int kMany = 20000;
+    const auto evenly = [&](float share) { return share * kTravel; };
     const float judged[] = {10, 40, 75, 95, 100};
     float past[5], close[5], byLuck[5];
     for (int k = 0; k < 5; ++k) {
@@ -254,7 +255,7 @@ TEST(engage, the_skilled_lean_no_further_than_it_takes) {
         Range all;
         for (int i = 0; i < kMany; ++i) {
             const LeanDraw draw = DrawLean(traits, Seed(i));
-            const float share = draw.judges ? LeanTo(draw, kEnough, kTravel) : draw.guess;
+            const float share = draw.judges ? LeanTo(draw, kEnough, evenly) : draw.guess;
             const float cm = (share - kEnough) * kTravel;
             judges += draw.judges;
             sum += std::fabs(cm);
@@ -288,17 +289,28 @@ TEST(engage, the_skilled_lean_no_further_than_it_takes) {
 }
 
 TEST(engage, a_lean_stays_between_hidden_and_all_the_way) {
+    const auto evenly = [](float share) { return share * 50; };
     LeanDraw draw;
     draw.pastCm = 30;
-    CHECK_OP(LeanTo(draw, 0.9f, 50), ==, 1.0f);
+    CHECK_OP(LeanTo(draw, 0.9f, evenly), ==, 1.0f);
     draw.pastCm = -30;
-    CHECK_OP(LeanTo(draw, 0.1f, 50), ==, 0.0f);
+    CHECK_OP(LeanTo(draw, 0.1f, evenly), ==, 0.0f);
     draw.pastCm = 5;
-    CHECK_NEAR(LeanTo(draw, 0.4f, 50), 0.5f, 1e-5);
-    CHECK_OP(LeanTo(draw, 0.4f, 0), <=, 1.0f);      // no way to go at all
+    CHECK_NEAR(LeanTo(draw, 0.4f, evenly), 0.5f, 2e-3);
+    CHECK_OP(LeanTo(draw, 0.4f, [](float) { return 0.0f; }), <=, 1.0f);  // no way to go at all
 
     // The same draw follows what it takes as that changes.
-    CHECK_OP(LeanTo(draw, 0.6f, 50), >, LeanTo(draw, 0.5f, 50));
+    CHECK_OP(LeanTo(draw, 0.6f, evenly), >, LeanTo(draw, 0.5f, evenly));
+
+    // A body that does not lean evenly: nothing for the first quarter, then 60 cm. What counts is
+    // the cm, not the share of the lean.
+    const auto late = [](float share) { return share < 0.25f ? 0.0f : (share - 0.25f) * 80; };
+    CHECK_NEAR(late(LeanTo(draw, 0.5f, late)) - late(0.5f), 5.0f, 0.2);
+    CHECK_NEAR(late(LeanTo(draw, 0.1f, late)), 5.0f, 0.2);
+    draw.pastCm = -5;
+    CHECK_NEAR(late(0.5f) - late(LeanTo(draw, 0.5f, late)), 5.0f, 0.2);
+    draw.pastCm = 0;
+    CHECK_OP(LeanTo(draw, 0.5f, late), ==, 0.5f);
 
     Range dodge;
     for (int i = 0; i < 4000; ++i) dodge.Add(DodgeLean(Seed(i)));

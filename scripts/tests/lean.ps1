@@ -154,7 +154,9 @@ try {
         $close = @($elite | Where-Object { $_.past -ge -1 -and $_.past -le 4 }).Count / $elite.Count
         Assert-That ($close -ge 0.9) ('an Elite goes as far as it takes and no further ({0:P0} of looks)' -f $close)
         Assert-That ((Mean ($untrained.past | ForEach-Object { [math]::Abs($_) })) -ge 5) '  an Untrained misses that by a good deal'
-        Assert-That ((Mean $elite.shows) -lt (Mean $elite.full)) '  and the Elite shows less than all the way would'
+        $more = @($elite | Where-Object { $_.shows -gt $_.full + 5 }).Count  # a part of the body counts for 10 or more
+        $less = @($elite | Where-Object { $_.shows -lt $_.full }).Count
+        Assert-That ($more -eq 0) "  and the Elite never shows more than all the way would ($more of $($elite.Count); less in $less)"
     }
     $off = @(Get-Lines $from 'eyes (\d+) cm from where expected' | ForEach-Object { if ($_ -match 'eyes (\d+) cm') { [int]$Matches[1] } })
     if ($off.Count) { Write-Host ('     eyes from where expected, before that is corrected for: {0} cm' -f ($off -join ', ')) }
