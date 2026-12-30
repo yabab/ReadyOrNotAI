@@ -94,19 +94,167 @@ Thank You, Come Again uses the street thug chance: its briefing only says they m
 Proposed effects, not yet agreed: slower and less predictable reactions, shakier aim, worse
 judgement of their chances, less willing to surrender.
 
-## 5. Aim and reaction time
+## 5. Aim
 
-Today skill level changes reaction time (`[reaction] base_seconds`: 0.7, 0.55, 0.45, 0.35, 0.28)
-and how well a shooter judges their chance (`[perception] band`), among other decisions. It does
-not change true aim: `[accuracy] skill_aim_multiplier` is 1 for all five.
+The rule: the hardest difficulty is always challenging without being bullshit. An Elite hits a
+fully exposed target about 99% of the time. Leaning is the counterplay to highly skilled shooters,
+but attack always wins out: it buys time, not safety.
 
-To design: aim for each skill level, then reaction time for each.
+Today every level aims alike (`[accuracy] skill_aim_multiplier` is 1 for all five), aim settles
+within about a second, and only walking speed counts as the target moving.
 
-Reaction times stay humanly possible. About 100 ms is the practical floor (the athletics
-false-start limit); a police study of firing reactions averaged about 250 ms, the fastest about
-170 ms.
+### Aim error by skill level
 
-## 6. Telling suspects apart
+Each suspect draws a value once, when they appear. The gun's own spread is not affected.
+
+| Level | Less aim error than Untrained | Against today's error |
+|---|---|---|
+| Untrained | none | 3 times |
+| Amateur | 15 to 25% | about 2.4 times |
+| Trained | 35 to 50% | about 1.7 times |
+| Professional | 55 to 65% | about 1.2 times |
+| Elite | 70 to 80% | about 0.75 times |
+
+### Body parts
+
+The part aimed at adds its own difficulty. For the head and limbs it is the same amount for every
+level, added to the shooter's error in quadrature (`sqrt(shooter² + part²)`), so it is most of a
+steady shooter's error and barely matters to a shaky one. Close, easy shots stay easy for anyone.
+
+| Aimed at | With nothing built |
+|---|---|
+| Torso, pelvis | 1.5 times the shooter's own error |
+| Arms, legs | 0.57 degrees extra |
+| Head | 0.93 degrees extra |
+
+The penalty fades as aim builds. The torso's is a multiple, not a fixed amount: a fixed amount
+would hardly change a shaky shooter's torso shot, and would cost an Elite too much.
+
+The hold-fire bar (`[fire]`) has to drop to about 15% for skilled
+suspects, or they hold fire at a head at 10 m instead of shooting at it.
+
+### Aim builds with time
+
+* A shooter builds aim on the person they are shooting at, from nothing to full. With nothing
+  built the part's penalty applies in full; fully built, none of it does. The torso included.
+* Time to full: Untrained 4 s, Amateur 3, Trained 2, Professional 1.5, Elite 1.
+* The aimed part moving across the shooter's view, free lean and crouching included, slows the
+  build. A brisk lean halves it. Movement never stops or reverses it.
+* Out of sight, the build drains over about 2 s. Another person starts from nothing.
+* Firing does not reset it; recoil is handled separately.
+* Switching to another body part keeps only some of it:
+
+| Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|
+| 0% | 25% | 50% | 70% | 85% |
+
+### Choosing what to shoot
+
+Chosen afresh for every attack (each single shot or new burst). The rounds of a burst stay on the
+same part.
+
+| | Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|---|
+| The best shot | 50% | 65% | 80% | 95% | 100% |
+| The head instead | 20% | 15% | 10% | 5% | 0% |
+| A limb instead | 30% | 20% | 10% | 0% | 0% |
+
+### What this gives
+
+A still head, one rifle round, nothing built to fully built. Worked out with the mod's aim model
+and a test rifle; not checked in game.
+
+| Level | 3 m | 5 m | 10 m |
+|---|---|---|---|
+| Untrained | 65 to 77% | 32 to 43% | 10 to 14% |
+| Amateur | 73 to 88% | 40 to 57% | 12 to 20% |
+| Trained | 83 to 97% | 50 to 78% | 16 to 34% |
+| Professional | 88 to 100% | 56 to 90% | 19 to 48% |
+| Elite | 91 to 100% | 61 to 98% | 22 to 66% |
+
+A still torso in full view at 10 m, the same way:
+
+| Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|
+| 38 to 59% | 49 to 72% | 70 to 89% | 85 to 96% | 97 to 99% |
+
+Repeated attacks do the rest. At 10 m with aim built, an Elite's chance of at least one headshot
+is 66% with one shot, 88% with a burst of three and 96% with three separate shots.
+
+## 6. Reaction time
+
+The rule: Elite on HARD gets a random reaction time hovering around the peak of human
+performance, and the rest is designed down from there. About 100 ms is the practical floor (the
+athletics false-start limit); a police study of firing reactions averaged about 250 ms, the
+fastest about 170 ms.
+
+Today skill level sets `[reaction] base_seconds` (0.7, 0.55, 0.45, 0.35, 0.28), but NeoAI's
+trigger also waits a time that ignores skill (`[trigger]`): 0.2 to 1.9 s, one time in five up to
+8 s, cut to 8 / 3.5 / 1.0 s on CASUAL / STANDARD / HARD. On HARD that wait, not skill, is what
+mostly delays a suspect.
+
+That wait goes. Skill sets the delay before firing.
+
+| Level | Delay to decide, HARD |
+|---|---|
+| Untrained | 0.70 to 1.10 s |
+| Amateur | 0.50 to 0.75 s |
+| Trained | 0.35 to 0.55 s |
+| Professional | 0.25 to 0.40 s |
+| Elite | 0.18 to 0.30 s |
+
+* Drawn afresh at each sighting.
+* Raising and turning the gun take their time on top.
+* Surprise still stretches it, up to 2.5 times, so flanking and flashing keep paying off.
+* STANDARD 1.5 times the HARD delays, CASUAL 2.5 times.
+* A barely visible target takes longer to notice. First value: up to 1.5 times the delay when
+  only a head shows.
+* A suspect already holding an angle reacts faster, also when you peek at it again. First value:
+  three quarters of the delay, never under 0.17 s.
+
+## 7. Parity
+
+SWAT AI follow every rule suspect AI do, and get **no benefits of any kind**. This covers
+everything above: skill level, aim, body parts, aim build-up, choice of target and reaction time.
+
+The point of the mod is that the AI use all the tools there are. Where one side lacks a tool, give
+it to them; do not take it from the other.
+
+### SWAT skill level
+
+SWAT AI are only ever Trained, Professional or Elite.
+
+In Commander Mode an officer's stress sets it:
+
+| Officer | Level |
+|---|---|
+| Content | Elite |
+| Anxious | Professional |
+| Crisis | Trained |
+
+Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private security's chances).
+
+### What changes from today
+
+| Today | Change |
+|---|---|
+| Officers open fire at once; suspects wait (`[trigger]`) | Both get the delay for their skill level |
+| Officers are always Professional (`Swat=Professional`) | As above |
+| `[Wounds]` rules (AP, JHP and limb rounds) apply to suspects and civilians only | They apply to SWAT AI **and the player** too |
+| Only officers crouch under fire (`CrouchUnderFire`) | Suspects crouch under fire too |
+| Officers are not startled by a breach, or by a grenade from an unknown thrower | The same rule for both: only your own side's does not startle you |
+
+The game's own treatment of officers (damage taken, flashbangs, gas) has not been checked.
+
+### Suspects crouching under fire
+
+Their animations have no crouch. Free lean is made for them by bending the evaluated pose, with
+the hitboxes following (`docs/leaning.md`), so a crouch should be possible the same way: hips
+down, knees bent. Not tried yet.
+
+A crouch, going down or coming up, counts as movement for the shooter's aim build-up.
+
+## 8. Telling suspects apart
 
 From the extracted data and the SDK; not yet checked in game.
 
@@ -119,10 +267,17 @@ From the extracted data and the SDK; not yet checked in game.
 * One pair cannot be told apart that way: `sp_f_junkie` and `sp_f_lookout` (Stolen Valor) share a
   model.
 
-## 7. Open
+## 9. Open
 
+All numbers are first values, to be settled by playtesting.
+
+* Where the game draws the lines between Content, Anxious and Crisis. An officer's stress can be
+  read (`ASWATCharacter::RosterCharacter->StressLevel`).
+* Whether the game can leave the player incapacitated, which the limb rules need.
+* Whether a bent-pose crouch holds up while a suspect walks.
+* What advantages the game itself gives officers.
 * The Sins of the Father roster has `sp_m_shooter_llp_a` and `_b`, which wear cartel models. They
   count as military veterans until seen in game.
 * Which to assume when the female junkie and lookout cannot be told apart.
 * What becomes of the per-archetype `[Skills]` entries for suspects once the faction decides.
-* The Drugged effects, and aim and reaction time per skill level.
+* The Drugged effects.
