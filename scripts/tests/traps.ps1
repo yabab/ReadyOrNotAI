@@ -41,7 +41,7 @@ function Reset-Trap {
 }
 
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/OwnTraps' = 1; 'Features/AiDoorPull' = 1; 'Features/SurpriseSurrender' = 0 }
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/OwnTraps' = 1; 'Features/AiDoorPull' = 1; 'resolve/gun_seconds' = 600 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $all = @(Get-Characters | Where-Object { $_.down -eq '0' })

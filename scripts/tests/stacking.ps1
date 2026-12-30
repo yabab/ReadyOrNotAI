@@ -60,7 +60,7 @@ $orders = @(
 
 Hide-MemberKeys
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
     if ($Map) { Open-Mission -Map $(if ($Map -match '\?game=') { $Map } else { "$($Map)?game=coop" }) }
     else { Open-Mission }
     [void](Send-Stage 'god on=1')

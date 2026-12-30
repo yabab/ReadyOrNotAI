@@ -41,6 +41,8 @@ bool OwnsLine(const void* prompt);
 // Called before the game handles the event. Returns true to stop it from happening, which
 // only ever applies to WeaponFired.
 bool OnEvent(Event event, const SDK::UObject* object, void* params);
+// Whether the game may make this character give up now (resolve.h).
+bool MaySurrender(const SDK::UObject* character);
 // An AI is about to pull the trigger. Returns true to keep its finger off it.
 bool HoldTrigger(fire::Pull& pull);
 // Whether NeoAI's trigger is the one that fires for this shooter, so that the game's pull only

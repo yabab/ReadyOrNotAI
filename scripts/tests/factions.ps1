@@ -26,7 +26,7 @@ function Assert-That([bool]$Condition, [string]$What) {
 $out = Join-Path $repo ('out\tests\factions-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     # Every hit shrugged off that may be, and every meeting a charge: the odds are unit tested.
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'drugged/shrug' = 1
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600; 'drugged/shrug' = 1
         'drugged/rush' = 1 }
     Open-Mission "${Map}?game=coop"
     [void](Send-Stage 'god on=1')

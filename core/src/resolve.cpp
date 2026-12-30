@@ -40,9 +40,37 @@ const char* DefianceName(Defiance defiance) {
         case Defiance::Stall: return "stall";
         case Defiance::Retreat: return "retreat";
         case Defiance::Fight: return "fight";
+        case Defiance::Fake: return "fake";
     }
     return "yield";
 }
+
+const char* FromName(From from) {
+    switch (from) {
+        case From::Front: return "in front";
+        case From::Side: return "to the side";
+        case From::Behind: return "behind";
+    }
+    return "in front";
+}
+
+const char* UnseenName(Unseen unseen) {
+    switch (unseen) {
+        case Unseen::Hide: return "hide";
+        case Unseen::Retreat: return "retreat";
+        case Unseen::Stay: return "stay";
+        case Unseen::Cover: return "cover the way in";
+    }
+    return "stay";
+}
+
+From FromOf(float degreesOffView) {
+    const auto& r = GetTuning().resolve;
+    if (degreesOffView > r.behindDegrees) return From::Behind;
+    return degreesOffView > r.sideDegrees ? From::Side : From::Front;
+}
+
+From Worse(From a, From b) { return static_cast<int>(a) > static_cast<int>(b) ? a : b; }
 
 Difficulty DifficultyFromTag(std::string_view tag, bool* known) {
     // The last part of the tag says which: Difficulty.Standard.Casual, Difficulty.Standard,
@@ -58,56 +86,49 @@ Difficulty DifficultyFromTag(std::string_view tag, bool* known) {
     return Difficulty::Standard;
 }
 
-float SurprisePenalty(Difficulty difficulty) { return GetTuning().resolve.surprisePenalty[Level(difficulty)]; }
-
-float WillPenalty(const Traits& traits) {
-    SurrenderInput caught;
-    caught.role = Role::Suspect;
-    caught.skill = Skill::Amateur;
-    caught.surprise = 1;
-    caught.visibleThreats = 1;
-    caught.aimedAt = true;
-    caught.penalty = SurprisePenalty(Difficulty::Hard);
-    return LogOdds(SurrenderChance(caught)) - LogOdds(traits.caughtOut);
-}
-
-void SetCharacter(DefianceInput& input, const Traits& traits) {
+void SetCharacter(DrawInput& input, const Traits& traits) {
     input.standsFirm = traits.standsFirm;
     input.refusing = RowOf(traits.faction).refusing;
+    input.fakes = RowOf(traits.faction).fakes;
     input.drugged = traits.drugged;
 }
 
-float DefianceChance(const DefianceInput& input) {
+float GiveUpChance(const DrawInput& input) {
     const auto& r = GetTuning().resolve;
     const std::size_t level = Level(input.difficulty);
 
-    float chance = Clamp01(input.standsFirm);
-    if (input.drugged) chance += (1.0f - chance) * GetTuning().drugged.deaf;  // half of it does not get through
-    chance = Clamp01(chance * r.firm[level]);
-    // Caught out, hurt or shaken, anyone folds more readily; with friends about, less.
-    chance *= 1.0f - r.surpriseLoss * Clamp01(input.surprise);
-    if (input.behind) chance *= r.behindKeeps;
-    chance *= 1.0f - r.woundLoss * (1.0f - Clamp01(input.health));
-    chance *= 1.0f - r.moraleLoss * (1.0f - Clamp01(input.morale));
-    if (!input.armed) chance *= r.unarmedKeeps;
-    chance += r.perFriend * static_cast<float>(std::clamp(input.friends, 0, 3));
-    chance -= r.perOfficer * static_cast<float>(std::clamp(input.officers - 1, 0, 3));
-    // Every time they have already stood firm wears them down: telling them again works.
-    for (int i = 0; i < std::min(input.stood, 16); ++i) chance *= r.again[level];
-    return Clamp(chance, 0, 0.98f);
+    float firm = Clamp01(input.standsFirm);
+    if (input.drugged) firm += (1.0f - firm) * GetTuning().drugged.deaf;  // half of it does not get through
+    float odds = LogOdds(1.0f - Clamp01(firm * r.firm[level]));
+
+    // Shifts, not factors, so that will still tells when everything is against them.
+    if (input.from == From::Behind) odds += r.behind;
+    if (input.from == From::Side) odds += r.side;
+    odds += r.stress * Clamp01(input.stress);
+    odds += r.lostMorale * (1.0f - Clamp01(input.morale));
+    odds += r.perOfficer * static_cast<float>(std::clamp(input.officers - 1, 0, 3));
+    odds -= r.perFriend * static_cast<float>(std::clamp(input.friends, 0, 3));
+    if (!input.armed) odds += r.unarmed;
+    odds += r.toldAgain[level] * static_cast<float>(std::clamp(input.refused, 0, 16));
+    if (input.negotiator) odds += r.negotiator;
+    if (input.lessLethal) odds += r.lessLethal;
+    if (!input.told) odds -= r.notTold;
+    const float chance = 1.0f / (1.0f + std::exp(-odds));
+    return Clamp(chance, r.leastChance, std::max(r.leastChance, r.mostChance));
 }
 
-Stand Confront(const DefianceInput& input, std::uint64_t seed) {
-    // A draw of its own for each time: one who gave in once may not the next, and back.
-    const std::uint64_t stream = static_cast<std::uint64_t>(std::max(input.stood, 0)) * 2;
-    if (detail::Uniform(seed, 11 + stream) >= DefianceChance(input)) return {};
+Stand Confront(const DrawInput& input, std::uint64_t seed) {
+    if (detail::Uniform(seed, 11) < GiveUpChance(input)) return {};
     return Respond(input, seed);
 }
 
-Stand Respond(const DefianceInput& input, std::uint64_t seed) {
-    const std::uint64_t stream = static_cast<std::uint64_t>(std::max(input.stood, 0)) * 2;
+Stand Respond(const DrawInput& input, std::uint64_t seed) {
     const auto& r = GetTuning().resolve;
     const std::size_t level = Level(input.difficulty);
+    const float seconds = r.holdSeconds[level];
+    if (input.canFake && detail::Uniform(seed, 13) * 100.0f < input.fakes * r.fake[level]) {
+        return {Defiance::Fake, seconds};
+    }
     std::array<float, 3> share = input.refusing;
     if (input.drugged) {
         // Too far gone to think of getting away.
@@ -119,16 +140,29 @@ Stand Respond(const DefianceInput& input, std::uint64_t seed) {
     const float fight = Clamp01(r.fight[level]);
     share[0] += share[2] * (1.0f - fight);
     share[2] *= fight;
-    if (!input.canRetreat || input.behind) share[1] = 0;  // nowhere to go, or someone in the way
+    if (!input.canRetreat || input.from == From::Behind) share[1] = 0;  // nowhere to go, or someone in the way
     if (!input.armed) share[2] = 0;
     const float total = share[0] + share[1] + share[2];
-    float draw = detail::Uniform(seed, 12 + stream) * total;
+    const float draw = detail::Uniform(seed, 12) * total;
     Defiance what = Defiance::Stall;
     if (total > 0) {
         if (draw >= share[0] + share[1]) what = Defiance::Fight;
         else if (draw >= share[0]) what = Defiance::Retreat;
     }
-    return {what, r.holdSeconds[level]};
+    return {what, seconds};
+}
+
+Unseen Overlooked(DrawInput input, std::uint64_t seed) {
+    // Nobody has them: there is no side to be taken from, and nobody to fool.
+    input.from = From::Front;
+    input.officers = 1;
+    input.canFake = false;
+    switch (Confront(input, seed).what) {
+        case Defiance::Yield: return Unseen::Hide;
+        case Defiance::Retreat: return Unseen::Retreat;
+        case Defiance::Fight: return Unseen::Cover;
+        default: return Unseen::Stay;
+    }
 }
 
 }  // namespace neoai

@@ -45,7 +45,7 @@ function Invoke-Scan {
 
 try {
     Start-GameTest -Settings @{
-        'Features/SurpriseSurrender' = 0
+        'resolve/gun_seconds' = 600
         'Features/Placement'         = 0
         'Features/Search'            = 0
         'Features/Lean'              = 0

@@ -78,6 +78,7 @@ add_library(NeoAI SHARED
     src/events.cpp
     src/fire.cpp
     src/game.cpp
+    src/hiding.cpp
     src/hook.cpp
     src/identity.cpp
     src/kit.cpp

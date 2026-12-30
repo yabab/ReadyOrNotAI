@@ -77,7 +77,7 @@ function Watch-Gun([string]$Role, [int]$Id, [scriptblock]$Stalled) {
 }
 
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'Features/OfficerAmmo' = 1; 'Features/Wounds' = 0 }
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600; 'Features/OfficerAmmo' = 1; 'Features/Wounds' = 0 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     Start-Sleep -Seconds 3

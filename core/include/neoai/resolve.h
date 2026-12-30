@@ -1,7 +1,9 @@
-// How hard a suspect is to talk down: whether they stand firm when told to give up, and what
-// they do about it instead. Both go by the will to fight they drew and the faction they are of
-// (neoai/character.h); the difficulty the player chose makes them softer below HARD.
-// Engine-free and deterministic; the numbers are under [resolve] and [factions] in the tuning.
+// Whether a suspect gives up when an officer has them, and what they do if they do not. One
+// draw decides it (docs/design-surrender.md): it starts from the will to fight they drew
+// (neoai/character.h) and the difficulty the player chose, and what is against them, or for
+// them, moves it. The caller sees to it that somebody does have them: an officer with a clear
+// line to them and a gun on them. Engine-free and deterministic; the numbers are under
+// [resolve] and [factions] in the tuning.
 #pragma once
 
 #include <array>
@@ -20,37 +22,43 @@ const char* DifficultyName(Difficulty difficulty);
 Difficulty DifficultyFromTag(std::string_view tag, bool* known = nullptr);
 
 // Stall: stays put and does not comply. Retreat: backs away from the officer. Fight: brings the
-// weapon to bear on them.
-enum class Defiance { Yield, Stall, Retreat, Fight };
+// weapon to bear on them. Fake: makes as if to give up, and then fights.
+enum class Defiance { Yield, Stall, Retreat, Fight, Fake };
 const char* DefianceName(Defiance defiance);
 
-struct DefianceInput {
+// Where an officer stands, by how far off the way the suspect is looking.
+enum class From { Front, Side, Behind };
+const char* FromName(From from);
+From FromOf(float degreesOffView);
+// With several officers on them, the one furthest round behind them decides: a gun at their
+// back is never overlooked for one in front.
+From Worse(From a, From b);
+
+struct DrawInput {
     Difficulty difficulty = Difficulty::Standard;
-    float surprise = 0;          // from Memory::Surprise
-    float morale = 1;
-    float health = 1;
-    bool armed = true;           // a gun in hand with rounds for it
-    bool canRetreat = true;      // there is somewhere to back away to
-    bool behind = false;         // an officer at their back, close
-    int officers = 1;            // of the police in view
+    From from = From::Front;     // the worst of the officers on them
+    int officers = 1;            // with a gun on them
     int friends = 0;             // of their own side with them
-    int stood = 0;               // times they have already stood firm
+    float stress = 0;
+    float morale = 1;
+    bool armed = true;           // a gun in hand with rounds for it
+    bool told = true;            // yelled at, or hit with something less than lethal; else only a gun on them
+    int refused = 0;             // times they already have, this encounter
+    bool negotiator = false;     // an officer has the trait
+    bool lessLethal = false;     // hit with something less than lethal a moment ago
+    bool canRetreat = true;      // there is somewhere to back away to
+    bool canFake = true;         // they have something to do it with
 
     // Who they are: SetCharacter fills these in.
-    float standsFirm = 0.75f;    // HARD's chance that they ignore a first shout
+    float standsFirm = 0.75f;    // HARD's chance that they ignore a first yell
     std::array<float, 3> refusing{30, 35, 35};  // stalls, backs away, turns on you
+    float fakes = 0;             // percent of HARD's refusals that are a fake surrender
     bool drugged = false;
 };
-void SetCharacter(DefianceInput& input, const Traits& traits);
+void SetCharacter(DrawInput& input, const Traits& traits);
 
-// The chance this suspect does not give in to being told to.
-float DefianceChance(const DefianceInput& input);
-// The odds NeoAI's surprise surrender loses on a difficulty, in log-odds: 0 on Casual.
-float SurprisePenalty(Difficulty difficulty);
-// The odds it loses, or gains, by their will to fight. Goes on top of the other. An amateur
-// caught out by one officer with a gun on them then gives up, on HARD, as often as
-// Traits::caughtOut says.
-float WillPenalty(const Traits& traits);
+// The chance that they give up. Never certain, either way.
+float GiveUpChance(const DrawInput& input);
 
 struct Stand {
     Defiance what = Defiance::Yield;
@@ -58,8 +66,14 @@ struct Stand {
 };
 // What they do this time: whether they give in, and if not, what they do about it. The same
 // seed and situation always give the same answer.
-Stand Confront(const DefianceInput& input, std::uint64_t seed);
-// The second half of that, for one who has already refused: never Yield.
-Stand Respond(const DefianceInput& input, std::uint64_t seed);
+Stand Confront(const DrawInput& input, std::uint64_t seed);
+// The second half of that, for one who has refused: never Yield.
+Stand Respond(const DrawInput& input, std::uint64_t seed);
+
+// Yelled at by an officer who does not have them, nobody gives up. What they do instead goes by
+// the same draw. Hide: or, with nowhere to, Retreat. Cover: the way the yell came from.
+enum class Unseen { Hide, Retreat, Stay, Cover };
+const char* UnseenName(Unseen unseen);
+Unseen Overlooked(DrawInput input, std::uint64_t seed);
 
 }  // namespace neoai

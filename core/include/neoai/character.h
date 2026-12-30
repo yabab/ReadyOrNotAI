@@ -49,8 +49,7 @@ struct Traits {
     Skill skill = Skill::Amateur;
     bool drugged = false;
     Will will = Will::Medium;
-    float standsFirm = 0.75f;       // HARD's chance that they ignore a first shout
-    float caughtOut = 0.5f;         // HARD's chance that an amateur like this, caught out, gives up
+    float standsFirm = 0.75f;       // HARD's chance that they ignore a first yell
 
     // Their own share of what the level gives.
     float aimError = 1;             // see ShooterState

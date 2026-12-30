@@ -25,7 +25,7 @@ function Mean($Values) { ($Values | Measure-Object -Average).Average }
 $out = Join-Path $repo ('out\tests\lean-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     # No dodging: its leans go their own way.
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600; 'Features/Placement' = 0
         'Features/Dodge' = 0 }
     if ($Map) { Open-Mission "${Map}?game=coop" } else { Open-Mission }
     [void](Send-Stage 'god on=1')

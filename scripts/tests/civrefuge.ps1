@@ -100,7 +100,7 @@ function Test-Refuge([int]$Who, [string]$Temper, $Bang, [string]$What) {
 
 $out = Join-Path $repo ('out\tests\civrefuge-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Features/Civilians' = 1; 'Features/Movement' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Features/Civilians' = 1; 'Features/Movement' = 1; 'resolve/gun_seconds' = 600
         'Debug/Trace' = 1 }
     Open-Mission $Map
     Write-Host "map $Map"

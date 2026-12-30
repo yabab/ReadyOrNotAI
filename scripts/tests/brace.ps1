@@ -38,7 +38,7 @@ $short = ($Map -split '\?')[0] -replace '^RoN_|_BarricadedSuspects_Core$', ''
 $out = Join-Path $repo ("out\tests\brace-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Ambush' = 0; 'Features/Brace' = 1
-        'Features/SurpriseSurrender' = 0; 'Mod/DefianceLevel' = 'hard'
+        'resolve/gun_seconds' = 600; 'Mod/DefianceLevel' = 'hard'
         'brace/chance' = '1,1,1'; 'brace/quiet_seconds' = 2; 'brace/hold_seconds' = 20
         'trigger/longest_seconds' = '0,0,0' }
     Open-Mission $Map

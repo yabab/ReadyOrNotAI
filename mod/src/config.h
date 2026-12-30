@@ -23,7 +23,6 @@ struct Config {
     // [Features]
     bool stress = true;
     bool shareStress = true;      // write it into the game's own value, so stock reactions see it
-    bool surpriseSurrender = true;
     bool fireDiscipline = true;
     bool aimModel = true;
     bool fireModes = true;        // burst and automatic fire when the odds call for it
@@ -40,6 +39,7 @@ struct Config {
     bool civilians = true;        // civilians act on what they have seen and heard (needs senses)
     bool company = true;          // others of their side about calm them and lift their morale
     bool defiance = true;         // who gives up, and what they do instead, is NeoAI's to decide
+    bool hiding = true;           // suspects may use the game's hiding spots, and nobody stays in one
     bool drugged = true;          // some suspects are, and act it ([drugged])
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
     bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
@@ -146,7 +146,6 @@ struct Config {
     float sightHalfAngle = 75.0f;      // degrees
     float lostSightSeconds = 1.0f;     // unseen this long before the stock AI is denied a target
 
-    float surrenderSurprise = 0.4f;    // surprise needed before NeoAI offers surrender
     std::string defianceLevel = "auto";  // the difficulty defiance plays to; auto: the game's
     int traceBudget = 200;             // line traces NeoAI may spend in one frame
     int decisionsPerFrame = 4;         // engagement decisions in one frame

@@ -1,0 +1,217 @@
+# Design: one decision to surrender
+
+Built 2026-12-30, not yet seen in game. The draw and the hiding rules are in `core/src/resolve.cpp`
+and `core/src/hiding.cpp`, the game's side in `mod/src/resolve.cpp` and `mod/src/hiding.cpp`, the
+numbers under `[resolve]`, `[hiding]` and `[factions]`. The factions' wills and what they do when
+they refuse are as agreed in `design-factions.md`, section 11.
+
+**The bug, in your words:** "Suspects not in direct sight of an officer are often complying with a
+yell to surrender; this should be possible, but EXTREMELY rare. If they're that scared, I'd rather
+they hide in one of the game's very under utilized hiding spots or, if that's impossible, retreat."
+
+**The goal, in your words:** "The goal is to reward tactical maneuvering, so catching someone from
+behind should definitely encourage surrendering. But we don't want the experience of turning a
+corner and finding a suspect already on their knees. The fun is in the encounter: not knowing
+whether the suspect will comply, fire back, fake surrender, stall, retreat, etc..."
+
+## Decided
+
+* Surrendering with no officer watching is **impossible**, not just rare. Not as realistic, but it
+  adds much to the game. Somebody flashbanged waits until an officer is on them.
+* **Any officer counts, player or AI.** Finding somebody on their knees is fine if a teammate can
+  have caused it.
+* "Officer close behind" needs **both** checks: no wall between, and an aimed gun.
+* An officer's Negotiator trait and less-lethal hits are **bonuses in the one draw**, no longer
+  surrenders of their own.
+* **The officer behind has precedence.** With several of them on a suspect, the one furthest round
+  behind decides the odds, never only the one in front.
+* **Hidden behind a closed door** (a closet) there is no chance of coming out for a yell. With the
+  door open and somebody looking at them, 100%. Where there is no door (a bed), it takes somebody
+  looking at them or pointing a gun at them.
+* **Hiding is not an end in itself.** Suspect or civilian, they come out after a while, or when they
+  hear nobody around. A room that was not cleared can put somebody behind you.
+* **Faking it with a gun in hand:** the give-up animation is broken off, the weapon comes up to aim,
+  and then they fire. Otherwise it is the game's own animation, reaching back for a sidearm or a
+  blade.
+* A hiding spot nearby is used, whatever it was made for; with none they retreat, if they would have
+  given up. The radius is larger than the 10 m first proposed.
+
+Everything below marked *proposed* is a first value of mine, and a setting.
+
+## 1. May they surrender at all?
+
+All of these, for the same officer, at the moment they would give up:
+
+| Check | Value |
+|---|---|
+| Nothing solid between them | a clear line, eyes to body |
+| A gun on them | raised, pointed within 6° or passing within 35 cm (as for dodging), up to 25 m *(proposed)* |
+| They know it | they see that officer, or saw or heard them in the last 5 s |
+
+A less-lethal weapon counts as a gun. A shield, a ram or a lowered weapon does not.
+
+They do not have to face the officer: from behind works, and works better. With several officers all
+of this has to hold for each to count; it is enough that they know of one of them.
+
+## 2. When they make up their mind
+
+* An officer yells and section 1 holds.
+* A less-lethal hit, and section 1 holds.
+* A gun has been on them for 1.5 s without a yell: once an encounter, at worse odds *(proposed)*.
+
+One draw each time. What comes out holds for 3, 5 or 8 s (CASUAL, STANDARD, HARD, as now), and
+nothing talks them down meanwhile. After that a new yell asks again. An encounter is over when no
+officer has had a gun on them for 10 s *(proposed)*.
+
+## 3. The draw
+
+It starts from what was agreed: the chance to give in to the first yell by will, on HARD about
+60 / 40 / 25 / 15 / 6% from very low to fanatical, and the same factors for STANDARD and CASUAL.
+Then, in log odds (all *proposed*):
+
+| What | Shift |
+|---|---|
+| Behind them (more than 110° off their view) | +1.2 |
+| From the side (60 to 110°) | +0.6 |
+| Stress, 0 to 1 | up to +1.5 |
+| Morale lost, 0 to 1 | up to +1.5 |
+| Each further officer with a gun on them, 3 at most | +0.3 |
+| Each friend with them, 3 at most | -0.6 |
+| No gun, or none with rounds | +1.5 |
+| Each time they have refused this encounter | +1.2, +0.9, +0.6 on CASUAL, STANDARD, HARD |
+| An officer has the Negotiator trait (the game asks it of the squad) | +0.8 |
+| Hit by a less-lethal round in the last 10 s | +0.8 |
+| Not yelled at | -1.0 |
+
+Never under 2% nor over 95%: nobody is certain.
+
+Shifts, not multiplying as now, so that will still counts from behind. Today somebody behind and
+surprised gives up 86 to 94% of the time whatever their will.
+
+**Not in the draw**, since they already move stress and morale: wounds, flashbangs, gas, surprise,
+a breached door, a friend falling or giving up. Today most of them count twice or three times.
+
+What that gives on HARD, for an Amateur on the first yell unless it says otherwise. The stress is
+what `[stress]` adds for those events, with none before:
+
+| Situation | Very low | Low | Medium | High | Fanatical |
+|---|---|---|---|---|---|
+| Front, calm | 60 | 40 | 25 | 15 | 6 |
+| Front, calm, two friends with them | 31 | 17 | 9 | 5 | 2 |
+| Front, three officers on them | 73 | 55 | 38 | 24 | 11 |
+| Front, door just breached, surprised | 80 | 64 | 47 | 32 | 16 |
+| Front, flashbanged | 87 | 76 | 60 | 45 | 24 |
+| Behind, the yell is the first they know of you | 90 | 81 | 67 | 53 | 30 |
+| Front, wounded, two friends down | 94 | 89 | 80 | 69 | 46 |
+| Front, gun on them, no yell | 36 | 20 | 11 | 6 | 3 |
+| Front, calm, second yell | 73 | 55 | 38 | 24 | 11 |
+| Front, calm, third yell | 83 | 69 | 52 | 37 | 19 |
+
+Medium will by difficulty, CASUAL / STANDARD / HARD: front and calm 74 / 55 / 25, flashbanged
+93 / 85 / 60, behind 95 / 89 / 67.
+
+## 4. If they do not give up
+
+What they do instead goes by the faction, as agreed: stall, back away or turn on the officer.
+Backing away is not open to somebody caught from behind.
+
+**Fake surrender** is new: a share of the refusals, the rest shrinking to make room. Half as often on
+STANDARD and a quarter on CASUAL, and once at most for each suspect.
+
+* With a gun in hand they start the game's give-up animation and keep the gun (it would let go of it
+  0.1 to 0.5 s in). After 0.8 to 1.6 s *(proposed)* they break it off, turn on whoever decided the
+  odds, aim and fire. Until then officers take them to have given up and hold their fire.
+* With no gun in hand, or an empty one, and a sidearm or blade put away, it is the game's own.
+* With neither, they cannot.
+
+On HARD *(proposed)*:
+
+| Share | Factions |
+|---|---|
+| 15% | Mobsters, cartel, foreign terrorists |
+| 10% | Cultists, thugs, bikers, pirates, military veterans, MLO |
+| 5% | Eco terrorists, private security |
+| 2% | Meth addicts, untrained young adults |
+
+On screen it has to look like a real one. The log says which it was.
+
+## 5. Yelled at with no officer on them
+
+They cannot surrender. The yell adds its stress as now. If nobody has a gun on them within 0.7 s, the
+same draw says how scared they are:
+
+* **Would have given up:** they hide, if there is a spot; else they retreat out of sight; else they
+  stay where they are. Nothing of it is remembered: when an officer finds them it is a new draw,
+  with the stress they have by then.
+* **Would not have:** by the faction again. Those who would turn on you cover the way in, those who
+  would back away retreat out of sight, those who would stall stay put.
+
+What they chose holds for the 3, 5 or 8 s of a refusal. An officer with a gun on them ends it.
+
+**Which spot:** the nearest within 25 m on foot *(proposed)* that is free, that whoever yelled could
+not see them get into, and with no way there right past them. Which teams a spot was made for does
+not matter.
+
+**Out of sight** uses the search civilians already have (`[civilians] refuge_tries`), and the
+farther end of the next room when that finds nothing.
+
+**Coming out**, for suspects and civilians, sent there by NeoAI or by the game:
+
+| | Behind a door (closet) | No door (bed, table, corner) |
+|---|---|---|
+| A yell | no | no |
+| An officer looks their way (35° *proposed*) and some part of them shows | always | always |
+| An officer's gun is on them within 8 m *(proposed)*, with only the spot in between | no | always |
+| 45 to 120 s in there *(proposed)* | yes | yes |
+| 12 to 30 s without hearing or seeing anybody *(proposed)* | yes | yes |
+| Hit, or shots close by | as the game has it | as the game has it |
+
+Coming out is not giving up: once out it is an ordinary encounter, with the ordinary draw.
+
+## 6. What goes
+
+| Way to surrender today | Then |
+|---|---|
+| NeoAI: caught out (`mind.cpp`, suspects) | gone |
+| NeoAI: told to at gunpoint (`resolve.cpp`) | becomes the one draw |
+| Game: Surrender, Standing Surrender, Surrender with no weapon | refused |
+| Game: Comply, Surrender Precombat (never checked today) | refused |
+| Game: Negotiator roll on the first yell | refused, +0.8 in the draw |
+| Game: roll after a less-lethal hit | refused, +0.8 in the draw |
+| Game: from inside its hiding activity | refused |
+| Game: yelled at while about to shoot themselves | refused: the ordinary draw |
+| Game: fake surrender, whenever its AI likes | refused: a share of the refusals |
+
+They are refused in two places: the gate NeoAI already has on the game's actions, and a hook on
+`ACyberneticCharacter::Surrender` (`4B2B740`), which every native surrender found so far goes
+through. The hook lets NeoAI's own and every civilian's through.
+
+With it go two faults: a refusal that a surrender overrides within a second (5 of 10 in the logs),
+and surrenders the log does not show. Every draw will be logged with who was watching, from where,
+the odds and the outcome.
+
+Civilians keep their own rules.
+
+The one left to the game is a suspect with a hostage in hand: bargaining with them is a scene of its
+own.
+
+## 7. Found out while building
+
+From the game's code alone; none of it has been seen in play.
+
+* Restraining somebody does not go through `Surrender`, so arrests are as they were.
+* The game's fake surrender turns into a real one the second time, so it is only used once.
+* `UTakeCoverAtLandmarkActivity` takes the spot it is given and does the walk, the way in and the way
+  out by itself. It refuses a team the spot was not made for: NeoAI shows it another list while it
+  sets off.
+* The game lets somebody out of some spots when any officer has a clear line to them, looking or
+  not, and half the time for a yell. Both are off.
+
+## 8. To judge in game
+
+* Whether the way out of a closet and from under a bed looks right for a suspect with a rifle.
+* Whether the fake with a gun in hand reads as a surrender for that second, and whether the gun sits
+  right in the hands.
+* Whether somebody under a bed counts as seen when you would say so.
+* The odds themselves. The log has a `DRAW` line for each, with who was on them, from where, the
+  chance and what came of it; `UNSEEN` for a yell with nobody on them; `HIDES` and `COMES OUT`.

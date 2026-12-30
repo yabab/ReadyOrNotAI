@@ -20,8 +20,8 @@ void ThinkPlayer(SDK::UWorld* world, const Roster& roster, Agent& player, float 
 // Recovery, the game's own stress value, and surrender. `seconds` since the last call.
 void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, double now, bool change);
 
-// A civilian the police are telling to get down gives up on the spot by the odds a suspect
-// would have, once they have taken the officers in. True: they just have.
+// A civilian the police are telling to get down gives up on the spot by the odds in [surrender],
+// once they have taken the officers in. True: they just have. Suspects: resolve.h.
 bool CivilianSurrender(Roster& roster, Agent& civilian, double now);
 
 int Surrenders();  // since the level loaded

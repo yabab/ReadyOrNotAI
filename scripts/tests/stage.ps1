@@ -14,7 +14,7 @@ function Assert-That([bool]$Condition, [string]$What) {
 function Get-Status($Who) { ConvertFrom-StageText (Send-Stage "status who=$Who").Message }
 
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Placement' = 0
         'Features/Search' = 0 }
     Open-Mission
     [void](Send-Stage 'god on=1')

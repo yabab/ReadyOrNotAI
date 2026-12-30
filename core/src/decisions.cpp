@@ -70,13 +70,11 @@ int BestAbove(const std::vector<PeekOption>& options, const ShooterState& shoote
 }  // namespace
 
 float SurrenderChance(const SurrenderInput& input) {
-    if (input.role != Role::Suspect && input.role != Role::Civilian) return 0;
     // Nobody surrenders to an empty room.
     if (input.visibleThreats <= 0 && !input.aimedAt && !input.threatBehind) return 0;
 
     const auto& g = GetTuning().surrender;
-    float odds = input.role == Role::Civilian ? g.civilianBase
-                                              : g.suspectBase[detail::Index(input.skill)];
+    float odds = g.civilianBase;
     odds += g.surprise * Clamp01(input.surprise);
     odds += g.stress * Clamp01(input.stress);
     odds += g.injury * (1.0f - Clamp01(input.health));
@@ -85,8 +83,7 @@ float SurrenderChance(const SurrenderInput& input) {
     odds -= g.perAlly * static_cast<float>(std::clamp(input.nearbyAllies, 0, 4));
     if (input.aimedAt) odds += g.aimedAt;
     if (input.threatBehind) odds += g.behind;
-    if (input.outOfAmmo && input.role == Role::Suspect) odds += g.outOfAmmo;
-    return Clamp01(detail::Logistic(odds - input.penalty));
+    return Clamp01(detail::Logistic(odds));
 }
 
 bool WouldSurrender(const SurrenderInput& input, std::uint64_t seed) {

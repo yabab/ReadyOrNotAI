@@ -16,6 +16,8 @@
 #include "director.h"
 #include "doorforce.h"
 #include "doorpull.h"
+#include "hiding.h"
+#include "resolve.h"
 #include "traps.h"
 #include "fire.h"
 #include "game.h"
@@ -997,6 +999,8 @@ void InstallNativeHooks() {
          "StartBeingTasered");
 
     parity::Install();
+    resolve::InstallHooks();
+    hiding::InstallHooks();
     Hook(kOverrideRva, kOverrideBytes, reinterpret_cast<void*>(&OverrideDetour), reinterpret_cast<void**>(&g_override),
          "a move style's override");
 

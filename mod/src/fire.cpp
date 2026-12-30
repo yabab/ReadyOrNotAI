@@ -619,6 +619,11 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     const Config& cfg = Cfg();
     Volley& volley = agent.volley;
     EndBlind(agent, "the game has someone to shoot at");
+    if (change && resolve::HandsOff(agent)) {
+        if (volley.active) EndVolley(agent, "giving up, or as good as");
+        agent.engage.held = "not fighting";
+        return true;
+    }
     // Nobody shoots while running, nor until the gun is back up: the player cannot.
     if (change && !movement::MayFire(agent, now)) {
         if (volley.active) EndVolley(agent, "running");
@@ -916,7 +921,7 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     neoai::Subject s;
     s.suspect = other.role == neoai::Role::Suspect;
     s.down = other.down;
-    s.givenUp = other.compliant;
+    s.givenUp = other.compliant || resolve::Shamming(other);  // for all anybody can tell
     s.stunned = other.Impairment() > 0;
     const auto sight = officer.sights.find(other.id);
     s.inView = sight != officer.sights.end() ? static_cast<float>(now - sight->second.since) : 0.0f;
@@ -1072,7 +1077,7 @@ bool RoundOnto(Agent& agent, const BlindString& blind, double now) {
 // HoldTrigger's: the same discipline and aim as ever.
 bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, Due& out) {
     if (!agent.ai || (agent.role != neoai::Role::Suspect && agent.role != neoai::Role::Swat)) return false;
-    if (!game::IsAlive(agent.actor, agent.index) || !agent.Active() || agent.surrenderLatched) return false;
+    if (!game::IsAlive(agent.actor, agent.index) || !agent.Active() || resolve::HandsOff(agent)) return false;
     const Agent* target = Quarry(roster, agent, now);
     Engagement& e = agent.engage;
     const auto stop = [&](const char* at) {
@@ -1215,7 +1220,7 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
                 agent->aimUntil = std::max(agent->aimUntil, now + 0.6);
                 auto* weapon = agent->actor->GetEquippedWeapon();
                 if (!change) EndBlind(*agent, "NeoAI switched off");
-                else if (!agent->Active() || agent->surrenderLatched) EndBlind(*agent, "shooter out of the fight");
+                else if (!agent->Active() || resolve::HandsOff(*agent)) EndBlind(*agent, "shooter out of the fight");
                 else if (!game::IsAlive(blind.activity, blind.activityIndex) || !ScriptedAt(blind.activity, blind.aim)) {
                     EndBlind(*agent, "the game dropped the attack");
                 }
@@ -1259,7 +1264,7 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
         auto* weapon = agent->actor->GetEquippedWeapon();
         if (!change) {
             EndVolley(*agent, "NeoAI switched off");
-        } else if (!agent->Active() || agent->surrenderLatched) {
+        } else if (!agent->Active() || resolve::HandsOff(*agent)) {
             EndVolley(*agent, "shooter out of the fight");
         } else if (!target || target->down || target->compliant) {
             EndVolley(*agent, "target down");

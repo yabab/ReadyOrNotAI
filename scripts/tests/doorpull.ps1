@@ -217,7 +217,7 @@ function Test-Usable($Info) {
 
 $status = 1
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Features/Lean' = 0 }
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Placement' = 0; 'Features/Lean' = 0 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $characters = @(Get-Characters)

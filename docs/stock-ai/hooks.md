@@ -223,6 +223,35 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 `GetVisibleSWATPercentage()`, `ForceFireGun(float Chance)`;
 `UMoraleComponent::ApplyRadialMoraleDamage(...)`, `IncreaseMoraleOnCharacter`, `ResetMoraleOnCharacter`.
 
+## 5a. Giving up, faking it and hiding (read 2026-12-30; hooked, not yet seen in game)
+
+`4B2B740` (`Surrender`) is where every way of giving up ends: a yell (`4B5E220`, by the Negotiator
+trait's chance), a less-lethal hit (`4B32DE0`), three combat actions (`4D0CB00`, `4D0CBB0`, `4D0D330`),
+the end of a hiding (`4D45A30`) and of `UCommitSuicideActivity` (`4D01760`), a civilian's in the
+controller's tick (`4B7D1E0`). It plays table row `tp_surrender`, in which the weapon is let go of
+0.1 to 0.5 s in (`UDropWeaponAnimNotify`).
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B10200` | `FakeSurrender(bool bIsMelee)` | rows `tp_fake_surrender`, `tp_fake_surrender_knife`; the second time (+0x2506) it calls the real one. C |
+| `4AF7A60` | `UDropWeaponAnimNotify`'s Notify `void (this, mesh, animation, event)` | the mesh's owner (+0x98) drops what is in hand. C |
+| `4B9CE80` | a squad trait's chance `float (FName Trait, UWorld*)` | 0 when nobody has it. C |
+| `4D5D4F0` | `UTakeCoverAtLandmarkActivity` start `void (this, AController*)` | uses `CoverLandmark` when set; wants their team in `AllowedTeamsForCover`. C |
+| `4D4CB90` | ...yelled at `void (this, shouter, bool bLOS)` | may leave: always with a line of sight, else half the time. C |
+| `4D64C80` | ...waiting in the spot `void (this, float dt, float waited)` | may leave at once when `bAllowAbruptExit` and an officer has a clear line (`4D4A5D0`). C |
+
+Its flags, +0x275: 1 in the spot, 2 may leave, 4 the way out is playing, 8 gives up when out, 0x10 may
+leave at once.
+
+```
+4B10200  48 89 5C 24 08 57 48 83 EC 50 48 83 B9 ?? ?? ?? ?? 00 0F B6 DA
+4AF7A60  40 53 48 83 EC 20 48 8B 9A ?? ?? ?? ?? 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30 48 63 40 38
+4B9CE80  48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 85 D2 74 ?? 48 8D BA ?? ?? ?? ??
+4D5D4F0  48 89 54 24 10 48 89 4C 24 08 55 53 57 41 55 41 56 48 8D 6C 24 C9 48 81 EC B0 00 00 00
+4D4CB90  48 89 5C 24 10 48 89 74 24 18 55 41 56 41 57 48 8D 6C 24 B9 48 81 EC A0 00 00 00
+4D64C80  4C 8B DC 55 56 49 8D AB ?? ?? ?? ?? 48 81 EC 28 03 00 00
+```
+
 ## 5b. Stuns (read 2026-12-30; hooked, not yet seen in game)
 
 `EStunType`: 1 tased, 2 gassed, 3 flash, 4 stung, 5 beanbag, 6 pepperball, 7 rubberball,

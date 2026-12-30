@@ -17,6 +17,7 @@
 #include "doors.h"
 #include "fire.h"
 #include "game.h"
+#include "hiding.h"
 #include "log.h"
 #include "natives.h"
 #include "parts.h"
@@ -1522,7 +1523,7 @@ void DropMoves(Agent& agent) {
 
 bool Eligible(const Agent& agent) {
     if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active()) return false;
-    if (agent.surrenderLatched || agent.Impairment() > 0.5f) return false;
+    if (resolve::HandsOff(agent) || hiding::Owns(agent) || agent.Impairment() > 0.5f) return false;
     // Complying already, even before the game counts them as surrendered: nothing of ours moves them.
     if (const auto* controller = ControllerOf(agent);
         controller && game::IsAlive(controller->CurrentActivity) &&
@@ -1778,6 +1779,45 @@ bool GiveGround(SDK::UWorld* world, Agent& agent, const Vec3& from, double until
     s.nextThink = until;
     ++g_tally.fallBack;
     return true;
+}
+
+bool Withdraw(SDK::UWorld* world, Agent& agent, const Vec3& spot, const Vec3& from, double until, double now) {
+    State& s = agent.tactic;
+    if (!Eligible(agent) || s.task == Task::Throw || agent.blind.active) return false;
+    bool begun = false;
+    parts::Run(Part::Tactics, "getting out of sight", [&] {
+        const Ways ways = Look(world, agent, Up(spot, kBodyHeight), false);
+        if (ways.trapped) return;
+        StopWalk(agent);
+        EndTask(agent);
+        s.path.clear();
+        s.step = 0;
+        s.purpose = Posture::FallBack;
+        s.plannedAt = now;
+        s.unreachable = false;
+        s.enemyAt = from;
+        s.urgency = Urgency::Run;
+        Lay(world, s, ways.direct.found ? ways.direct : neoai::Route{}, ways.direct.found ? ways.mine : -1, spot);
+        Begin(world, agent, now);
+        begun = true;
+    });
+    if (!begun) return false;
+    s.forced = true;
+    s.nextThink = until;
+    ++g_tally.fallBack;
+    return true;
+}
+
+bool WayIn(SDK::UWorld* world, const Agent& agent, const Vec3& from, Vec3& at) {
+    bool found = false;
+    parts::Run(Part::Tactics, "the way in", [&] {
+        const Ways ways = Look(world, agent, from, false);
+        if (!ways.direct.found || ways.direct.portals.empty()) return;
+        const Vec3 middle = rooms::Get(world).ways[static_cast<std::size_t>(ways.direct.portals.front())].middle;
+        at = {middle.x, middle.y, agent.location.z + 30};
+        found = true;
+    });
+    return found;
 }
 
 bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, bool launcherOnly, double now, std::string& why) {

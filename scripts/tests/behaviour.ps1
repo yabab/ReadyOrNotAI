@@ -1,4 +1,4 @@
-# The behaviour rules that only show in play, with surprise surrender and placement on.
+# The behaviour rules that only show in play, with placement on.
 #
 # Stages, in one mission, one suspect at a time:
 #   - F7, ShareStress=0 and Stress=0 give the game its own stress value back (first, while
@@ -99,7 +99,7 @@ function Test-OtherNoise([string]$Name, [int]$From) {
 $out = Join-Path $repo ('out\tests\behaviour-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     # A short stand-down, so that one staging does not carry into the next.
-    Start-GameTest -Settings @{ 'Debug/SensesLog' = 1; 'Features/SurpriseSurrender' = 1; 'Features/Placement' = 1
+    Start-GameTest -Settings @{ 'Debug/SensesLog' = 1; 'Features/Placement' = 1
         'surprise/muster_seconds' = 3; 'surprise/stand_down_seconds' = 8 }
     Open-Mission
     [void](Send-Stage 'god on=1')

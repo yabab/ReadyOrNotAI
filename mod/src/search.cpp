@@ -8,8 +8,10 @@
 #include "agents.h"
 #include "config.h"
 #include "game.h"
+#include "hiding.h"
 #include "lean.h"
 #include "log.h"
+#include "resolve.h"
 #include "targeting.h"
 #include "traps.h"
 
@@ -69,6 +71,7 @@ bool Ours(SDK::AAIController* controller, const Vec3& goal) {
 // Someone who could go and look: an armed suspect with their wits about them.
 bool Able(const Agent& agent) {
     if (!agent.ai || !agent.Active() || agent.role != neoai::Role::Suspect || agent.Impairment() > 0.5f) return false;
+    if (resolve::HandsOff(agent) || hiding::Owns(agent)) return false;
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage()) return false;
     return game::IsAlive(agent.actor->GetEquippedWeapon());

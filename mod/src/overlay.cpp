@@ -10,6 +10,7 @@
 #include "ammotypes.h"
 #include "config.h"
 #include "game.h"
+#include "hiding.h"
 #include "log.h"
 #include "movement.h"
 
@@ -192,10 +193,12 @@ std::string Describe(const Agent& agent, double now) {
         text += line;
     } else if (agent.role == neoai::Role::Suspect && agent.surrenderOdds > 0 && !agent.compliant &&
                !agent.surrenderLatched) {
-        snprintf(line, sizeof line, "\ngive-up odds %.0f%%  surprise %.0f%%", agent.surrenderOdds * 100,
-                 agent.Surprise(now) * 100);
+        snprintf(line, sizeof line, "\ngive-up odds, last time %.0f%%  refused %d", agent.surrenderOdds * 100,
+                 agent.stand.refused);
         text += line;
     }
+    const std::string hiding = hiding::Describe(agent, now);
+    if (!hiding.empty()) text += "\n" + hiding;
     if (now - agent.swingAt < 3.0) {
         snprintf(line, sizeof line, "\nswing %.0f%% (believes %.0f%%)  taken %d held %d", agent.swingChance * 100,
                  agent.swingPerceived * 100, agent.swings, agent.swingsHeld);

@@ -8,19 +8,11 @@ using namespace scenes;
 
 namespace {
 
-SurrenderInput Confronted(Skill skill = Skill::Amateur) {
+// A civilian one officer has a gun on.
+SurrenderInput Confronted() {
     SurrenderInput in;
-    in.skill = skill;
     in.visibleThreats = 1;
     in.aimedAt = true;
-    return in;
-}
-
-SurrenderInput Ambushed(Skill skill) {
-    SurrenderInput in = Confronted(skill);
-    in.surprise = 1;
-    in.threatBehind = true;
-    in.stress = 0.3f;
     return in;
 }
 
@@ -47,30 +39,6 @@ PeekOption Spot(float visible, float exposed, Lean lean = Lean::None, float trav
 
 // ---- Surrender ---------------------------------------------------------------
 
-TEST(decisions, caught_from_behind_suspects_want_to_give_up) {
-    CHECK_OP(SurrenderChance(Ambushed(Skill::Untrained)), >, 0.95f);
-    CHECK_OP(SurrenderChance(Ambushed(Skill::Amateur)), >, 0.9f);
-    CHECK_OP(SurrenderChance(Ambushed(Skill::Trained)), >, 0.85f);
-    CHECK_OP(SurrenderChance(Ambushed(Skill::Elite)), >, 0.5f);
-
-    SurrenderInput facing = Confronted();
-    facing.nearbyAllies = 2;
-    CHECK_OP(SurrenderChance(facing), <, 0.1f);
-}
-
-TEST(decisions, surprise_computed_from_memory_drives_surrender) {
-    Memory m;
-    Stimulus seen;
-    seen.source = 1;
-    seen.location = {-300, 0, 0};
-    seen.time = 5;
-    m.Observe(seen);
-    SurrenderInput in = Confronted();
-    in.surprise = m.Surprise(1, {0, 0, 0}, {1, 0, 0}, {-300, 0, 0}, 5);
-    in.threatBehind = true;
-    CHECK_OP(SurrenderChance(in), >, 0.9f);
-}
-
 TEST(decisions, surrender_moves_the_right_way) {
     const float base = SurrenderChance(Confronted());
     auto with = [](const std::function<void(SurrenderInput&)>& change) {
@@ -84,12 +52,8 @@ TEST(decisions, surrender_moves_the_right_way) {
     CHECK_OP(with([](auto& in) { in.health = 0.5f; }), >, base);
     CHECK_OP(with([](auto& in) { in.morale = 0.3f; }), >, base);
     CHECK_OP(with([](auto& in) { in.visibleThreats = 4; }), >, base);
-    CHECK_OP(with([](auto& in) { in.outOfAmmo = true; }), >, base);
     CHECK_OP(with([](auto& in) { in.nearbyAllies = 2; }), <, base);
-    CHECK_OP(with([](auto& in) { in.skill = Skill::Professional; }), <, base);
-    CHECK_OP(with([](auto& in) { in.role = Role::Civilian; }), >, 0.75f);
-    CHECK_OP(with([](auto& in) { in.role = Role::Swat; }), ==, 0.0f);
-    CHECK_OP(with([](auto& in) { in.role = Role::Player; }), ==, 0.0f);
+    CHECK_OP(base, >, 0.75f);
 }
 
 TEST(decisions, nobody_surrenders_to_an_empty_room) {

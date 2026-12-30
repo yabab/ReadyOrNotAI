@@ -98,6 +98,14 @@ Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADo
     return Hand(agent, activity);
 }
 
+Given Hide(SDK::UWorld* world, const Agent& agent, SDK::ACoverLandmark* spot) {
+    if (!ControllerOf(agent) || !game::IsAlive(spot)) return {};
+    SDK::UBaseActivity* activity = Create(world, SDK::UTakeCoverAtLandmarkActivity::StaticClass(), L"Hiding");
+    if (!activity) return {};
+    static_cast<SDK::UTakeCoverAtLandmarkActivity*>(activity)->CoverLandmark = spot;
+    return Hand(agent, activity);
+}
+
 void Mend(const Agent& agent) {
     SDK::ACyberneticController* controller = ControllerOf(agent);
     if (!controller) return;

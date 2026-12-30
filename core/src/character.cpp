@@ -18,7 +18,7 @@ using detail::Clamp01;
 using detail::Uniform;
 
 // Independent draws from one character's seed.
-constexpr std::uint64_t kSkill = 201, kDrugs = 203, kWill = 205, kFirm = 207, kCaught = 209, kAimError = 211,
+constexpr std::uint64_t kSkill = 201, kDrugs = 203, kWill = 205, kFirm = 207, kAimError = 211,
                         kTrail = 213, kSwing = 215, kBuild = 217, kKeep = 219, kRaise = 221, kReach = 223,
                         kSuppressed = 225, kWearsOff = 227, kFall = 229, kShrug = 231, kCharge = 233, kBlind = 235,
                         kAdjust = 237;
@@ -189,7 +189,6 @@ Traits DrawTraits(Faction faction, Skill skill, std::uint64_t seed) {
     out.will = will < 0 ? Will::Medium : static_cast<Will>(will);
     const std::size_t w = static_cast<std::size_t>(out.will);
     out.standsFirm = Clamp01(Between(t.resolve.firmLow[w], t.resolve.firmHigh[w], Uniform(seed, kFirm)));
-    out.caughtOut = Clamp01(Between(t.resolve.caughtLow[w], t.resolve.caughtHigh[w], Uniform(seed, kCaught)));
 
     out.aimError = Between(t.accuracy.aimErrorLow[i], t.accuracy.aimErrorHigh[i], Uniform(seed, kAimError));
     // No share goes above all of it.

@@ -248,6 +248,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
         many("factions", (prefix + "_will").c_str(), row.will, 0, 1000);
         many("factions", (prefix + "_friend_falls").c_str(), row.friendFalls, 0, 1000);
         many("factions", (prefix + "_refusing").c_str(), row.refusing, 0, 1000);
+        one("factions", (prefix + "_fakes").c_str(), row.fakes, 0, 100);
     };
     auto& fa = t.factions;
     faction("unlisted", fa.unlisted);
@@ -280,7 +281,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("drugged", "blind_rounds", dr.blindRounds, 1, 40);
 
     auto& g = t.surrender;
-    many("surrender", "suspect_base", g.suspectBase, -100, 100);
     one("surrender", "civilian_base", g.civilianBase, -100, 100);
     one("surrender", "surprise", g.surprise, -100, 100);
     one("surrender", "behind", g.behind, -100, 100);
@@ -289,27 +289,43 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("surrender", "per_threat", g.perThreat, -100, 100);
     one("surrender", "per_ally", g.perAlly, -100, 100);
     one("surrender", "aimed_at", g.aimedAt, -100, 100);
-    one("surrender", "out_of_ammo", g.outOfAmmo, -100, 100);
     one("surrender", "lost_morale", g.lostMorale, -100, 100);
 
     auto& rs = t.resolve;
-    many("resolve", "surprise_penalty", rs.surprisePenalty, 0, 100);
     many("resolve", "firm_low", rs.firmLow, 0, 1);
     many("resolve", "firm_high", rs.firmHigh, 0, 1);
-    many("resolve", "caught_low", rs.caughtLow, 0.001f, 0.999f);
-    many("resolve", "caught_high", rs.caughtHigh, 0.001f, 0.999f);
     many("resolve", "firm", rs.firm, 0, 10);
+    one("resolve", "behind", rs.behind, -100, 100);
+    one("resolve", "side", rs.side, -100, 100);
+    one("resolve", "stress", rs.stress, -100, 100);
+    one("resolve", "lost_morale", rs.lostMorale, -100, 100);
+    one("resolve", "per_officer", rs.perOfficer, -100, 100);
+    one("resolve", "per_friend", rs.perFriend, -100, 100);
+    one("resolve", "unarmed", rs.unarmed, -100, 100);
+    many("resolve", "told_again", rs.toldAgain, -100, 100);
+    one("resolve", "negotiator", rs.negotiator, -100, 100);
+    one("resolve", "less_lethal", rs.lessLethal, -100, 100);
+    one("resolve", "less_lethal_seconds", rs.lessLethalSeconds, 0, 600);
+    one("resolve", "not_told", rs.notTold, -100, 100);
+    one("resolve", "least_chance", rs.leastChance, 0, 1);
+    one("resolve", "most_chance", rs.mostChance, 0, 1);
+    one("resolve", "behind_degrees", rs.behindDegrees, 0, 180);
+    one("resolve", "side_degrees", rs.sideDegrees, 0, 180);
     many("resolve", "fight", rs.fight, 0, 10);
+    many("resolve", "fake", rs.fake, 0, 10);
     many("resolve", "hold_seconds", rs.holdSeconds, 0, 600);
-    many("resolve", "again", rs.again, 0, 1);
+    one("resolve", "aimed_range_cm", rs.aimedRangeCm, 0, 100000);
+    one("resolve", "gun_seconds", rs.gunSeconds, 0, 600);
+    one("resolve", "over_seconds", rs.overSeconds, 0, 600);
+    many("resolve", "fake_seconds", rs.fakeSeconds, 0, 10);
     one("resolve", "rally", rs.rally, 0, 1);
-    one("resolve", "surprise_loss", rs.surpriseLoss, 0, 1);
-    one("resolve", "behind_keeps", rs.behindKeeps, 0, 1);
-    one("resolve", "wound_loss", rs.woundLoss, 0, 1);
-    one("resolve", "morale_loss", rs.moraleLoss, 0, 1);
-    one("resolve", "unarmed_keeps", rs.unarmedKeeps, 0, 1);
-    one("resolve", "per_friend", rs.perFriend, 0, 1);
-    one("resolve", "per_officer", rs.perOfficer, 0, 1);
+
+    auto& hd = t.hiding;
+    one("hiding", "radius_cm", hd.radiusCm, 0, 100000);
+    many("hiding", "stay_seconds", hd.staySeconds, 0, 3600);
+    many("hiding", "quiet_seconds", hd.quietSeconds, 0, 3600);
+    one("hiding", "look_degrees", hd.lookDegrees, 0, 180);
+    one("hiding", "gun_cm", hd.gunCm, 0, 100000);
 
     auto& f = t.fire;
     one("fire", "min_chance_lethal", f.minChanceLethal, 0, 1);

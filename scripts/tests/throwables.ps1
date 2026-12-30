@@ -68,7 +68,7 @@ function Get-Bang([int]$From, $Spot) {
 
 $out = Join-Path $repo ('out\tests\throwables-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Throwables' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Throwables' = 1; 'resolve/gun_seconds' = 600
         'Features/Search' = 0; 'Features/Placement' = 0 }
     Open-Mission
     [void](Stage 'god on=1')

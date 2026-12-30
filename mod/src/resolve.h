@@ -1,7 +1,8 @@
-// Whether suspects give up when told to (core/include/neoai/resolve.h), on every difficulty.
-// Refusing, the game's surrender is held off for a while and they hesitate, back away or turn
-// on the officer instead. Giving in at gunpoint they do so there and then; otherwise the game's
-// own surrender is let through. Game thread only.
+// Whether a suspect gives up, on every difficulty, and what they do if they do not
+// (core/include/neoai/resolve.h, docs/design-surrender.md). NeoAI alone decides it: the game's own
+// ways of giving up are refused, and it is only thought about with an officer's gun on them and
+// nothing in between. Told to by somebody who does not have them, they hide, get away, stay or
+// cover the way in. Game thread only.
 #pragma once
 
 #include <string>
@@ -17,16 +18,48 @@ class Roster;
 
 namespace mod::resolve {
 
+// The officers who have a suspect: a gun on them, close enough, and nothing in between.
+struct Held {
+    int officers = 0;
+    neoai::From from = neoai::From::Front;  // of the one furthest round behind them
+    neoai::ActorId who = 0;                 // ...that one
+    bool known = false;                     // they have seen or heard one of them
+};
+
 struct State {
     neoai::Defiance what = neoai::Defiance::Yield;  // what they are doing instead
-    double until = -100;      // nothing talks them down before then
-    double weighed = -100;    // game time of the last shout they made up their mind about
-    double refused = -100;    // ...and of the last surprise they would not give up to
-    int stood = 0;            // times they have stood firm
-    bool givesUp = false;     // told to at gunpoint, and will: carried out by Update
-    float health = 1;         // when the stand began: hurt since, it is over
+    double until = -100;       // nothing talks them down before then
+    int refused = 0;           // times this encounter
+    int stood = 0;             // ...and since the level began
+    double yell = -100;        // game time of the last yell dealt with
+    double hit = -100;         // ...and of the last less-lethal hit
+    bool asked = false;        // they have thought about it this encounter
+    Held held;
+    double heldAt = -100;      // last looked who has them
+    double gunSince = -1;      // somebody has had them since; negative: nobody does
+    double gunLast = -100;
+    float health = 1;          // when the stand began: hurt since, it is over
     bool focused = false;
+    bool covering = false;     // on the way in, not on somebody
     neoai::Vec3 focus;
+
+    double settledUntil = -100;  // yelled at unseen, they are at what they chose to do about it
+
+    // Having given up: seen to until the game has them at it.
+    double gaveUpAt = -100, askedAt = -100;
+    bool complied = false;
+
+    // Making as if to, with the gun still in hand.
+    bool shamming = false;
+    bool faked = false;        // once is all anybody would fall for
+    double shamUntil = -100;
+    neoai::ActorId shamOn = 0;
+
+    // Looking for somewhere out of sight, a spot a frame.
+    bool seeking = false;
+    int tries = 0;
+    float best = -1;
+    neoai::Vec3 spot, from;
 };
 
 // The difficulty NeoAI plays to: the game's, unless [Mod] DefianceLevel says otherwise.
@@ -34,21 +67,31 @@ neoai::Difficulty Level(SDK::UWorld* world);
 // ...the last one read, and in words, for the readout.
 neoai::Difficulty Level();
 const char* LevelName();
-// Log odds NeoAI's surprise surrender loses for this one, by the difficulty and their will to
-// fight. 0 with [Features] Defiance=0.
-float SurprisePenalty(SDK::UWorld* world, const Agent& agent);
+
 bool Standing(const Agent& agent, double now);
-// Whether this action of the game's is one the stand may hold off (a surrender, or for one
-// turning on the officer, a hesitation). Cheap: asked for every action the game weighs.
+// Going through the motions of giving up, and not meaning it.
+bool Shamming(const Agent& agent);
+// Given up, making as if to, or in a hiding spot: they shoot at nobody.
+bool HandsOff(const Agent& agent);
+
+// Whether this action of the game's is a surrender of some kind or a hesitation. Cheap: asked
+// for every action the game weighs.
 bool Concerns(const SDK::FAIActionData& action);
 // Whether it is one of the game's hesitations, standing or moving.
 bool Hesitation(const SDK::FAIActionData& action);
-// ...and whether the stock AI may take it now. Asked about one after a new shout is when they
-// make up their mind.
-bool ActionWanted(SDK::UWorld* world, Roster& roster, Agent& agent, const SDK::FAIActionData& action);
-// Caught out, they all but gave up: what they do instead.
-void Refused(SDK::UWorld* world, Roster& roster, Agent& agent, double now);
+// ...and whether the stock AI may take it now.
+bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now);
+// Whether the game may make them give up now, by whatever way it got there.
+bool MaySurrender(const Agent& agent);
+
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+void InstallHooks();
+
+// Test staging: this is what they do about the nearest officer, whatever the odds.
+bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, neoai::Defiance what, double now, std::string& why);
+// Who has them and what the odds are.
+std::string Status(SDK::UWorld* world, const Roster& roster, const Agent& agent, double now);
+std::string Report();  // for the log; empty when nothing was done
 void Reset();
 
 }  // namespace mod::resolve

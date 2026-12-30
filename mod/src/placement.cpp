@@ -14,8 +14,10 @@
 #include "civilian.h"
 #include "config.h"
 #include "game.h"
+#include "hiding.h"
 #include "log.h"
 #include "perf.h"
+#include "resolve.h"
 #include "search.h"
 #include "traps.h"
 
@@ -328,6 +330,7 @@ bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now,
 // Whether the character is in a state to place itself at all.
 bool Able(const Agent& agent, const Gun& gun, double now) {
     if (!agent.ai || !agent.Active() || agent.Impairment() > 0.5f) return false;
+    if (resolve::Shamming(agent) || hiding::Owns(agent)) return false;
     if (!civilian::MayPlace(agent)) return false;  // their state says where they go
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage()) return false;

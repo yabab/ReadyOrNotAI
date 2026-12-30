@@ -193,7 +193,7 @@ function Find-Doorway($Civilians) {
 $out = Join-Path $repo ('out\tests\civorders-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Features/Civilians' = 1; 'Features/Movement' = 1; 'Features/Yield' = 1
-        'Features/CrouchUnderFire' = 1; 'Features/SurpriseSurrender' = 0; 'Debug/Trace' = 1 }
+        'Features/CrouchUnderFire' = 1; 'resolve/gun_seconds' = 600; 'Debug/Trace' = 1 }
     Open-Mission $Map
     Write-Host "map $Map"
     [void](Stage 'god on=1')

@@ -97,7 +97,7 @@ function Watch-Loss($Id, [double]$Seconds = 22) {
 
 $out = Join-Path $repo ('out\tests\tactics-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 1
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600; 'Features/Placement' = 1
         'Features/Search' = 1; 'Features/ThreatChoice' = 1; 'Placement/BeforeContact' = 1
         # Lying in wait also sets suspects up on a way in, from a shot heard: ambush.ps1 checks it.
         'Features/Ambush' = 0 }

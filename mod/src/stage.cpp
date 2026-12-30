@@ -27,10 +27,12 @@
 #include "doors.h"
 #include "fire.h"
 #include "game.h"
+#include "hiding.h"
 #include "hook.h"
 #include "kit.h"
 #include "log.h"
 #include "melee.h"
+#include "mind.h"
 #include "movement.h"
 #include "natives.h"
 #include "officers.h"
@@ -2032,9 +2034,35 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         } else if (c.verb == "surrender") {
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else {
-                static_cast<SDK::ACyberneticCharacter*>(who->actor)->Surrender();
+                // Latched, so that nothing takes it for the game's own idea.
+                if (!mind::GiveUp(*who, game::Time(world), "staged")) static_cast<SDK::ACyberneticCharacter*>(who->actor)->Surrender();
                 Reply(c, "ok", "surrendered");
             }
+        } else if (c.verb == "odds") {
+            // Who has them, and what they would do about it.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else Reply(c, "ok", "%s", resolve::Status(world, roster, *who, game::Time(world)).c_str());
+        } else if (c.verb == "stand") {
+            // as=yield, stall, retreat, fight or fake: that, whatever the odds, to the nearest officer.
+            const std::string as = c.Text("as", "stall");
+            neoai::Defiance what = neoai::Defiance::Stall;
+            for (const auto one : {neoai::Defiance::Yield, neoai::Defiance::Retreat, neoai::Defiance::Fight, neoai::Defiance::Fake}) {
+                if (as == neoai::DefianceName(one)) what = one;
+            }
+            std::string why;
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else if (!resolve::Force(world, roster, *who, what, game::Time(world), why)) Reply(c, "fail", "%s", why.c_str());
+            else Reply(c, "ok", "as=%s", neoai::DefianceName(what));
+        } else if (c.verb == "hidespot") {
+            // Into the nearest hiding spot, away from from= (else from the player).
+            neoai::Vec3 from;
+            const bool given = ReadPoint(c, "from", from);
+            for (const Agent* one : roster.All()) {
+                if (!given && one->role == neoai::Role::Player) from = one->location;
+            }
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else if (!hiding::Send(world, roster, *who, from, game::Time(world))) Reply(c, "fail", "nowhere, or not now");
+            else Reply(c, "ok", "going");
         } else if (c.verb == "state") {
             if (!who) Reply(c, "fail", "no such character");
             else {
@@ -2433,18 +2461,17 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 const neoai::Traits was = t;
                 t.drugged = c.Number("drugged", t.drugged ? 1.0f : 0.0f) != 0;
                 t.standsFirm = c.Number("firm", t.standsFirm);
-                t.caughtOut = c.Number("caught", t.caughtOut);
-                if (t.drugged != was.drugged || t.standsFirm != was.standsFirm || t.caughtOut != was.caughtOut) {
+                if (t.drugged != was.drugged || t.standsFirm != was.standsFirm) {
                     who->who.staged = true;
                 }
                 std::string row = who->who.table + "/" + who->who.row, name = neoai::FactionName(t.faction);
                 std::replace(row.begin(), row.end(), ' ', '_');
                 std::replace(name.begin(), name.end(), ' ', '_');
                 Reply(c, "ok",
-                      "faction=%s row=%s skill=%d drugged=%d will=%d firm=%.2f caught=%.2f mood=%.2f commander=%d "
+                      "faction=%s row=%s skill=%d drugged=%d will=%d firm=%.2f mood=%.2f commander=%d "
                       "settled=%d aim=%.2f notice=%.2f under=%d shrugged=%d",
                       name.c_str(), row.c_str(), static_cast<int>(who->skill), static_cast<int>(t.drugged),
-                      static_cast<int>(t.will), t.standsFirm, t.caughtOut, who->who.mood,
+                      static_cast<int>(t.will), t.standsFirm, who->who.mood,
                       static_cast<int>(who->who.commander), static_cast<int>(who->who.settled), who->aim.built,
                       who->noticeSeconds, static_cast<int>(who->duel.under), static_cast<int>(who->shrugged));
             }

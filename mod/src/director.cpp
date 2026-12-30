@@ -25,6 +25,7 @@
 #include "duel.h"
 #include "fire.h"
 #include "game.h"
+#include "hiding.h"
 #include "kit.h"
 #include "lean.h"
 #include "placement.h"
@@ -114,11 +115,11 @@ std::string Status() {
     snprintf(text, sizeof text,
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
-             "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
+             "stress:%s hiding:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
              "movement:%s yield:%s crouch:%s dodge:%s civilians:%s company:%s defiance:%s%s doors:%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
-             mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
+             mind::Surrenders(), cfg.stress ? "on" : "off", !hiding::Hooked() ? "UNAVAILABLE" : !parts::On(parts::Part::Hiding) ? "OFF (fault)" : cfg.hiding ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.fireDiscipline ? "on" : "off",
              !TriggerHooked() ? "UNAVAILABLE" : cfg.aimModel ? "on" : "off",
              !CanString() ? "UNAVAILABLE" : cfg.fireModes ? "on" : "off", cfg.lean ? "on" : "off",
@@ -154,6 +155,7 @@ void EnterWorld(const SDK::UWorld* world) {
     search::Reset();
     tactics::Reset();
     resolve::Reset();
+    hiding::Reset();
     routes::Reset();
     ambush::Reset();
     movement::Reset();
@@ -736,6 +738,7 @@ void Frame() {
 
     const bool testing = LeanTest(now);
     duel::Update(world, g_roster, now, g_change && !testing);  // before the leans it may override
+    hiding::Update(world, g_roster, now, g_change && !testing);  // before whoever would move them
     resolve::Update(world, g_roster, now, g_change && !testing);
     ambush::Update(world, g_roster, now, g_change && !testing);  // before the tactics, which leave theirs be
     tactics::Update(world, g_roster, now, g_change && !testing);
@@ -771,6 +774,10 @@ void Frame() {
         if (!placing.empty()) Log("%s", placing.c_str());
         const std::string searching = search::Report();
         if (!searching.empty()) Log("%s", searching.c_str());
+        const std::string giving = resolve::Report();
+        if (!giving.empty()) Log("%s", giving.c_str());
+        const std::string hid = hiding::Report();
+        if (!hid.empty()) Log("%s", hid.c_str());
         const std::string doing = tactics::Report();
         if (!doing.empty()) Log("%s", doing.c_str());
         const std::string lying = ambush::Report();
@@ -915,7 +922,7 @@ void TraceAction(const SDK::UObject* controller, const SDK::FAIActionData& actio
         static_cast<int>(action.ActionType), type ? game::Name(type).c_str() : "");
 }
 
-// A suspect standing firm is not to be talked down yet, whatever else is switched off.
+// Giving up is NeoAI's to decide for a suspect, whatever else is switched off.
 bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (!g_change || !controller || !Cfg().defiance || !resolve::Concerns(action)) return false;
     SDK::UWorld* world = Live();
@@ -923,10 +930,16 @@ bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& act
     const perf::Scope timed;
     SDK::ACyberneticController* brain = nullptr;
     Agent* self = ByBrain(controller, nullptr, &brain);
-    return self && !resolve::ActionWanted(world, g_roster, *self, action);
+    return self && !resolve::ActionWanted(*self, action, game::Time(world));
 }
 
 }  // namespace
+
+bool MaySurrender(const SDK::UObject* character) {
+    if (!g_change || !Live()) return true;
+    const Agent* who = g_roster.Find(character);
+    return !who || resolve::MaySurrender(*who);
+}
 
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (Cfg().trace && controller) TraceAction(controller, action);
@@ -951,6 +964,10 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
         !Listed(Cfg().kickers, self->archetype)) {
         const SDK::UClass* type = action.CustomActionClass;
         if (type && neoai::names::Has(game::Name(type), "KickDoor")) return false;
+    }
+    if (move != tactics::Move::Other && self->role == neoai::Role::Suspect &&
+        (self->hide.sent.Any() || resolve::Shamming(*self))) {  // not for one the game itself hides
+        return false;
     }
     if (lying && !ambush::ActionWanted(*self, move)) return false;
     if (dithering && !ambush::MayHesitate(*self, game::Time(world))) return false;

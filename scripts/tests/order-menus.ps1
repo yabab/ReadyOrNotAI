@@ -176,7 +176,7 @@ function Test-QueueNames($Menu, $Officer, $Squad) {
 $positions = @{ Alpha = 0; Bravo = 1; Charlie = 2; Delta = 3 }
 $individual = @(Get-IndividualColour)
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
     # Without the game mode some levels open with nobody in them.
     if ($Map) { Open-Mission -Map $(if ($Map -match '\?game=') { $Map } else { "$($Map)?game=coop" }) }
     else { Open-Mission }

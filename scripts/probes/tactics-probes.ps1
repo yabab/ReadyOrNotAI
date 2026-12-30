@@ -154,7 +154,7 @@ function Invoke-Probe([string]$Name, [scriptblock]$Body) {
     catch { Skip-Case $_.Exception.Message }
 }
 
-$settings = @{ 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0; 'Features/Tactics' = 0
+$settings = @{ 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600; 'Features/Tactics' = 0
     'Features/CoverFire' = 0; 'Features/Throwables' = 0; 'Features/Search' = 0; 'Features/Placement' = 0 }
 try {
     Start-GameTest -Settings $settings

@@ -45,7 +45,7 @@ function Test-Repeated($Breaches) {
 
 $out = Join-Path $repo ('out\tests\stress-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/SensesLog' = 1; 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0
+    Start-GameTest -Settings @{ 'Debug/SensesLog' = 1; 'resolve/gun_seconds' = 600; 'Features/Placement' = 0
         'Features/Search' = 0 }
     Open-Mission
     [void](Send-Stage 'god on=1')

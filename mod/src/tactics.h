@@ -128,6 +128,13 @@ void Reset();
 // there is nowhere to go, or they cannot be moved.
 bool GiveGround(SDK::UWorld* world, Agent& agent, const neoai::Vec3& from, double until, double now);
 
+// ...or to `spot` (on the floor), by the doors on the way.
+bool Withdraw(SDK::UWorld* world, Agent& agent, const neoai::Vec3& spot, const neoai::Vec3& from, double until,
+              double now);
+// The first way on the route from them to `from`, chest high: where whoever is there would come
+// in. False when there is none between, or nobody knows.
+bool WayIn(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& from, neoai::Vec3& at);
+
 // Test staging: carry these out whatever the decisions say.
 bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, bool launcherOnly, double now,
                 std::string& why);

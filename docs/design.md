@@ -392,48 +392,21 @@ The extra wearing off is applied after the game's own stress is taken in, so it 
 at them. A companion counts as joining once until contact has been lost for `forget_seconds`.
 
 ## 6. Surrender
-    chance = logistic( base + surprise·S + stress·σ + injury·(1−health) + lost_morale·(1−morale)
-                       + per_threat·min(threats,4) − per_ally·min(allies,4)
-                       + aimed_at + behind + out_of_ammo )
 
-`base` is `suspect_base[skill]` or `civilian_base`. SWAT and players: 0. No visible threat, not aimed
-at, none behind: 0. `WouldSurrender` compares the chance with a fixed per-actor nerve, so calling it
-every tick does not add up to a certainty. Only those seen or heard in the last 5 s count as aiming
-at them or being behind them.
+**Suspects**: one draw, only with an officer's gun on them and nothing in between, on every
+difficulty (`[Features] Defiance`, `core/src/resolve.cpp`, `[resolve]`). The whole of it, hiding
+included, is in `docs/design-surrender.md`. The game's difficulty tag picks the level:
+`Difficulty.Standard.Casual` (menu CASUAL), `Difficulty.Standard` (STANDARD),
+`Difficulty.Standard.Hard` (HARD); any other counts as STANDARD and the log says so. A friend falling
+or giving up takes heart from some, leaves some unmoved and rallies others (`_friend_falls`).
 
-| amateur is… | 2 allies | alone | stress 0.8 | ambushed from behind |
-| --- | --- | --- | --- | --- |
-| aimed at by one | 6% | 18% | 43% | 96% |
+**Civilians** the police are on (`mind::CivilianSurrender`, `[surrender]`):
 
-Ambushed by skill: 97 / 96 / 92 / 84 / 66%. Those are the odds before difficulty and the suspect's
-will to fight, which are taken off below.
+    chance = logistic( civilian_base + surprise·S + stress·σ + injury·(1−health) + lost_morale·(1−morale)
+                       + per_threat·min(threats,4) − per_ally·min(allies,4) + aimed_at + behind )
 
-### Standing firm: difficulty (`[Features] Defiance`, `core/src/resolve.cpp`, `[resolve]`)
-
-The game's difficulty tag picks the level: `Difficulty.Standard.Casual` (menu CASUAL),
-`Difficulty.Standard` (STANDARD), `Difficulty.Standard.Hard` (HARD); any other counts as STANDARD
-and the log says so. Three numbers below are CASUAL, STANDARD, HARD. Each suspect has a will to
-fight and two chances of their own, drawn from their faction's (`docs/design-factions.md` section 11).
-
-* NeoAI's surprise surrender loses `surprise_penalty` (0, 0.5, 1.4) in log-odds, and more or less by
-  their will, so that an amateur caught out on HARD by one officer aiming at them gives up between
-  `caught_low` and `caught_high`.
-* When the game is about to make a suspect give up (after your shout, or unasked for one with no
-  weapon), they first make up their mind: with a chance of their own between `firm_low` and
-  `firm_high`, × `firm` (0.35, 0.6, 1), they do not, for `hold_seconds` (3, 5, 8). Less when caught
-  out (`surprise_loss`), with you at their back, hurt, shaken or unarmed; a little more with friends
-  about, less with more officers in view; and × `again` (0.45, 0.6, 0.75) for each time they have
-  already stood firm, so telling them again works. Unasked, they decide only over an officer they
-  have seen or heard and had their reaction time to take in.
-* Meanwhile they stall (the game may still hesitate, run or fire as it would), back away (NeoAI
-  walks them to a room further off, or as far back as this one goes) or turn on the officer (eyes
-  and gun on them), by their faction's `_refusing`. `fight` is the share of those turning on you
-  that do on this difficulty; the others stall. Wounding, flashing, gassing or tasing them ends it.
-* Talked down with a gun on them, or an officer right behind, and not having fired for 3 s, they
-  give up at once. Otherwise it also takes the game's scoring of their morale.
-* The game's own rolls stay: an officer's Negotiator trait on a shout, and one after a less-lethal hit.
-* A friend falling or giving up takes heart from some, leaves some unmoved and rallies others
-  (`_friend_falls`).
+No visible threat, not aimed at, none behind: 0. `WouldSurrender` compares the chance with a fixed
+per-actor nerve, so calling it every tick does not add up to a certainty.
 
 ## 7. Who pulls the trigger (`[Features] OwnTrigger`)
 
@@ -612,7 +585,7 @@ so the actor takes cover. Someone only looking (`lookOnly`, civilians) is paid
 * Honour `ImproveAim`: set `aimingDownSights`, raise them over time (`sightsUp`), stop moving
   where that is the shooter's to decide. Otherwise the AI waits forever.
 * Track ammunition (game count or `Ammo`) and play a reload only when `CanReload()`.
-* Latch surrender once `WouldSurrender` returns true. Keep the surprise value from first contact
+* Latch a civilian's surrender once `WouldSurrender` returns true. Keep the surprise value from first contact
   for a few seconds, since surprise falls once the threat has been taken in.
 * Wait `ReactionSeconds` after first noticing a threat before acting on it.
 * One `Memory` per actor per level, fed from a clock that never runs backwards.

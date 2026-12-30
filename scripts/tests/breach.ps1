@@ -127,7 +127,7 @@ $short = ($Map -split '\?')[0] -replace '^RoN_|_BarricadedSuspects_Core$', ''   
 $out = Join-Path $repo ("out\tests\breach-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Tactics' = 1; 'Features/Civilians' = 1
-        'Features/Throwables' = 0; 'Features/Search' = 0; 'Features/Ambush' = 0; 'Features/SurpriseSurrender' = 0 }
+        'Features/Throwables' = 0; 'Features/Search' = 0; 'Features/Ambush' = 0; 'resolve/gun_seconds' = 600 }
     Open-Mission $Map
     [void](Stage 'god on=1')
 

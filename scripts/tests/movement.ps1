@@ -103,7 +103,7 @@ function Watch-Walker([int[]]$Ids, [double]$Seconds, [double]$Min = 1200, [doubl
 $out = Join-Path $repo ('out\tests\movement-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Features/Movement' = 1; 'Features/Yield' = 1; 'Features/CrouchUnderFire' = 1
-        'Features/SurpriseSurrender' = 0; 'Debug/Trace' = 1; 'Debug/ShotLog' = 1 }
+        'resolve/gun_seconds' = 600; 'Debug/Trace' = 1; 'Debug/ShotLog' = 1 }
     Open-Mission $Mission
     [void](Stage 'god on=1')
     $here = Get-Cast

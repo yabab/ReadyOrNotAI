@@ -36,6 +36,9 @@ Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, con
 Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADoor* door, const neoai::Vec3& from,
              SDK::ABaseItem* item);
 
+// Into one of the game's hiding spots, and out again: it stays with it until they are out.
+Given Hide(SDK::UWorld* world, const Agent& agent, SDK::ACoverLandmark* spot);
+
 // Still the agent's current activity or waiting in its queue.
 bool Ours(const Agent& agent, const Given& given);
 // Gone, or finished.

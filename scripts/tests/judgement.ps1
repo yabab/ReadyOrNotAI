@@ -63,7 +63,7 @@ function Get-Decided($Rounds) { return , @($Rounds | Where-Object { $_.perceived
 
 $out = Join-Path $repo ('out\tests\judgement-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/ShotLog' = 1; 'Debug/Trace' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Debug/ShotLog' = 1; 'Debug/Trace' = 1; 'resolve/gun_seconds' = 600
         'Features/Placement' = 0; 'Features/Search' = 0; 'Features/FireDiscipline' = 1 }
     Open-Mission
     [void](Send-Stage 'god on=1')

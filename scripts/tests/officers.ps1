@@ -1086,7 +1086,7 @@ function Test-Wait {
 $script:master = $true
 try {
     # What moves officers about stays as played: any of it could be what breaks an order.
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Movement' = 1; 'Features/Yield' = 1
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Movement' = 1; 'Features/Yield' = 1
         'Features/CrouchUnderFire' = 1; 'Features/Civilians' = 1; 'Debug/Trace' = 1
         'Officers/FallInSecures' = 0; 'Officers/FollowUps' = 1
         'Officers/MoveThroughDoorways' = 1; 'Officers/SearchPassesOver' = 1 }

@@ -18,6 +18,7 @@
 #include "agents.h"
 #include "config.h"
 #include "game.h"
+#include "hiding.h"
 #include "log.h"
 #include "mind.h"
 #include "placement.h"
@@ -81,7 +82,7 @@ bool Police(neoai::Role role) { return role == neoai::Role::Swat || role == neoa
 
 // Someone whose part is already written: given up, in somebody's hands, or a mission's.
 bool Untouchable(const Agent& agent) {
-    if (!agent.Active() || agent.surrenderLatched || agent.gaveUp) return true;
+    if (!agent.Active() || agent.surrenderLatched || agent.gaveUp || hiding::Owns(agent)) return true;
     auto* actor = agent.actor;
     if (actor->IsSurrendered() || actor->IsArrested() || actor->IsBeingArrested() || actor->IsBeingCarried() ||
         actor->IsEscorted()) {
@@ -706,6 +707,13 @@ void LetGo(Agent& agent) {
 }
 
 }  // namespace
+
+float TryRefuge(SDK::UWorld* world, const Roster& roster, const Agent& agent, const Vec3& from,
+                const neoai::RefugeLimits& limits, Vec3& spot) {
+    const Spot weighed = Weigh(world, roster, agent, from, limits);
+    spot = weighed.end;
+    return weighed.score;
+}
 
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action) {
     if (!Cfg().civilians || !agent.ai || agent.role != neoai::Role::Civilian) return true;

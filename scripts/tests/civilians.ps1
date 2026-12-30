@@ -118,7 +118,7 @@ function Wait-Heard($Who) {
 
 $out = Join-Path $repo ('out\tests\civilians-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Features/Civilians' = 1; 'Features/Movement' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Features/Civilians' = 1; 'Features/Movement' = 1; 'resolve/gun_seconds' = 600
         'Debug/Trace' = 1 }
     # The mission with the most civilians of those listed.
     $best = $null; $most = 0

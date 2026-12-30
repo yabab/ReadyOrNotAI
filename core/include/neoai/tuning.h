@@ -302,25 +302,26 @@ struct Tuning {
         std::array<float, 5> will;              // very low, low, medium, high, fanatical
         std::array<float, 3> friendFalls;       // loses heart, unmoved, rallies
         std::array<float, 3> refusing;          // stalls, backs away, turns on you
+        float fakes;                            // percent of HARD's refusals that are a fake surrender
     };
     struct Factions {
         // Not in any of the lists: a mod's own level. Skill comes from the mod's [Skills] then.
-        FactionRow unlisted{{10, 25, 45, 17, 3}, 0, {10, 20, 40, 20, 10}, {50, 35, 15}, {30, 35, 35}};
+        FactionRow unlisted{{10, 25, 45, 17, 3}, 0, {10, 20, 40, 20, 10}, {50, 35, 15}, {30, 35, 35}, 5};
         // The two who belong to nobody: a wanted man and an oligarch.
-        FactionRow none{{100, 0, 0, 0, 0}, 0, {40, 40, 20, 0, 0}, {70, 25, 5}, {50, 45, 5}};
-        FactionRow meth{{70, 20, 7, 2, 1}, 100, {30, 35, 20, 10, 5}, {50, 20, 30}, {34, 33, 33}};
-        FactionRow young{{50, 50, 0, 0, 0}, 0, {60, 30, 10, 0, 0}, {85, 15, 0}, {35, 60, 5}};
-        FactionRow cultists{{50, 32, 13, 4, 1}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {30, 5, 65}};
-        FactionRow eco{{30, 45, 18, 6, 1}, 0, {10, 25, 40, 20, 5}, {60, 30, 10}, {60, 25, 15}};
-        FactionRow thugs{{25, 45, 22, 6, 2}, 20, {25, 45, 22, 6, 2}, {70, 20, 10}, {30, 50, 20}};
-        FactionRow bikers{{15, 45, 28, 10, 2}, 15, {5, 10, 25, 45, 15}, {20, 30, 50}, {20, 15, 65}};
-        FactionRow mobsters{{10, 25, 45, 17, 3}, 0, {10, 20, 45, 20, 5}, {55, 35, 10}, {60, 25, 15}};
-        FactionRow pirates{{8, 22, 45, 21, 4}, 0, {10, 25, 40, 20, 5}, {55, 30, 15}, {25, 50, 25}};
-        FactionRow cartel{{5, 18, 45, 26, 6}, 0, {5, 10, 25, 45, 15}, {30, 50, 20}, {25, 20, 55}};
-        FactionRow terrorists{{5, 10, 25, 45, 15}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {15, 10, 75}};
-        FactionRow security{{0, 0, 30, 55, 15}, 0, {5, 25, 45, 20, 5}, {40, 55, 5}, {35, 50, 15}};
-        FactionRow veterans{{0, 0, 15, 60, 25}, 0, {2, 8, 20, 50, 20}, {20, 70, 10}, {20, 55, 25}};
-        FactionRow mlo{{0, 0, 10, 30, 60}, 0, {0, 0, 10, 30, 60}, {5, 70, 25}, {20, 15, 65}};
+        FactionRow none{{100, 0, 0, 0, 0}, 0, {40, 40, 20, 0, 0}, {70, 25, 5}, {50, 45, 5}, 2};
+        FactionRow meth{{70, 20, 7, 2, 1}, 100, {30, 35, 20, 10, 5}, {50, 20, 30}, {34, 33, 33}, 2};
+        FactionRow young{{50, 50, 0, 0, 0}, 0, {60, 30, 10, 0, 0}, {85, 15, 0}, {35, 60, 5}, 2};
+        FactionRow cultists{{50, 32, 13, 4, 1}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {30, 5, 65}, 10};
+        FactionRow eco{{30, 45, 18, 6, 1}, 0, {10, 25, 40, 20, 5}, {60, 30, 10}, {60, 25, 15}, 5};
+        FactionRow thugs{{25, 45, 22, 6, 2}, 20, {25, 45, 22, 6, 2}, {70, 20, 10}, {30, 50, 20}, 10};
+        FactionRow bikers{{15, 45, 28, 10, 2}, 15, {5, 10, 25, 45, 15}, {20, 30, 50}, {20, 15, 65}, 10};
+        FactionRow mobsters{{10, 25, 45, 17, 3}, 0, {10, 20, 45, 20, 5}, {55, 35, 10}, {60, 25, 15}, 15};
+        FactionRow pirates{{8, 22, 45, 21, 4}, 0, {10, 25, 40, 20, 5}, {55, 30, 15}, {25, 50, 25}, 10};
+        FactionRow cartel{{5, 18, 45, 26, 6}, 0, {5, 10, 25, 45, 15}, {30, 50, 20}, {25, 20, 55}, 15};
+        FactionRow terrorists{{5, 10, 25, 45, 15}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {15, 10, 75}, 15};
+        FactionRow security{{0, 0, 30, 55, 15}, 0, {5, 25, 45, 20, 5}, {40, 55, 5}, {35, 50, 15}, 5};
+        FactionRow veterans{{0, 0, 15, 60, 25}, 0, {2, 8, 20, 50, 20}, {20, 70, 10}, {20, 55, 25}, 10};
+        FactionRow mlo{{0, 0, 10, 30, 60}, 0, {0, 0, 10, 30, 60}, {5, 70, 25}, {20, 15, 65}, 10};
         PerSkill officers{0, 0, 30, 55, 15};    // SWAT AI outside Commander Mode
     } factions;
 
@@ -338,9 +339,9 @@ struct Tuning {
         float blindRounds = 6.0f;               // ...this many rounds
     } drugged;
 
+    // A civilian addressed by the police (core SurrenderChance). Log odds: positive weights push
+    // toward giving up.
     struct Surrender {
-        // Log-odds. Positive weights push toward giving up.
-        PerSkill suspectBase{-2.0f, -2.5f, -3.2f, -4.0f, -5.0f};
         float civilianBase = 0.5f;
         float surprise = 3.0f;
         float behind = 1.2f;
@@ -349,31 +350,48 @@ struct Tuning {
         float perThreat = 0.3f;
         float perAlly = 0.6f;
         float aimedAt = 0.7f;
-        float outOfAmmo = 2.5f;
         float lostMorale = 1.5f;
     } surrender;
 
-    // Suspects hold out (neoai/resolve.h). Triples are CASUAL, STANDARD, HARD; fives are by
-    // will to fight, very low to fanatical, and give HARD's chances.
+    // Whether a suspect an officer has gives up (neoai/resolve.h). Threes are CASUAL, STANDARD,
+    // HARD; fives are by will to fight, very low to fanatical, and give HARD's chances. What
+    // follows `firm` is in log odds.
     struct Resolve {
-        std::array<float, 3> surprisePenalty{0.0f, 0.5f, 1.4f};  // log-odds off the surprise surrender
-        std::array<float, 5> firmLow{0.30f, 0.50f, 0.65f, 0.80f, 0.90f};   // ignores a first shout...
+        std::array<float, 5> firmLow{0.30f, 0.50f, 0.65f, 0.80f, 0.90f};   // ignores a first yell...
         std::array<float, 5> firmHigh{0.50f, 0.70f, 0.85f, 0.90f, 0.97f};  // ...each draws their own
-        std::array<float, 5> caughtLow{0.65f, 0.55f, 0.40f, 0.25f, 0.10f};  // an Amateur caught out
-        std::array<float, 5> caughtHigh{0.85f, 0.75f, 0.60f, 0.45f, 0.30f};  // gives up
-        std::array<float, 3> firm{0.35f, 0.6f, 1.0f};      // the chance to stand firm, x this
+        std::array<float, 3> firm{0.35f, 0.6f, 1.0f};      // that chance, x this
+        float behind = 1.2f;                               // an officer at their back
+        float side = 0.6f;
+        float stress = 1.5f;                               // at full stress
+        float lostMorale = 1.5f;                           // with no morale left
+        float perOfficer = 0.3f;                           // each beyond the first with a gun on them, 3 at most
+        float perFriend = 0.6f;                            // off, for each of their own with them, 3 at most
+        float unarmed = 1.5f;                              // no gun, or none with rounds
+        std::array<float, 3> toldAgain{1.2f, 0.9f, 0.6f};  // each time they have refused, this encounter
+        float negotiator = 0.8f;
+        float lessLethal = 0.8f;                           // hit with something of the kind...
+        float lessLethalSeconds = 10.0f;                   // ...this lately
+        float notTold = 1.0f;                              // off, with only a gun on them and nobody yelling
+        float leastChance = 0.02f, mostChance = 0.95f;
+        float behindDegrees = 110.0f, sideDegrees = 60.0f;  // off the way they are looking
         std::array<float, 3> fight{0.25f, 0.5f, 1.0f};     // the share that turns on you, x this
+        std::array<float, 3> fake{0.25f, 0.5f, 1.0f};      // the share that fakes it, x this
         std::array<float, 3> holdSeconds{3.0f, 5.0f, 8.0f};  // for this long nothing talks them down
-        std::array<float, 3> again{0.45f, 0.6f, 0.75f};    // the chance times this each time after
+        float aimedRangeCm = 2500.0f;                      // a gun further off does not have them
+        float gunSeconds = 1.5f;                           // a gun on them this long makes them think, unasked
+        float overSeconds = 10.0f;                         // no gun on them this long: the encounter is over
+        std::array<float, 2> fakeSeconds{0.8f, 1.6f};      // of giving up, before the gun comes up
         float rally = 0.25f;                               // morale a friend's fall gives one who rallies
-        float surpriseLoss = 0.7f;                         // share of the chance full surprise takes
-        float behindKeeps = 0.5f;                          // share left with an officer at their back
-        float woundLoss = 0.6f;                            // share taken by no health at all
-        float moraleLoss = 0.6f;                           // share taken by no morale at all
-        float unarmedKeeps = 0.7f;
-        float perFriend = 0.05f;                           // added for each of their own with them
-        float perOfficer = 0.05f;                          // taken for each officer beyond the first
     } resolve;
+
+    // Hiding spots (neoai/hiding.h). Twos are from and to; each time they hide draws its own.
+    struct Hiding {
+        float radiusCm = 2500.0f;                          // a spot no further than this on foot
+        std::array<float, 2> staySeconds{45.0f, 120.0f};   // in it at most
+        std::array<float, 2> quietSeconds{12.0f, 30.0f};   // hearing nobody this long, they come out
+        float lookDegrees = 35.0f;                         // an officer looking this near them sees them
+        float gunCm = 800.0f;                              // a gun on the spot counts from no further than this
+    } hiding;
 
     struct Fire {
         float minChanceLethal = 0.15f;

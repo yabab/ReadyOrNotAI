@@ -63,7 +63,7 @@ function Test-NewPush($R) {
 
 $out = Join-Path $repo ('out\tests\maneuver-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Tactics' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Tactics' = 1; 'resolve/gun_seconds' = 600
         'Features/Search' = 0 }
     Open-Mission
     [void](Stage 'god on=1')

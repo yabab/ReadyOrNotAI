@@ -80,6 +80,11 @@ bool MayPlace(const Agent& agent);
 void Release(Agent& agent, const char* why);
 void Reset();  // a new level
 
+// One random spot weighed as a refuge from a danger at `from`: what it is worth, negative when it
+// will not do. For suspects who want out of sight.
+float TryRefuge(SDK::UWorld* world, const Roster& roster, const Agent& agent, const neoai::Vec3& from,
+                const neoai::RefugeLimits& limits, neoai::Vec3& spot);
+
 // For the test stage: `samples` spots weighed as for one in `state` who sensed the danger at
 // `danger`, a line each and a count at the end.
 std::vector<std::string> Survey(SDK::UWorld* world, const Roster& roster, const Agent& agent,

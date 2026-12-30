@@ -34,7 +34,7 @@ $short = ($Map -split '\?')[0] -replace '^RoN_|_BarricadedSuspects_Core$', ''   
 $out = Join-Path $repo ("out\tests\ambush-$short-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Ambush' = 1; 'Features/Tactics' = 1
-        'Features/SurpriseSurrender' = 0; 'ambush/join_chance' = '1,1,1,1,1'; 'ambush/delay_max_seconds' = 2
+        'resolve/gun_seconds' = 600; 'ambush/join_chance' = '1,1,1,1,1'; 'ambush/delay_max_seconds' = 2
         'ambush/quiet_seconds' = 8 }
     Open-Mission $Map
     [void](Stage 'god on=1')

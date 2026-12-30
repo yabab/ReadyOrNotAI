@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "harness.h"
 #include "neoai/resolve.h"
 #include "neoai/tuning.h"
@@ -6,19 +8,21 @@ using namespace neoai;
 
 namespace {
 
-// A suspect with a gun, fresh, told by one officer in front of them.
-DefianceInput Told(Difficulty difficulty) {
-    DefianceInput in;
+constexpr Difficulty kLevels[] = {Difficulty::Casual, Difficulty::Standard, Difficulty::Hard};
+
+// A suspect with a gun, calm, yelled at by one officer in front of them.
+DrawInput Told(Difficulty difficulty = Difficulty::Hard) {
+    DrawInput in;
     in.difficulty = difficulty;
     return in;
 }
 
 struct Tally {
-    int yield = 0, stall = 0, retreat = 0, fight = 0;
-    int stood() const { return stall + retreat + fight; }
+    int yield = 0, stall = 0, retreat = 0, fight = 0, fake = 0;
+    int refused() const { return stall + retreat + fight + fake; }
 };
 
-Tally Over(const DefianceInput& input, int suspects = 4000) {
+Tally Over(const DrawInput& input, int suspects = 4000) {
     Tally t;
     for (int i = 0; i < suspects; ++i) {
         switch (Confront(input, MixSeed(static_cast<std::uint64_t>(i), 1)).what) {
@@ -26,9 +30,22 @@ Tally Over(const DefianceInput& input, int suspects = 4000) {
             case Defiance::Stall: ++t.stall; break;
             case Defiance::Retreat: ++t.retreat; break;
             case Defiance::Fight: ++t.fight; break;
+            case Defiance::Fake: ++t.fake; break;
         }
     }
     return t;
+}
+
+// Percent of the suspects of this will who give up, over the range of firmness the will gives.
+double Share(DrawInput in, int will) {
+    const auto& r = GetTuning().resolve;
+    const std::size_t w = static_cast<std::size_t>(will);
+    double sum = 0;
+    for (int i = 0; i < 200; ++i) {
+        in.standsFirm = r.firmLow[w] + (r.firmHigh[w] - r.firmLow[w]) * (static_cast<float>(i) + 0.5f) / 200.0f;
+        sum += GiveUpChance(in);
+    }
+    return sum / 2.0;
 }
 
 }  // namespace
@@ -44,97 +61,197 @@ TEST(resolve, the_games_three_difficulties_are_told_apart) {
     CHECK(DifficultyFromTag("", &known) == Difficulty::Standard && !known);
 }
 
-TEST(resolve, casual_suspects_mostly_give_in) {
-    CHECK_OP(SurprisePenalty(Difficulty::Casual), ==, 0.0f);
-    const Tally casual = Over(Told(Difficulty::Casual));
-    CHECK_OP(casual.stood(), >, 600);   // about a quarter hold out
-    CHECK_OP(casual.stood(), <, 1400);
-    CHECK_OP(casual.fight, <, 150);     // and hardly any turn on you
-}
-
-TEST(resolve, standard_stands_firm_more_and_hard_much_more) {
-    const Tally standard = Over(Told(Difficulty::Standard)), hard = Over(Told(Difficulty::Hard));
-    CHECK_OP(standard.stood(), >, 1400);  // about 45 in a hundred
-    CHECK_OP(standard.stood(), <, 2200);
-    CHECK_OP(hard.stood(), >, 2800);      // about 75
-    CHECK_OP(SurprisePenalty(Difficulty::Hard), >, SurprisePenalty(Difficulty::Standard));
-    // Each does something other than just staying put, and turning on the officer is far
-    // more HARD's way than STANDARD's.
-    CHECK_OP(standard.retreat, >, 0);
-    CHECK_OP(standard.fight, >, 0);
-    CHECK_OP(hard.retreat, >, standard.retreat);
-    CHECK_OP(hard.fight, >, 3 * standard.fight);
-    CHECK_OP(Confront(Told(Difficulty::Hard), 1).seconds, >=, 0.0f);
-}
-
-TEST(resolve, surprise_still_works_on_every_difficulty) {
-    for (const Difficulty difficulty : {Difficulty::Standard, Difficulty::Hard}) {
-        DefianceInput caught = Told(difficulty);
-        caught.surprise = 1;
-        CHECK_OP(DefianceChance(caught), <, 0.35f * DefianceChance(Told(difficulty)));
-        caught.behind = true;
-        CHECK_OP(DefianceChance(caught), <, 0.15f);
-        // NeoAI's own surprise surrender loses some odds, not all.
-        SurrenderInput ambushed;
-        ambushed.skill = Skill::Amateur;
-        ambushed.visibleThreats = 1;
-        ambushed.aimedAt = ambushed.threatBehind = true;
-        ambushed.surprise = 1;
-        const float casual = SurrenderChance(ambushed);
-        ambushed.penalty = SurprisePenalty(difficulty);
-        CHECK_OP(SurrenderChance(ambushed), <, casual);
-        CHECK_OP(SurrenderChance(ambushed), >, 0.7f);
-    }
-}
-
-TEST(resolve, being_told_again_wears_them_down) {
-    DefianceInput again = Told(Difficulty::Hard);
-    float last = DefianceChance(again);
-    for (again.stood = 1; again.stood < 6; ++again.stood) {
-        CHECK_OP(DefianceChance(again), <, last);
-        last = DefianceChance(again);
-    }
-    CHECK_OP(last, <, 0.3f);
-}
-
-TEST(resolve, what_is_against_them_tells) {
-    const DefianceInput base = Told(Difficulty::Hard);
-    auto with = [&](auto change) {
-        DefianceInput in = base;
-        change(in);
-        return DefianceChance(in);
+// The table of docs/design-surrender.md, section 3.
+TEST(resolve, hard_gives_the_odds_of_the_design) {
+    struct Row {
+        double percent[5];  // very low, low, medium, high, fanatical will
+        void (*change)(DrawInput&);
     };
-    const float plain = DefianceChance(base);
-    CHECK_OP(with([](DefianceInput& in) { in.health = 0.3f; }), <, plain);
-    CHECK_OP(with([](DefianceInput& in) { in.morale = 0.3f; }), <, plain);
-    CHECK_OP(with([](DefianceInput& in) { in.armed = false; }), <, plain);
-    CHECK_OP(with([](DefianceInput& in) { in.officers = 4; }), <, plain);
-    CHECK_OP(with([](DefianceInput& in) { in.friends = 2; }), >, plain);
+    const Row rows[] = {
+        {{60, 40, 25, 15, 6}, [](DrawInput&) {}},
+        {{31, 17, 9, 5, 2}, [](DrawInput& in) { in.friends = 2; }},
+        {{73, 55, 38, 24, 11}, [](DrawInput& in) { in.officers = 3; }},
+        {{80, 64, 47, 32, 16}, [](DrawInput& in) { in.stress = 0.66f; }},                         // door breached
+        {{87, 76, 60, 45, 24}, [](DrawInput& in) { in.stress = 0.935f; in.morale = 0.9f; }},      // flashbanged
+        {{90, 81, 67, 53, 30}, [](DrawInput& in) { in.stress = 0.44f; in.from = From::Behind; }},  // and unaware
+        {{94, 89, 80, 69, 46}, [](DrawInput& in) { in.stress = 1.0f; in.morale = 0.3f; }},  // wounded, two friends down
+        {{36, 20, 11, 6, 3}, [](DrawInput& in) { in.told = false; }},
+        {{73, 55, 38, 24, 11}, [](DrawInput& in) { in.refused = 1; }},
+        {{83, 69, 52, 37, 19}, [](DrawInput& in) { in.refused = 2; }},
+    };
+    for (const Row& row : rows) {
+        DrawInput in = Told();
+        row.change(in);
+        for (int will = 0; will < 5; ++will) CHECK_NEAR(Share(in, will), row.percent[will], 1.5);
+    }
+}
+
+TEST(resolve, the_softer_the_difficulty_the_more_give_up) {
+    const Tally casual = Over(Told(Difficulty::Casual)), standard = Over(Told(Difficulty::Standard)),
+                hard = Over(Told());
+    CHECK_OP(casual.yield, >, standard.yield);
+    CHECK_OP(standard.yield, >, hard.yield);
+    CHECK_OP(casual.refused(), >, 600);  // nobody can count on it
+    CHECK_OP(hard.yield, >, 600);
+    // And the fewer of those who will not turn on you.
+    CHECK_OP(casual.fight, <, standard.fight);
+    CHECK_OP(standard.fight, <, hard.fight);
+}
+
+TEST(resolve, the_side_goes_by_the_way_they_are_looking) {
+    CHECK(FromOf(0) == From::Front);
+    CHECK(FromOf(60) == From::Front);
+    CHECK(FromOf(61) == From::Side);
+    CHECK(FromOf(110) == From::Side);
+    CHECK(FromOf(111) == From::Behind);
+    CHECK(FromOf(180) == From::Behind);
+}
+
+TEST(resolve, the_officer_behind_has_precedence) {
+    for (const From other : {From::Front, From::Side, From::Behind}) {
+        CHECK(Worse(From::Behind, other) == From::Behind);
+        CHECK(Worse(other, From::Behind) == From::Behind);
+    }
+    CHECK(Worse(From::Front, From::Side) == From::Side);
+    CHECK(Worse(From::Side, From::Front) == From::Side);
+    for (const Difficulty level : kLevels) {
+        // One in front as well only adds to the one behind.
+        DrawInput front = Told(level), behind = front, both = front;
+        behind.from = From::Behind;
+        both.from = Worse(From::Front, From::Behind);
+        both.officers = 2;
+        CHECK_OP(GiveUpChance(behind), >, GiveUpChance(front));
+        CHECK_OP(GiveUpChance(both), >, GiveUpChance(behind));
+    }
+}
+
+TEST(resolve, everything_against_them_tells) {
+    const float plain = GiveUpChance(Told());
+    auto with = [](auto change) {
+        DrawInput in = Told();
+        change(in);
+        return GiveUpChance(in);
+    };
+    CHECK_OP(with([](DrawInput& in) { in.from = From::Side; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.stress = 0.5f; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.morale = 0.3f; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.officers = 2; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.armed = false; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.negotiator = true; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.lessLethal = true; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.refused = 1; }), >, plain);
+    CHECK_OP(with([](DrawInput& in) { in.friends = 1; }), <, plain);
+    CHECK_OP(with([](DrawInput& in) { in.told = false; }), <, plain);
+    CHECK_OP(with([](DrawInput& in) { in.drugged = true; }), <, plain);
+}
+
+TEST(resolve, nothing_makes_it_certain) {
+    DrawInput all = Told(Difficulty::Casual);
+    all.from = From::Behind;
+    all.officers = 5;
+    all.stress = 1;
+    all.morale = 0;
+    all.armed = false;
+    all.negotiator = all.lessLethal = true;
+    all.refused = 10;
+    all.standsFirm = 0;
+    CHECK_NEAR(GiveUpChance(all), 0.95, 1e-4);
+    CHECK_OP(Over(all).refused(), >, 0);
+    DrawInput none = Told();
+    none.standsFirm = 1;
+    none.friends = 3;
+    none.told = false;
+    CHECK_NEAR(GiveUpChance(none), 0.02, 1e-4);
+    CHECK_OP(Over(none).yield, >, 0);
+}
+
+TEST(resolve, the_same_seed_and_situation_give_the_same_answer) {
+    for (std::uint64_t seed = 0; seed < 200; ++seed) {
+        const Stand first = Confront(Told(), seed), again = Confront(Told(), seed);
+        CHECK(first.what == again.what && first.seconds == again.seconds);
+        // Whoever gives up to one officer in front gives up to one behind them too.
+        DrawInput behind = Told();
+        behind.from = From::Behind;
+        if (first.what == Defiance::Yield) CHECK(Confront(behind, seed).what == Defiance::Yield);
+        CHECK(Respond(Told(), seed).what != Defiance::Yield);
+    }
+}
+
+TEST(resolve, fake_surrenders_are_the_factions_share_of_the_refusals) {
+    for (const Difficulty level : kLevels) {
+        DrawInput in = Told(level);
+        in.fakes = 15;
+        const Tally t = Over(in, 20000);
+        const double part = level == Difficulty::Hard ? 0.15 : level == Difficulty::Standard ? 0.075 : 0.0375;
+        CHECK_NEAR(static_cast<double>(t.fake) / t.refused(), part, 0.012);
+        in.canFake = false;
+        CHECK_OP(Over(in).fake, ==, 0);
+    }
+    // Every faction has a share of its own.
+    DrawInput mobster = Told(), addict = Told();
+    SetCharacter(mobster, DrawTraits(Faction::Mobsters, Skill::Trained, 1));
+    SetCharacter(addict, DrawTraits(Faction::Meth, Skill::Trained, 1));
+    CHECK_OP(mobster.fakes, >, addict.fakes);
+    CHECK_OP(addict.fakes, >, 0.0f);
 }
 
 TEST(resolve, nobody_is_given_a_way_they_do_not_have) {
-    DefianceInput bare = Told(Difficulty::Hard);
+    DrawInput bare = Told();
     bare.armed = false;
-    const Tally unarmed = Over(bare);
-    CHECK_OP(unarmed.fight, ==, 0);
-    CHECK_OP(unarmed.stood(), >, 0);
-    DefianceInput cornered = Told(Difficulty::Hard);
+    CHECK_OP(Over(bare).fight, ==, 0);
+    CHECK_OP(Over(bare).refused(), >, 0);
+    DrawInput cornered = Told();
     cornered.canRetreat = false;
     CHECK_OP(Over(cornered).retreat, ==, 0);
     cornered.canRetreat = true;
-    cornered.behind = true;
+    cornered.from = From::Behind;
     CHECK_OP(Over(cornered).retreat, ==, 0);
+}
+
+TEST(resolve, yelled_at_unseen_the_scared_hide_and_nobody_gives_up) {
+    DrawInput in = Told();
+    in.fakes = 100;  // there is nobody to fool
+    int hide = 0, retreat = 0, stay = 0, cover = 0;
+    for (std::uint64_t i = 0; i < 4000; ++i) {
+        const std::uint64_t seed = MixSeed(i, 1);
+        DrawInput caught = in;
+        caught.canFake = false;
+        const Unseen what = Overlooked(in, seed);
+        // Those who would have given up to an officer are the ones who hide.
+        CHECK((what == Unseen::Hide) == (Confront(caught, seed).what == Defiance::Yield));
+        hide += what == Unseen::Hide;
+        retreat += what == Unseen::Retreat;
+        stay += what == Unseen::Stay;
+        cover += what == Unseen::Cover;
+    }
+    CHECK_OP(hide, >, 600);
+    CHECK_OP(retreat, >, 300);
+    CHECK_OP(stay, >, 300);
+    CHECK_OP(cover, >, 300);
+    // How many officers there are, and where, they cannot tell.
+    DrawInput many = in;
+    many.officers = 4;
+    many.from = From::Behind;
+    for (std::uint64_t seed = 0; seed < 200; ++seed) CHECK(Overlooked(many, seed) == Overlooked(in, seed));
 }
 
 TEST(resolve, the_numbers_are_settings) {
     const harness::DefaultTuningAfter restore;
     Tuning t;
-    CHECK(ParseTuning("[resolve]\nfirm = 2, 2, 2\nfight = 1, 1, 1", t));
+    CHECK(ParseTuning("[resolve]\nfirm = 2, 2, 2\nfight = 1, 1, 1\nleast_chance = 0\nbehind = 0\n"
+                      "[factions]\nmeth_fakes = 40",
+                      t));
     SetTuning(t);
-    DefianceInput in = Told(Difficulty::Hard);
+    DrawInput in = Told();
+    CHECK_OP(GiveUpChance(in), <, 0.01f);
+    DrawInput behind = in;
+    behind.from = From::Behind;
+    CHECK_OP(GiveUpChance(behind), ==, GiveUpChance(in));
+    in.canFake = false;
     in.refusing = {0, 1, 0};
     CHECK(Respond(in, 7).what == Defiance::Retreat);
     in.refusing = {0, 0, 1};
     CHECK(Respond(in, 7).what == Defiance::Fight);
-    CHECK_OP(DefianceChance(in), >, 0.95f);
+    SetCharacter(in, DrawTraits(Faction::Meth, Skill::Trained, 1));
+    CHECK_OP(in.fakes, ==, 40.0f);
 }

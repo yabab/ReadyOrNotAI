@@ -22,7 +22,7 @@ Top left:
     NeoAI ON  (Insert on/off, Home hide)
     suspects 12  civilians 6  SWAT 4
     AI shots 0, held back 0, NeoAI surrenders 0
-    stress:on surrender:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on orders:on
+    stress:on hiding:on discipline:on aim:on bursts:on lean:on placement:on senses:on melee:on orders:on
     movement:on yield:on crouch:on civilians:on doors:on
 
 `UNAVAILABLE` after discipline, aim, bursts, senses, melee, orders or doors means a hook did not
@@ -207,13 +207,19 @@ leaves rooms and doors alone.
   own side close by, or seen a moment ago, loses stress with each one who joins them and gets
   some morale back, the game's too; while they stay it wears off faster. `Trace=1` writes a
   `company:` line.
-* **Difficulty** (`Defiance`). A suspect told to give up may not: they stall, back away or turn
-  their gun on you, seldom on CASUAL, far more often and for longer on HARD, where catching them out
-  works less surely too. Keep telling them, wound them or flash them and it gets easier. The log
-  gets a `DEFIES` line each time. `DefianceLevel` under `[Mod]` picks a level other than the game's,
-  for reaction times, dodging and hearing you run as well.
+* **Difficulty** (`Defiance`). A suspect gives up only with an officer's gun on them and nothing in
+  between, yours or an AI officer's. Told to, they may not: they stall, back away, turn their gun on
+  you or make as if to give up, seldom on CASUAL, far more often and for longer on HARD. From behind,
+  with more officers on them, flashed, wounded, or told again it gets easier. The log gets a `DRAW`
+  line each time. `DefianceLevel` under `[Mod]` picks a level other than the game's, for reaction
+  times, dodging and hearing you run as well.
+* **Yelled at with nobody on them** (`UNSEEN` in the log) they never give up: they hide, get out of
+  sight, stay or cover the way in.
+* **Hiding** (`Hiding`). Suspects and civilians come out of a closet or from under a bed when found, or
+  after a while (`HIDES`, `COMES OUT`). To see one quickly: `[hiding] stay_seconds = 10, 10`.
 
-By eye: whether one backing away or turning on you looks right.
+By eye: whether one backing away, turning on you or faking it looks right, and the way out of a
+hiding spot. Whether you ever find somebody on their knees whom no officer had a gun on.
 
 ## Factions and difficulty
 
@@ -458,7 +464,7 @@ handed the key back to the game: send the log.
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `AiDoorPull`, `BlockedDoors`, `KickStun`, `OwnTraps`, `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `Brace`, `OwnTrigger`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `AiDoorPull`, `BlockedDoors`, `KickStun`, `OwnTraps`, `Stress`, `ShareStress`, `Hiding`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `Brace`, `OwnTrigger`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds do not spoil your own aim | `[Features] PlayerPenalties=0` (on) |
@@ -471,8 +477,7 @@ handed the key back to the game: send the log.
 
 Saved changes to the settings apply within a second. `[Skills]` sets experience per archetype,
 `[WeaponClass]` the few things a gun's own data does not say, and the lower-case sections tune the
-decision model ([design.md](design.md)). `SurrenderSurprise` under `[Mod]` sets how caught out a
-suspect must be. The old `[Weapons]` section is no longer read. Install never overwrites an
+decision model ([design.md](design.md)). The old `[Weapons]` section is no longer read. Install never overwrites an
 existing settings file; delete it and reinstall to get new defaults. A file from before the SWAT
 order menus has `MasterKey=F7` (the game's red team key) and `OverlayKey=F8` (Alpha's): change
 them to `Insert` and `Home`. existing settings file; delete it and reinstall to get new defaults. **If yours is older than this
@@ -535,7 +540,7 @@ the number of steps that failed:
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `lean.ps1` | about 4 min with the loading; `-Map` picks the level | an officer and a suspect lean part of the way when told to, the further the further, to within 20 cm of where NeoAI expects them (an officer fully to the left can miss that on Hospital: see leaning.md); officers peeking at a suspect work out how far to; Elite suspects peeking at the player go as far as it takes and no further, and never show more than a full lean would; Untrained ones miss that by a good deal |
 | `factions.ps1` | about 4 min; `-Map` picks the level (Twisted Nerve unless said) | every suspect comes from a roster entry NeoAI knows; officers are Trained or better, have a suspect's health and are stopped by a flash, gas and a taser but not through goggles or a mask; a suspect crouches in the game's animation with a rifle and with a pistol, gun on target; a drugged suspect shrugs off one beanbag and not a second, and charges; nothing has faulted or failed to install |
-| `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; no fewer give up on CASUAL than on HARD, some stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
+| `surrender.ps1` | 3 to 6 min a part; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; no fewer give up on CASUAL than on HARD, some stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale; yelled at unseen none give up; one who fakes it keeps the gun and then uses it; into a hiding spot and out again. `-Part company`, `difficulty`, `ambush`, `stand`, `unseen`, `fake`, `hide` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `wounds.ps1` | not timed | your own rounds at suspects and civilians: the third AP round kills (bursts in the torso, legs, arms), one or two in a limb put down or not by the set chances (with a tally), JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off; `-Map` picks a level with 18 suspects or more (`<level>?game=coop` if it comes up with none) |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |

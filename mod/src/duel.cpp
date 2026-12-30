@@ -10,6 +10,7 @@
 #include "agents.h"
 #include "config.h"
 #include "game.h"
+#include "hiding.h"
 #include "log.h"
 #include "mind.h"
 #include "movement.h"
@@ -242,7 +243,8 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
     if (now < s.nextDodge && s.nextDodge - now < 60) return;
     auto* body = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     // Nothing to do with their hands or feet but what they are at.
-    if (agent.volley.active || agent.blind.active || agent.surrenderLatched || agent.Impairment() > kDazed ||
+    if (agent.volley.active || agent.blind.active || resolve::HandsOff(agent) || hiding::Owns(agent) ||
+        agent.Impairment() > kDazed ||
         body->bIsFleeing || body->IsTakingHostage() || body->IsPlayingDead() ||
         !game::IsAlive(agent.actor->GetEquippedWeapon()) || tactics::Charging(agent, now) ||
         (resolve::Standing(agent, now) && agent.stand.what != neoai::Defiance::Fight)) {

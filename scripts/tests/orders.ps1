@@ -270,7 +270,7 @@ $out = Join-Path $repo ('out\tests\orders-' + (Get-Date -Format 'yyyyMMdd-HHmmss
 Hide-MemberKeys
 try {
     # Trace: the log then says what the menu code was doing, step by step.
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Features/Placement' = 0; 'Debug/Trace' = 1 }
     # Without the game mode some levels open with nobody in them.
     if ($Map) { Open-Mission -Map $(if ($Map -match '\?game=') { $Map } else { "$($Map)?game=coop" }) }
     else { Open-Mission }

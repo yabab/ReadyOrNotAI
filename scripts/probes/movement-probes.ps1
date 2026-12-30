@@ -150,7 +150,7 @@ function Get-Walkers([string]$Role, [int]$Count) {
 }
 
 try {
-    Start-GameTest -Settings @{ 'Features/SurpriseSurrender' = 0; 'Debug/Trace' = 1 }
+    Start-GameTest -Settings @{ 'resolve/gun_seconds' = 600; 'Debug/Trace' = 1 }
     Open-Mission $Mission
     [void](Stage 'god on=1')
     [void](Stage 'navsample count=600 radius=7000' 120)

@@ -595,9 +595,8 @@ private:
 
 // ---- Decisions ---------------------------------------------------------------
 
+// A civilian the police are on. Suspects have a draw of their own (neoai/resolve.h).
 struct SurrenderInput {
-    Role role = Role::Suspect;
-    Skill skill = Skill::Amateur;
     float surprise = 0;                 // from Memory::Surprise
     float stress = 0;
     float health = 1;
@@ -605,9 +604,7 @@ struct SurrenderInput {
     int nearbyAllies = 0;
     bool aimedAt = false;
     bool threatBehind = false;
-    bool outOfAmmo = false;
     float morale = 1;                   // from ApplyMorale
-    float penalty = 0;                  // log-odds off, for the difficulty (neoai/resolve.h)
 };
 float SurrenderChance(const SurrenderInput& input);
 

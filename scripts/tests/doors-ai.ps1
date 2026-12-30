@@ -59,7 +59,7 @@ function Show-Leaf([string]$What, $Leaf) { Write-Host "     $What`: yaw $($Leaf.
 
 try {
     Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/Orders' = 1; 'Features/AiDoorPull' = 1
-        'Features/BlockedDoors' = 1; 'Features/KickStun' = 1; 'Features/SurpriseSurrender' = 0 }
+        'Features/BlockedDoors' = 1; 'Features/KickStun' = 1; 'resolve/gun_seconds' = 600 }
     if ($Map) { Open-Mission -Map $Map } else { Open-Mission }
     [void](Send-Stage 'god on=1')
     $all = @(Get-Characters | Where-Object { $_.down -eq '0' })

@@ -60,7 +60,7 @@ function Show-ThenShut($At, $Friend) {
 
 $out = Join-Path $repo ('out\tests\coverfire-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try {
-    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/CoverFire' = 1; 'Features/SurpriseSurrender' = 0
+    Start-GameTest -Settings @{ 'Debug/Trace' = 1; 'Features/CoverFire' = 1; 'resolve/gun_seconds' = 600
         'Features/Search' = 0; 'Features/Placement' = 0; 'Features/Lean' = 0 }
     Open-Mission
     [void](Stage 'god on=1')

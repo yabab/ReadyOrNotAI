@@ -412,11 +412,10 @@ shorter reach that would take 9 rounds, which is as good as never.
 
 ## 11. Surrender
 
-Today skill level alone sets the odds of giving up when caught out, and a shout is ignored with
-the same chance by everyone (80% on HARD, before wounds, surprise and the like).
+How the decision is made is in [design-surrender.md](design-surrender.md), which replaced the first
+version of it here. What stays are the factions' wills and what they do when they refuse.
 
-NeoAI makes the whole surrender decision itself, on every difficulty (today CASUAL is left to the
-game). Each suspect has a will to fight, drawn once from their faction's chances. What a fallen or
+Each suspect has a will to fight, drawn once from their faction's chances. What a fallen or
 surrendered friend does to them, and what they do when they refuse, is drawn each time.
 
 | Faction | Will: very low / low / medium / high / fanatical | A friend falls: loses heart / unmoved / rallies | Refusing: stalls / backs away / turns on you |
@@ -439,21 +438,13 @@ Percent. The refusal chances and the table below are for HARD. On STANDARD and C
 ignored 0.6 and 0.35 times as often, and of those who would turn on you a half and a quarter do; the
 rest stall.
 
-| Will | Ignores your first shout | An Amateur caught out gives up |
-|---|---|---|
-| Very low | 30 to 50% | 65 to 85% |
-| Low | 50 to 70% | 55 to 75% |
-| Medium | 65 to 85% | 40 to 60% |
-| High | 80 to 90% | 25 to 45% |
-| Fanatical | 90 to 97% | 10 to 30% |
-
-Flashbangs, wounds, coming from behind and shouting again wear them down as they do today.
-
-**Where NeoAI decides and where the game still does.** A suspect NeoAI has talked down gives up at
-once when an officer has a gun on them (or is right behind them) and they have not fired for 3 s.
-In the middle of a gunfight, or with no gun on them, NeoAI can still refuse, but giving up also
-takes the game's own scoring of their morale, as before. Two more surrenders are the game's: the
-roll of an officer's Negotiator trait on a shout, and a roll after a less-lethal hit.
+| Will | Ignores your first shout, calm and from in front |
+|---|---|
+| Very low | 30 to 50% |
+| Low | 50 to 70% |
+| Medium | 65 to 85% |
+| High | 80 to 90% |
+| Fanatical | 90 to 97% |
 
 ## 12. Telling suspects apart
 
@@ -501,6 +492,5 @@ None of these were discussed. All are in `mod/NeoAI.ini`.
 * Whether the crouch looks right: turning on the spot, and the arms with a pistol. How quickly a
   sidestep starts.
 * Whether the game can leave the player incapacitated. The limb rules work either way.
-* Fake surrender: only the game's combat AI starts it. NeoAI leaves it alone.
 * The Sins of the Father roster has `sp_m_shooter_llp_a` and `_b`, which wear cartel models. They
   count as military veterans until seen in game.
