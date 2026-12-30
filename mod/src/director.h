@@ -92,6 +92,9 @@ void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, co
 // The stock AI `controller` heard a noise.
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator);
+// Something less than lethal is about to stop `character`: `stun` is the game's EStunType.
+// True when it is not to: drugged, they shrug off a single one.
+bool Stunned(const SDK::UObject* character, int stun);
 // `character` speaks the line `key`.
 void Voice(const SDK::UObject* character, const SDK::FString& key);
 

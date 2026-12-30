@@ -777,6 +777,54 @@ bool __fastcall PoliceDetour(const void* character) {
 }
 
 // An AI officer, while what they carry is to run out.
+// ---- Less-lethal hits ----------------------------------------------------------
+// What stops a suspect or civilian hit by something less than lethal. Officers have an empty
+// StartStun of their own, and the player another: neither comes here.
+
+// void ACyberneticCharacter::StartStun(EStunType, AActor* causer, float duration)
+constexpr std::uintptr_t kStunRva = 0x4B2AAC0;
+constexpr const char* kStunBytes = "4C 8B DC 55 56 41 55 41 56 49 8D AB ?? ?? ?? ?? 48 81 EC E8 01 00 00";
+// void ACyberneticCharacter::StartPepperSprayed(APepperspray*)
+constexpr std::uintptr_t kSprayRva = 0x4B2A8C0;
+constexpr const char* kSprayBytes =
+    "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 50 48 89 5C 24 60 48 8B EA";
+// void ACyberneticCharacter::StartBeingTasered(float, ATaser*)
+constexpr std::uintptr_t kTaserRva = 0x4B2A620;
+constexpr const char* kTaserBytes = "48 89 5C 24 10 57 48 83 EC 30 83 B9 ?? ?? ?? ?? 00";
+using StunFn = void(__fastcall*)(SDK::UObject*, std::uint8_t, void*, float);
+using SprayFn = void(__fastcall*)(SDK::UObject*, void*);
+using TaserFn = void(__fastcall*)(SDK::UObject*, float, void*);
+StunFn g_stun = nullptr;
+SprayFn g_spray = nullptr;
+TaserFn g_taser = nullptr;
+
+struct Stopping {
+    const SDK::UObject* who;
+    SDK::EStunType type;
+    bool shrugged = false;
+};
+
+bool WeighStun(void* context) {
+    auto* stopping = static_cast<Stopping*>(context);
+    stopping->shrugged = director::Stunned(stopping->who, static_cast<int>(stopping->type));
+    return true;
+}
+
+bool Shrugs(const SDK::UObject* who, SDK::EStunType type) {
+    Stopping stopping{who, type};
+    return who && Guard(&WeighStun, &stopping) && stopping.shrugged;
+}
+
+void __fastcall StunDetour(SDK::UObject* self, std::uint8_t type, void* causer, float duration) {
+    if (!Shrugs(self, static_cast<SDK::EStunType>(type))) g_stun(self, type, causer, duration);
+}
+void __fastcall SprayDetour(SDK::UObject* self, void* spray) {
+    if (!Shrugs(self, SDK::EStunType::ST_Pepperspray)) g_spray(self, spray);
+}
+void __fastcall TaserDetour(SDK::UObject* self, float duration, void* taser) {
+    if (!Shrugs(self, SDK::EStunType::ST_Tased)) g_taser(self, duration, taser);
+}
+
 bool Rationed(const SDK::UObject* who) {
     return Cfg().officerAmmo && director::Changing() && game::IsA(who, SDK::ACyberneticCharacter::StaticClass()) &&
            g_police(who);
@@ -908,6 +956,12 @@ void InstallNativeHooks() {
                          reinterpret_cast<void**>(&g_melee), "AI_DoMelee");
     Hook(kGateRva, kGateBytes, reinterpret_cast<void*>(&GateDetour), reinterpret_cast<void**>(&g_gate),
          "the action gates");
+
+    Hook(kStunRva, kStunBytes, reinterpret_cast<void*>(&StunDetour), reinterpret_cast<void**>(&g_stun), "StartStun");
+    Hook(kSprayRva, kSprayBytes, reinterpret_cast<void*>(&SprayDetour), reinterpret_cast<void**>(&g_spray),
+         "StartPepperSprayed");
+    Hook(kTaserRva, kTaserBytes, reinterpret_cast<void*>(&TaserDetour), reinterpret_cast<void**>(&g_taser),
+         "StartBeingTasered");
 
     // Without the police question, reloading stays as the game has it.
     if (Hook(kPoliceRva, kPoliceBytes, reinterpret_cast<void*>(&PoliceDetour), reinterpret_cast<void**>(&g_police),

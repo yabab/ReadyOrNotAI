@@ -1,8 +1,8 @@
 # How hard suspects are to talk down, and what company does for them.
 #   -Part company: one suspect in contact with you, alone and then with two of their own:
 #     stress and morale, NeoAI's and the game's. Not with [Features] Company=0.
-#   -Part difficulty: the game's three difficulties are read; on CASUAL nobody stands firm,
-#     on STANDARD and HARD some do.
+#   -Part difficulty: the game's three difficulties are read; some stand firm on HARD, and more
+#     give up on CASUAL than on HARD or as many.
 #   -Part ambush: sneaking up and shouting still works on HARD.
 #   -Part stand: a suspect made to stand firm does not give up, backs away, or turns on you;
 #     wounding them ends it; with the chance at nothing they give up again.
@@ -132,7 +132,7 @@ try {
 
         $c = Measure-Level $casual
         Assert-That ($c.tried -ge 4) "suspects to shout at on CASUAL ($($c.tried))"
-        Assert-That ($c.stood -eq 0) "nobody stands firm on CASUAL ($($c.stood))"
+
         Assert-That (@(Get-Lines 0 "suspects stand up to you as on casual").Count -ge 1) 'CASUAL is read from the game'
         $s = Measure-Level $standard
         Assert-That (@(Get-Lines 0 "suspects stand up to you as on standard").Count -ge 1) 'STANDARD is read from the game'
@@ -141,6 +141,7 @@ try {
         # Which of them do is chance, and so is what the game's own would have done: that some do
         # is what can be asked of so few. The odds themselves are unit tested.
         Assert-That ($s.stood + $h.stood -ge 2) "some stand firm above CASUAL ($($s.stood) on STANDARD, $($h.stood) on HARD)"
+        Assert-That ($c.gave -ge $h.gave) "no fewer give up on CASUAL than on HARD ($($c.gave), $($h.gave))"
         Assert-That ($h.stood -ge 1) "  on HARD too ($($h.stood) of $($h.tried))"
     }
 
@@ -169,14 +170,23 @@ try {
         # One way at a time, and nothing talks anyone out of it: the surprise surrender off,
         # every stand certain (all but 1 in 20) and long.
         Set-Setting 'Features' 'SurpriseSurrender' 0
-        foreach ($pair in @(@('stand_firm', '1, 1'), @('again', '1, 1'), @('surprise_loss', 0), @('behind_keeps', 1),
-                @('wound_loss', 0), @('morale_loss', 0), @('unarmed_keeps', 1), @('hold_seconds', '8, 8'))) {
+        foreach ($pair in @(@('firm', '1, 1, 1'), @('fight', '1, 1, 1'), @('again', '1, 1, 1'), @('surprise_loss', 0),
+                @('behind_keeps', 1), @('wound_loss', 0), @('morale_loss', 0), @('unarmed_keeps', 1),
+                @('hold_seconds', '8, 8, 8'))) {
             Set-Setting 'resolve' $pair[0] $pair[1]
         }
+        # Everybody one of a faction of the test's own making: how firm is staged, what they do
+        # is that faction's setting.
+        function Set-Firm([double]$Share) {
+            foreach ($one in @($script:castInPlay)) {
+                [void](Stage "character who=$one faction=unlisted drugged=0 firm=$Share")
+            }
+        }
+        Set-Firm 1
 
         # With nothing in their hands the game has them give up the moment they face you: the
         # plainest case of being talked down, and of not being.
-        Set-Setting 'resolve' 'hard_choice' '1, 0, 0'
+        Set-Setting 'factions' 'unlisted_refusing' '100, 0, 0'
         $held = $false
         foreach ($try in 1..4) {
             $id = Get-Suspect
@@ -196,7 +206,7 @@ try {
         }
         Assert-That $held 'one standing firm does not give up, unarmed and told to'
 
-        Set-Setting 'resolve' 'stand_firm' '0, 0'
+        Set-Firm 0
         Set-Setting 'resolve' 'per_friend' 0
         $from = Get-LogMark
         $gave = 0; $tried = 0
@@ -213,8 +223,8 @@ try {
         Assert-That (@(Get-Lines $from '\] DEFIES ').Count -eq 0) 'with no chance of standing firm nobody does'
         Assert-That ($tried -ge 1 -and $gave -ge 1) "and they give up ($gave of $tried)"
 
-        Set-Setting 'resolve' 'stand_firm' '1, 1'
-        Set-Setting 'resolve' 'hard_choice' '0, 1, 0'
+        Set-Firm 1
+        Set-Setting 'factions' 'unlisted_refusing' '0, 100, 0'
         $backed = $false
         foreach ($try in 1..5) {
             $from = Get-LogMark   # facing you, they may make up their mind before a word
@@ -238,7 +248,7 @@ try {
         }
         Assert-That $backed 'one told to give up backs away from you'
 
-        Set-Setting 'resolve' 'hard_choice' '0, 0, 1'
+        Set-Setting 'factions' 'unlisted_refusing' '0, 0, 100'
         $turned = $false
         foreach ($try in 1..5) {
             $from = Get-LogMark

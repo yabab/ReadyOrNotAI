@@ -17,6 +17,7 @@
 #include "natives.h"
 #include "parts.h"
 #include "perf.h"
+#include "resolve.h"
 #include "rooms.h"
 #include <neoai/names.h>
 
@@ -44,6 +45,11 @@ constexpr double kDoorWait = 8.0;         // for whoever got to the door first
 constexpr double kPeekSeconds = 1.2, kShootSeconds = 9.0;
 constexpr double kAskSeconds = 2.0, kEquipSeconds = 4.0, kReleaseSeconds = 2.0, kRecoverSeconds = 0.8, kBangSeconds = 3.0;
 constexpr double kSquadEvery = 1.0;
+// A charge: what they make for is this near whoever it is, and near enough is this near. With a
+// gun, and with nothing but what they swing.
+constexpr float kChargeTo[] = {150.0f, 40.0f}, kChargeUpon[] = {300.0f, 160.0f};
+constexpr double kChargeLost = 1.0;       // s out of view after which there is nobody to run at
+constexpr double kMeeting = 2.0;          // s after noticing somebody that they may still set off
 constexpr int kProbesPerFrame = 2;        // cover measurements
 constexpr int kLogLines = 80;             // without [Debug] Trace, per level
 
@@ -51,7 +57,7 @@ struct Tally {
     int advance = 0, flank = 0, fallBack = 0, follow = 0, hold = 0;
     int doors = 0, open = 0, peek = 0, kick = 0, shot = 0, flash = 0, doorHold = 0;
     int throws = 0, thrown = 0, lost = 0, launches = 0;
-    int probes = 0, cover = 0, unreachable = 0;
+    int probes = 0, cover = 0, unreachable = 0, charges = 0;
 } g_tally;
 int g_logged = 0, g_probes = 0;
 double g_nextSquad = 0, g_lastUpdate = -1;
@@ -1236,6 +1242,90 @@ bool Vetted(const Agent& agent, Move move, double now) {
 
 // ---- What a faulted part leaves behind ------------------------------------------
 
+// Sets them running at `enemy`, as far as serves what they hold.
+bool RunAt(SDK::UWorld* world, Agent& agent, const Vec3& enemy, bool gun, double now) {
+    State& s = agent.tactic;
+    const float stop = kChargeTo[gun ? 0 : 1];
+    if (Flat(agent.location, enemy) <= kChargeUpon[gun ? 0 : 1]) return false;
+    StopWalk(agent);
+    EndTask(agent);
+    s.path.clear();
+    s.step = 0;
+    s.purpose = Posture::Advance;
+    s.plannedAt = now;
+    s.unreachable = false;
+    s.enemyAt = enemy;
+    s.urgency = Urgency::Run;
+    const Ways ways = Look(world, agent, enemy);
+    if (ways.direct.found && !ways.direct.portals.empty()) {
+        const Vec3 in = rooms::SideOf(rooms::Get(world), ways.direct.portals.back(), ways.theirs, kDoorSide);
+        Lay(world, s, ways.direct, ways.mine, Floor(ShortOf(in, enemy, stop)));
+    } else {
+        Lay(world, s, {}, -1, Floor(ShortOf(agent.location, enemy, stop)));
+    }
+    if (s.path.empty()) return false;
+    Begin(world, agent, now);
+    return true;
+}
+
+void EndCharge(Agent& agent, const char* why) {
+    State& s = agent.tactic;
+    if (!s.charging) return;
+    Note(agent, "stops charging: %s", why);
+    s.charging = 0;
+    s.chargeUntil = -100;
+    s.forced = false;
+    if (s.task != Task::Throw) Calm(agent);
+}
+
+// Drugged, they may run straight at whoever they have just met instead of taking cover: drawn
+// once for each meeting. With a gun up to where they cannot miss, else all the way.
+void Charge(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
+    State& s = agent.tactic;
+    const auto inView = [&](neoai::ActorId id) {
+        const auto sight = agent.sights.find(id);
+        return sight != agent.sights.end() && sight->second.visible > 0 && now - sight->second.last < kChargeLost;
+    };
+    if (s.charging) {
+        const Agent* them = roster.ById(s.charging);
+        if (!Cfg().drugged || !Cfg().tactics) return EndCharge(agent, "switched off");
+        if (!them || them->down || them->compliant) return EndCharge(agent, "nobody left to run at");
+        if (now >= s.chargeUntil) return EndCharge(agent, "it has worn off");
+        if (!inView(them->id)) return EndCharge(agent, "lost sight of them");
+        const bool gun = ReadGun(agent, now).weapon != nullptr;
+        if (Flat(agent.location, them->location) <= kChargeUpon[gun ? 0 : 1]) return EndCharge(agent, "upon them");
+        const bool moved = Flat(them->location, s.enemyAt) > 100 && now - s.plannedAt > 0.4;
+        if ((moved || !s.walking) && !RunAt(world, agent, them->location, gun, now)) EndCharge(agent, "no way to them");
+        return;
+    }
+    if (!Cfg().drugged || !Cfg().tactics || !agent.traits.drugged || s.metAt == agent.noticedAt) return;
+    if (now - agent.noticedAt < agent.noticeSeconds) return;
+    if (now - agent.noticedAt > kMeeting) {
+        s.metAt = agent.noticedAt;  // heard of, and never seen in time
+        return;
+    }
+    if (s.forced || s.task == Task::Throw || agent.blind.active || resolve::Standing(agent, now)) return;
+    const Agent* nearest = nullptr;
+    for (const auto& [id, sight] : agent.sights) {
+        const Agent* other = inView(id) ? roster.ById(id) : nullptr;
+        if (!other || !other->Active() || !IsThreat(agent, *other)) continue;
+        if (!nearest || Flat(agent.location, other->location) < Flat(agent.location, nearest->location)) nearest = other;
+    }
+    if (!nearest) return;
+    s.metAt = agent.noticedAt;
+    if (!neoai::Charges(agent.traits, agent.Seed())) return;
+    ambush::Release(agent, "charging");
+    const float gap = Flat(agent.location, nearest->location);
+    if (!RunAt(world, agent, nearest->location, ReadGun(agent, now).weapon != nullptr, now)) return;
+    s.charging = nearest->id;
+    s.chargeUntil = now + neoai::GetTuning().drugged.rushSeconds;
+    s.nextThink = s.chargeUntil;
+    s.forced = true;
+    ++g_tally.charges;
+    agent.Decide(now, "CHARGES");
+    Note(agent, "drugged, charges %s from %.0f cm off", game::Name(nearest->actor).c_str(), gap);
+}
+
 // A throw or a launcher shot under way is over; a door it was for is not gone back to.
 void DropThrow(Agent& agent, double now) {
     State& s = agent.tactic;
@@ -1319,7 +1409,11 @@ void Release(Agent& agent, const char* why) {
     s.decision = {};
     s.buddy = 0;
     s.forced = false;
+    s.charging = 0;
+    s.chargeUntil = -100;
 }
+
+bool Charging(const Agent& agent, double now) { return agent.tactic.charging != 0 && now < agent.tactic.chargeUntil; }
 
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const Config& cfg = Cfg();
@@ -1340,6 +1434,8 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             Release(*agent, !change ? "NeoAI switched off" : !on ? "feature off" : "out of the fight");
             continue;
         }
+        parts::Run(Part::Tactics, "charging", [&] { Charge(world, roster, *agent, now); });
+        if (!parts::On(Part::Tactics)) s.charging = 0;
         // Setting up an ambush, or lying in one: that has their feet.
         if (!s.forced && s.task != Task::Throw && ambush::Owns(*agent)) {
             Release(*agent, "setting an ambush");
@@ -1356,6 +1452,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             parts::Run(Part::Tactics, "walking", [&] { DriveMove(world, roster, *agent, now); });
         }
         parts::Run(Part::CoverFire, "watching a string through cover", [&] { CheckCoverFire(roster, *agent, now); });
+        if (s.charging) continue;  // Charge says when it is over
         if (s.forced) {
             if (s.task == Task::None && !agent->blind.active) s.forced = false;
             continue;
@@ -1442,9 +1539,9 @@ std::string Report() {
     std::snprintf(text, sizeof text,
                   "tactics: %d advanced, %d went round, %d gave ground, %d followed, %d held; %d doors (%d opened, "
                   "%d peeked, %d kicked, %d shot open, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
-                  "%d cover probes, %d strings; %d times unreachable",
+                  "%d cover probes, %d strings; %d times unreachable; %d charged",
                   t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.shot, t.flash,
-                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.unreachable);
+                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.unreachable, t.charges);
     return text;
 }
 

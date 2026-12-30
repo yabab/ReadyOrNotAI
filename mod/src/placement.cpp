@@ -868,11 +868,10 @@ void Drive(Roster& roster, Agent& agent, double now) {
     }
     const bool reloading = gun.weapon && gun.rounds == 0;
     const bool pinned = agent.suppression > 0.5f || now - agent.shotAtAt < 0.8;
-    const bool swat = agent.role == neoai::Role::Swat;
     if (now >= s.switchAt) {
-        // Officers stay on their angle, and so does someone waiting on a way in; the others
-        // duck back between looks.
-        s.peeking = swat || s.approach || !s.peeking;
+        // Someone waiting on a way in stays on it; the others, officers too, duck back between
+        // looks.
+        s.peeking = s.approach || !s.peeking;
         const double span = s.civilian ? (s.peeking ? Span(agent, now, 0.6, 1.5) : Span(agent, now, 2.0, 4.0))
                                        : (s.peeking ? Span(agent, now, 1.2, 3.0) : Span(agent, now, 0.6, 2.0));
         s.switchAt = now + span;

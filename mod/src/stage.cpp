@@ -2176,6 +2176,8 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 } stunned{who->actor, SDK::EStunType::ST_Flash, c.Number("seconds", 5.0f)};
                 if (type == "gas") stunned.type = SDK::EStunType::ST_Gassed;
                 else if (type == "sting") stunned.type = SDK::EStunType::ST_Stung;
+                else if (type == "beanbag") stunned.type = SDK::EStunType::ST_Beanbag;
+                else if (type == "taser") stunned.type = SDK::EStunType::ST_Tased;
                 AsTheGame(
                     [](void* context) {
                         auto* s = static_cast<Stunned*>(context);
@@ -2184,6 +2186,40 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     &stunned);
                 Reply(c, "ok", "stunned=%d flashed=%d", static_cast<int>(who->actor->IsStunned()),
                       static_cast<int>(who->Blinded()));
+            }
+        } else if (c.verb == "character") {
+            // Who NeoAI takes them for. faction= (part of its name) and skill=0..4 make them
+            // somebody else; drugged=, firm= and caught= (0..1) then change that one.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                const std::string wanted = c.Text("faction");
+                neoai::Faction faction = who->traits.faction;
+                for (int i = 0; i < neoai::kFactions && !wanted.empty(); ++i) {
+                    const auto one = static_cast<neoai::Faction>(i);
+                    if (std::string(neoai::FactionName(one)).find(wanted) != std::string::npos) faction = one;
+                }
+                const int skill = std::clamp(static_cast<int>(c.Number("skill", static_cast<float>(who->skill))), 0, 4);
+                if (!wanted.empty() || skill != static_cast<int>(who->skill)) {
+                    identity::Stage(*who, faction, static_cast<neoai::Skill>(skill));
+                }
+                neoai::Traits& t = who->traits;
+                const neoai::Traits was = t;
+                t.drugged = c.Number("drugged", t.drugged ? 1.0f : 0.0f) != 0;
+                t.standsFirm = c.Number("firm", t.standsFirm);
+                t.caughtOut = c.Number("caught", t.caughtOut);
+                if (t.drugged != was.drugged || t.standsFirm != was.standsFirm || t.caughtOut != was.caughtOut) {
+                    who->who.staged = true;
+                }
+                std::string row = who->who.table + "/" + who->who.row, name = neoai::FactionName(t.faction);
+                std::replace(row.begin(), row.end(), ' ', '_');
+                std::replace(name.begin(), name.end(), ' ', '_');
+                Reply(c, "ok",
+                      "faction=%s row=%s skill=%d drugged=%d will=%d firm=%.2f caught=%.2f mood=%.2f commander=%d "
+                      "settled=%d aim=%.2f notice=%.2f under=%d shrugged=%d",
+                      name.c_str(), row.c_str(), static_cast<int>(who->skill), static_cast<int>(t.drugged),
+                      static_cast<int>(t.will), t.standsFirm, t.caughtOut, who->who.mood,
+                      static_cast<int>(who->who.commander), static_cast<int>(who->who.settled), who->aim.built,
+                      who->noticeSeconds, static_cast<int>(who->duel.under), static_cast<int>(who->shrugged));
             }
         } else if (c.verb == "bang") {
             // Sets off a flashbang from somebody's kit at pos=, as thrown by who=.

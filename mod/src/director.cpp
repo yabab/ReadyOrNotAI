@@ -56,6 +56,7 @@ constexpr float kShoutSurpriseRange = 1200.0f;
 constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
+constexpr double kOneHitSeconds = 0.5;
 constexpr float kArmsReach = 200.0f;
 constexpr float kAtTheDoor = 300.0f;  // whoever is breaking one in is this near it
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
@@ -536,6 +537,35 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
         if (placed->second == neoai::Noise::Footstep && !senses::Footfall(world, *self, *source, distance)) return;
         senses::Hear(*self, *source, placed->second, at, distance, now, hostile);
     }
+}
+
+bool Stunned(const SDK::UObject* character, int stun) {
+    using Type = SDK::EStunType;
+    const auto type = static_cast<Type>(stun);
+    // Flash, gas and the sting of a grenade are felt as what they are (OnGrenade).
+    if (type != Type::ST_Tased && type != Type::ST_Beanbag && type != Type::ST_Pepperball &&
+        type != Type::ST_Rubberball && type != Type::ST_Pepperspray) {
+        return false;
+    }
+    SDK::UWorld* world = Live();
+    if (!world || !g_change) return false;
+    Agent* who = g_roster.Find(character);
+    if (!who || !who->ai || !who->Active()) return false;
+    const double now = game::Time(world);
+    // One hit goes through more than one of the game's functions, and a spray through the same
+    // one every frame.
+    const double since = now - who->stunnedAt;
+    who->stunnedAt = now;
+    if (since >= 0 && since < kOneHitSeconds) return who->shrugged;
+    who->shrugged = Cfg().drugged && neoai::ShrugsOff(who->traits, since >= 0 ? static_cast<float>(since) : -1.0f,
+                                                       who->Seed());
+    if (Cfg().stress) mind::Stress(*who, neoai::StressEvent::Stunned, 0);
+    if (who->traits.drugged) {
+        who->Decide(now, who->shrugged ? "SHRUGS IT OFF" : "STOPPED");
+        Log("stun: %s, drugged, %s one of type %d, %.1f s after the last", game::Name(who->actor).c_str(),
+            who->shrugged ? "shrugs off" : "is stopped by", stun, since);
+    }
+    return who->shrugged;
 }
 
 void Voice(const SDK::UObject* character, const SDK::FString& key) {

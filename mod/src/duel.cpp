@@ -233,7 +233,7 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
     // Nothing to do with their hands or feet but what they are at.
     if (agent.volley.active || agent.blind.active || agent.surrenderLatched || agent.Impairment() > kDazed ||
         body->bIsFleeing || body->IsTakingHostage() || body->IsPlayingDead() ||
-        !game::IsAlive(agent.actor->GetEquippedWeapon()) ||
+        !game::IsAlive(agent.actor->GetEquippedWeapon()) || tactics::Charging(agent, now) ||
         (resolve::Standing(agent, now) && agent.stand.what != neoai::Defiance::Fight)) {
         return;
     }

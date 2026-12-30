@@ -89,11 +89,18 @@ struct State {
     neoai::Vec3 leaderAt;                           // where the buddy was when the move was planned
     const char* throwWhy = "";
     float mostRounds = 0;                           // the most they have been seen to carry
+
+    // Drugged, going straight for somebody (core Charges).
+    neoai::ActorId charging = 0;
+    double chargeUntil = -100;
+    double metAt = -100;                            // the meeting that was last drawn for
 };
 
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // NeoAI is moving them or they are throwing: searching and placing leave them alone.
 bool Busy(const Agent& agent);
+// Drugged, and running straight at somebody.
+bool Charging(const Agent& agent, double now);
 // A suspect NeoAI may direct: up, not giving up, running, shamming or holding a hostage.
 bool Eligible(const Agent& agent);
 void Release(Agent& agent, const char* why);

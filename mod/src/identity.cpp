@@ -97,7 +97,7 @@ void Update(SDK::UWorld* world, Agent& agent, double now) {
         s.settled = (suspect ? ReadEntry(agent, s) : !officer || s.mood >= 0) || now - s.since > kWaitForEntry;
         fresh = fresh || s.settled;
     }
-    if (!fresh) return;
+    if (!fresh || s.staged) return;
     s.reads = ConfigReads();
     agent.skill = SkillOf(agent, s);
     agent.traits = neoai::DrawTraits(agent.role == neoai::Role::Suspect ? s.faction : neoai::Faction::None, agent.skill,
@@ -107,6 +107,13 @@ void Update(SDK::UWorld* world, Agent& agent, double now) {
         s.said = true;
         Say(agent, s);
     }
+}
+
+void Stage(Agent& agent, neoai::Faction faction, neoai::Skill skill) {
+    agent.who.staged = true;
+    agent.who.faction = faction;
+    agent.skill = skill;
+    agent.traits = neoai::DrawTraits(faction, skill, agent.id);
 }
 
 std::string Describe(const Agent& agent) {

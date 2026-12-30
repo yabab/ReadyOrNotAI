@@ -24,10 +24,13 @@ struct State {
     float mood = -1;             // ...and the stress the roster has them at, -1: not known
     int reads = -1;              // of the settings, when they were last worked out
     bool said = false;
+    bool staged = false;         // made somebody else by a test: left alone
 };
 
 // Every refresh: works out what is not yet known, and the rest again when the settings change.
 void Update(SDK::UWorld* world, Agent& agent, double now);
+// For the test stage: makes them one of this faction and level, whatever they came as.
+void Stage(Agent& agent, neoai::Faction faction, neoai::Skill skill);
 // "meth addicts, drugged, will low"; for an officer their mood, if any.
 std::string Describe(const Agent& agent);
 
