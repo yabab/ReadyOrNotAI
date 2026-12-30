@@ -4,6 +4,19 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.0
+  Suspects now fight like who they are: 13 factions, from meth addicts to MLO, each with its
+  own mix of skill, will to fight and ways of refusing to give up.
+  Skill now changes how well they aim, how quickly they react and how steady they stay.
+  Suspects and officers with a gun on them duck, lean or step out of its way. Suspects crouch
+  under fire too.
+  Drugged suspects are erratic, hard to talk down and may shrug off a less-lethal hit.
+  Officers have a suspect's health, and flashbangs, gas and tasers stop them. Anti-flash
+  goggles and gas masks protect whoever wears them.
+  Rounds passing close shake you as well, and the wound rules cover you and your officers.
+  NeoAI.ini has many new settings, so use the new file and make your changes in it again.
+  [reaction] replaces [trigger].
+
 NEW IN 1.1.1
   Fixed: officers sent to a door one at a time, or told to change sides there, could end up
   standing in each other's place. Each now takes a free one (StackBehind).
