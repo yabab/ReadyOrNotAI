@@ -21,6 +21,11 @@ foot on that side stepped out (two-bone IK keeps the other planted), spine rolle
 line, neck counter-rolled; a low lean drops and curls, an up lean rises onto the toes. Rigs are
 checked per skeletal mesh against the engine's own head socket and refused if they disagree.
 
+**Crouching** is the same bend for suspects, whose animations have none (`lean::Crouch`): hips down
+`CrouchDrop`, the back curled `CrouchHunch`, both feet kept where the animation has them, and any
+lean on top. `bIsCrouching` is set with it, for the game's own code. Not yet seen in game, above all
+while they walk.
+
 The game stops posing skeletons that are far off or unseen (tick disabled, `bNoSkeletonUpdate`).
 A character that is leaning, or choosing where to, has its skeleton kept running.
 

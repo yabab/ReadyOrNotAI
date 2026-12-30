@@ -9,7 +9,7 @@
 #   - a flashbang frightens, and does not tell anyone where the thrower is;
 #   - steps in the open behind a suspect are heard, steps behind a wall are not;
 #   - the aim state NeoAI raises is lowered again, by time and by F7;
-#   - [Skills] is re-read while the level runs;
+#   - [factions] is re-read while the level runs;
 #   - a move ordered over one of placement's is not stopped when placement lets go.
 # Reads the mod's state through the stage (mind, beliefs). Exit 1 on any failure.
 # About five minutes.
@@ -308,13 +308,12 @@ try {
     Assert-That ((Get-Mind $s.id).aiming -eq '0') 'F7 lowers an aim NeoAI raised'
     Set-Master 1
 
-    # ---- [Skills] while the level runs ----------------------------------------------------
-    $archetype = (Get-Mind $s.id).archetype
-    if (-not $archetype) { $archetype = 'DefaultSuspect' }
-    Set-Setting 'Skills' $archetype 'Elite'
-    Assert-That ((Get-Mind $s.id).skill -eq '4') "[Skills] $archetype=Elite applies without a restart"
-    Set-Setting 'Skills' $archetype 'Untrained'
-    Assert-That ((Get-Mind $s.id).skill -eq '0') "  and Untrained after it"
+    # ---- [factions] while the level runs --------------------------------------------------
+    # Private security, all of the Valley but its warrant target.
+    Set-Setting 'factions' 'security_skill' '0, 0, 0, 0, 100'
+    Assert-That ((Get-Mind $s.id).skill -eq '4') 'a faction all Elite applies without a restart'
+    Set-Setting 'factions' 'security_skill' '100, 0, 0, 0, 0'
+    Assert-That ((Get-Mind $s.id).skill -eq '0') '  and all Untrained after it'
 
     # ---- a move ordered over placement's own ------------------------------------------------
     $judged = $false

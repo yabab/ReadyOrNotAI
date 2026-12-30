@@ -1,5 +1,5 @@
 # Fighting and searching from what each AI knows:
-#   - common suspects are Untrained (in a second mission: the first has none);
+
 #   - the game's target is the enemy NeoAI chose, with one enemy in view and with two;
 #   - a suspect who loses the player goes to look where they were seen, not where they are,
 #     and does not with Search=0;
@@ -14,8 +14,7 @@
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-# A mission whose suspects are all of the common kind.
-$commonMission = 'RoN_Dealer_BarricadedSuspects_Core'
+
 
 $failures = [System.Collections.Generic.List[string]]::new()
 function Assert-That([bool]$Condition, [string]$What) {
@@ -274,15 +273,6 @@ try {
     }
     Set-Setting 'Placement' 'BeforeContact' 1
 
-    # ---- common suspects ---------------------------------------------------------------
-    [void](Send-Stage 'open map=MainMenu_V2')
-    Start-Sleep -Seconds 40
-    Open-Mission -Map $commonMission
-    [void](Send-Stage 'god on=1')
-    $common = @(Get-Characters | Where-Object { $_.role -eq 'suspect' -and $_.archetype -eq 'Suspect_Common' })
-    $others = @($common | ForEach-Object { (Get-Mind $_.id).skill } | Where-Object { $_ -ne '0' })
-    Assert-That ($common.Count -ge 1 -and $others.Count -eq 0) `
-        "common suspects are Untrained ($($common.Count) on $commonMission, $($others.Count) are not)"
 
     # ---- what the log says -------------------------------------------------------------
     Start-Sleep -Seconds 31   # one more summary

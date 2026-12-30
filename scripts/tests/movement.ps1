@@ -172,13 +172,13 @@ try {
     }
 
     # ---- 3: under fire -----------------------------------------------------------------
-    # Only what can be seen: a suspect's animations have no crouch, so none is marked down.
-    # (Your officers, who crouch, are asked further on.)
+    # A suspect gets down: bent into it, as the game has no crouch for them. (Your officers are
+    # asked further on.)
     $who = $walkers[2]
     [void](Stage "set who=$who suppression=0.8")
     Start-Sleep -Milliseconds 800
     $p = Get-Pace $who
-    Assert-That ($p.down -eq '0') "3: a suspect under fire is not marked as down, having no crouch to show (down $($p.down))"
+    Assert-That ($p.down -eq '1') "3: a suspect under fire gets down (down $($p.down))"
     [void](Stage "set who=$who suppression=0")
 
     # A civilian cowers, as the game's own do.

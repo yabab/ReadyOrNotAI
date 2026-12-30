@@ -73,10 +73,15 @@ try {
     [void](Send-Stage "park keep=$(($suspects | ForEach-Object { $_.id }) -join ',')")
     [void](Send-Stage 'navsample count=600 radius=7000' -Seconds 120)
     foreach ($s in $suspects) { [void](Send-Stage "arm who=$($s.id) weapon=Secondary_G19_V2 folder=revised" -AllowFail) }
-    $archetypes = @($suspects | ForEach-Object { $_.archetype } | Sort-Object -Unique)
+    # Whoever they came as, of the level asked for and not drugged.
+    function Set-Level([int]$Skill) {
+        foreach ($s in $suspects) {
+            [void](Send-Stage "character who=$($s.id) faction=unlisted skill=$Skill drugged=0")
+        }
+    }
 
     # ---- the green: what they believe ------------------------------------------
-    foreach ($a in $archetypes) { Set-Setting 'Skills' $a 'Untrained' }
+    Set-Level 0
     $green = @()
     foreach ($s in $suspects) {
         $rounds = Invoke-Spell ([int]$s.id) 0.3
@@ -104,7 +109,7 @@ try {
     Assert-That ($over -gt 0 -and $under -gt 0) "some think it better than it is, and some worse ($over over, $under under)"
 
     # ---- the trained: calm against stressed -------------------------------------
-    foreach ($a in $archetypes) { Set-Setting 'Skills' $a 'Trained' }
+    Set-Level 2
     $calm = @(); $shaken = @(); $calmShooters = 0; $shakenShooters = 0
     $turn = 0
     foreach ($s in $suspects) {

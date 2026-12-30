@@ -25,6 +25,7 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
 ### The shooter's error (normally distributed)
     run      = min(speed / (full_speed × speedScale), 1)
     settled  = max(secondsOnTarget − swingSeconds, 0)
+    skill    = the shooter's own, drawn once between aim_error_low and aim_error_high of their level
     hand     = hand_error_degrees × skill × hold(weapon) × (ADS: hand_ads_multiplier / zoom^zoom_exponent)
     adrift   = max(e^(−settled × freeAimRate), turnRate / free_aim_turn_rate)
     floating = FreeAimLimit(or ADS) × free_aim_share × (free_aim_rest + (1 − free_aim_rest) × adrift)
@@ -39,7 +40,7 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
     tracking = atan(speedAcross × (tracking_lag_seconds + lag) / distance)
     turning  = turnRate × lag
     swinging = acquireDegrees × (1 − secondsOnTarget / swingSeconds)²      while still swinging
-    σ        = sqrt(σ0² + tracking² + turning² + swinging²)
+    σ        = sqrt(σ0² + tracking² + turning² + swinging²), and more until aim has built (below)
 
 `wall` is 1 unless `clearance < reach + wall_margin`, then `1 + wall_factor × (1 − clearance/(reach + wall_margin))`.
 A `bUseLowReady` weapon closer to a wall than `GetLowReadyRange()` cannot be fired: chance 0.
@@ -53,6 +54,14 @@ hand_error_degrees × hold(weapon), less down the sights. Standing, calm and unh
 crouched) changes nothing: the rounds are never made steadier than the game has them. The same
 turn goes on every pellet of a shell. It is applied where the game spawns the round, the one
 place all of a player's fire passes.
+
+**Aim building** (`[aim]`, `core/src/engage.cpp`, `mod/src/duel.cpp`; AI only). What is aimed at
+adds error of its own: the torso and pelvis `torso_factor` × the shooter's, the head and limbs
+`head_degrees` and `limb_degrees` on top. Having the sights on one person wears it off, from all of
+it to none in `build_seconds`. A part moving across at `slow_speed` halves the pace, by the target's
+walking, leaning or ducking or the shooter's own. Another person starts it over, another part keeps
+`keep`, `forget_seconds` out of sight loses it. What an attack is aimed at is chosen at its start
+(`best_shot`, `head_instead`, else a limb) and again after 1 s without a round.
 
 ### The weapon's spread (even distribution, per pellet)
     what the game puts on an AI's bullet = ±FirstShotSpread × (SpreadPattern × attachments
@@ -97,12 +106,13 @@ Each rectangle is integrated exactly (normal error plus even spread). Shotguns t
 at least one pellet lands, integrated over the shooter's error. Nothing visible, beyond `maxRange`
 or blocked by a wall: 0. Every lethal firearm checked is hitscan, so there is no drop or lead.
 
-Experience does not change the true odds of a first shot (`skill_aim_multiplier` is all ones); it
-changes how well recoil is held, what the shooter *thinks* the odds are, and indirectly stress.
+Experience changes the true odds: the error of the hands, how far the sights trail, how fast the gun
+comes round, how fast aim builds. By level the odds are in `docs/design-factions.md` section 5.
 
-Odds with weapon values from the game (whole standing target unless said; muzzle reach is assumed,
-not yet measured; default tuning; computed with the part sizes used before they were measured, so
-the head-only row is now higher):
+Odds with weapon values from the game, from before experience counted, so for a shooter whose
+factor is 1 and with aim built (whole standing target unless said; muzzle reach is assumed, not yet
+measured; computed with the part sizes used before they were measured, so the head-only row is now
+higher):
 
 | | 3 m | 7 m | 15 m | 30 m |
 | --- | --- | --- | --- | --- |
@@ -354,9 +364,18 @@ have been (the game's later changes applied to it), to give back on the master s
 `ShareStress=0`.
 
 * **Morale** (1 → 0): adds the event's value; losses are scaled by `susceptibility`; recovers toward 1.
-* **Suppression**: a round passing within `radius` adds `(1 − s) × gain × (1 − miss / radius)`;
-  halves every `half_life_seconds`.
-* **Reaction delay**: `base_seconds × (1 + surprise_factor × surprise) × (1 + stress_factor × stress)`.
+* **Suppression**, of everyone, the player too: a round passing within `radius` adds
+  `(1 − s) × gain × build × (1 − miss / radius)`; halves every `half_life_seconds`. Radius, build and
+  half life are by level; the player counts as `Player=` under `[Skills]`. A round counts as far as it
+  travels, through what it can go through, and not at all if fired by their own side from beside them
+  (`own_side_ahead_cm`). The same goes for the stress of being shot at, within `notice_cm`.
+* **Reaction delay**: a draw between `low_seconds` and `high_seconds` of the level, afresh at each
+  sighting, × `difficulty` × (1 + `surprise_factor` × surprise) × (1 + `stress_factor` × stress), ×
+  `barely_visible` when little of them shows, × `ready` with the gun on that place already, never
+  under `floor_seconds`. Raising the gun (`raise_seconds`) and swinging it round come on top.
+
+The game's own additions to its `Stress` no longer count: NeoAI has events of its own for all of
+them, the same for officers and suspects.
 
 ### Company (`[Features] Company`, `[company]`)
 
@@ -385,28 +404,35 @@ at them or being behind them.
 | --- | --- | --- | --- | --- |
 | aimed at by one | 6% | 18% | 43% | 96% |
 
-Ambushed by skill: 97 / 96 / 92 / 84 / 66%.
+Ambushed by skill: 97 / 96 / 92 / 84 / 66%. Those are the odds before difficulty and the suspect's
+will to fight, which are taken off below.
 
 ### Standing firm: difficulty (`[Features] Defiance`, `core/src/resolve.cpp`, `[resolve]`)
 
 The game's difficulty tag picks the level: `Difficulty.Standard.Casual` (menu CASUAL),
 `Difficulty.Standard` (STANDARD), `Difficulty.Standard.Hard` (HARD); any other counts as STANDARD
-and the log says so. CASUAL is left as it was. STANDARD and HARD (the pairs below):
+and the log says so. Three numbers below are CASUAL, STANDARD, HARD. Each suspect has a will to
+fight and two chances of their own, drawn from their faction's (`docs/design-factions.md` section 11).
 
-* NeoAI's surprise surrender loses `surprise_penalty` (0.5, 1.4) in log-odds: an amateur caught out
-  by one officer not yet aiming gives up 79% / 70% / 49% of the time on CASUAL / STANDARD / HARD
-  from the front, 93 / 88 / 76% from behind.
+* NeoAI's surprise surrender loses `surprise_penalty` (0, 0.5, 1.4) in log-odds, and more or less by
+  their will, so that an amateur caught out on HARD by one officer aiming at them gives up between
+  `caught_low` and `caught_high`.
 * When the game is about to make a suspect give up (after your shout, or unasked for one with no
-  weapon), they first make up their mind: with chance `stand_firm` (0.45, 0.8) they do not, for
-  `hold_seconds` (5, 8). Less when caught out (`surprise_loss`), with you at their back, hurt,
-  shaken or unarmed; a little more with friends about, less with more officers in view; and
-  × `again` (0.6, 0.75) for each time they have already stood firm, so telling them again works.
-  Unasked, they decide only over an officer they have seen or heard and had half a second to
-  take in.
+  weapon), they first make up their mind: with a chance of their own between `firm_low` and
+  `firm_high`, × `firm` (0.35, 0.6, 1), they do not, for `hold_seconds` (3, 5, 8). Less when caught
+  out (`surprise_loss`), with you at their back, hurt, shaken or unarmed; a little more with friends
+  about, less with more officers in view; and × `again` (0.45, 0.6, 0.75) for each time they have
+  already stood firm, so telling them again works. Unasked, they decide only over an officer they
+  have seen or heard and had their reaction time to take in.
 * Meanwhile they stall (the game may still hesitate, run or fire as it would), back away (NeoAI
   walks them to a room further off, or as far back as this one goes) or turn on the officer (eyes
-  and gun on them; the game's own trigger). HARD turns on you far more often (`hard_choice`).
-  Wounding, flashing, gassing or tasing them ends it at once.
+  and gun on them), by their faction's `_refusing`. `fight` is the share of those turning on you
+  that do on this difficulty; the others stall. Wounding, flashing, gassing or tasing them ends it.
+* Talked down with a gun on them, or an officer right behind, and not having fired for 3 s, they
+  give up at once. Otherwise it also takes the game's scoring of their morale.
+* The game's own rolls stay: an officer's Negotiator trait on a shout, and one after a less-lethal hit.
+* A friend falling or giving up takes heart from some, leaves some unmoved and rallies others
+  (`_friend_falls`).
 
 ## 7. Who pulls the trigger (`[Features] OwnTrigger`)
 
@@ -418,11 +444,9 @@ weapon-up timer, its team checks) stands between the decision and the round. Kep
 whether the body can shoot at all (`CanFire`: loaded, not down, stunned or drawing), its reload,
 and its scripted fire.
 
-* **Suspects**, lying in wait or not, open on one newly seen after a wait, or at once if already
-  shooting, shot at or wounded. The wait is one spread for everyone, the game's own AI's as
-  measured over 122 ambush springs (median 1.2 s, one in five past 1.9 s and up to 8), cut short
-  by difficulty: not at all on CASUAL, at 3.5 s on STANDARD, at 1 s on HARD (`[trigger]`).
-* **Officers** follow NeoAI's rules of engagement (`core/include/neoai/roe.h`, `[roe]`), judged on
+* **Everyone** opens on one newly seen after their own reaction delay (section 5), and nobody
+  sooner: suspects lying in wait and officers alike.
+* **Officers** also follow NeoAI's rules of engagement (`core/include/neoai/roe.h`, `[roe]`), judged on
   what they can see. Deadly force: at a suspect with a gun on someone, holding a hostage while
   armed, who has been shooting, is going for a weapon or has just attacked. Never at one who has
   given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce` says no.
@@ -708,7 +732,7 @@ for anything else.
 * Keep the weight term (`weight_exponent`), given that the game ignores weight?
 * A shooter who is already certain to hit fires once. Want doubles or bursts for stopping power at
   very close range?
-* Should experience also tighten true aim (`skill_aim_multiplier`)?
+
 * Thrown grenades have no hit formula (§7c); cover penetration and armour are not considered.
 * The in-game checks listed at the end of `weapon-handling.md` are still to be done.
 
@@ -1111,300 +1135,6 @@ officer sent to cuff somebody just behind it walked up to the outside and stayed
   take closed doors but no locked or trapped one, when their own way is missing or more than
   twice that plus 10 m. They open the door as they come to it. Other jobs keep the game's rules.
 
-## Default ini
-```ini
-[accuracy]
-target_width = 40
-target_height_standing = 150
-target_height_crouched = 100
-spread_to_sigma = 0.5
-hand_error_degrees = 1
-hand_ads_multiplier = 0.45
-full_speed = 400
-crouch_multiplier = 0.85
-side_lean_multiplier = 1.1
-vertical_lean_multiplier = 1.05
-diagonal_lean_multiplier = 1.15
-stress_factor = 1.5
-injury_factor = 0.75
-suppression_factor = 1
-impairment_factor = 8
-settle_factor = 1.5
-recoil_shot_cap = 8
-tracking_lag_seconds = 0.1
-pellet_spread_degrees = 2.5
-skill_aim_multiplier = 1, 1, 1, 1, 1
-free_aim_share = 0.25
-free_aim_rest = 0.2
-free_aim_rate = 5
-free_aim_turn_rate = 90
-sway_ads_multiplier = 0.6
-zoom_exponent = 0.3
-wall_factor = 2
-wall_margin = 50
-
-[handling]
-weight_to_kg = 1
-spread_to_degrees = 1
-velocity_spread_to_degrees = 1
-ammo_spread_to_degrees = 1
-recoil_pitch_to_degrees = 1
-recoil_yaw_to_degrees = 1
-recoil_apply_rate = 7
-recoil_return_interp_to_rate = 1
-spread_return_to_rate = 1
-free_aim_to_degrees = 1
-free_aim_interp_to_rate = 1
-drag_to_lag_seconds = 0.022
-strafe_to_degrees = 20
-still_kick_scale = 0.5
-reference_reach_cm = 55
-reference_drag = 1
-reference_free_aim = 2
-reference_weight_kg = 3.5
-length_exponent = 1.5
-drag_exponent = 0.5
-free_aim_exponent = 0.25
-weight_exponent = 0.5
-swing_seconds_per_90 = 0.35
-swing_exponent = 0.4
-settle_exponent = 0.25
-hold_exponent = 0.08
-sight_radius_exponent = 0.25
-lag_seconds = 0.022
-sway_degrees = 0.8
-strafe_degrees = 8
-climb_per_recoil_degree = 1
-movement_scale_reference = 0
-movement_rotation_reference = 0
-
-[body]
-head = 19, 28, 35, 0
-torso = 34, 48, 0, 0
-pelvis = 32, 20, -34, 0
-arm = 16, 30, -6, 21.5
-leg = 14, 87, -85, 8
-head_crouched = 19, 28, 31, 0
-torso_crouched = 34, 40, 0, 0
-pelvis_crouched = 34, 18, -29, 0
-arm_crouched = 16, 28, -2, 21.5
-leg_crouched = 16, 65, -58, 9
-side_depth = 0.85
-
-[recoil]
-control = 0.2, 0.35, 0.55, 0.7, 0.8
-grip_share = 0.5
-reaction_seconds = 0.2
-stress_loss = 0.5
-crouch_climb = 1
-jitter = 0.3
-
-[firemode]
-aim_correlation = 0.93
-round_price = 0.03
-scarcity_price = 2
-spray_reach = 4000, 2000, 1200, 1500, 1500
-min_gain = 0.05
-max_auto_rounds = 15, 10, 6, 5, 5
-risk_weight = 0, 1, 2, 3, 4
-max_risk = 1, 0.2, 0.08, 0.04, 0.02
-
-[perception]
-band = 0.30, 0.20, 0.10, 0.05, 0.03
-stress_widening = 0.5
-
-[memory]
-sight_radius = 25
-damage_radius = 300
-footstep_radius = 150
-voice_radius = 150
-shout_radius = 200
-door_radius = 100
-gunshot_radius = 300
-explosion_radius = 500
-other_noise_radius = 200
-hearing_distance_error = 0.1
-report_radius = 200
-uncertainty_growth = 100
-max_uncertainty = 2000
-forget_seconds = 120
-
-[surprise]
-reaction_seconds = 0.6
-recency_seconds = 10
-base_tolerance_degrees = 30
-max_tolerance_degrees = 75
-falloff_degrees = 45
-front_degrees = 60
-behind_degrees = 150
-unknown_in_front = 0.6
-known_behind = 0.3
-alert_seconds = 20
-alert_relief = 0.25
-muster_seconds = 3
-stand_down_seconds = 30
-
-[stress]
-shouted_at = 0.1, 300, 1500
-scream_nearby = 0.08, 300, 1500
-gunshot_nearby = 0.08, 500, 3000
-shot_at = 0.18, 3000, 8000
-wounded = 0.35, 100000, 100000
-flashbang_nearby = 0.45, 300, 1200
-stinger_or_gas = 0.4, 200, 900
-door_breached = 0.2, 300, 1500
-ally_down = 0.25, 500, 2000
-surprised = 0.3, 100000, 100000
-susceptibility = 1.3, 1.1, 0.85, 0.65, 0.5
-half_life_seconds = 45, 35, 25, 18, 12
-
-[morale]
-ally_down = -0.25
-ally_surrendered = -0.2
-wounded = -0.2
-flashed = -0.1
-out_of_ammo = -0.15
-enemy_down = 0.2
-ally_arrived = 0.1
-recovery_half_life_seconds = 120
-
-[suppression]
-radius = 250
-gain = 0.3
-half_life_seconds = 2
-
-[reaction]
-base_seconds = 0.7, 0.55, 0.45, 0.35, 0.28
-surprise_factor = 1.5
-stress_factor = 0.5
-
-[surrender]
-suspect_base = -2, -2.5, -3.2, -4, -5
-civilian_base = 0.5
-surprise = 3
-behind = 1.2
-stress = 1.5
-injury = 2
-per_threat = 0.3
-per_ally = 0.6
-aimed_at = 0.7
-out_of_ammo = 2.5
-lost_morale = 1.5
-
-[fire]
-min_chance_lethal = 0.35
-min_chance_less_lethal = 0.45
-discipline = -0.15, -0.07, 0, 0.05, 0.08
-panic = 0.75, 0.6, 0.45, 0.3, 0.2
-scarcity = 0.3
-comfortable_spares = 2
-suppressive_chance = 0.1
-suppressive_reserve = 0.35
-patient_chance = 0.65
-patient_gain = 0.2
-min_gain = 0.05
-tactical_reload_fraction = 0.35
-
-[melee]
-reach_cm = 150
-ball_cm = 10
-front_cm = 23
-half_width_cm = 32
-bare_seconds = 0.448, 0.604
-bare_lunge_cm = 72, 81
-bare_side_cm = -23, 0
-rifle_seconds = 0.442, 0.497
-rifle_lunge_cm = 60.5, 46.4
-pistol_seconds = 0.458, 0.618
-pistol_lunge_cm = 44, 75
-knife_seconds = 0.379, 0.281
-gap_cm = 75
-sigma_along_cm = 3
-sigma_side_cm = 5
-motion_uncertainty = 0.15
-min_chance = 0.5
-injury_misjudge = 0.5
-
-[peek]
-see = 1
-exposure = 0.8
-awareness = 0.5, 0.7, 1, 1.2, 1.3
-caution = 0.6
-reload_exposure = 2.5
-travel_per_metre = 0.08
-lean_bonus = 0.1
-crouch_bonus = 0.03
-margin = 0.08
-lean_cover = 0.7
-peek_only = 0.4
-look_see = 0.5
-look_enough = 0.3
-look_exposure = 2
-
-[tactics]
-near_cm = 500
-near_weight = 1.5
-aim_weight = 1
-aim_on_degrees = 10
-aim_wide_degrees = 45
-reading = 0.3, 0.5, 0.8, 1, 1
-armed_weight = 1
-firing_weight = 0.6
-hurt_weight = 0.8
-visible_weight = 0.3
-keep_weight = 0.35
-search_share = 0.3, 0.35, 0.45, 0.55, 0.6
-wait_share = 0.25, 0.35, 0.6, 0.8, 0.9
-search_radius_cm = 900
-tried_radius_cm = 200
-heading_weight = 0.5
-opening_weight = 0.3
-travel_weight = 0.25
-approach_min_cm = 250
-
-[movement]
-; Speed by your own rules, getting down, and room for others (cm and seconds).
-walk_share = 0.75         ; of your run speed: the pace with a gun up on someone
-walk_pace = 170           ; a walk asked for, and a hurry
-hurry_pace = 320
-civilian_calm = 170       ; a civilian with nothing to hurry about
-escort_factor = 0.6       ; escorting someone
-fire_max_speed = 260      ; faster than this is running: no shooting...
-fire_settle_seconds = 0.25  ; ...nor until the gun is back up
-duck_at = 0.45            ; suppression that puts them down
-rise_below = 0.2          ; calm below this for rise_seconds, they get up
-rise_seconds = 1.5
-down_seconds = 1.5        ; down at least this long, and up at least up_seconds
-up_seconds = 0.5
-crouch_on_move = 1        ; 0: only those standing still are put down
-still_speed = 20
-door_seconds = 1.5        ; standing in a doorway this long, they step out
-door_depth_cm = 50        ; either side of the door that counts as the doorway
-corridor_ahead_cm = 250   ; in front of you, and half as wide, is your way
-corridor_half_cm = 60
-line_margin_cm = 45       ; either side of a line of fire
-line_ahead_cm = 150       ; of their own walk looked at for one
-line_length_cm = 1500
-wait_seconds = 1.5        ; for a line to clear, then round behind the shooter
-spacing_cm = 90           ; from others, of a spot NeoAI picks
-
-[civilians]
-; Temperament weights: complier, freezer, hider, runner, defiant. Hostile: the
-; non-compliant archetypes.
-common_weights = 35, 25, 20, 15, 5
-hostile_weights = 10, 10, 15, 10, 55
-hold_seconds = 3          ; a state is kept at least this long, worse news apart
-shout_seconds = 3         ; a police shout still counts
-police_aim_cm = 800       ; officers aiming within this have their attention
-surrender_stress = 0.6    ; anyone this stressed may give up when addressed
-run_from_police_cm = 500  ; a runner not aimed at may still leave from this far
-gunman_close_cm = 400     ; a gunman within this freezes them
-freeze_stress = 0.85      ; with danger near: frozen, whatever the temperament
-near_cm = 1000            ; danger within this is close
-fresh_seconds = 10        ; a shot or a gunman this recent is current
-watch_seconds = 5         ; police or a gunman seen this recently
-quiet_seconds = 30        ; of nothing before they ease up,
-shaken_seconds = 60       ; and no strolling for this long after
-think_seconds = 0.2
-refuge_tries = 16         ; spots weighed, one a frame, before one is chosen
-```
+## Defaults
+`mod/NeoAI.ini` as shipped is the list, with what each value does. A test holds it to the built-in
+defaults.

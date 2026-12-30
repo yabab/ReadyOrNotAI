@@ -196,13 +196,34 @@ leaves rooms and doors alone.
   own side close by, or seen a moment ago, loses stress with each one who joins them and gets
   some morale back, the game's too; while they stay it wears off faster. `Trace=1` writes a
   `company:` line.
-* **Difficulty** (`Defiance`). CASUAL plays as it did. On STANDARD a suspect told to give up may
-  not: they stall, back away or turn their gun on you; on HARD far more often and for longer, and
-  catching them out works less surely. Keep telling them, wound them or flash them and it gets
-  easier. The log gets a `DEFIES` line each time. `DefianceLevel` under `[Mod]` picks a level
-  other than the game's.
+* **Difficulty** (`Defiance`). A suspect told to give up may not: they stall, back away or turn
+  their gun on you, seldom on CASUAL, far more often and for longer on HARD, where catching them out
+  works less surely too. Keep telling them, wound them or flash them and it gets easier. The log
+  gets a `DEFIES` line each time. `DefianceLevel` under `[Mod]` picks a level other than the game's,
+  for reaction times, dodging and hearing you run as well.
 
-Passes `surrender.ps1`. By eye: whether one backing away or turning on you looks right.
+By eye: whether one backing away or turning on you looks right.
+
+## Factions and difficulty
+
+[design-factions.md](design-factions.md) is the whole of it. None of it has been played yet. With
+the readout on (Home), everybody's label says who they are taken for (`meth addicts, drugged, will
+low`; an officer's mood in Commander Mode), how far their aim has built, and `dodging`. What to
+look for:
+
+* **Reaction.** On HARD nobody practised stands and looks at you: 0.2 to 0.4 s for the Elite and
+  Professional, plus raising and turning the gun. CASUAL gives you 2.5 times as long.
+* **Aim.** Their first rounds go wide and close in. Moving across them, leaning and ducking keep
+  it from building.
+* **Dodging.** Hold your sights on a practised one who sees you: they duck, change lean or step
+  aside, again and again but never evenly. Officers do it too.
+* **Crouching.** Suspects go down under fire. Do their knees and feet look right, also walking?
+* **Drugged** ones (every meth addict, one street thug in five): quick one time and slow the next, may shrug
+  off one beanbag, taser or pepper hit, may charge, and may shoot through the door when you run at
+  it or kick it.
+* **Your own nerve.** Rounds passing close spread your own (`Player=` under `[Skills]`,
+  `PlayerPenalties=0` to be rid of it).
+* **Wounds.** The AP, JHP and limb rules now hold for you and your officers as well.
 
 ## Movement and civilians
 
@@ -453,7 +474,7 @@ the number of steps that failed:
 | `stage.ps1` | 1 min | the staging aid does what it says: range, crouch, strafe, arming, traces |
 | `senses.ps1` | 7 min | SWAT still fight; who is seen is tracked as fast as stock; no tracking through walls; quarry taken from investigators; sounds remembered roughly; switching off restores; menu and back, and SWAT still carry out an arrest order |
 | `stress.ps1` | 3 min | a kicked, rammed or blown door and a cry of pain frighten those near, once each |
-| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; the master switch and the stress switches give the game its value back; aim state lowered; live `[Skills]`; a replaced move is not stopped. All passed |
+| `behaviour.ps1` | 5 min | with surrender and placement on: surprise at once after a noise but not 5 s later; flash blinds and gas does not; a flashbang frightens without placing the thrower; walls muffle steps; the master switch and the stress switches give the game its value back; aim state lowered; live `[factions]`; a replaced move is not stopped. All passed |
 | `orders.ps1` | not timed | the SWAT order menus: member and team keys (also pressed for real while the game window is in front), TO GENERIC / TO CONTEXTUAL at a door, an order to one officer reaches only them, codenames for queue places, Equip, off gives the game's menus back. All passed |
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
@@ -461,11 +482,11 @@ the number of steps that failed:
 | `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. All passed |
-| `movement.ps1` | about 7 min | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and an officer crouches under fire, a suspect is not marked down; an officer leaves a doorway, gets out of your way, waits rather than cross your sights; the surrendered are left alone; nobody shoots running. All passed. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
+| `movement.ps1` | about 7 min | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and officers and suspects crouch under fire; an officer leaves a doorway, gets out of your way, waits rather than cross your sights; the surrendered are left alone; nobody shoots running. All passed. A timed case that fails while the game runs slowly (in the background) says it could not be measured |
 | `civilians.ps1` | about 4 min | each temperament to a shot far off and close; runners and hiders set off and keep clear of the shot; a gun on them; nothing from what they have not sensed; your shout; a round you really fire is heard; `Civilians=0` leaves them alone. All passed. It goes near them first: the game puts those far from you to sleep |
 | `civrefuge.ps1` | about 4 min | on the mission named by `-Map`: hiders and runners each find somewhere and set off; "nowhere to go" only where the game has next to nothing either; on the Valley also from the upper floor room whose only way out starts towards the shot |
 | `civorders.ps1` | about 4 min | on the mission named by `-Map`, through the command menu on civilians who gave up to your shout: Move To Exit with you walking at them, and from a doorway; Move To and Stop; Turn Around; nothing of NeoAI's moves them |
-| `tactics.ps1` | 10 min | common suspects Untrained (in a second mission); the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
+| `tactics.ps1` | 10 min | the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
 | `ui.ps1` | 3 min | the member keys are listed on the game's controls screen, a changed key works and holds after a restart; red is Alpha and Bravo, and the squad list reads Alpha to Delta. All passed. It puts `Input.ini` back |
 | `lowready.ps1` | not timed | the player's weapons are lowered near a wall by their length as fitted: the G3A3, a silencer, a short barrel, a pistol, two shotguns with no muzzle point; off with the mod |
 | `launchers.ps1` | not timed | one soldier in a mission gets a launcher and a pistol, loses their long guns, and can fire it |
@@ -474,7 +495,8 @@ the number of steps that failed:
 | `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear, a double tap checks the lock and moves nothing; no pull line on Close, a one-way door or with the mod off, where Check Lock is the game's hold again; an officer walks through a pulled door and closes it |
 | `gates.ps1` | 4 min | Greased Palms: the way across a shutter goes by a door; an officer ordered from outside to cuff a civilian behind it goes by the door beside it, opening it if closed, and the arrest completes; with the mod off the walking map is the game's |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
-| `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; CASUAL gives in as before, more stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
+| `factions.ps1` | about 3 min; `-Map` picks the level (Twisted Nerve unless said) | every suspect comes from a roster entry NeoAI knows; officers are Trained or better; a drugged suspect shrugs off one beanbag and not a second, and charges; nothing has faulted or failed to install |
+| `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; no fewer give up on CASUAL than on HARD, some stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `wounds.ps1` | not timed | your own rounds at suspects and civilians: the third AP round kills (bursts in the torso, legs, arms), one or two in a limb put down or not by the set chances (with a tally), JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off; `-Map` picks a level with 18 suspects or more (`<level>?game=coop` if it comes up with none) |
 | `soak.ps1` | not timed | a scripted mission with everything on: no faults, no crash, frame cost in hand |

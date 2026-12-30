@@ -1,7 +1,9 @@
 # Suspect factions and difficulty
 
-Design for "the AI's difficulty isn't tuned properly" (`TODO`). In progress as of 2026-12-30;
-**nothing here is implemented yet**. Aim and reaction time (sections 5 to 7) are settled.
+Design for "the AI's difficulty isn't tuned properly" (`TODO`). All of it is in the mod as of
+2026-12-30, on the branch `faction-difficulty`; **how it plays is still to be judged**. Every number
+is a first value and is in `mod/NeoAI.ini`. "Today" and "changes" below mean before this design.
+Section 13 lists what was filled in while building it, and section 14 what is still open.
 
 The factions below are our own grouping. The game's faction tags and mission briefings were tried
 first and do not give usable factions.
@@ -316,7 +318,12 @@ In Commander Mode an officer's stress sets it:
 |---|---|
 | Content | Elite |
 | Anxious | Professional |
+| Stressed | Trained |
 | Crisis | Trained |
+
+The game has four moods, not three, split at 0.2, 0.5 and 0.75 of an officer's stress. "Stressed"
+is the one the design had not named. Mission stress starts from nothing whatever the mood, so it is
+not counted twice.
 
 Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private security's chances).
 
@@ -332,13 +339,18 @@ Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private securi
 | The game raises suspects' stress for gunshots and damage, not officers' | The same sources for both (section 9) |
 | Officers never duck back from an angle they are working | They duck back as suspects do |
 
-The game's own treatment of officers (damage taken, flashbangs, gas) has not been checked.
+What the game itself gives officers was then read in its code, and is **not** changed:
+
+* Nothing stuns them. A SWAT officer has an empty function where everyone else has the one that
+  starts a stun, so flash, gas, sting, taser and beanbags only give them stress (NeoAI's).
+* More health on STANDARD: 250 against a suspect's 160. On HARD 200 against 190. The player has
+  160 on HARD.
 
 ### Suspects crouching under fire
 
-Their animations have no crouch. Free lean is made for them by bending the evaluated pose, with
-the hitboxes following (`docs/leaning.md`), so a crouch should be possible the same way: hips
-down, knees bent. Not tried yet.
+Their animations have no crouch. As free lean is, it is made by bending the evaluated pose, with
+the hitboxes following (`docs/leaning.md`, `[Lean] CrouchDrop`): hips down 36 cm, knees bent, in
+0.35 s. They stay down while they walk.
 
 A crouch, going down or coming up, counts as movement for the shooter's aim build-up.
 
@@ -413,8 +425,9 @@ surrendered friend does to them, and what they do when they refuse, is drawn eac
 | Military veterans | 2/8/20/50/20 | 20/70/10 | 20/55/25 |
 | MLO | 0/0/10/30/60 | 5/70/25 | 20/15/65 |
 
-Percent. The refusal chances and the table below are for HARD; STANDARD and CASUAL are softer, by
-amounts not set yet.
+Percent. The refusal chances and the table below are for HARD. On STANDARD and CASUAL a shout is
+ignored 0.6 and 0.35 times as often, and of those who would turn on you a half and a quarter do; the
+rest stall.
 
 | Will | Ignores your first shout | An Amateur caught out gives up |
 |---|---|---|
@@ -426,34 +439,59 @@ amounts not set yet.
 
 Flashbangs, wounds, coming from behind and shouting again wear them down as they do today.
 
+**Where NeoAI decides and where the game still does.** A suspect NeoAI has talked down gives up at
+once when an officer has a gun on them (or is right behind them) and they have not fired for 3 s.
+In the middle of a gunfight, or with no gun on them, NeoAI can still refuse, but giving up also
+takes the game's own scoring of their morale, as before. Two more surrenders are the game's: the
+roll of an officer's Negotiator trait on a shout, and a roll after a less-lethal hit.
+
 ## 12. Telling suspects apart
 
-From the extracted data and the SDK; not yet checked in game.
+`mod/src/identity.cpp`; the table of rows is in `core/src/character.cpp`.
 
-* A spawn point's entries (`AAISpawn` `SpawnArray[].SpawnedAI`) are `FDataTableRowHandle`s: a
-  table and a row. The table gives the level. Both are needed, as row names repeat between tables
-  (`Campus` and `Hotel` both have `sp_m_shooter_a`).
-* The level to table list is `LevelVisualAIDataTables` in the game's `DefaultGame.ini`.
-* A spawn point can offer several rows. Where they belong to different factions, match the
-  character's body and head meshes against each row's `RandomCharacterMesh`.
-* One pair cannot be told apart that way: `sp_f_junkie` and `sp_f_lookout` (Stolen Valor) share a
-  model.
+* A spawn point draws one of its entries for each character and keeps a copy of it (`AAISpawn`
+  +0x2B0, not in the SDK; read by `DoSpawn`, RVA 4A00D90): a table and a row. The character points
+  back at the spawn point, so nothing has to be guessed from their models, and the female junkie
+  and lookout of Stolen Valor are no longer a problem. Both names are needed, as row names repeat
+  between tables (`Campus` and `Hotel` both have `sp_m_shooter_a`).
+* If that copy cannot be read, all the entries of the spawn point are looked at, and used if they
+  are all of one faction.
+* Otherwise, and on another mod's level, they are "unlisted": their level comes from `[Skills]`,
+  which no longer says anything about suspects of a known faction, and the rest from the
+  `unlisted_` lines.
+* With `Log=1` the log has an `identity:` line for everybody. `scripts/tests/factions.ps1` checks a
+  whole level.
 
-## 13. Open
+## 13. Filled in while building it
 
-All numbers are first values, to be settled by playtesting.
+None of these were discussed. All are in `mod/NeoAI.ini`.
 
-* Where the game draws the lines between Content, Anxious and Crisis. An officer's stress can be
-  read (`ASWATCharacter::RosterCharacter->StressLevel`).
-* Whether the game can leave the player incapacitated, which the limb rules need.
-* Whether a bent-pose crouch holds up while a suspect walks.
-* What advantages the game itself gives officers.
-* Fake surrender: the game has it; what triggers it has not been looked at.
-* How quickly a sidestep starts in game.
-* Whether the game starts a stressed officer's mission with stress already on them, which would
-  count it twice (lower skill level and more stress).
+| What | First value |
+|---|---|
+| Nobody's (Amos Voll, Sah'id): will, friend falls, refusing | 40/40/20/0/0, 70/25/5, 50/45/5 |
+| Unlisted: the same | 10/20/40/20/10, 50/35/15, 30/35/35 |
+| Having refused, nothing talks them down for | 3, 5, 8 s on CASUAL, STANDARD, HARD |
+| Each time they have refused, the chance to again | × 0.45, 0.6, 0.75 |
+| Rallying when a friend falls | +0.25 morale |
+| Barely visible, reaction | × 1.5 with a tenth of them or less showing, nothing from half on |
+| STANDARD and CASUAL reaction | the same for officers as for suspects |
+| A gun is on somebody | pointed within 6° of them, or its line passes within 35 cm |
+| A decent shot, taken before dodging | 50% as they judge it |
+| Step aside | 120 cm; half of dodges in the open, the rest change lean |
+| Shrugging off a less-lethal hit | 50%, never two within 10 s |
+| Rushing | 15% on meeting somebody, for up to 6 s; with a gun it ends 3 m from them |
+| Drugged and shouted at | 40% of the shouts that would have worked do not |
+| Drugged and refusing | half of those who would back away turn on you |
+| Paranoia | half of the times they would brace; 6 rounds, not again within 6 s |
+| Turned aim point | drawn again when they have not fired for 1 s |
+
+## 14. Open
+
+* How all of it plays. Nobody has seen it in game yet.
+* Whether a bent-pose crouch looks right, above all while walking, and how quickly a sidestep
+  starts.
+* The two advantages the game gives officers (section 8).
+* Whether the game can leave the player incapacitated. The limb rules work either way.
+* Fake surrender: only the game's combat AI starts it. NeoAI leaves it alone.
 * The Sins of the Father roster has `sp_m_shooter_llp_a` and `_b`, which wear cartel models. They
   count as military veterans until seen in game.
-* Which to assume when the female junkie and lookout cannot be told apart.
-* What becomes of the per-archetype `[Skills]` entries for suspects once the faction decides.
-* How likely Rushing, and shrugging off a less-lethal hit, are.

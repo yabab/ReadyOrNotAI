@@ -223,6 +223,44 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 `GetVisibleSWATPercentage()`, `ForceFireGun(float Chance)`;
 `UMoraleComponent::ApplyRadialMoraleDamage(...)`, `IncreaseMoraleOnCharacter`, `ResetMoraleOnCharacter`.
 
+## 5b. Stuns (read 2026-12-30; hooked, not yet seen in game)
+
+`EStunType`: 1 tased, 2 gassed, 3 flash, 4 stung, 5 beanbag, 6 pepperball, 7 rubberball,
+8 pepper spray, 9 toxic gas.
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B2AAC0` | `ACyberneticCharacter::StartStun` (vtable +0xF00) `void (this, EStunType, AActor* Causer, float Duration)` | keeps the duration at +0x189C, adds 0.1 stress. C |
+| `4B2A8C0` | `ACyberneticCharacter::StartPepperSprayed` (vtable +0xF10) `void (this, APepperspray*)` | called again and again while the spray is on them (`4A52A90`). C |
+| `4B2A620` | `ACyberneticCharacter::StartBeingTasered` (vtable +0xF20) `void (this, float, ATaser*)` | goes on through the base class's (`4EB7850`) to `StartStun(1)`. C |
+| `4B33670` | the damage of a less-lethal hit on a suspect (vtable +0xE98) | takes from a pool of its own at +0x1C88 by stun type; at none it is filled again and the stun animation (`4B273E0`) starts, then a trait may have them surrender. C |
+| `4B32DE0` | the same for everyone else | leaves the SWAT side alone (`4E9BA30`). C |
+
+`ASWATCharacter`'s own `StartStun` is an empty function: nothing stuns an officer.
+
+```
+4B2A8C0  48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 50 48 89 5C 24 60 48 8B EA
+4B2A620  48 89 5C 24 10 57 48 83 EC 30 83 B9 ?? ?? ?? ?? 00
+```
+
+## 5c. Who somebody is
+
+* **Suspects.** `ACyberneticCharacter::SpawnedFromSpawner` is the `AAISpawn` they came from. It
+  draws one of `SpawnArray` for each and keeps the drawn `FSpawnData` at +0x2B0, not in the SDK:
+  `AAISpawn::DoSpawn` (`4A00D90`, `48 89 5C 24 20 55 56 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC B0 01 00 00`)
+  reads the roster table at +0x2B8 and the row at +0x2C0. C.
+* **Officers' mood** in Commander Mode is `URosterCharacter::StressLevel` (+0x30), off
+  `ASWATCharacter::RosterCharacter`. The roster screen (`BP_RosterSelectionFunctionLibrary`,
+  `GetStressLevelText`) says Content to 0.2, Anxious to 0.5, Stressed to 0.75, Crisis above. It is
+  not copied into the mission's `Stress`. `UBpGameplayHelperLib::IsCommanderMode` is `4E0C440`. C.
+* **Who took a door.** `ADoor::KickDoor` (`49CDE50`) writes `LastDoorUser` (+0x810) before its
+  effects and before `OnDoorKicked`; `RamDoor` (`49DB5B0`) does so through `49DE8E0`. C.
+
+## 5d. Damage
+
+`TakeDamage` (`4EB8630`) is one function for the player, officers, suspects and civilians. Full
+health on HARD: officers 200, suspects 190, the player 160; on STANDARD officers 250, suspects 160. C.
+
 ## 6. Senses
 
 | RVA | Label | Note |

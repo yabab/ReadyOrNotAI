@@ -365,13 +365,11 @@ the game's combat moves nor the mod's tactics or search march them off. It ends 
 * they surrender, are stunned, or are otherwise out of it.
 
 **Dithering.** A threshold is a place where sight comes and goes, so a sprung ambush keeps its full
-8 s. How long they may dither once you are first in view is the wait every suspect has before
-opening fire (`neoai::OpeningDelay`, `[trigger]`, `docs/design.md` §7): the game's own spread, up to
-8 s, on CASUAL; never over 3.5 s on STANDARD or 1 s on HARD. After it the game's two hesitate
-actions are refused and NeoAI's own trigger fires. The gun comes up and round during the wait. On
-STANDARD and HARD the first round then no longer waits on aim or odds, only on their bare reaction
-time (`[reaction] base_seconds`: 0.28 s elite to 0.7 s untrained, from noticing) and on seeing them
-with no wall, friend or bystander in the way. The log says how long each took.
+8 s. How long they may dither once you are first in view is the reaction delay everybody has
+(`[reaction]`, `docs/design.md` §5), three quarters of it with their gun already on the way in.
+After it the game's two hesitate actions are refused and NeoAI's own trigger fires. The first round
+then does not wait on aim or odds, only on seeing them with no wall, friend or bystander in the way.
+The log says how long each took.
 With `OwnTrigger=0` the pull is asked of the game instead, which may still refuse it.
 
 **Running close by** (`[Features] Brace`, numbers under `[brace]`). A suspect who hears the other
