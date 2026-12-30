@@ -22,6 +22,7 @@
 #include "agents.h"
 #include "body.h"
 #include "config.h"
+#include "crouch.h"
 #include "game.h"
 #include "log.h"
 #include "natives.h"
@@ -248,9 +249,9 @@ void SetSpeed(Agent& agent, double now, bool change, bool free) {
 // ---- Getting down ---------------------------------------------------------------
 //
 // What shows depends on who it is. Your officers have the player's animations, which crouch.
-// A civilian cowers with the montage the game has for that. Suspects' animations have no
-// crouch at all (the flag only swaps in their crouched hit reactions): theirs is made by
-// bending the body the animation has posed, as their free lean is (lean.h).
+// A civilian cowers with the montage the game has for that. The suspects' own flag only swaps
+// in their crouched hit reactions; they are put into a crouched move style the game ships and
+// does not use (crouch.h), or bent down where that cannot be had (lean.h).
 
 const SDK::FName& Cower() {
     static const SDK::FName name = game::MakeName(L"tp_civ_cower");
@@ -261,12 +262,22 @@ const SDK::FName& Cower() {
 bool Officer(const Agent& agent) {
     return agent.role == neoai::Role::Swat || (agent.role == neoai::Role::Suspect && lean::GameAnimated(agent));
 }
-bool Bends(const Agent& agent) { return agent.role == neoai::Role::Suspect && !lean::GameAnimated(agent); }
+bool Suspect(const Agent& agent) { return agent.role == neoai::Role::Suspect && !lean::GameAnimated(agent); }
+
+// Nobody crouches at a run: it is to get somewhere, and there is no such thing as a crouched one.
+bool Running(const Agent& agent) {
+    const Config& cfg = Cfg();
+    if (Asked(agent, cfg.movement, cfg.civilians) == Urgency::Run) return true;
+    static const SDK::FName sprint = game::MakeName(L"sprint");
+    const auto* style = StyleOf(agent);
+    return style && style->ActiveGaitName == sprint && Speed2d(agent.velocity) > neoai::GetTuning().movement.stillSpeed;
+}
 
 // Whether there would be anything to see: not for a civilian who is going somewhere, whom the
 // montage would drag along.
 bool CanGetDown(const Agent& agent) {
-    if (Officer(agent) || Bends(agent)) return true;
+    if (Officer(agent)) return true;
+    if (Suspect(agent)) return !crouch::Taken(agent);
     if (agent.role != neoai::Role::Civilian || !agent.actor->DoesMontageFromTableExist(Cower())) return false;
     if (Speed2d(agent.velocity) > neoai::GetTuning().movement.stillSpeed) return false;
     auto* controller = ControllerOf(agent);
@@ -275,7 +286,7 @@ bool CanGetDown(const Agent& agent) {
 
 bool DownAlready(const Agent& agent) {  // by someone else's doing
     if (Officer(agent)) return agent.actor->bIsCrouching || agent.actor->bIsCrouched;
-    if (Bends(agent)) return false;
+    if (Suspect(agent)) return false;
     return agent.actor->IsTableMontagePlayingByName(Cower());
 }
 
@@ -283,7 +294,7 @@ void GoDown(Agent& agent, double now) {
     if (Officer(agent)) {
         agent.actor->bIsCrouching = true;  // what the game's own code reads
         if (!agent.actor->bIsCrouched) agent.actor->Crouch(false);  // what shows
-    } else if (Bends(agent)) {
+    } else if (Suspect(agent)) {
         agent.actor->bIsCrouching = true;
         lean::Crouch(agent, true);
     } else if (now - agent.move.cowerAt >= kCowerAgain && !agent.actor->IsTableMontagePlayingByName(Cower())) {
@@ -296,7 +307,7 @@ void GetUp(Agent& agent) {
     if (Officer(agent)) {
         agent.actor->bIsCrouching = false;
         agent.actor->UnCrouch(false);
-    } else if (Bends(agent) || agent.lean.low) {
+    } else if (Suspect(agent) || agent.lean.low) {
         agent.actor->bIsCrouching = false;
         lean::Crouch(agent, false);
     } else {
@@ -331,6 +342,7 @@ void Duck(Agent& agent, double now, bool change, bool theirs) {
         want = neoai::CrouchUnderFire(agent.suppression, s.down, static_cast<float>(now - s.poseAt),
                                       static_cast<float>(now - s.hurtAt));
         if (want && !s.down && m.crouchOnMove < 0.5f && Speed2d(agent.velocity) > m.stillSpeed) want = false;
+        if (want && Running(agent)) want = false;
     }
     if (free && cfg.civilians && agent.civ.crouch) want = true;
     if (want && !CanGetDown(agent)) want = false;

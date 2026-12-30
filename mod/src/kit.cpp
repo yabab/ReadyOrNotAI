@@ -107,8 +107,9 @@ SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const
                        const std::string& name, std::string& why) {
     const std::wstring asset(name.begin(), name.end());
     const std::wstring path = L"/Game/Blueprints/Items/" +
-                              std::wstring(folder == "suspect" ? L"WeaponsSuspect/"
-                                           : folder == "equip" ? L"Pickups/EquipOnly/"  // shields
+                              std::wstring(folder == "suspect"    ? L"WeaponsSuspect/"
+                                           : folder == "facewear" ? L"ArmorRevised/Facewear/"
+                                           : folder == "equip"    ? L"Pickups/EquipOnly/"  // shields
                                                                : L"WeaponsRevised/") +
                               asset + L"." + asset + L"_C";
     const SDK::FSoftClassPath soft = SDK::UKismetSystemLibrary::MakeSoftClassPath(SDK::FString(path.c_str()));

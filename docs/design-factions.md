@@ -338,19 +338,26 @@ Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private securi
 | Officers are not startled by a breach, or by a grenade from an unknown thrower | The same rule for both: only your own side's does not startle you |
 | The game raises suspects' stress for gunshots and damage, not officers' | The same sources for both (section 9) |
 | Officers never duck back from an angle they are working | They duck back as suspects do |
+| Officers have more health: 250 against 160 on STANDARD, 200 against 190 on HARD | A suspect's, whatever the level and difficulty make that (`OfficerHealth`) |
+| Nothing stuns officers: the game gives them an empty function where everyone else has the one that starts a stun | Flashbangs, gas, tasers, stingers, beanbags and pepper stop them as they do a suspect, and they do not fire meanwhile (`OfficerStuns`) |
 
-What the game itself gives officers was then read in its code, and is **not** changed:
+What protects somebody from those is what they wear, on both sides: no flash through anti-flash
+goggles, no gas through a gas mask. So officers sent into their own gas without masks are
+gassed, and so are those a flash of yours catches.
 
-* Nothing stuns them. A SWAT officer has an empty function where everyone else has the one that
-  starts a stun, so flash, gas, sting, taser and beanbags only give them stress (NeoAI's).
-* More health on STANDARD: 250 against a suspect's 160. On HARD 200 against 190. The player has
-  160 on HARD.
+Left as the game has it: the Commander Mode staff who add to officers' health (the Nutritionist) add
+to the suspect's figure, and a few named suspects have a health of their own.
 
 ### Suspects crouching under fire
 
-Their animations have no crouch. As free lean is, it is made by bending the evaluated pose, with
-the hitboxes following (`docs/leaning.md`, `[Lean] CrouchDrop`): hips down 36 cm, knees bent, in
-0.35 s. They stay down while they walk.
+They crouch in the game's own animation. Suspects and officers share a skeleton, and the game ships
+a crouched move style for the suspects' blueprint that its AI never uses: a kneel, and a crouched
+walk in eight directions. NeoAI puts it on, with the officers' crouched turns on the spot, and with
+the officers' crouched pistol pose for one holding a pistol (`mod/src/crouch.h`,
+`docs/leaning.md`). They stay down while they walk, at 120 cm/s. Nobody crouches at a run.
+
+With nothing in their hands, or if the style is not there, the body is bent down instead, as free
+lean is (`[Lean] CrouchDrop`; `CrouchAnimation=0` has it so for all).
 
 A crouch, going down or coming up, counts as movement for the shooter's aim build-up.
 
@@ -488,9 +495,8 @@ None of these were discussed. All are in `mod/NeoAI.ini`.
 ## 14. Open
 
 * How all of it plays. Nobody has seen it in game yet.
-* Whether a bent-pose crouch looks right, above all while walking, and how quickly a sidestep
-  starts.
-* The two advantages the game gives officers (section 8).
+* Whether the crouch looks right: turning on the spot, and the arms with a pistol. How quickly a
+  sidestep starts.
 * Whether the game can leave the player incapacitated. The limb rules work either way.
 * Fake surrender: only the game's combat AI starts it. NeoAI leaves it alone.
 * The Sins of the Father roster has `sp_m_shooter_llp_a` and `_b`, which wear cartel models. They

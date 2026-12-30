@@ -76,10 +76,9 @@ are under "Found in live play".
   typed into the game's data (`LowReadyByLength=1`). AI leave out the G3A3's extra 2 m too
   (`G3A3LowReady=0`).
 - **Posture, stress and injury on your own rounds:** built, off (`PlayerPenalties=0`).
-- **Movement and civilians:** nobody outruns the player, officers crouch under fire and keep out of
-  your way and your sights; civilians freeze, cower, hide, run, comply or argue by temperament.
-
-**Cannot be done with what the game has:** suspects do not crouch (no animation for it).
+- **Movement and civilians:** nobody outruns the player, officers and suspects crouch under fire,
+  officers keep out of your way and your sights; civilians freeze, cower, hide, run, comply or argue
+  by temperament.
 
 ## What is left (2026-12-25)
 

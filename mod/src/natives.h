@@ -51,6 +51,11 @@ bool DoorsHooked();
 // when the code is not what is expected.
 bool UseKey(SDK::APlayerCharacter* player, int which, bool down);
 
+// Stuns somebody as the game would (the base characters' StartStun, EStunType), with what NeoAI
+// has to say of it: nothing for one who shrugs it off or whose goggles stop the flash.
+void Stun(SDK::UObject* character, std::uint8_t type, void* causer, float duration);
+bool StunsHooked();
+
 // False when AI_DoMelee could not be hooked: melee then stays as the game has it.
 bool MeleeHooked();
 // For the test stage: the game's own swing, through the hook as the game's calls go.

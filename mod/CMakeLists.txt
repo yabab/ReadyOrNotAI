@@ -67,6 +67,7 @@ add_library(NeoAI SHARED
     src/civilian.cpp
     src/config.cpp
     src/cover.cpp
+    src/crouch.cpp
     src/director.cpp
     src/doors.cpp
     src/duel.cpp
@@ -87,6 +88,7 @@ add_library(NeoAI SHARED
     src/officers.cpp
     src/orders.cpp
     src/overlay.cpp
+    src/parity.cpp
     src/parts.cpp
     src/perf.cpp
     src/placement.cpp

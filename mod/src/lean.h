@@ -6,8 +6,9 @@
 // writing those is all it takes. Suspects and civilians use a blueprint that ignores them:
 // for those the upper body is bent after each animation evaluation, before the game moves
 // hitboxes, sockets, attachments and eyes to the bones, so everything moves together. A
-// suspect's crouch, which their animations lack, is made the same way: hips down, knees bent,
-// feet where the animation has them, walking or standing.
+// suspect crouches in the game's own animation (crouch.h), and a lean goes on top of it as it
+// does standing. Where that animation cannot be had, or their hands are empty, the crouch is
+// made the same way as a lean: hips down, knees bent, feet where the animation has them.
 #pragma once
 
 #include <neoai/core.h>
@@ -44,6 +45,8 @@ struct State {
     float x = 0, z = 0;  // where the lean is now
     bool low = false;    // told to crouch (Crouch)
     float crouch = 0;    // 0..1: how far down that has them
+    bool animated = false;  // by the game's animation, not by bending
+    bool pistol = false;    // ...which holds a pistol, and has the torso to turn back (Square)
     double at = -1;      // game time x, z and crouch were last advanced
     bool held = false;   // the game's fields are ours, and the mesh is kept posed
     double takenAt = -100, wakeUntil = -100;  // see Wake
@@ -64,7 +67,7 @@ void Reset();  // a new level
 void Want(Agent& agent, neoai::Lean direction);
 // Leaves that lean for another until the given time, to get out from under a gun.
 void Dodge(Agent& agent, neoai::Lean direction, double until);
-// Down into a crouch, or up again, for those whose animation has none.
+// Down into a crouch, or up again, for a suspect. Asked again while they are to stay down.
 void Crouch(Agent& agent, bool down);
 // Something is left to do for them (Update).
 bool Needed(const Agent& agent, double now);

@@ -6,7 +6,7 @@ below and summarised in [design.md](design.md), "Movement and civilians"; `movem
 activity, which alone does not set them walking, and the cower pose has to be left first. The
 differences: a step aside is a move activity of NeoAI's own (nothing of the game's push
 activity is finished or reused); a civilian refuge is weighed over `refuge_tries` paths, one a frame;
-**only officers crouch and only civilians cower**: suspects' animations have no crouch (section 2).
+**only civilians cower**, and suspects did not crouch at first (section 2).
 
 ## What is wrong, and what the user will see instead
 
@@ -55,7 +55,8 @@ existing `TryFireWeapon` fire discipline.
 
 Found in game: suspects and civilians use an animation blueprint with no crouch state, so neither
 the game's crouch flag nor the engine's `Crouch()` shows on them. Officers crouch (`Crouch()`), a
-civilian standing still plays the game's cower montage (`tp_civ_cower`), a suspect does neither.
+civilian standing still plays the game's cower montage (`tp_civ_cower`). Suspects have since been
+put into a crouched move style the game ships and does not use ([leaning.md](leaning.md)).
 The rule for when:
 
 - Crouch when suppression reaches 0.45 (rounds passing within 2.5 m, the player's too, which the mod

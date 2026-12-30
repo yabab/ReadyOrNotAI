@@ -4,8 +4,12 @@
 #   - every SWAT officer is Trained, Professional or Elite;
 #   - drugged, a suspect is not stopped by one beanbag, but is by a second straight after it;
 #     and one who is not drugged is stopped by the first;
-#   - drugged, one charges the player on meeting them.
-# -Map: a level name (docs\design-factions.md says who is in which). Two to three minutes.
+#   - drugged, one charges the player on meeting them;
+#   - officers have a suspect's health, and a flash, gas or a taser stops them as it does a
+#     suspect, unless goggles or a gas mask stop it first;
+#   - a suspect crouches in the game's own animation, with a long gun and with a pistol, their
+#     gun still pointing where it did, and stands up again.
+# -Map: a level name (docs\design-factions.md says who is in which). Three to four minutes.
 # Exit 1 on any failure.
 param([string]$Map = 'RoN_Meth_BarricadedSuspects_Core')
 $ErrorActionPreference = 'Stop'
@@ -41,8 +45,60 @@ try {
         Assert-That ([int]$is.skill -ge 2) "officer $($o.id) is of level $($is.skill)"
     }
 
+    # ---- officers and suspects alike -------------------------------------------------
+    # Some suspects have a health of their own in the game's data: the usual one is what counts.
+    $usual = @($suspects | ForEach-Object { (Fields "parity who=$($_.id)").max } | Group-Object |
+            Sort-Object Count -Descending)[0].Name
+    foreach ($o in $officers) {
+        $max = (Fields "parity who=$($o.id)").max
+        Assert-That ($max -eq $usual) "officer $($o.id) has $max health, a suspect $usual"
+    }
+    if ($officers.Count) {
+        $id = $officers[0].id
+        Assert-That ((Fields "parity who=$id").gas -eq '1') 'gas does something to an officer without a mask'
+        foreach ($type in 'flash', 'gas', 'taser') {
+            Assert-That ((Fields "stun who=$id type=$type seconds=2").stunned -eq '1') "  a $type stops them"
+            foreach ($i in 1..20) {
+                Start-Sleep -Milliseconds 500
+                if ((Fields "parity who=$id").stunned -eq '0') { break }
+            }
+            Assert-That ((Fields "parity who=$id").stunned -eq '0') '    and lets go of them again'
+        }
+        [void](Stage "give who=$id folder=facewear item=BP_Facewear_Gasmask")
+        Assert-That ((Fields "parity who=$id").gas -eq '0') 'gas does nothing through a gas mask'
+        [void](Stage "give who=$id folder=facewear item=BP_Facewear_Goggles")
+        Assert-That ((Fields "stun who=$id type=flash seconds=2").stunned -eq '0') 'nor a flash through anti-flash goggles'
+        Assert-That ((Fields "stun who=$id type=taser seconds=2").stunned -eq '1') '  which do not help against a taser'
+    } else { Assert-That $false 'officers to check on this map' }
+
     [void](Stage 'navsample count=600 radius=7000' 120)
     [void](Initialize-Cast)
+
+    # ---- crouching ---------------------------------------------------------------------
+    $id = Get-Suspect
+    [void](Stage "place shooter=$id target=player dist=900 covermin=0.95 seed=1" 120)
+    foreach ($gun in @(@{ name = 'a rifle'; item = 'Primary_M4A1'; hold = '1' }, @{ name = 'a pistol'; item = 'Secondary_G19_V2'; hold = '2' })) {
+        if (-not (Stage "arm who=$id weapon=$($gun.item) folder=revised").Ok) {
+            Assert-That $false "arm a suspect with $($gun.name)"
+            continue
+        }
+        [void](Stage "pose who=$id")
+        [void](Stage "aim who=$id seconds=12")
+        Start-Sleep -Seconds 3
+        $up = Fields "parity who=$id"
+        [void](Stage "kneel who=$id on=1")
+        Start-Sleep -Milliseconds 1500
+        $down = Fields "parity who=$id"
+        [void](Stage "kneel who=$id on=0")
+        Start-Sleep -Milliseconds 1500
+        $again = Fields "parity who=$id"
+        Assert-That ($down.animated -eq '1' -and $down.style -eq 'rifle_crouch_strafe' -and $down.hold -eq $gun.hold) "with $($gun.name) a suspect crouches in the game's animation ($($down.style))"
+        Assert-That ([double]$down.hips -lt [double]$up.hips - 25) "  hips from $($up.hips) to $($down.hips) cm above the feet"
+        $off = [math]::Abs([double]$down.gunoff - [double]$up.gunoff)
+        Assert-That ($off -le 15) "  the gun points $off degrees from where it did"
+        Assert-That ($again.style -eq $up.style -and [double]$again.hips -gt [double]$up.hips - 10) "  and is up again, in $($again.style)"
+    }
+    Remove-Suspect $id
 
     # ---- less than lethal --------------------------------------------------------------
     $id = Get-Suspect

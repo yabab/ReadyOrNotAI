@@ -11,12 +11,14 @@
 #include <neoai/core.h>
 
 #include "config.h"
+#include "crouch.h"
 #include "director.h"
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
 #include "orders.h"
+#include "parity.h"
 #include "sdk.h"
 #include "weapons.h"
 #include "wounds.h"
@@ -776,10 +778,9 @@ bool __fastcall PoliceDetour(const void* character) {
     return g_police(character);
 }
 
-// An AI officer, while what they carry is to run out.
 // ---- Less-lethal hits ----------------------------------------------------------
 // What stops a suspect or civilian hit by something less than lethal. Officers have an empty
-// StartStun of their own, and the player another: neither comes here.
+// StartStun of their own, which parity.cpp sends here; the player's does not come here.
 
 // void ACyberneticCharacter::StartStun(EStunType, AActor* causer, float duration)
 constexpr std::uintptr_t kStunRva = 0x4B2AAC0;
@@ -806,7 +807,8 @@ struct Stopping {
 
 bool WeighStun(void* context) {
     auto* stopping = static_cast<Stopping*>(context);
-    stopping->shrugged = director::Stunned(stopping->who, static_cast<int>(stopping->type));
+    stopping->shrugged = (stopping->type == SDK::EStunType::ST_Flash && parity::FlashProof(stopping->who)) ||
+                         director::Stunned(stopping->who, static_cast<int>(stopping->type));
     return true;
 }
 
@@ -825,6 +827,26 @@ void __fastcall TaserDetour(SDK::UObject* self, float duration, void* taser) {
     if (!Shrugs(self, SDK::EStunType::ST_Tased)) g_taser(self, duration, taser);
 }
 
+// ---- Move style overrides ------------------------------------------------------
+// void URoNMoveStyleComponent::SetOverrideMoveStyleByName(FName). One put on over another leaves
+// the first as what to go back to, so a suspect's crouch (crouch.h) makes way for the game's.
+constexpr std::uintptr_t kOverrideRva = 0x4AFBCC0;
+constexpr const char* kOverrideBytes =
+    "40 53 48 83 EC 20 48 8B 81 ?? ?? ?? ?? 48 8B D9 48 89 81 ?? ?? ?? ?? 48 8B 01";
+using OverrideFn = void(__fastcall*)(void* style, std::uint64_t name);
+OverrideFn g_override = nullptr;
+
+bool MakeWay(void* style) {
+    crouch::StepAside(static_cast<SDK::UObject*>(style));
+    return true;
+}
+
+void __fastcall OverrideDetour(void* style, std::uint64_t name) {
+    Guard(&MakeWay, style);
+    g_override(style, name);
+}
+
+// An AI officer, while what they carry is to run out.
 bool Rationed(const SDK::UObject* who) {
     return Cfg().officerAmmo && director::Changing() && game::IsA(who, SDK::ACyberneticCharacter::StaticClass()) &&
            g_police(who);
@@ -963,6 +985,10 @@ void InstallNativeHooks() {
     Hook(kTaserRva, kTaserBytes, reinterpret_cast<void*>(&TaserDetour), reinterpret_cast<void**>(&g_taser),
          "StartBeingTasered");
 
+    parity::Install();
+    Hook(kOverrideRva, kOverrideBytes, reinterpret_cast<void*>(&OverrideDetour), reinterpret_cast<void**>(&g_override),
+         "a move style's override");
+
     // Without the police question, reloading stays as the game has it.
     if (Hook(kPoliceRva, kPoliceBytes, reinterpret_cast<void*>(&PoliceDetour), reinterpret_cast<void**>(&g_police),
              "whether a character is police")) {
@@ -1072,6 +1098,14 @@ bool UseKey(SDK::APlayerCharacter* player, int which, bool down) {
     if (!code) return false;
     reinterpret_cast<void(__fastcall*)(void*)>(code)(player);
     return true;
+}
+
+void Stun(SDK::UObject* character, std::uint8_t type, void* causer, float duration) {
+    if (g_stun) StunDetour(character, type, causer, duration);
+}
+
+bool StunsHooked() {
+    return g_stun != nullptr;
 }
 
 bool MeleeHooked() {

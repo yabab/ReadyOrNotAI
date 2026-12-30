@@ -217,7 +217,11 @@ look for:
   it from building.
 * **Dodging.** Hold your sights on a practised one who sees you: they duck, change lean or step
   aside, again and again but never evenly. Officers do it too.
-* **Crouching.** Suspects go down under fire. Do their knees and feet look right, also walking?
+* **Crouching.** Suspects go down under fire, in the game's own crouch. Look at one turning on the
+  spot, and at the arms of one with a pistol.
+* **Your officers** have a suspect's health, and are stopped by flashbangs, gas and tasers, yours
+  and their own included: goggles stop the flash and a gas mask the gas. Do they still get through a
+  flash and clear, and do they shoot straight away when it wears off?
 * **Drugged** ones (every meth addict, one street thug in five): quick one time and slow the next, may shrug
   off one beanbag, taser or pepper hit, may charge, and may shoot through the door when you run at
   it or kick it.
@@ -233,9 +237,8 @@ them, and whether feet slide at the new speeds has only your eyes to judge it. H
 
 * **Watch them move.** With a gun up on someone, AI should walk (your pace), never jog; nobody
   should be faster than your sprint; a calm civilian strolls. None should fire while running.
-* **Shoot near one.** Your officers should crouch and move low and slow, a civilian standing still
-  should cower, and both be up again once it is quiet. Suspects do not crouch: the game has no
-  animation for it.
+* **Shoot near one.** Your officers and suspects should crouch and move low and slow, a civilian
+  standing still should cower, and all be up again once it is quiet.
 * **Walk at your officers, and aim down a corridor.** They should be out of your way before you
   reach them, leave doorways, and wait or go behind you rather than cross your sights.
 * **Civilians.** Fire a shot near a few: some freeze, some cower behind something, some hide, some
@@ -495,7 +498,7 @@ the number of steps that failed:
 | `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear, a double tap checks the lock and moves nothing; no pull line on Close, a one-way door or with the mod off, where Check Lock is the game's hold again; an officer walks through a pulled door and closes it |
 | `gates.ps1` | 4 min | Greased Palms: the way across a shutter goes by a door; an officer ordered from outside to cuff a civilian behind it goes by the door beside it, opening it if closed, and the arrest completes; with the mod off the walking map is the game's |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
-| `factions.ps1` | about 3 min; `-Map` picks the level (Twisted Nerve unless said) | every suspect comes from a roster entry NeoAI knows; officers are Trained or better; a drugged suspect shrugs off one beanbag and not a second, and charges; nothing has faulted or failed to install |
+| `factions.ps1` | about 4 min; `-Map` picks the level (Twisted Nerve unless said) | every suspect comes from a roster entry NeoAI knows; officers are Trained or better, have a suspect's health and are stopped by a flash, gas and a taser but not through goggles or a mask; a suspect crouches in the game's animation with a rifle and with a pistol, gun on target; a drugged suspect shrugs off one beanbag and not a second, and charges; nothing has faulted or failed to install |
 | `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; no fewer give up on CASUAL than on HARD, some stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |
 | `wounds.ps1` | not timed | your own rounds at suspects and civilians: the third AP round kills (bursts in the torso, legs, arms), one or two in a limb put down or not by the set chances (with a tally), JHP kills, battle rifle limbs hurt more, the restrained incapacitated count as arrested; the game's own with the switches or Insert off; `-Map` picks a level with 18 suspects or more (`<level>?game=coop` if it comes up with none) |
@@ -581,7 +584,6 @@ the budget of 200 is checked before each look, which can run a little over).
   sight, choosing cover by what stops rifle rounds, and breaching with a tool or launcher (no
   suspect carries one). Their walks take the gait the game picks, within the speed cap.
 * A suspect the game starts complying while taking out or throwing a grenade drops the throw.
-* Suspects do not get down under fire: the game has no animation for it.
 * Civilians do not react to suspects ordering them about, and no weapon or armour weight is made
   up: the game's weight changes nobody's speed, yours included.
 * A civilian who finds nowhere to run or hide crouches or waits where they are and looks again.

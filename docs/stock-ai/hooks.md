@@ -236,9 +236,30 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 | `4B33670` | the damage of a less-lethal hit on a suspect (vtable +0xE98) | takes from a pool of its own at +0x1C88 by stun type; at none it is filled again and the stun animation (`4B273E0`) starts, then a trait may have them surrender. C |
 | `4B32DE0` | the same for everyone else | leaves the SWAT side alone (`4E9BA30`). C |
 
-`ASWATCharacter`'s own `StartStun` is an empty function: nothing stuns an officer.
+| `4C18780` | `UStunDamage`'s own handler `void (this, character, amount*, event*, controller, causer)` | flinch, then `StartStun` of the type at +0x770; turns away at an `ASWATCharacter`. Stingers. C |
+| `4C17FA0` | a flash | by distance and the angle to it, straight to `StartStun(3)`. C |
+| `4C17E10` | CS gas | asks vtable +0xF30 first, then `StartStun(2)`. C |
+
+What officers have of their own (`ASWATCharacter`'s vtable is `74E9290`), all taken away by
+`parity.cpp` unless `OfficerStuns=0`. C:
+
+* `StartStun` (+0xF00, slot 480) is an empty function (`B08FD0`) shared with much else, so NeoAI
+  changes the slot, not the function. From there it is everyone's `4B2AAC0`.
+* "Does this damage do anything to me" (+0xF30, slot 486) is `4B19A20`: no to every
+  `CSGasDamageType`. Everyone else's, `4B19960`, looks at the roster row's immunities and at
+  `BlockAnyDamageFrom` of what they wear, where a gas mask lists gas and pepper.
+* `USwatCombatActivity::CanFire` (`4D39650`, slot 103) never asks whether they are stunned; the
+  base's (`4CFC870`) does.
+
+Anti-flash goggles block a flash's direct hits only in the game's data; NeoAI has them stop the
+stun (`UInventoryComponent::IsWearingAntiFlashGoggles`).
 
 ```
+4C18780  48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 10 57 48 83 EC 50
+4B19A20  48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B FA 48 8B F1 48 85 D2 74 ?? E8 ?? ?? ?? ??
+4B19960  48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B DA 48 8B F1 48 85 D2 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30
+4D39650  40 53 48 83 EC 20 48 8B D9 48 8B 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8B 10
+4AFBCC0  40 53 48 83 EC 20 48 8B 81 ?? ?? ?? ?? 48 8B D9 48 89 81 ?? ?? ?? ?? 48 8B 01
 4B2A8C0  48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 50 48 89 5C 24 60 48 8B EA
 4B2A620  48 89 5C 24 10 57 48 83 EC 30 83 B9 ?? ?? ?? ?? 00
 ```
@@ -260,6 +281,17 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 
 `TakeDamage` (`4EB8630`) is one function for the player, officers, suspects and civilians. Full
 health on HARD: officers 200, suspects 190, the player 160; on STANDARD officers 250, suspects 160. C.
+
+AI are given it by name from the AI configuration: `UReadyOrNotAIConfig::GetFloat` (`4E91830`,
+vtable +0x2C0, `float (this, FString Key, float Fallback)`, frees the key) of `SwatHealth`,
+`SuspectHealth` or `CivilianHealth`. Suspects' differs by map. Officers' is asked for in four places:
+`4B2A080` (any AI, by team; a roster row's own health comes before it), `4C1C8B0` (Commander Mode,
+times 1 + the Nutritionist's share), `4C1CF40` and `4C68000`. NeoAI answers for `SwatHealth` with
+`SuspectHealth`. C.
+
+```
+4E91830  4C 8B DC 49 89 5B 08 57 48 83 EC 70 49 8D 43 10
+```
 
 ## 6. Senses
 

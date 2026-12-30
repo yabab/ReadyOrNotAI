@@ -1012,11 +1012,12 @@ the move style component is `base x min(1, cap / gait speed)`, `base` being what
 never a raise. No shot is taken above 260 cm/s nor for 0.25 s after (the player cannot fire while
 sprinting). `movement::Force` and the stage's `pace` verb set a multiplier by hand.
 
-**Down** (`CrouchUnderFire`). At suppression 0.45 your officers crouch and a civilian who is
-standing still cowers; they are up again when suppression has stayed under 0.2 for 1.5 s, after at
-least 1.5 s down. **Suspects do not get down**: their animation blueprint
-(`ANIMBP_AI_MoveStyle_Base_V2`) has no crouch at all, for the game's `bIsCrouching` or for the
-engine's `Crouch()`; the flag only swaps in their crouched hit reactions, so NeoAI does not set it.
+**Down** (`CrouchUnderFire`). At suppression 0.45 your officers and suspects crouch and a civilian
+who is standing still cowers; they are up again when suppression has stayed under 0.2 for 1.5 s,
+after at least 1.5 s down. Nobody crouches at a run. **Suspects** share the officers' skeleton but
+not their blueprint: theirs (`ANIMBP_AI_MoveStyle_Base_V2`) shows neither the game's `bIsCrouching`
+(which only swaps in their crouched hit reactions) nor the engine's `Crouch()`, so they are put into
+a crouched move style the game ships and does not use ([leaning.md](leaning.md), "Crouching").
 Officers (`ANIMBP_Player_TP_V4`) show the engine's `Crouch()`, not the flag alone, so NeoAI does
 both and rewrites the flag each tick. Civilians share the suspects' blueprint: they play the game's
 own cower montage (`tp_civ_cower` in `AnimationDataTable`), which is stopped when they are to move

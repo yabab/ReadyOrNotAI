@@ -7,6 +7,7 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "parity.h"
 #include "weapons.h"
 
 namespace mod {
@@ -52,7 +53,8 @@ float Agent::Impairment() const {
 }
 
 bool Agent::Blinded() const {
-    return actor->IsCurrentlyFlashed() || actor->IsStunnedWith(SDK::EStunType::ST_Flash);
+    return actor->IsStunnedWith(SDK::EStunType::ST_Flash) ||
+           (actor->IsCurrentlyFlashed() && !parity::FlashProof(actor));
 }
 
 void UpdateAim(Agent& agent, double now, bool change) {

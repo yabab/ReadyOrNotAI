@@ -7,6 +7,7 @@
 
 #include "agents.h"
 #include "config.h"
+#include "crouch.h"
 #include "game.h"
 #include "log.h"
 
@@ -168,7 +169,9 @@ const Rig* RigFor(SDK::USkeletalMeshComponent* mesh, const Bones& bones) {
 
 // How each joint moves in a lean of x, z and a crouch of 0..1, for a skeleton whose joints are
 // at `joint`, standing on a floor with `up` above it and aiming along `aim` (unit vectors).
-void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float crouch, Move (&moves)[kSegments]) {
+// `kneeling` (0..1) is a crouch the joints are already in.
+void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float crouch, float kneeling,
+           Move (&moves)[kSegments]) {
     const V forward = Unit(aim - up * Dot(aim, up), {0, 1, 0});
     const V right = Unit(Cross(up, forward), {-1, 0, 0});
 
@@ -181,7 +184,9 @@ void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float cro
     // The hips: across and a little lower in a side lean, down in a low one or a crouch, up on
     // the toes. A low lean from a crouch has less far to go.
     const double low = std::clamp(crouch, 0.0f, 1.0f);
-    const double sunk = low * cfg.crouchDrop + (1 - 0.4 * low) * (down * cfg.leanDownDrop + aside * cfg.leanSideDrop);
+    const double already = std::clamp(std::max(crouch, kneeling), 0.0f, 1.0f);
+    const double sunk =
+        low * cfg.crouchDrop + (1 - 0.4 * already) * (down * cfg.leanDownDrop + aside * cfg.leanSideDrop);
     const V hips = right * (side * cfg.leanSideShift) + up * (rise * cfg.leanUpRise - sunk);
 
     // Turning about the aim line by a negative angle takes the head to the right; turning
@@ -222,8 +227,45 @@ void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float cro
     }
 }
 
+// The hips against the root in tp_swt_crouch_pis_up_pose, the pose the arms are from when a
+// suspect crouches with a pistol (scripts/research/animpose reads it from the game's files).
+constexpr Q kPistolHips{0.12378, -0.72930, 0.04663, 0.67128};
+
+// The game lays the pistol's torso on the crouched legs turned with the hips, which the walk has
+// 17 to 33 degrees round from where the pistol's pose has them: that far off is where the gun
+// would point. Turns the torso back, all of the way at a `share` of 1.
+void Square(SDK::USkeletalMeshComponent* mesh, float share) {
+    if (share < 0.01f) return;
+    Bones* bones = Editable(mesh);
+    if (!bones) return;
+    const Rig* rig = RigFor(mesh, *bones);
+    if (!rig || bones->num != static_cast<int>(rig->segment.size()) || !bones->data) return;
+    const auto turned = [&](int bone) {
+        const Bone& b = bones->data[bone];
+        return Q{b.q[0], b.q[1], b.q[2], b.q[3]};
+    };
+    Q back = turned(0) * kPistolHips * Back(turned(rig->joint[kPelvis]));
+    if (back.w < 0) back = {-back.x, -back.y, -back.z, -back.w};
+    const double angle = 2 * std::acos(std::min(back.w, 1.0));
+    if (angle < 0.005) return;
+    const Q turn = About(Unit({back.x, back.y, back.z}), angle * std::min(share, 1.0f));
+
+    const Bone& waist = bones->data[rig->joint[kSpine1]];
+    const Move move = Pivot(turn, {waist.t[0], waist.t[1], waist.t[2]});
+    for (int i = 0; i < bones->num; ++i) {
+        const int k = rig->segment[i];
+        if (k != kSpine1 && k != kSpine2 && k != kSpine3 && k != kNeck) continue;
+        Bone& bone = bones->data[i];
+        const V p = move({bone.t[0], bone.t[1], bone.t[2]});
+        const Q r = move.r * turned(i);
+        bone.t[0] = p.x, bone.t[1] = p.y, bone.t[2] = p.z;
+        bone.q[0] = r.x, bone.q[1] = r.y, bone.q[2] = r.z, bone.q[3] = r.w;
+    }
+}
+
 // Bends the freshly evaluated pose in `mesh`.
-void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mesh, float x, float z, float crouch) {
+void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mesh, float x, float z, float crouch,
+          float kneeling) {
     if (std::abs(x) < 0.2f && std::abs(z) < 0.2f && crouch < 0.01f) return;
     Bones* bones = Editable(mesh);
     if (!bones) return;
@@ -244,7 +286,7 @@ void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mes
         joint[k] = {b.t[0], b.t[1], b.t[2]};
     }
     Move moves[kSegments];
-    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, Unit(aimWorld))), x, z, crouch, moves);
+    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, Unit(aimWorld))), x, z, crouch, kneeling, moves);
 
     for (int i = 0; i < bones->num; ++i) {
         const int k = rig->segment[i];
@@ -311,9 +353,14 @@ void Take(Agent& agent) {
     pose::Keep(agent.actor, agent.pose, pose::Leaning);
 }
 
+// Down in an animation of the game's: the shape to go by is a crouched one of its own.
+bool Kneeling(const Agent& agent) {
+    return agent.actor->bIsCrouched || (agent.lean.animated && agent.lean.crouch >= 1.0f);
+}
+
 void Release(Agent& agent) {
     State& s = agent.lean;
-    s.held = false;
+    s.held = s.animated = s.pistol = false;
     s.x = s.z = s.crouch = 0;
     WriteFields(agent.actor, 0, 0);
     agent.actor->bFreeLeaning = false;
@@ -334,10 +381,11 @@ neoai::Vec3 ToWorld(const neoai::Vec3& local, const neoai::Vec3& at, float yawRa
 
 void Look(Agent& agent, double now, bool fresh) {
     State& state = agent.lean;
-    if (state.held && (std::abs(state.x) > 0.5f || std::abs(state.z) > 0.5f || state.crouch > 0.01f)) return;  // not straight now
+    const bool between = state.crouch > 0.01f && !(state.animated && state.crouch >= 1.0f);
+    if (state.held && (std::abs(state.x) > 0.5f || std::abs(state.z) > 0.5f || between)) return;  // not straight now
     auto* mesh = agent.actor->Mesh;
     if (!game::IsAlive(mesh)) return;
-    Upright& upright = state.upright[agent.actor->bIsCrouched ? 1 : 0];
+    Upright& upright = state.upright[Kneeling(agent) ? 1 : 0];
     if (!fresh && upright.valid && now - upright.at < 0.4) return;
 
     static const SDK::FName kNames[kSegments] = {
@@ -380,11 +428,13 @@ void Look(Agent& agent, double now, bool fresh) {
 }
 
 bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
-    const bool crouched = agent.actor->bIsCrouched;
+    // On the way down it is where they will be that counts: as last seen down, or for the first
+    // time as the bending would have them.
+    const bool crouched = Kneeling(agent) || (agent.lean.low && agent.lean.animated && agent.lean.upright[1].valid);
     const Upright& upright = agent.lean.upright[crouched ? 1 : 0];
     if (!upright.valid) return false;
     out = upright.points;
-    const float crouch = agent.lean.low ? 1.0f : 0.0f;
+    const float crouch = agent.lean.low && !crouched ? 1.0f : 0.0f;
     if (direction == neoai::Lean::None && crouch == 0) return true;
 
     if (GameAnimated(agent)) {
@@ -403,7 +453,7 @@ bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
     V joint[kSegments];
     for (int k = 0; k < kSegments; ++k) joint[k] = {upright.joint[k].x, upright.joint[k].y, upright.joint[k].z};
     Move moves[kSegments];
-    Solve(joint, {0, 0, 1}, {1, 0, 0}, x, z, crouch, moves);
+    Solve(joint, {0, 0, 1}, {1, 0, 0}, x, z, crouch, crouched ? 1.0f : 0.0f, moves);
     const auto move = [&](neoai::Vec3& p, int k) {
         const V q = moves[k]({p.x, p.y, p.z});
         p = {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z)};
@@ -422,6 +472,7 @@ bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
 
 void Reset() {
     g_rigs.clear();
+    crouch::Reset();
 }
 
 bool GameAnimated(const Agent& agent) {
@@ -440,7 +491,13 @@ void Dodge(Agent& agent, neoai::Lean direction, double until) {
 }
 
 void Crouch(Agent& agent, bool down) {
-    agent.lean.low = down;
+    State& s = agent.lean;
+    s.low = down;
+    if (!down) return crouch::Off(agent);  // the rest is eased out of (Update)
+    const bool animated = crouch::On(agent);
+    if (animated != s.animated) s.crouch = 0;  // from one way of being down into the other
+    s.animated = animated;
+    s.pistol = crouch::Holding(agent) == crouch::Hold::Pistol;
 }
 
 bool Needed(const Agent& agent, double now) {
@@ -474,7 +531,7 @@ void Update(Agent& agent, double now) {
         s.dodgeUntil = -100;
     }
     const neoai::Lean want = now < s.dodgeUntil ? s.dodge : s.want;
-    if (agent.down || agent.compliant) s.low = false;
+    if (s.low && (agent.down || agent.compliant)) Crouch(agent, false);
     const float seconds = s.at < 0 ? 0.0f : static_cast<float>(std::clamp(now - s.at, 0.0, 0.1));
     s.at = now;
 
@@ -487,6 +544,7 @@ void Update(Agent& agent, double now) {
         s.x = Approach(s.x, x, step);
         s.z = Approach(s.z, z, step);
         s.crouch = Approach(s.crouch, s.low ? 1.0f : 0.0f, seconds / std::max(Cfg().crouchSeconds, 0.05f));
+        if (!s.low && s.crouch == 0) s.animated = s.pistol = false;
     }
 
     const bool leaning = want != neoai::Lean::None || s.x != 0 || s.z != 0 || s.low || s.crouch != 0;
@@ -515,8 +573,10 @@ void OnPose(const SDK::UObject* animInstance, Roster& roster, double now) {
     auto* mesh = agent->actor->Mesh;
     if (mesh != component || mesh->AnimScriptInstance != animInstance) return;
     Update(*agent, now);
-    if (!agent->lean.held || GameAnimated(*agent)) return;
-    Bend(agent->actor, mesh, agent->lean.x, agent->lean.z, agent->lean.crouch);
+    const State& s = agent->lean;
+    if (!s.held || GameAnimated(*agent)) return;
+    if (s.pistol) Square(mesh, s.crouch);
+    Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f);
 }
 
 neoai::Lean Current(const Agent& agent) {

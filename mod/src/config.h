@@ -45,6 +45,8 @@ struct Config {
     bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
     bool officerAmmo = true;      // officers' reloads use up what they carry
+    bool officerHealth = true;    // officers have a suspect's health
+    bool officerStuns = true;     // what stops a suspect without killing stops officers too
 
     // [Doors] (docs/design-doors.md)
     float doorHoldSeconds = 0.45f;   // how long a hold is; the game's own for Check Lock
@@ -153,7 +155,8 @@ struct Config {
     float leanDownHunch = 12;      // degrees
     float leanUpRise = 8;          // cm, up on the toes
     float leanUpStretch = 6;       // degrees
-    float crouchDrop = 36;         // cm the hips sink when crouched; their animations have none
+    bool crouchAnimation = true;   // suspects crouch in the game's animation; false: bent, by these
+    float crouchDrop = 36;         // cm the hips sink when crouched
     float crouchHunch = 14;        // degrees
     float crouchSeconds = 0.35f;   // to get down or up
     float leanSpeed = 130;         // lean units per second; a full side lean is 40

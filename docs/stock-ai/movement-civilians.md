@@ -80,11 +80,22 @@ no general "duck when shot at" was found (I).
 Crouched movement animation: suspect move data names `male01_suspect_rifle_strafe_crouch`,
 `..._pistol_strafe_crouch` and `..._rifle_strafe_heavy`, and the SWAT blueprint names
 `male02_swt_crouch_strf`; **none of these is in `MoveStyleTable`** (C). The only crouched gait in the
-table is `male01_mlo_rifle_crouch_strafe` (120 cm/s).
+table is `male01_mlo_rifle_crouch_strafe` (120 cm/s, walk only): made for the suspects' blueprint
+and skeleton, never picked by the game's AI, and what NeoAI has suspects crouch in. Its assets are in
+the `ReadyOrNotDLC4` plugin, inside the base game's pakchunk0. C.
+
+`URoNMoveStyleComponent`: `SetOverrideMoveStyleByName` (`4AFBCC0`) keeps the present style's name at
++0xD0 to go back to, then sets the flag at +0xD8; while it is set the game's own choice of style
+(vtable +0x498, `4AFBBD0`) returns at once. A second override keeps the first as what to go back to.
+`ClearOverrideMoveStyle` (`4ADFDB0`) goes back. The style worn is a copy (+0xE0) of the table's row;
+the animation blueprint takes all of it over when its **name** differs from the one it last saw
+(`4AFE770`). The upper-body override (+0xA, +0x10 of the style) is laid from `spine_1` in local
+space, over standing, walking and turning alike and below the aim offset. C.
 
 **Settled in game and in the assets** (probe 2, 2026-12-24): suspects and civilians do not get any
 lower, standing or walking, with the flag or with `ACharacter::Crouch()`. Their anim blueprint,
-`ANIMBP_AI_MoveStyle_Base_V2`, does not mention crouching at all; the officers'
+`ANIMBP_AI_MoveStyle_Base_V2`, does not mention crouching at all (it plays whatever style it is
+given, the crouched one included); the officers'
 (`ANIMBP_Player_TP_V4`) has crouch movement sets, and they go down to 90-96 cm with `Crouch()` (not
 with the flag alone). What the game has for the others: montages in `AnimationDataTable` - the
 civilians' cower (`tp_civ_cower`, played by name with `PlayMontageFromTableByName`) and, for

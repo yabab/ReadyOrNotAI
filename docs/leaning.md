@@ -21,10 +21,25 @@ foot on that side stepped out (two-bone IK keeps the other planted), spine rolle
 line, neck counter-rolled; a low lean drops and curls, an up lean rises onto the toes. Rigs are
 checked per skeletal mesh against the engine's own head socket and refused if they disagree.
 
-**Crouching** is the same bend for suspects, whose animations have none (`lean::Crouch`): hips down
-`CrouchDrop`, the back curled `CrouchHunch`, both feet kept where the animation has them, and any
-lean on top. `bIsCrouching` is set with it, for the game's own code. Not yet seen in game, above all
-while they walk.
+**Crouching** is the game's own animation for suspects too (`mod/src/crouch.cpp`): the move style
+`male01_mlo_rifle_crouch_strafe`, put on as an override. Changed on the copy the character wears:
+
+* its turns on the spot are standing ones, so the officers' `tp_swt_crouch_rif_turn_*` replace them;
+* with a pistol, the officers' `tp_swt_crouch_pis_up_pose` is the idle and the upper-body override,
+  and the pistol's aim offset stays. The blueprint lays that upper body on the legs turned with the
+  hips, 17 to 33 degrees round in the crouched walk, so the torso is turned back about `spine_1`
+  after evaluation (`Square` in `lean.cpp`). Worked out on the poses in the game's files, that points
+  the hands exactly as the pistol pose does.
+
+A lean goes on top by the usual bending. `bIsCrouching` is set with it, for the game's own code. An
+override of the game's own (holding a hostage) is left alone, and takes ours off first.
+
+With empty hands, or without the style, the crouch is the same bend as a lean: hips down
+`CrouchDrop`, the back curled `CrouchHunch`, both feet kept where the animation has them.
+
+Not yet seen in game. `scripts/research/animpose` prints the skeleton's pose in any of the game's
+animations without running it: hips 40 cm up in the kneel and about 70 in the walk, against 91
+standing; head 101 and 118 against 151.
 
 The game stops posing skeletons that are far off or unseen (tick disabled, `bNoSkeletonUpdate`).
 A character that is leaning, or choosing where to, has its skeleton kept running.

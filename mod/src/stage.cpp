@@ -19,6 +19,7 @@
 #include "civilian.h"
 #include "config.h"
 #include "cover.h"
+#include "crouch.h"
 #include "director.h"
 #include "doors.h"
 #include "fire.h"
@@ -31,6 +32,7 @@
 #include "natives.h"
 #include "officers.h"
 #include "orders.h"
+#include "parity.h"
 #include "parts.h"
 #include "resolve.h"
 #include "rooms.h"
@@ -2158,6 +2160,45 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                       now - who->chanceAt < 1.0 ? who->trueChance : -1.0f,
                       now - who->chanceAt < 1.0 ? who->perceivedChance : -1.0f, who->archetype.c_str());
             }
+        } else if (c.verb == "kneel") {
+            // Down into a suspect's crouch, or up, whatever is being fired at them.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                lean::Crouch(*who, c.Number("on", 1) > 0);
+                Reply(c, "ok", "animated=%d", static_cast<int>(who->lean.animated));
+            }
+        } else if (c.verb == "parity") {
+            // What officers and suspects are to have alike, and how somebody is crouched.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                const SDK::UCharacterHealthComponent* pool = who->actor->CharacterHealth;
+                // The game's own question before any gas does anything.
+                using HurtsFn = bool(__fastcall*)(const void* self, const void* damageType);
+                const auto hurts = (*reinterpret_cast<const HurtsFn* const*>(who->actor))[0xF30 / 8];
+                const auto* style = static_cast<SDK::ACyberneticCharacter*>(who->actor)->MoveStyle;
+                const auto bone = [&](const wchar_t* name) {
+                    return game::ToCore(who->actor->Mesh->GetSocketLocation(game::MakeName(name)));
+                };
+                const neoai::Vec3 head = bone(L"head"), hips = bone(L"pelvis"), left = bone(L"foot_LE"),
+                                  right = bone(L"foot_RI");
+                const float floor = std::min(left.z, right.z);
+                const neoai::Vec3 gun = game::WeaponDirection(who->actor), facing = game::Forward(who->actor);
+                Reply(c, "ok",
+                      "health=%.0f max=%.0f gas=%d flashproof=%d stunned=%d flashed=%d style=%s overriding=%d "
+                      "hold=%d animated=%d crouch=%.2f head=%.0f hips=%.0f gunoff=%.0f speed=%.0f montage=%s",
+                      game::IsAlive(pool) ? pool->Resource : -1.0f, game::IsAlive(pool) ? pool->MaxResource : -1.0f,
+                      static_cast<int>(hurts(who->actor, SDK::UCSGasDamageType::GetDefaultObj())),
+                      static_cast<int>(parity::FlashProof(who->actor)), static_cast<int>(who->actor->IsStunned()),
+                      static_cast<int>(who->Blinded()),
+                      game::IsAlive(style) ? style->ActiveMoveStyle.Name.ToString().c_str() : "-",
+                      game::IsAlive(style) ? static_cast<int>(style->bIsOverriding) : -1,
+                      static_cast<int>(crouch::Holding(*who)), static_cast<int>(who->lean.animated), who->lean.crouch,
+                      head.z - floor, hips.z - floor,
+                      std::remainder(std::atan2(gun.y, gun.x) - std::atan2(facing.y, facing.x), 6.2831853f) * 57.29578f,
+                      std::hypot(who->velocity.x, who->velocity.y),
+                      game::IsAlive(who->actor->GetCurrentMontage()) ? game::Name(who->actor->GetCurrentMontage()).c_str()
+                                                                     : "-");
+            }
         } else if (c.verb == "aim") {
             // As an ImproveAim verdict does: the sights come up and stay for so long.
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
@@ -2178,6 +2219,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 else if (type == "sting") stunned.type = SDK::EStunType::ST_Stung;
                 else if (type == "beanbag") stunned.type = SDK::EStunType::ST_Beanbag;
                 else if (type == "taser") stunned.type = SDK::EStunType::ST_Tased;
+                else if (type == "pepper") stunned.type = SDK::EStunType::ST_Pepperspray;
                 AsTheGame(
                     [](void* context) {
                         auto* s = static_cast<Stunned*>(context);
