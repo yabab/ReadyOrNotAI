@@ -1,10 +1,19 @@
 # Suspect factions and difficulty
 
 Design for "the AI's difficulty isn't tuned properly" (`TODO`). In progress as of 2026-12-30;
-**nothing here is implemented yet**.
+**nothing here is implemented yet**. Aim and reaction time (sections 5 to 7) are settled.
 
 The factions below are our own grouping. The game's faction tags and mission briefings were tried
 first and do not give usable factions.
+
+## Everything is a distribution
+
+No two characters are alike. A trait is drawn from chances or from a range, not set.
+
+Where a section gives one number per skill level (aim build time, what is kept on switching parts,
+trailing, gun raise, turning and settling, suppression), it is the middle of a range 20% either
+way (no share above 100%), and each character draws their own once. The one fixed mapping is an
+officer's skill level in Commander Mode (section 8).
 
 ## 1. Factions
 
@@ -91,8 +100,30 @@ rational and more erratic**. Any faction can be given a chance of it.
 
 Thank You, Come Again uses the street thug chance: its briefing only says they may be drugged.
 
-Proposed effects, not yet agreed: slower and less predictable reactions, shakier aim, worse
-judgement of their chances, less willing to surrender.
+### Effects
+
+On top of the suspect's skill level: unpredictable, not simply worse.
+
+| Effect | What it does |
+|---|---|
+| Swinging reactions | Each sighting, the delay is multiplied by anything from 0.5 to 2. Never under 0.17 s |
+| Reckless fire | All the time, they fire as a highly stressed Untrained does, whatever their level. Somewhat shakier aim |
+| Wild targets | They choose what to shoot as an Untrained does (section 5) |
+| Numb to pain | A single beanbag, taser or pepper hit may not stop them. Lethal rounds kill them the same |
+| Bad judgement | Shouting works less reliably; more likely to turn on you than back away |
+| Rushing (rare) | Charges with whatever they hold instead of taking cover |
+| Paranoia | Hearing running close by, may fire at the way in instead of waiting with the gun up |
+
+**Reckless fire** builds on what stress does today: it lowers the chance they insist on before
+firing (at full stress an Untrained's drops from 20% to 5%, an Elite's only from 43% to 34%),
+makes them less willing to wait for a better aim and more likely to fire longer, and above 0.6 an
+Untrained sprays through cover at where you just were. It must not be done by raising their stress
+itself, which also makes surrender likelier.
+
+**Paranoia** is the other answer to what `[brace]` already listens for: running, 12 m in the open
+or half that through a wall. A kick or ram on their door sets it off too. They shoot through a
+closed door, with no warning, and do not hold back for a civilian in the way. First value: half
+of those who would brace shoot instead. Walking does not set it off.
 
 ## 5. Aim
 
@@ -147,6 +178,25 @@ suspects, or they hold fire at a head at 10 m instead of shooting at it.
 | Untrained | Amateur | Trained | Professional | Elite |
 |---|---|---|---|---|
 | 0% | 25% | 50% | 70% | 85% |
+
+### A moving target
+
+The sights trail a target that is moving across them. Today only walking counts, and every level
+trails alike. A change of lean or a crouch counts too, both against the target and against the
+shooter's own aim. Skilled shooters trail less. As a share of today's:
+
+| Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|
+| 1 | 0.9 | 0.75 | 0.6 | 0.5 |
+
+First shot at 5 m with aim built, with today's trailing and then skill's (from the aim model, not
+checked in game):
+
+| Level | A head changing lean | A body walking |
+|---|---|---|
+| Untrained | 3 to 3% | 10 to 10% |
+| Trained | 11 to 17% | 26 to 37% |
+| Elite | 40 to 76% | 64 to 95% |
 
 ### Choosing what to shoot
 
@@ -204,15 +254,51 @@ That wait goes. Skill sets the delay before firing.
 | Elite | 0.18 to 0.30 s |
 
 * Drawn afresh at each sighting.
-* Raising and turning the gun take their time on top.
-* Surprise still stretches it, up to 2.5 times, so flanking and flashing keep paying off.
+* Raising and turning the gun take their time on top. Raising a lowered gun takes 0.3 s for
+  everyone today; it goes by level: Untrained 0.5 s, Amateur 0.4, Trained 0.3, Professional 0.25,
+  Elite 0.2. Difficulty does not change it.
+* Turning the gun onto a target, and the unsteadiness just after it arrives, take a time set by
+  the weapon alone today. Level scales both, by the same shares as the raise:
+
+| Untrained | Amateur | Trained | Professional | Elite |
+|---|---|---|---|---|
+| 1.67 | 1.33 | 1 | 0.83 | 0.67 |
+
+* Surprise still stretches the delay, up to 2.5 times, so flanking and flashing keep paying off.
 * STANDARD 1.5 times the HARD delays, CASUAL 2.5 times.
 * A barely visible target takes longer to notice. First value: up to 1.5 times the delay when
   only a head shows.
 * A suspect already holding an angle reacts faster, also when you peek at it again. First value:
   three quarters of the delay, never under 0.17 s.
 
-## 7. Parity
+## 7. Dodging
+
+An AI with a gun on it defends itself by moving, suspects and SWAT alike. Elite and Professional
+should be hard for a human player to aim at.
+
+* **Noticing:** only an attacker they can see, whose gun has stayed on them for their reaction
+  delay (section 6).
+* **Shooting comes first:** with a decent shot ready they take it. They dodge between attacks,
+  and while raising the gun, reloading or facing a poor shot.
+* **Which way:** duck into cover if they have it; otherwise change lean; in the open, step aside.
+
+| Level | Chance to dodge | Pause between dodges |
+|---|---|---|
+| Untrained | 15% | 3.0 to 5.0 s |
+| Amateur | 30% | 2.5 to 4.0 s |
+| Trained | 55% | 1.5 to 2.5 s |
+| Professional | 80% | 0.7 to 1.3 s |
+| Elite | 95% | 0.4 to 0.9 s |
+
+* The pause is drawn afresh each time, so it cannot be timed.
+* STANDARD pauses 1.5 times as long, CASUAL 2.5 times, as for reaction.
+* Every number here goes in `NeoAI.ini`.
+* An officer under a Move or stack order changes lean but does not step: a step can take the
+  order's place.
+* Co-op: clients are not sent the lean of suspects (`docs/leaning.md`), so their shots can miss
+  one who looks upright to them.
+
+## 8. Parity
 
 SWAT AI follow every rule suspect AI do, and get **no benefits of any kind**. This covers
 everything above: skill level, aim, body parts, aim build-up, choice of target and reaction time.
@@ -243,6 +329,8 @@ Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private securi
 | `[Wounds]` rules (AP, JHP and limb rounds) apply to suspects and civilians only | They apply to SWAT AI **and the player** too |
 | Only officers crouch under fire (`CrouchUnderFire`) | Suspects crouch under fire too |
 | Officers are not startled by a breach, or by a grenade from an unknown thrower | The same rule for both: only your own side's does not startle you |
+| The game raises suspects' stress for gunshots and damage, not officers' | The same sources for both (section 9) |
+| Officers never duck back from an angle they are working | They duck back as suspects do |
 
 The game's own treatment of officers (damage taken, flashbangs, gas) has not been checked.
 
@@ -254,7 +342,91 @@ down, knees bent. Not tried yet.
 
 A crouch, going down or coming up, counts as movement for the shooter's aim build-up.
 
-## 8. Telling suspects apart
+## 9. Stress
+
+One number from 0 to 1, raised by events, scaled by skill level, and calmed by time and company.
+It stays one number. Three points from a pass over it:
+
+* **The game adds its own, to suspects only.** NeoAI takes whichever is higher. From our reading
+  of the game's code: a gunshot heard 0.1 and damage taken 0.5, flat, whatever the skill level,
+  and officers get neither. Being aimed at (0.15 a second) is counted only when the player aims.
+  NeoAI counts everything itself, with new events for being aimed at (by anyone on the other
+  side) and being stunned, and stops reading the game's value. It goes on writing its own into
+  the game. Suspects stay calmer under fire than today, so they give up somewhat less.
+* **Drugged** needs stress to mean different things in different places: decisions to
+  fire read it as 1, aim reads at least 0.45 (about 30% more error), surrender reads the real
+  number.
+* **Stress and aim** stay as they are. After a kick, a flashbang and a shout (calm, then after),
+  a still head at 5 m with aim built: Untrained 43 to 17%, Trained 78 to 58%, Elite 98 to 97%.
+  The tables in section 5 are for calm shooters.
+
+Company calms whoever has it. Officers move as a team, so in practice they calm about three times
+as fast as a lone suspect. The rule is the same for both; left as it is.
+
+## 10. Suppression
+
+Rounds passing close. It can double aim error, and enough of it puts a character down into a
+crouch. Today every level takes it alike (2.5 m, wearing off by half in 2 s).
+
+| Level | Reaches | Build-up, share of today's | Wears off by half in | Rounds 0.5 m away to crouch |
+|---|---|---|---|---|
+| Untrained | 2.5 m | 1.3 | 3 s | 2 |
+| Amateur | 2.1 m | 1.1 | 2.5 s | 3 |
+| Trained | 1.7 m | 1.0 | 2 s | 3 |
+| Professional | 1.3 m | 0.9 | 1.5 s | 4 |
+| Elite | 0.9 m | 0.85 | 1 s | 5 |
+
+Build-up is gentler here than stress's share by level (0.5 for an Elite): together with the
+shorter reach that would take 9 rounds, which is as good as never.
+
+* **Walls:** a round counts only as far as it travels, through what it can penetrate. One hitting
+  the wall beside someone still counts. Today walls are ignored.
+* **Your own side:** fire past someone counts, fire from beside them does not. First value: they
+  count only if at least 1 m ahead of the muzzle.
+* **The player** is affected like everyone else, as Professional. Today the player's own rounds
+  are not affected, and the mod never wears their suppression off; it has to.
+* The same wall and own-side rules go for the stress of being shot at and for noticing the
+  shooter. Those keep reaching 2.5 m.
+
+## 11. Surrender
+
+Today skill level alone sets the odds of giving up when caught out, and a shout is ignored with
+the same chance by everyone (80% on HARD, before wounds, surprise and the like).
+
+NeoAI makes the whole surrender decision itself, on every difficulty (today CASUAL is left to the
+game). Each suspect has a will to fight, drawn once from their faction's chances. What a fallen or
+surrendered friend does to them, and what they do when they refuse, is drawn each time.
+
+| Faction | Will: very low / low / medium / high / fanatical | A friend falls: loses heart / unmoved / rallies | Refusing: stalls / backs away / turns on you |
+|---|---|---|---|
+| Meth addicts | 30/35/20/10/5 | 50/20/30 | 34/33/33 |
+| Untrained young adults | 60/30/10/0/0 | 85/15/0 | 35/60/5 |
+| Cultists | 2/3/10/25/60 | 10/60/30 | 30/5/65 |
+| Eco terrorists | 10/25/40/20/5 | 60/30/10 | 60/25/15 |
+| Street thugs | 25/45/22/6/2 | 70/20/10 | 30/50/20 |
+| Biker gang | 5/10/25/45/15 | 20/30/50 | 20/15/65 |
+| Mobsters | 10/20/45/20/5 | 55/35/10 | 60/25/15 |
+| Pirates | 10/25/40/20/5 | 55/30/15 | 25/50/25 |
+| Cartel | 5/10/25/45/15 | 30/50/20 | 25/20/55 |
+| Foreign terrorists | 2/3/10/25/60 | 10/60/30 | 15/10/75 |
+| Private security | 5/25/45/20/5 | 40/55/5 | 35/50/15 |
+| Military veterans | 2/8/20/50/20 | 20/70/10 | 20/55/25 |
+| MLO | 0/0/10/30/60 | 5/70/25 | 20/15/65 |
+
+Percent. The refusal chances and the table below are for HARD; STANDARD and CASUAL are softer, by
+amounts not set yet.
+
+| Will | Ignores your first shout | An Amateur caught out gives up |
+|---|---|---|
+| Very low | 30 to 50% | 65 to 85% |
+| Low | 50 to 70% | 55 to 75% |
+| Medium | 65 to 85% | 40 to 60% |
+| High | 80 to 90% | 25 to 45% |
+| Fanatical | 90 to 97% | 10 to 30% |
+
+Flashbangs, wounds, coming from behind and shouting again wear them down as they do today.
+
+## 12. Telling suspects apart
 
 From the extracted data and the SDK; not yet checked in game.
 
@@ -267,7 +439,7 @@ From the extracted data and the SDK; not yet checked in game.
 * One pair cannot be told apart that way: `sp_f_junkie` and `sp_f_lookout` (Stolen Valor) share a
   model.
 
-## 9. Open
+## 13. Open
 
 All numbers are first values, to be settled by playtesting.
 
@@ -276,8 +448,12 @@ All numbers are first values, to be settled by playtesting.
 * Whether the game can leave the player incapacitated, which the limb rules need.
 * Whether a bent-pose crouch holds up while a suspect walks.
 * What advantages the game itself gives officers.
+* Fake surrender: the game has it; what triggers it has not been looked at.
+* How quickly a sidestep starts in game.
+* Whether the game starts a stressed officer's mission with stress already on them, which would
+  count it twice (lower skill level and more stress).
 * The Sins of the Father roster has `sp_m_shooter_llp_a` and `_b`, which wear cartel models. They
   count as military veterans until seen in game.
 * Which to assume when the female junkie and lookout cannot be told apart.
 * What becomes of the per-archetype `[Skills]` entries for suspects once the faction decides.
-* The Drugged effects.
+* How likely Rushing, and shrugging off a less-lethal hit, are.
