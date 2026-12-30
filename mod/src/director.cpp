@@ -14,6 +14,7 @@
 #include "activities.h"
 #include "agents.h"
 #include "ambush.h"
+#include "ammotypes.h"
 #include "civilian.h"
 #include "config.h"
 #include "doors.h"
@@ -139,6 +140,7 @@ void EnterWorld(const SDK::UWorld* world) {
     g_roster.Clear();
     mind::Reset();
     kit::Reset();
+    ammotypes::Reset();
     weapons::Clear();
     lowready::Clear();
     lean::Reset();
@@ -578,6 +580,13 @@ bool Stunned(const SDK::UObject* character, int stun) {
     return who->shrugged;
 }
 
+bool AmmoDue(const SDK::UObject* officer) {
+    if (!g_change || !Cfg().ammoTypes) return false;
+    SDK::UWorld* world = Live();
+    const Agent* who = world && officer ? g_roster.Find(officer) : nullptr;
+    return who && ammotypes::Due(g_roster, *who, game::Time(world));
+}
+
 void Voice(const SDK::UObject* character, const SDK::FString& key) {
     if (!Cfg().stress || !key.IsValid()) return;
     SDK::UWorld* world = Live();
@@ -630,6 +639,7 @@ void Frame() {
     g_live = true;
     orders::Frame(world, true);
     officers::Frame(world);
+    ammotypes::Frame(g_roster, now, g_change);
     parts::Run(parts::Part::Doors, "the door prompt and press", [&] { doors::Frame(world, g_change); });
     const bool acting = g_change && Cfg().senses;
     if (g_acting && !acting) targeting::Restore(g_roster);  // Insert or Senses=0: the stock AI again

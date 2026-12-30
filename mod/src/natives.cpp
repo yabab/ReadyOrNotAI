@@ -10,6 +10,7 @@
 
 #include <neoai/core.h>
 
+#include "ammotypes.h"
 #include "config.h"
 #include "crouch.h"
 #include "director.h"
@@ -853,7 +854,7 @@ bool Rationed(const SDK::UObject* who) {
 }
 
 struct Reload {
-    const SDK::ABaseMagazineWeapon* weapon;
+    SDK::ABaseMagazineWeapon* weapon;
     const SDK::AActor* officer;
     neoai::ammo::Count before;
 };
@@ -861,7 +862,10 @@ struct Reload {
 bool Reloading(void* context) {
     auto* reload = static_cast<Reload*>(context);
     const SDK::AActor* owner = reload->weapon->Owner;
-    if (!Rationed(owner)) return false;
+    if (!director::Changing() || !game::IsA(owner, SDK::ACyberneticCharacter::StaticClass())) return false;
+    // Another type than the gun holds can only come from what they carry, OfficerAmmo or not.
+    const bool changes = ammotypes::Prefer(reload->weapon) && g_police(owner);
+    if (!changes && !Rationed(owner)) return false;
     reload->officer = owner;
     reload->before = weapons::Ammo(reload->weapon);
     return true;
@@ -870,14 +874,14 @@ bool Reloading(void* context) {
 bool Reloaded(void* context) {
     const auto* reload = static_cast<const Reload*>(context);
     const neoai::ammo::Count now = weapons::Ammo(reload->weapon);
-    Log("reload: %s with %s: %d in the gun and %d carried, from %d and %d", game::Name(reload->officer).c_str(),
+    Log("reload: %s with %s: %d in the gun and %d carried, from %d and %d, %s", game::Name(reload->officer).c_str(),
         game::ClassName(reload->weapon).c_str(), now.loaded, now.total - now.loaded, reload->before.loaded,
-        reload->before.total - reload->before.loaded);
+        reload->before.total - reload->before.loaded, ammotypes::LoadedRow(reload->weapon).c_str());
     return true;
 }
 
 void NextLoad(void* weapon, NextLoadFn original, bool magazine) {
-    Reload reload{static_cast<const SDK::ABaseMagazineWeapon*>(weapon), nullptr, {}};
+    Reload reload{static_cast<SDK::ABaseMagazineWeapon*>(weapon), nullptr, {}};
     if (!Guard(&Reloading, &reload)) return original(weapon);
     std::uint8_t& keep = static_cast<std::uint8_t*>(weapon)[kTacticalReload];
     const std::uint8_t was = keep;
@@ -1002,6 +1006,7 @@ void InstallNativeHooks() {
              reinterpret_cast<void**>(&g_shouldReload), "ShouldReload");
         Hook(kStartReloadRva, kStartReloadBytes, reinterpret_cast<void*>(&StartReloadDetour),
              reinterpret_cast<void**>(&g_startReload), "the start of an AI's reload");
+        if (g_magazine && g_shell && g_startReload) ammotypes::InstallHooks();
     }
 
     if (Cfg().trace || Cfg().stage) {

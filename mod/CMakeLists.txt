@@ -63,6 +63,7 @@ add_library(NeoAI SHARED
     src/activities.cpp
     src/agents.cpp
     src/ambush.cpp
+    src/ammotypes.cpp
     src/body.cpp
     src/civilian.cpp
     src/config.cpp

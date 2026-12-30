@@ -337,6 +337,7 @@ void Load() {
     Read(L"Features", L"Ambush", c.ambush);
     Read(L"Features", L"Brace", c.brace);
     Read(L"Features", L"OfficerAmmo", c.officerAmmo);
+    Read(L"Features", L"AmmoTypes", c.ammoTypes);
     Read(L"Features", L"OfficerHealth", c.officerHealth);
     Read(L"Features", L"OfficerStuns", c.officerStuns);
     ReadRows(L"Breach", c.kickers, L"Kick");
@@ -380,6 +381,7 @@ void Load() {
     Read(L"Wounds", L"BattleRifleHand", c.limbs.hand);
     Read(L"Wounds", L"BattleRifleFoot", c.limbs.foot);
     Read(L"Officers", L"FallInSecures", c.fallInSecures);
+    Read(L"Officers", L"FollowAmmo", c.followAmmo);
     Read(L"Officers", L"FollowUps", c.followUps);
     Read(L"Officers", L"WaitForTeam", c.waitForTeam);
     Read(L"Officers", L"StackBehind", c.stackBehind);

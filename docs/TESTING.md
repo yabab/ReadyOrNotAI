@@ -73,6 +73,10 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   officer's gun from nowhere. To see it, press Home and watch an officer's `ammo` line through a
   reload, or set `Log=1` and look for `reload:` lines. With nothing left for the gun in hand
   they keep it, and in a fight the game has them draw the other one.
+* **Officers change ammunition with you** (`AmmoTypes`, `FollowAmmo`): give them two types in the
+  loadout, change yours in a quiet moment, and within a few seconds two at a time change their
+  magazines. Press Home: the `ammo` line ends in the type in the gun. The log's `ammo:` lines say who
+  follows and who carries none of it. `scripts\tests\ammo-types.ps1` checks it.
 * **Your own low ready** (`LowReadyByLength`): the mod sets each weapon you carry to be lowered
   within its own length of a wall: the muzzle and the game's 5 cm, further by whatever a silencer
   or barrel sticks out (a short barrel takes some off), a pistol by its length and 20 cm for the

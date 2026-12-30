@@ -45,6 +45,7 @@ struct Config {
     bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
     bool officerAmmo = true;      // officers' reloads use up what they carry
+    bool ammoTypes = true;        // AI go on loading the type of ammunition they have in the gun
     bool officerHealth = true;    // officers have a suspect's health
     bool officerStuns = true;     // what stops a suspect without killing stops officers too
 
@@ -92,6 +93,7 @@ struct Config {
 
     // [Officers] (docs/design.md, "SWAT officers").
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
+    bool followAmmo = true;        // you change the type of ammunition, they change to its like
     bool followUps = true;         // what follows from an order stays with whoever got it
     bool waitForTeam = true;       // a Move and Clear: nobody goes in until all ordered are stacked
     bool stackBehind = true;       // sent to a door where others stack, they take a free place

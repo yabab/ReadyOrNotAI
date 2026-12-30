@@ -95,6 +95,9 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
 // Something less than lethal is about to stop `character`: `stun` is the game's EStunType.
 // True when it is not to: drugged, they shrug off a single one.
 bool Stunned(const SDK::UObject* character, int stun);
+// `officer` is about to see to their gun: true when they are to put in a magazine of another type
+// (ammotypes.h).
+bool AmmoDue(const SDK::UObject* officer);
 // `character` speaks the line `key`.
 void Voice(const SDK::UObject* character, const SDK::FString& key);
 

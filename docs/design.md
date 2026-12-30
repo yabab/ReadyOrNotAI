@@ -737,6 +737,40 @@ for anything else.
 * Thrown grenades have no hit formula (§7c); cover penetration and armour are not considered.
 * The in-game checks listed at the end of `weapon-handling.md` are still to be done.
 
+## Ammunition types
+
+`[Features] AmmoTypes`, `[Officers] FollowAmmo`; `mod/src/ammotypes.cpp`, the engine-free part in
+`core/include/neoai/ammo.h`.
+
+Every magazine and shell has a type (`FMagazine::AmmoType`, a number in the weapon's own
+`AmmunitionTypes`), and damage, penetration and wounds go by the type of the round fired, whoever
+fires it. What the game leaves out is an AI's choice of what to load. A reload takes the fullest
+magazine of the gun's `DesiredAmmoType`, or of any type when there is none (`498DCB0`), and only
+the player ever sets that: an AI's stays 0, the gun's first type, so one with hollow points in the
+gun and both types on them reloaded with AP.
+
+* **An AI keeps to what is loaded.** Before a magazine or shell goes in, their gun asks for the
+  type already in it. Out of that, they take what there is and keep to that.
+* **Officers follow you.** When you change type, each officer changes to the like of it in every gun
+  they carry it for: the same row of the game's table, or else the same variety in that gun's
+  calibre (AP and slugs; hollow points and buckshot). A beanbag, pepperball or breaching round is
+  like nothing but itself. One who carries none of it keeps what they have, and the log says so.
+* **When.** 0.4 to 2.5 s after you, a draw for each; not within 3 s of a sign of a threat, with their
+  hands at a door, in a clear or arresting; and no more than half of those standing at once. In a
+  fight they fire off what is in the gun, and their next reload is the new type. A gun not in their
+  hands is changed when it next is. A magazine with rounds left is kept.
+* **A round in the chamber** keeps its type, as yours does. A full shotgun takes no shell, as yours
+  does not: the new type goes in from the first shot on.
+
+| RVA | what | why |
+| --- | --- | --- |
+| `4D62D10` | an officer sees to their gun (`USwatCombatActivity`, every tick) | start the change |
+| `4D52510` | the reload activity's tick | it gives up on a full gun: for the tick, the gun passes for one round short |
+| `49A62E0` `4A4C4B0` `4A4C3D0` | a magazine, shell, hopper goes in (hooked for `OfficerAmmo`) | set the type asked for |
+
+With `OfficerAmmo=0` a change of type still comes from the magazines they carry; every other reload
+is the game's free one, which keeps the type.
+
 ## SWAT orders
 
 `[Features] Orders`; `mod/src/orders.cpp`, the engine-free parts in `core/src/orders.cpp`. All of
@@ -765,8 +799,10 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
 * **Headings.** Every menu about one officer (their key, looking at them, at a door, and the
   TO GENERIC page of those) is headed `Codename: Name`, the name being the one the game puts over
   an officer's own menu. The team's menus have no member's name.
-* **A menu about one officer is yellow** (`[Orders] IndividualColour`, not the gold team's): their
-  lines and the two dividers, painted after the game. The game coloured it by the team picked, and
+* **A menu about one officer is yellow** (`[Orders] IndividualColour`, not the gold team's): its
+  heading, their lines and the two dividers, painted after the game. (The game colours the heading
+  only on the pages behind the first, `4CEB360`; the TO GENERIC page of an officer looked at is the
+  team's, and its heading has the page's colour.) The game coloured it by the team picked, and
   white whenever an officer, suspect or civilian was looked at, so it changed with the reticle.
   A team's menu keeps the game's colours.
 * **A submenu stays up.** While one is open the game's reticle trace passes through people, so one

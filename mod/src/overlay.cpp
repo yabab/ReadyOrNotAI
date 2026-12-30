@@ -7,6 +7,7 @@
 
 #include "body.h"
 #include "civilian.h"
+#include "ammotypes.h"
 #include "config.h"
 #include "game.h"
 #include "log.h"
@@ -168,7 +169,8 @@ std::string Describe(const Agent& agent, double now) {
     }
     const Gun gun = ReadGun(agent, now);
     if (gun.weapon) {
-        snprintf(line, sizeof line, "  ammo %d/%d +%d", gun.rounds, gun.profile.magazineCapacity, gun.spares);
+        snprintf(line, sizeof line, "  ammo %d/%d +%d %s", gun.rounds, gun.profile.magazineCapacity, gun.spares,
+                 ammotypes::LoadedRow(gun.weapon).c_str());
         text += line;
         WeaponLine(gun, line, sizeof line);
         text += line;

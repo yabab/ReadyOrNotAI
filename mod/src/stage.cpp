@@ -16,6 +16,7 @@
 
 #include "activities.h"
 #include "ambush.h"
+#include "ammotypes.h"
 #include "body.h"
 #include "civilian.h"
 #include "config.h"
@@ -428,6 +429,37 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
         return true;
     }
     return false;
+}
+
+// Gives the magazines of `weapon` the types listed ("0,1,1", numbers in the weapon's own list),
+// the one in the gun first; a shotgun's shells in the gun get the first of them too.
+void LoadTypes(SDK::ABaseMagazineWeapon* weapon, const std::string& list) {
+    using SetTypeFn = void(__fastcall*)(SDK::ABaseWeapon*, SDK::FName);
+    static const auto set = reinterpret_cast<SetTypeFn>(
+        Code(0x49DDB40, "48 89 54 24 10 4C 8B DC 53 57 48 81 EC F8 01 00 00", "SetAmmoType"));
+    std::vector<int> types;
+    for (const char* at = list.c_str(); *at;) {
+        char* end = nullptr;
+        types.push_back(static_cast<int>(std::strtol(at, &end, 10)));
+        if (end == at) return;
+        at = *end == ',' ? end + 1 : end;
+    }
+    for (const int type : types) {
+        if (type < 0 || type >= weapon->AmmunitionTypes.Num()) return;
+    }
+    if (types.empty() || !set) return;
+    std::size_t next = 1;
+    for (int i = 0; i < weapon->Magazines.Num(); ++i) {
+        const bool inGun = i == weapon->MagIndex;
+        const int type = inGun ? types[0] : types[std::min(next++, types.size() - 1)];
+        weapon->Magazines[i].AmmoType = static_cast<std::uint16_t>(type);
+    }
+    if (game::IsA(weapon, SDK::AShotgun::StaticClass())) {
+        auto& shells = static_cast<SDK::AShotgun*>(weapon)->Shells;
+        for (int i = 0; i < shells.Num(); ++i) shells[i] = types[0];
+    }
+    weapon->QueuedAmmoType = types[0];
+    set(weapon, weapon->AmmunitionTypes[types[0]]);
 }
 
 SDK::ABaseWeapon* Arm(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,
@@ -2084,6 +2116,25 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     set(weapon, weapon->AmmunitionTypes[at]);
                     Reply(c, "ok", "row=%s rows=%s", row.c_str(), rows.c_str());
                 }
+            }
+        } else if (c.verb == "loads") {
+            // Every gun who carries, its magazines by type and the type wanted. switch=ROW has the
+            // player change to that type as with the game's keys; mags=0,1,1 gives the magazines
+            // of the gun held those types, the one in the gun first; rounds=N leaves that one N.
+            SDK::ABaseMagazineWeapon* weapon = who ? who->actor->GetEquippedWeapon() : nullptr;
+            const std::string row = c.Text("switch"), mags = c.Text("mags");
+            if (!who || !game::IsAlive(weapon)) Reply(c, "fail", "no weapon");
+            else if (!row.empty() && (who->ai || !ammotypes::PlayerSwitch(
+                                                     static_cast<SDK::APlayerCharacter*>(who->actor), row))) {
+                Reply(c, "fail", "cannot change to %s", row.c_str());
+            } else {
+                if (!mags.empty()) LoadTypes(weapon, mags);
+                const int rounds = static_cast<int>(c.Number("rounds", -1));
+                if (rounds >= 0 && weapon->MagIndex >= 0 && weapon->MagIndex < weapon->Magazines.Num()) {
+                    weapon->Magazines[weapon->MagIndex].Ammo = static_cast<std::uint16_t>(rounds);
+                }
+                for (const std::string& line : ammotypes::Describe(*who)) Reply(c, "item", "%s", line.c_str());
+                Reply(c, "ok", "guns");
             }
         } else if (c.verb == "gun") {
             // The shells of who's shotgun, held or not, as the game stores them: in the gun, and
