@@ -14,8 +14,14 @@ namespace {
 using detail::Clamp;
 using detail::Clamp01;
 
-// Standard and Hard have numbers of their own; Casual has none.
-std::size_t Level(Difficulty difficulty) { return difficulty == Difficulty::Hard ? 1 : 0; }
+std::size_t Level(Difficulty difficulty) {
+    return static_cast<std::size_t>(std::clamp(static_cast<int>(difficulty), 0, 2));
+}
+
+float LogOdds(float chance) {
+    const float p = Clamp(chance, 0.001f, 0.999f);
+    return std::log(p / (1.0f - p));
+}
 
 }  // namespace
 
@@ -52,17 +58,32 @@ Difficulty DifficultyFromTag(std::string_view tag, bool* known) {
     return Difficulty::Standard;
 }
 
-float SurprisePenalty(Difficulty difficulty) {
-    if (difficulty == Difficulty::Casual) return 0;
-    return GetTuning().resolve.surprisePenalty[Level(difficulty)];
+float SurprisePenalty(Difficulty difficulty) { return GetTuning().resolve.surprisePenalty[Level(difficulty)]; }
+
+float WillPenalty(const Traits& traits) {
+    SurrenderInput caught;
+    caught.role = Role::Suspect;
+    caught.skill = Skill::Amateur;
+    caught.surprise = 1;
+    caught.visibleThreats = 1;
+    caught.aimedAt = true;
+    caught.penalty = SurprisePenalty(Difficulty::Hard);
+    return LogOdds(SurrenderChance(caught)) - LogOdds(traits.caughtOut);
+}
+
+void SetCharacter(DefianceInput& input, const Traits& traits) {
+    input.standsFirm = traits.standsFirm;
+    input.refusing = RowOf(traits.faction).refusing;
+    input.drugged = traits.drugged;
 }
 
 float DefianceChance(const DefianceInput& input) {
-    if (input.difficulty == Difficulty::Casual) return 0;
     const auto& r = GetTuning().resolve;
     const std::size_t level = Level(input.difficulty);
 
-    float chance = r.standFirm[level];
+    float chance = Clamp01(input.standsFirm);
+    if (input.drugged) chance += (1.0f - chance) * GetTuning().drugged.deaf;  // half of it does not get through
+    chance = Clamp01(chance * r.firm[level]);
     // Caught out, hurt or shaken, anyone folds more readily; with friends about, less.
     chance *= 1.0f - r.surpriseLoss * Clamp01(input.surprise);
     if (input.behind) chance *= r.behindKeeps;
@@ -73,7 +94,7 @@ float DefianceChance(const DefianceInput& input) {
     chance -= r.perOfficer * static_cast<float>(std::clamp(input.officers - 1, 0, 3));
     // Every time they have already stood firm wears them down: telling them again works.
     for (int i = 0; i < std::min(input.stood, 16); ++i) chance *= r.again[level];
-    return Clamp(chance, 0, 0.95f);
+    return Clamp(chance, 0, 0.98f);
 }
 
 Stand Confront(const DefianceInput& input, std::uint64_t seed) {
@@ -87,7 +108,17 @@ Stand Respond(const DefianceInput& input, std::uint64_t seed) {
     const std::uint64_t stream = static_cast<std::uint64_t>(std::max(input.stood, 0)) * 2;
     const auto& r = GetTuning().resolve;
     const std::size_t level = Level(input.difficulty);
-    std::array<float, 3> share = input.difficulty == Difficulty::Hard ? r.hardChoice : r.standardChoice;
+    std::array<float, 3> share = input.refusing;
+    if (input.drugged) {
+        // Too far gone to think of getting away.
+        const float kept = Clamp01(GetTuning().drugged.backsAway);
+        share[2] += share[1] * (1.0f - kept);
+        share[1] *= kept;
+    }
+    // On the softer difficulties fewer of them turn on you: those freeze instead.
+    const float fight = Clamp01(r.fight[level]);
+    share[0] += share[2] * (1.0f - fight);
+    share[2] *= fight;
     if (!input.canRetreat || input.behind) share[1] = 0;  // nowhere to go, or someone in the way
     if (!input.armed) share[2] = 0;
     const float total = share[0] + share[1] + share[2];

@@ -17,7 +17,7 @@ TEST(state, a_dynamic_entry_stresses_without_a_shot_fired) {
 }
 
 TEST(state, every_event_adds_stress_and_it_saturates) {
-    for (int e = 0; e <= static_cast<int>(StressEvent::Surprised); ++e) {
+    for (int e = 0; e <= static_cast<int>(StressEvent::Stunned); ++e) {
         const auto event = static_cast<StressEvent>(e);
         CHECK_OP(ApplyStress(0.3f, event, 0, Skill::Trained), >, 0.3f);
         float stress = 0;
@@ -71,19 +71,39 @@ TEST(state, morale) {
 }
 
 TEST(state, suppression) {
-    CHECK_OP(ApplySuppression(0, 500), ==, 0.0f);
-    CHECK_OP(ApplySuppression(0, 10), >, ApplySuppression(0, 200));
+    const Composure calm = ComposureOf(Skill::Trained);
+    CHECK_OP(ApplySuppression(0, 500, calm), ==, 0.0f);
+    CHECK_OP(ApplySuppression(0, 10, calm), >, ApplySuppression(0, 100, calm));
     float s = 0;
-    for (int i = 0; i < 10; ++i) s = ApplySuppression(s, 30);
+    for (int i = 0; i < 12; ++i) s = ApplySuppression(s, 30, calm);
     CHECK_OP(s, >, 0.9f);
-    CHECK_NEAR(DecaySuppression(s, 2), s / 2, 1e-5);
+    CHECK_NEAR(DecaySuppression(s, 2, calm), s / 2, 1e-5);
 }
 
-TEST(state, surprise_and_stress_slow_reactions) {
-    CHECK_OP(ReactionSeconds(1, 0, Skill::Trained), >, 2 * ReactionSeconds(0, 0, Skill::Trained));
-    CHECK_OP(ReactionSeconds(0, 1, Skill::Trained), >, ReactionSeconds(0, 0, Skill::Trained));
-    CHECK_OP(ReactionSeconds(0.5f, 0.5f, Skill::Untrained), >,
-             ReactionSeconds(0.5f, 0.5f, Skill::Elite));
+TEST(state, rounds_half_a_metre_off_put_the_skilled_down_later) {
+    const int wanted[] = {2, 3, 3, 4, 5};
+    for (int k = 0; k < 5; ++k) {
+        const Composure composure = ComposureOf(static_cast<Skill>(k));
+        float level = 0;
+        int rounds = 0;
+        while (level < GetTuning().movement.duckAt && rounds < 50) {
+            level = ApplySuppression(level, 50, composure);
+            ++rounds;
+        }
+        CHECK_OP(rounds, ==, wanted[k]);
+    }
+    // At two metres only the untrained and the amateurs feel them.
+    CHECK_OP(ApplySuppression(0, 200, ComposureOf(Skill::Amateur)), >, 0.0f);
+    CHECK_OP(ApplySuppression(0, 200, ComposureOf(Skill::Trained)), ==, 0.0f);
+}
+
+TEST(state, a_gun_on_them_wears_on_them) {
+    CHECK_OP(AimedAtStress(0.2f, 0, Skill::Trained), ==, 0.2f);
+    CHECK_OP(AimedAtStress(0, 1, Skill::Untrained), >, AimedAtStress(0, 1, Skill::Elite));
+    CHECK_NEAR(AimedAtStress(0, 1, Skill::Trained), 0.12f, 0.02f);
+    float stepped = 0;
+    for (int i = 0; i < 600; ++i) stepped = AimedAtStress(stepped, 1 / 60.0f, Skill::Trained);
+    CHECK_NEAR(stepped, AimedAtStress(0, 10, Skill::Trained), 1e-3);
 }
 
 TEST(state, ammunition_is_counted_by_the_magazine) {

@@ -42,7 +42,13 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("accuracy", "recoil_shot_cap", a.recoilShotCap, 0, 1000);
     one("accuracy", "tracking_lag_seconds", a.trackingLagSeconds, 0, 5);
     one("accuracy", "pellet_spread_degrees", a.pelletSpreadDegrees, 0.5f, 45);
-    many("accuracy", "skill_aim_multiplier", a.skillAimMultiplier, 0.05f, 20);
+    many("accuracy", "aim_error_low", a.aimErrorLow, 0.05f, 20);
+    many("accuracy", "aim_error_high", a.aimErrorHigh, 0.05f, 20);
+    many("accuracy", "trail", a.trail, 0, 20);
+    many("accuracy", "swing", a.swing, 0.05f, 20);
+    one("accuracy", "torso_factor", a.torsoFactor, 1, 20);
+    one("accuracy", "head_degrees", a.headDegrees, 0, 45);
+    one("accuracy", "limb_degrees", a.limbDegrees, 0, 45);
     one("accuracy", "free_aim_share", a.freeAimShare, 0, 10);
     one("accuracy", "free_aim_rest", a.freeAimRest, 0, 1);
     one("accuracy", "free_aim_rate", a.freeAimRate, 0.01f, 1000);
@@ -51,6 +57,14 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("accuracy", "zoom_exponent", a.zoomExponent, 0, 2);
     one("accuracy", "wall_factor", a.wallFactor, 0, 100);
     one("accuracy", "wall_margin", a.wallMargin, 0, 1000);
+
+    auto& aim = t.aim;
+    many("aim", "build_seconds", aim.buildSeconds, 0.01f, 600);
+    one("aim", "slow_speed", aim.slowSpeed, 1, 100000);
+    one("aim", "forget_seconds", aim.forgetSeconds, 0.01f, 600);
+    many("aim", "keep", aim.keep, 0, 1);
+    many("aim", "best_shot", aim.bestShot, 0, 1);
+    many("aim", "head_instead", aim.headInstead, 0, 1);
 
     auto& h = t.handling;
     one("handling", "weight_to_kg", h.weightToKg, 0.000001f, kBig);
@@ -165,6 +179,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("stress", "door_breached", st.doorBreached, 0, kBig);
     many("stress", "ally_down", st.allyDown, 0, kBig);
     many("stress", "surprised", st.surprised, 0, kBig);
+    many("stress", "stunned", st.stunned, 0, kBig);
+    one("stress", "aimed_at_per_second", st.aimedAtPerSecond, 0, 10);
     many("stress", "susceptibility", st.susceptibility, 0, 100);
     many("stress", "half_life_seconds", st.halfLifeSeconds, 0.01f, kBig);
 
@@ -190,14 +206,76 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("company", "forget_seconds", co.forgetSeconds, 0, kBig);
 
     auto& su = t.suppression;
-    one("suppression", "radius", su.radius, 1, kBig);
+    many("suppression", "radius", su.radius, 1, kBig);
     one("suppression", "gain", su.gain, 0, 1);
-    one("suppression", "half_life_seconds", su.halfLifeSeconds, 0.01f, kBig);
+    many("suppression", "build", su.build, 0, 100);
+    many("suppression", "half_life_seconds", su.halfLifeSeconds, 0.01f, kBig);
+    one("suppression", "own_side_ahead_cm", su.ownSideAheadCm, 0, 100000);
+    one("suppression", "notice_cm", su.noticeCm, 0, 100000);
 
     auto& r = t.reaction;
-    many("reaction", "base_seconds", r.baseSeconds, 0, 60);
+    many("reaction", "low_seconds", r.low, 0, 60);
+    many("reaction", "high_seconds", r.high, 0, 60);
+    many("reaction", "difficulty", r.difficulty, 0, 100);
     one("reaction", "surprise_factor", r.surpriseFactor, 0, 100);
     one("reaction", "stress_factor", r.stressFactor, 0, 100);
+    one("reaction", "barely_visible", r.barelyVisible, 1, 100);
+    one("reaction", "barely_shown", r.barelyShown, 0, 1);
+    one("reaction", "plainly_shown", r.plainlyShown, 0, 1);
+    one("reaction", "ready", r.ready, 0, 1);
+    one("reaction", "floor_seconds", r.floorSeconds, 0, 10);
+    many("reaction", "raise_seconds", r.raiseSeconds, 0, 10);
+    one("reaction", "forget_seconds", r.forgetSeconds, 0.5f, 120);
+
+    auto& dg = t.dodge;
+    many("dodge", "chance", dg.chance, 0, 1);
+    many("dodge", "pause_low_seconds", dg.pauseLow, 0, 600);
+    many("dodge", "pause_high_seconds", dg.pauseHigh, 0, 600);
+    many("dodge", "difficulty", dg.difficulty, 0, 100);
+    one("dodge", "decent_shot", dg.decentShot, 0, 1);
+    one("dodge", "gun_on_degrees", dg.gunOnDegrees, 0.1f, 90);
+    one("dodge", "step_cm", dg.stepCm, 20, 1000);
+
+    one("traits", "spread", t.traits.spread, 0, 1);
+
+    auto faction = [&](const char* name, Tuning::FactionRow& row) {
+        const std::string prefix = name;
+        // Suspects of a level NeoAI does not know get theirs from [Skills].
+        if (&row != &t.factions.unlisted) many("factions", (prefix + "_skill").c_str(), row.skill, 0, 1000);
+        one("factions", (prefix + "_drugged").c_str(), row.drugged, 0, 100);
+        many("factions", (prefix + "_will").c_str(), row.will, 0, 1000);
+        many("factions", (prefix + "_friend_falls").c_str(), row.friendFalls, 0, 1000);
+        many("factions", (prefix + "_refusing").c_str(), row.refusing, 0, 1000);
+    };
+    auto& fa = t.factions;
+    faction("unlisted", fa.unlisted);
+    faction("none", fa.none);
+    faction("meth", fa.meth);
+    faction("young", fa.young);
+    faction("cultists", fa.cultists);
+    faction("eco", fa.eco);
+    faction("thugs", fa.thugs);
+    faction("bikers", fa.bikers);
+    faction("mobsters", fa.mobsters);
+    faction("pirates", fa.pirates);
+    faction("cartel", fa.cartel);
+    faction("terrorists", fa.terrorists);
+    faction("security", fa.security);
+    faction("veterans", fa.veterans);
+    faction("mlo", fa.mlo);
+    many("factions", "officers", fa.officers, 0, 1000);
+
+    auto& dr = t.drugged;
+    one("drugged", "swing", dr.swing, 1, 100);
+    one("drugged", "aim_stress", dr.aimStress, 0, 1);
+    one("drugged", "shrug", dr.shrug, 0, 1);
+    one("drugged", "shrug_seconds", dr.shrugSeconds, 0, 600);
+    one("drugged", "deaf", dr.deaf, 0, 1);
+    one("drugged", "backs_away", dr.backsAway, 0, 1);
+    one("drugged", "rush", dr.rush, 0, 1);
+    one("drugged", "rush_seconds", dr.rushSeconds, 0, 600);
+    one("drugged", "blind_fire", dr.blindFire, 0, 1);
+    one("drugged", "blind_rounds", dr.blindRounds, 1, 40);
 
     auto& g = t.surrender;
     many("surrender", "suspect_base", g.suspectBase, -100, 100);
@@ -214,11 +292,15 @@ void ForEachField(Tuning& t, Visit&& visit) {
 
     auto& rs = t.resolve;
     many("resolve", "surprise_penalty", rs.surprisePenalty, 0, 100);
-    many("resolve", "stand_firm", rs.standFirm, 0, 1);
+    many("resolve", "firm_low", rs.firmLow, 0, 1);
+    many("resolve", "firm_high", rs.firmHigh, 0, 1);
+    many("resolve", "caught_low", rs.caughtLow, 0.001f, 0.999f);
+    many("resolve", "caught_high", rs.caughtHigh, 0.001f, 0.999f);
+    many("resolve", "firm", rs.firm, 0, 10);
+    many("resolve", "fight", rs.fight, 0, 10);
     many("resolve", "hold_seconds", rs.holdSeconds, 0, 600);
     many("resolve", "again", rs.again, 0, 1);
-    many("resolve", "standard_choice", rs.standardChoice, 0, 100);
-    many("resolve", "hard_choice", rs.hardChoice, 0, 100);
+    one("resolve", "rally", rs.rally, 0, 1);
     one("resolve", "surprise_loss", rs.surpriseLoss, 0, 1);
     one("resolve", "behind_keeps", rs.behindKeeps, 0, 1);
     one("resolve", "wound_loss", rs.woundLoss, 0, 1);
@@ -259,6 +341,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("melee", "sigma_side_cm", me.sigmaSideCm, 0.1f, 200);
     one("melee", "motion_uncertainty", me.motionUncertainty, 0, 5);
     one("melee", "min_chance", me.minChance, 0, 1);
+    many("melee", "discipline", me.discipline, -1, 1);
     one("melee", "injury_misjudge", me.injuryMisjudge, 0, 10);
 
     auto& k = t.peek;
@@ -429,18 +512,11 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("brace", "quiet_seconds", br.quietSeconds, 1, 3600);
     one("brace", "hold_seconds", br.holdSeconds, 1, 600);
 
-    auto& tr = t.trigger;
     auto& roe = t.roe;
     one("roe", "gun_on_degrees", roe.gunOnDegrees, 1, 90);
     one("roe", "force_seconds", roe.forceSeconds, 0, 60);
     one("roe", "threat_lasts_seconds", roe.threatLasts, 0, 60);
     one("roe", "shout_seconds", roe.shoutSeconds, 0, 60);
-    one("trigger", "quick_min_seconds", tr.quickMin, 0, 60);
-    one("trigger", "quick_max_seconds", tr.quickMax, 0, 60);
-    one("trigger", "slow_share", tr.slowShare, 0, 1);
-    one("trigger", "slow_max_seconds", tr.slowMax, 0, 60);
-    many("trigger", "longest_seconds", tr.longest, 0, 60);
-    one("trigger", "forget_seconds", tr.forgetSeconds, 0.5f, 120);
 }
 
 std::string_view Trim(std::string_view text) {

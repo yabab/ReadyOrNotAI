@@ -137,7 +137,7 @@ float MinMeleeChance(const MeleeAttacker& attacker) {
     const auto& t = GetTuning();
     const std::size_t i = detail::Index(attacker.skill);
     // The temper that governs the trigger governs the fist.
-    return Clamp01((t.melee.minChance + t.fire.discipline[i]) *
+    return Clamp01((t.melee.minChance + t.melee.discipline[i]) *
                    (1.0f - t.fire.panic[i] * Clamp01(attacker.stress)));
 }
 

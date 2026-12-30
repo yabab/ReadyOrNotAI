@@ -177,6 +177,10 @@ struct WeaponData {
 // gun is read, so that a tuning reload takes effect.
 WeaponProfile BuildWeaponProfile(const WeaponData& data, const WeaponProfile& fallback);
 
+// What an attack is aimed at: the best shot there is, or, by choice or bad habit, the head or
+// a limb instead (when one shows).
+enum class AimChoice { Best, Head, Limb };
+
 struct ShooterState {
     Stance stance = Stance::Standing;
     Lean lean = Lean::None;
@@ -209,7 +213,26 @@ struct ShooterState {
     // Peeks only to see, not to shoot (a civilian): ChoosePeek then asks for a glimpse at
     // the least exposure, loaded or not.
     bool lookOnly = false;
+
+    // This one's own share of what their skill level gives (neoai/character.h); 0: the middle
+    // of it.
+    float aimError = 0;                 // x the error of the hands and of moving
+    float trail = 0;                    // x how far the sights trail a target moving across
+    float swing = 0;                    // x the time to turn the weapon and to settle after
+
+    // Aim built up on this target (neoai/engage.h), 0..1. What the part aimed at adds to the
+    // error is gone once it is full.
+    float aimBuilt = 1;
+    int builtOn = -1;                   // the BodyPart it was built on, -1: whatever is aimed at
+    float builtKept = 1;                // share of it that goes along to another part
+    AimChoice choice = AimChoice::Best;
+    int holdPart = -1;                  // the BodyPart this attack is already on: it stays there while that shows
+    // Drugged: decides to fire as an untrained and wholly stressed one does. Aims as they are.
+    bool reckless = false;
 };
+// Whose judgement and nerves decide to fire: their own, unless they are reckless.
+Skill FiringSkill(const ShooterState& shooter);
+float FiringStress(const ShooterState& shooter);
 
 // ---- What can be seen of a body ----------------------------------------------
 
@@ -281,12 +304,14 @@ std::uint64_t BeliefSeed(std::uint64_t shooter);
 // Standard deviation, in degrees per axis, of where this shooter's next shot goes.
 // TrueHitChance is computed from this spread, so AI shots must be scattered by it
 // for the odds to be true. (Pellet scatter is separate and not included.) Recoil that
-// is still uncorrected is an offset on top: SampleStringShot includes it.
+// is still uncorrected is an offset on top: SampleStringShot includes it. It is that of the
+// part SolveAim picks.
 float AimErrorDegrees(const ShooterState& shooter, const TargetView& target);
 // For somebody who lays their own sights (the player), whose crosshair the game honours: what
-// stress, injury and posture add to their error, as a standard deviation per axis in degrees.
-// It is what turns a steady pair of hands into what the model gives an AI's in the same state.
-// Nothing when they are calm, unhurt and upright; crouching takes some of the rest off.
+// stress, injury, rounds passing close and posture add to their error, as a standard deviation
+// per axis in degrees. It is what turns a steady pair of hands, whoever's, into what the model
+// gives them in the same state. Nothing when they are calm, unhurt and upright; crouching
+// takes some of the rest off.
 float PlayerPenaltyDegrees(const ShooterState& shooter);
 // The spread the game itself adds to an AI's bullet (FirstShotSpread x (weapon +
 // ammunition + movement spread), every round), as a standard deviation per axis. 0 for
@@ -497,12 +522,14 @@ private:
 
 enum class StressEvent {
     ShoutedAt, ScreamNearby, GunshotNearby, ShotAt, Wounded,
-    FlashbangNearby, StingerOrGas, DoorBreached, AllyDown, Surprised
+    FlashbangNearby, StingerOrGas, DoorBreached, AllyDown, Surprised, Stunned
 };
 
 // `distance` in cm from the source. Returns the new level, 0..1.
 float ApplyStress(float current, StressEvent event, float distance, Skill skill);
 float DecayStress(float current, float seconds, Skill skill);
+// For every moment a gun of the other side is on them and they can see it.
+float AimedAtStress(float current, float seconds, Skill skill);
 
 // ---- Morale, suppression, reaction -------------------------------------------
 
@@ -514,12 +541,16 @@ enum class MoraleEvent {
 float ApplyMorale(float current, MoraleEvent event, Skill skill);
 float RecoverMorale(float current, float seconds);
 
+// How rounds passing close tell on one character (neoai/character.h).
+struct Composure {
+    float reachCm = 170;                // rounds passing further off do nothing
+    float build = 1;                    // x what a round adds
+    float halfLife = 2;                 // s for half of it to wear off
+};
+Composure ComposureOf(Skill skill);     // the middle of what that level gives
 // `missDistance`: how close (cm) an incoming round passed. Returns the new level, 0..1.
-float ApplySuppression(float current, float missDistance);
-float DecaySuppression(float current, float seconds);
-
-// Delay between noticing a threat and being able to act on it.
-float ReactionSeconds(float surprise, float stress, Skill skill);
+float ApplySuppression(float current, float missDistance, const Composure& composure);
+float DecaySuppression(float current, float seconds, const Composure& composure);
 
 // ---- Company -----------------------------------------------------------------
 // Others of one's own side, close by or known to be near, take the edge off while the police

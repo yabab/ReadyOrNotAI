@@ -25,8 +25,8 @@ struct Odds {
 // The odds against `outline`, aiming where `aim` says, for every length up to `length`.
 Odds Evaluate(const detail::Silhouette& outline, const AimSolution& aim, const ShooterState& shooter,
               const TargetView& target, int length) {
-    const std::vector<detail::Round> rounds = detail::StringRounds(shooter, target, length);
-    const detail::AimError error = detail::SplitAimError(shooter, target);
+    const std::vector<detail::Round> rounds = detail::StringRounds(shooter, target, length, aim.part);
+    const detail::AimError error = detail::SplitAimError(shooter, target, aim.part);
     const int pellets = detail::Pellets(shooter.weapon);
 
     Odds odds;
@@ -89,7 +89,7 @@ std::vector<Candidate> Candidates(const ShooterState& shooter) {
     const int burst = std::min(std::max(weapon.burstCount, 2), loaded);
     if (modes & kBurstFire) out.push_back({FireMode::Burst, burst});
     if (modes & kAutoFire) {
-        const int most = std::min(static_cast<int>(v.maxAutoRounds[detail::Index(shooter.skill)]), loaded);
+        const int most = std::min(static_cast<int>(v.maxAutoRounds[detail::Index(FiringSkill(shooter))]), loaded);
         for (const int rounds : kAutoLengths) {
             if (rounds > most) break;
             // A burst setting does the same job with less to get wrong.
@@ -139,7 +139,7 @@ FirePlan PlanFire(const FireInput& input) {
     const auto& v = t.modes;
     const ShooterState& shooter = input.shooter;
     const TargetView& target = input.target;
-    const std::size_t skill = detail::Index(shooter.skill);
+    const std::size_t skill = detail::Index(FiringSkill(shooter));
 
     FirePlan plan;
     const std::vector<Candidate> candidates = Candidates(shooter);
@@ -178,7 +178,7 @@ FirePlan PlanFire(const FireInput& input) {
     const float ammo = Clamp01(total / (static_cast<float>(capacity) * (1.0f + t.fire.comfortableSpares)));
     const float far = Clamp(target.distance, 0, 1000000) / v.sprayReach[skill];
     const float price = v.roundPrice * (1.0f + v.scarcityPrice * (1.0f - ammo)) * (1.0f + far * far * far * far) *
-                        (1.0f - t.fire.panic[skill] * Clamp01(shooter.stress));
+                        (1.0f - t.fire.panic[skill] * FiringStress(shooter));
 
     const int shortest = plan.rounds;
     const float base = perceived(shortest);

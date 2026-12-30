@@ -1,13 +1,14 @@
-// How hard a suspect is to talk down, by the difficulty the player chose: whether they stand
-// firm when told to give up, and what they do about it instead. CASUAL is left exactly as the
-// game and NeoAI otherwise play it; STANDARD and HARD suspects hesitate, back away or turn on
-// the officer, HARD much more often. Engine-free and deterministic; the numbers are under
-// [resolve] in the tuning.
+// How hard a suspect is to talk down: whether they stand firm when told to give up, and what
+// they do about it instead. Both go by the will to fight they drew and the faction they are of
+// (neoai/character.h); the difficulty the player chose makes them softer below HARD.
+// Engine-free and deterministic; the numbers are under [resolve] and [factions] in the tuning.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
+#include "neoai/character.h"
 #include "neoai/core.h"
 
 namespace neoai {
@@ -34,12 +35,22 @@ struct DefianceInput {
     int officers = 1;            // of the police in view
     int friends = 0;             // of their own side with them
     int stood = 0;               // times they have already stood firm
-};
 
-// The chance this suspect does not give in to being told to. 0 on Casual.
+    // Who they are: SetCharacter fills these in.
+    float standsFirm = 0.75f;    // HARD's chance that they ignore a first shout
+    std::array<float, 3> refusing{30, 35, 35};  // stalls, backs away, turns on you
+    bool drugged = false;
+};
+void SetCharacter(DefianceInput& input, const Traits& traits);
+
+// The chance this suspect does not give in to being told to.
 float DefianceChance(const DefianceInput& input);
-// The odds NeoAI's surprise surrender loses, in log-odds: 0 on Casual.
+// The odds NeoAI's surprise surrender loses on a difficulty, in log-odds: 0 on Casual.
 float SurprisePenalty(Difficulty difficulty);
+// The odds it loses, or gains, by their will to fight. Goes on top of the other. An amateur
+// caught out by one officer with a gun on them then gives up, on HARD, as often as
+// Traits::caughtOut says.
+float WillPenalty(const Traits& traits);
 
 struct Stand {
     Defiance what = Defiance::Yield;

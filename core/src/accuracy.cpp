@@ -64,13 +64,45 @@ int RecentShots(const ShooterState& shooter) {
     return std::clamp(shooter.recentShots, 0, static_cast<int>(GetTuning().accuracy.recoilShotCap));
 }
 
-// The wobble of the hands that hold it.
+// The wobble of a steady pair of hands that hold it, whoever's.
 float HandError(const ShooterState& shooter) {
     const auto& a = GetTuning().accuracy;
     const WeaponHandling& handling = shooter.weapon.handling;
-    const float hand = a.handErrorDegrees * a.skillAimMultiplier[Index(shooter.skill)] *
-                       Clamp(handling.holdFactor, 0.1f, 10);
+    const float hand = a.handErrorDegrees * Clamp(handling.holdFactor, 0.1f, 10);
     return hand * Sighted(shooter, a.handAdsMultiplier / std::pow(Clamp(handling.adsZoom, 1, 20), a.zoomExponent));
+}
+
+// This shooter's own share of what their level gives, or the middle of it.
+float OwnError(const ShooterState& shooter) {
+    if (shooter.aimError > 0) return Clamp(shooter.aimError, 0.01f, 100);
+    const auto& a = GetTuning().accuracy;
+    return (a.aimErrorLow[Index(shooter.skill)] + a.aimErrorHigh[Index(shooter.skill)]) / 2;
+}
+float OwnTrail(const ShooterState& shooter) {
+    return shooter.trail > 0 ? Clamp(shooter.trail, 0, 100) : GetTuning().accuracy.trail[Index(shooter.skill)];
+}
+float OwnSwing(const ShooterState& shooter) {
+    return shooter.swing > 0 ? Clamp(shooter.swing, 0.01f, 100) : GetTuning().accuracy.swing[Index(shooter.skill)];
+}
+
+// The aim built up on `part`, 0..1.
+float BuiltOn(const ShooterState& shooter, int part) {
+    const float built = Clamp01(shooter.aimBuilt);
+    return shooter.builtOn < 0 || part < 0 || part == shooter.builtOn ? built : built * Clamp01(shooter.builtKept);
+}
+
+bool IsHead(int part) { return part == static_cast<int>(BodyPart::Head); }
+// Arms and legs. -1, the plain silhouette, is a body.
+bool IsLimb(int part) { return part >= static_cast<int>(BodyPart::LeftArm); }
+
+// What aiming at that part makes of the shooter's own error until aim has built on it.
+float OnPart(const ShooterState& shooter, int part, float sigma) {
+    const auto& a = GetTuning().accuracy;
+    const float missing = 1.0f - BuiltOn(shooter, part);
+    if (missing <= 0) return sigma;
+    if (IsHead(part)) return std::hypot(sigma, a.headDegrees * missing);
+    if (IsLimb(part)) return std::hypot(sigma, a.limbDegrees * missing);
+    return sigma * (1.0f + (a.torsoFactor - 1.0f) * missing);
 }
 
 // What their state multiplies that by.
@@ -254,7 +286,13 @@ Scatter Combined(const AimError& error) {
             error.weapon.evenY};
 }
 
-AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
+int PartAimedAt(const ShooterState& shooter, const TargetView& target) {
+    // With the aim fully built it makes no difference which.
+    if (Clamp01(shooter.aimBuilt) * Clamp01(shooter.builtOn < 0 ? 1.0f : shooter.builtKept) >= 1) return shooter.holdPart;
+    return SolveAim(shooter, target).part;
+}
+
+AimError SplitAimError(const ShooterState& shooter, const TargetView& target, int part) {
     const auto& t = GetTuning();
     const auto& a = t.accuracy;
     const WeaponProfile& weapon = shooter.weapon;
@@ -262,7 +300,8 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
 
     const float swing = SwingSeconds(shooter, shooter.acquireDegrees);
     const float onTarget = Clamp(shooter.secondsOnTarget, 0, 1000);
-    const float settled = std::max(onTarget - swing, 0.0f);  // since the weapon arrived
+    // Since the weapon arrived, by the shooter's own clock: the practised settle sooner.
+    const float settled = std::max(onTarget - swing, 0.0f) / OwnSwing(shooter);
     const float turnRate = Clamp(std::fabs(shooter.turnRate), 0, 1000);
 
     // The hands: wobble, a weapon floating off the view, a weapon bouncing with each step.
@@ -286,8 +325,8 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
                                      handling.strafeDegrees / std::max(t.handling.strafeDegrees, 0.01f))
                            : 1.0f;
     const float moving = Clamp(weapon.movingDegrees, 0, 45) * Clamp(heft, 0.9f, 1.1f) * running *
-                         a.skillAimMultiplier[Index(shooter.skill)] * Sighted(shooter, a.swayAdsMultiplier);
-    float sigma = std::sqrt(hand * hand + floating * floating + moving * moving);
+                         Sighted(shooter, a.swayAdsMultiplier);
+    float sigma = std::sqrt(hand * hand + floating * floating + moving * moving) * OwnError(shooter);
     sigma *= StateFactor(shooter);
     sigma *= 1.0f + a.suppressionFactor * Clamp01(shooter.suppression);
     sigma *= 1.0f + a.impairmentFactor * Clamp01(shooter.impairment);
@@ -300,13 +339,15 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
         const float wanted = handling.reachCm + a.wallMargin;
         if (shooter.clearanceCm < wanted) sigma *= 1.0f + a.wallFactor * (1.0f - shooter.clearanceCm / wanted);
     }
+    sigma = OnPart(shooter, part, sigma);
 
     // Tracking error: the sights trail a target that is moving across them, and a heavy
     // weapon trails the shooter's own turning.
     const float distance = Clamp(target.distance, kMinDistance, 1000000);
     const float across = Clamp(std::fabs(target.speedAcross), 0, 3000);
     const float lag = Clamp(handling.lagSeconds, 0, 1);
-    const float tracking = std::atan(across * (a.trackingLagSeconds + lag) / distance) * kDegreesPerRadian;
+    const float behind = across * (a.trackingLagSeconds + lag) * OwnTrail(shooter) * OwnError(shooter);  // cm
+    const float tracking = std::atan(behind / distance) * kDegreesPerRadian;
     const float turning = turnRate * lag;
 
     // The weapon has not arrived yet.
@@ -332,12 +373,12 @@ AimError SplitAimError(const ShooterState& shooter, const TargetView& target) {
     return error;
 }
 
-std::vector<Round> StringRounds(const ShooterState& shooter, const TargetView& target, int rounds) {
+std::vector<Round> StringRounds(const ShooterState& shooter, const TargetView& target, int rounds, int part) {
     const auto& t = GetTuning();
     const WeaponHandling& handling = shooter.weapon.handling;
     const int n = std::clamp(rounds, 1, kMaxString);
 
-    const AimError error = SplitAimError(shooter, target);
+    const AimError error = SplitAimError(shooter, target, part);
     const float common = CommonError(error);
     const float own = std::sqrt(std::max(error.human * error.human - common * common, 0.0f));
 
@@ -534,7 +575,7 @@ using detail::kDegreesPerRadian;
 float SwingSeconds(const ShooterState& shooter, float degrees) {
     const float angle = Clamp(std::fabs(degrees), 0, 180);
     // A big swing is not proportionally slower: most of the time is starting and stopping.
-    return Clamp(shooter.weapon.handling.swingSeconds, 0, 10) * std::sqrt(angle / 90.0f);
+    return Clamp(shooter.weapon.handling.swingSeconds, 0, 10) * std::sqrt(angle / 90.0f) * detail::OwnSwing(shooter);
 }
 
 bool WeaponBlocked(const ShooterState& shooter) {
@@ -560,7 +601,7 @@ float VisibleShare(const TargetView& target) {
 }
 
 float AimErrorDegrees(const ShooterState& shooter, const TargetView& target) {
-    const detail::AimError e = detail::SplitAimError(shooter, target);
+    const detail::AimError e = detail::SplitAimError(shooter, target, detail::PartAimedAt(shooter, target));
     float variance = e.human * e.human;
     if (detail::Pellets(shooter.weapon) == 1) {
         const detail::Scatter& w = e.weapon;
@@ -570,7 +611,8 @@ float AimErrorDegrees(const ShooterState& shooter, const TargetView& target) {
 }
 
 float PlayerPenaltyDegrees(const ShooterState& shooter) {
-    const float factor = detail::StateFactor(shooter);
+    const float factor = detail::StateFactor(shooter) *
+                         (1.0f + GetTuning().accuracy.suppressionFactor * Clamp01(shooter.suppression));
     return factor > 1.0f ? detail::HandError(shooter) * std::sqrt(factor * factor - 1.0f) : 0.0f;
 }
 
@@ -609,8 +651,9 @@ namespace {
 AimOffset StringShot(const ShooterState& shooter, const TargetView& target, int round,
                      std::uint64_t stringSeed, bool addedOnly) {
     const int index = std::clamp(round, 0, detail::kMaxString - 1);
-    const detail::Round shot = detail::StringRounds(shooter, target, index + 1).back();
-    const float common = detail::CommonError(detail::SplitAimError(shooter, target));
+    const int part = detail::PartAimedAt(shooter, target);
+    const detail::Round shot = detail::StringRounds(shooter, target, index + 1, part).back();
+    const float common = detail::CommonError(detail::SplitAimError(shooter, target, part));
     const std::uint64_t seed = MixSeed(stringSeed, 1 + static_cast<std::uint64_t>(index));
 
     const AimOffset shared = SampleAimError(common, MixSeed(stringSeed, 0x73747267));
@@ -655,16 +698,48 @@ AimSolution SolveAim(const ShooterState& shooter, const TargetView& target) {
     const detail::Silhouette outline = detail::Outline(target, distance);
     if (outline.solid == 0) return aim;
 
-    const detail::AimError error = detail::SplitAimError(shooter, target);
-    const detail::Scatter whole = detail::Combined(error);
+    // Aim that has not been built yet makes some parts harder than others, so the error goes
+    // with the part. Worked out once for each that comes up.
+    std::array<detail::AimError, kBodyParts + 1> errors;
+    std::array<bool, kBodyParts + 1> known{};
+    auto errorAt = [&](int part) -> const detail::AimError& {
+        const std::size_t slot = static_cast<std::size_t>(std::clamp(part + 1, 0, kBodyParts));
+        if (!known[slot]) errors[slot] = detail::SplitAimError(shooter, target, part);
+        known[slot] = true;
+        return errors[slot];
+    };
+
+    // What this attack may be aimed at: the part it is already on, or the one kind of part
+    // they have set their mind on, as long as any of it shows.
+    auto showing = [&](auto&& wanted) {
+        for (int i = 0; i < outline.solid; ++i) {
+            if (wanted(outline.rects[static_cast<std::size_t>(i)].part)) return true;
+        }
+        return false;
+    };
+    auto held = [&](int part) { return shooter.holdPart >= 0 && part == shooter.holdPart; };
+    const bool holding = showing(held);
+    const bool head = !holding && shooter.choice == AimChoice::Head && showing(detail::IsHead);
+    const bool limb = !holding && shooter.choice == AimChoice::Limb && showing(detail::IsLimb);
+    auto allowed = [&](int part) {
+        if (holding) return held(part);
+        if (head) return detail::IsHead(part);
+        return !limb || detail::IsLimb(part);
+    };
 
     // Candidate points: the middle of each visible part and, between two of them, the
     // halfway point if that is not on whatever hides the rest. The choice is about where
     // the shooter means to hit; recoil they have not noticed does not enter into it.
+    //
+    // With the trunk in view the other parts are weighed as if they were no easier to aim at:
+    // a chest does not become the worse mark by having an arm beside it.
+    const bool trunk = showing([](int part) { return !detail::IsHead(part) && !detail::IsLimb(part); });
     float x = 0, y = 0;
     double best = -1;
     auto consider = [&](float cx, float cy, int part) {
-        const double chance = detail::ChanceAt(outline, cx, cy, whole);
+        detail::AimError error = errorAt(part);
+        if (trunk) error.human = std::max(error.human, errorAt(static_cast<int>(BodyPart::Torso)).human);
+        const double chance = detail::ChanceAt(outline, cx, cy, detail::Combined(error));
         if (chance > best + 1e-5) {
             best = chance;
             x = cx;
@@ -674,9 +749,9 @@ AimSolution SolveAim(const ShooterState& shooter, const TargetView& target) {
     };
     for (int i = 0; i < outline.solid; ++i) {
         const detail::Rect& r = outline.rects[static_cast<std::size_t>(i)];
-        consider(r.x, r.y, r.part);
+        if (allowed(r.part)) consider(r.x, r.y, r.part);
     }
-    for (int i = 0; i < outline.solid; ++i) {
+    for (int i = 0; i < outline.solid && !holding && !head && !limb; ++i) {
         for (int j = i + 1; j < outline.solid; ++j) {
             const detail::Rect& p = outline.rects[static_cast<std::size_t>(i)];
             const detail::Rect& q = outline.rects[static_cast<std::size_t>(j)];
@@ -690,6 +765,7 @@ AimSolution SolveAim(const ShooterState& shooter, const TargetView& target) {
         }
     }
 
+    const detail::AimError& error = errorAt(aim.part);
     if (detail::Pellets(shooter.weapon) > 1) {
         // Where the shot as a whole is pointed is uncertain; each pellet then scatters
         // independently around it.
@@ -701,7 +777,7 @@ AimSolution SolveAim(const ShooterState& shooter, const TargetView& target) {
     } else {
         // One projectile against rectangles: each axis on its own, no sampling needed.
         aim.hitChance = Clamp01(static_cast<float>(
-            detail::ChanceAt(outline, x + error.climbX, y + error.climbY, whole)));
+            detail::ChanceAt(outline, x + error.climbX, y + error.climbY, detail::Combined(error))));
     }
     aim.yawDegrees = x;
     aim.pitchDegrees = y;
@@ -709,6 +785,9 @@ AimSolution SolveAim(const ShooterState& shooter, const TargetView& target) {
     aim.up = std::tan(y / kDegreesPerRadian) * distance;
     return aim;
 }
+
+Skill FiringSkill(const ShooterState& shooter) { return shooter.reckless ? Skill::Untrained : shooter.skill; }
+float FiringStress(const ShooterState& shooter) { return shooter.reckless ? 1.0f : Clamp01(shooter.stress); }
 
 float TrueHitChance(const ShooterState& shooter, const TargetView& target) {
     return SolveAim(shooter, target).hitChance;

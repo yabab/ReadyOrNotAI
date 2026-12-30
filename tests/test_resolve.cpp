@@ -44,17 +44,19 @@ TEST(resolve, the_games_three_difficulties_are_told_apart) {
     CHECK(DifficultyFromTag("", &known) == Difficulty::Standard && !known);
 }
 
-TEST(resolve, casual_suspects_give_in_as_before) {
-    CHECK_OP(DefianceChance(Told(Difficulty::Casual)), ==, 0.0f);
+TEST(resolve, casual_suspects_mostly_give_in) {
     CHECK_OP(SurprisePenalty(Difficulty::Casual), ==, 0.0f);
-    CHECK_OP(Over(Told(Difficulty::Casual)).stood(), ==, 0);
+    const Tally casual = Over(Told(Difficulty::Casual));
+    CHECK_OP(casual.stood(), >, 600);   // about a quarter hold out
+    CHECK_OP(casual.stood(), <, 1400);
+    CHECK_OP(casual.fight, <, 150);     // and hardly any turn on you
 }
 
 TEST(resolve, standard_stands_firm_more_and_hard_much_more) {
     const Tally standard = Over(Told(Difficulty::Standard)), hard = Over(Told(Difficulty::Hard));
     CHECK_OP(standard.stood(), >, 1400);  // about 45 in a hundred
     CHECK_OP(standard.stood(), <, 2200);
-    CHECK_OP(hard.stood(), >, 2900);      // about 80
+    CHECK_OP(hard.stood(), >, 2800);      // about 75
     CHECK_OP(SurprisePenalty(Difficulty::Hard), >, SurprisePenalty(Difficulty::Standard));
     // Each does something other than just staying put, and turning on the officer is far
     // more HARD's way than STANDARD's.
@@ -127,10 +129,12 @@ TEST(resolve, nobody_is_given_a_way_they_do_not_have) {
 TEST(resolve, the_numbers_are_settings) {
     const harness::DefaultTuningAfter restore;
     Tuning t;
-    CHECK(ParseTuning("[resolve]\nstand_firm = 1, 1\nhard_choice = 0, 1, 0\nstandard_choice = 0, 0, 1", t));
+    CHECK(ParseTuning("[resolve]\nfirm = 2, 2, 2\nfight = 1, 1, 1", t));
     SetTuning(t);
     DefianceInput in = Told(Difficulty::Hard);
-    CHECK(Confront(in, 7).what == Defiance::Retreat);
-    in.difficulty = Difficulty::Standard;
-    CHECK(Confront(in, 7).what == Defiance::Fight);
+    in.refusing = {0, 1, 0};
+    CHECK(Respond(in, 7).what == Defiance::Retreat);
+    in.refusing = {0, 0, 1};
+    CHECK(Respond(in, 7).what == Defiance::Fight);
+    CHECK_OP(DefianceChance(in), >, 0.95f);
 }

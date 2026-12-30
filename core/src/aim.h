@@ -40,7 +40,10 @@ struct AimError {
     Scatter weapon;             // fresh for every projectile
     float climbX = 0, climbY = 0;  // earlier kick not yet pulled back
 };
-AimError SplitAimError(const ShooterState& shooter, const TargetView& target);
+// `part`: the BodyPart aimed at, -1 for the plain silhouette (a body).
+AimError SplitAimError(const ShooterState& shooter, const TargetView& target, int part);
+// The part SolveAim picks, for those who only need the error. -1 where it makes no difference.
+int PartAimedAt(const ShooterState& shooter, const TargetView& target);
 // Pointing error plus weapon scatter, as one error per axis.
 Scatter Combined(const AimError& error);
 
@@ -60,7 +63,7 @@ constexpr int kMaxString = 40;
 float SecondsBetweenRounds(const WeaponProfile& weapon);
 // `common` is the standard deviation of the error the rounds share.
 float CommonError(const AimError& error);
-std::vector<Round> StringRounds(const ShooterState& shooter, const TargetView& target, int rounds);
+std::vector<Round> StringRounds(const ShooterState& shooter, const TargetView& target, int rounds, int part);
 
 constexpr int kMaxNodes = 41;
 // Aiming at (x, y): every projectile's error is one part shared by all (sigma `common`)

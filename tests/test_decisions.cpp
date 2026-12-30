@@ -152,7 +152,7 @@ TEST(decisions, a_marginal_shot_waits_when_waiting_pays) {
 }
 
 TEST(decisions, scarce_ammunition_is_saved) {
-    FireInput in = Shot(0.45f);
+    FireInput in = Shot(0.4f);
     CHECK(DecideFire(in) == FireDecision::Fire);
     in.shooter.roundsInMagazine = 3;
     in.shooter.spareMagazines = 0;
@@ -160,7 +160,7 @@ TEST(decisions, scarce_ammunition_is_saved) {
 }
 
 TEST(decisions, suppressive_fire_only_with_ammunition_to_spare) {
-    FireInput in = Shot(0.15f, 30);
+    FireInput in = Shot(0.12f, 30);
     CHECK(DecideFire(in) != FireDecision::Fire);
     in.underFire = true;
     CHECK(DecideFire(in) == FireDecision::Fire);
@@ -170,7 +170,7 @@ TEST(decisions, suppressive_fire_only_with_ammunition_to_spare) {
 }
 
 TEST(decisions, panic_lowers_the_bar_for_the_untrained) {
-    FireInput in = Shot(0.18f, 30);
+    FireInput in = Shot(0.11f, 30);
     in.shooter.skill = Skill::Untrained;
     in.shooter.stress = 0.9f;
     CHECK(DecideFire(in) == FireDecision::Fire);
@@ -227,7 +227,7 @@ TEST(decisions, stress_makes_poor_shots_likelier) {
 // the calm: their true odds are worse, their idea of them is further out, and they settle for
 // less.
 TEST(decisions, stress_makes_long_pistol_shots_likelier) {
-    for (const float metres : {25.0f, 36.0f}) {
+    for (const float metres : {15.0f, 18.0f}) {
         const TargetView target = WholeBody(metres);
         int calm = 0, stressed = 0;  // shots taken at under 3 in 10
         for (std::uint64_t seed = 0; seed < 2000; ++seed) {

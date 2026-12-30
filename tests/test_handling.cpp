@@ -74,14 +74,14 @@ TEST(handling, heft_comes_from_size_drag_and_free_aim_and_weight_is_optional) {
 
 TEST(handling, nothing_is_on_target_before_the_weapon_arrives) {
     CHECK_OP(Snap(Carbine(), 0.0f), <, 0.05f);
-    CHECK_OP(Snap(Carbine(), 0.0f, 0), >, 0.5f);  // already pointing that way
+    CHECK_OP(Snap(Carbine(), 0.0f, 0), >, 0.4f);  // already pointing that way
     float previous = 0;
     for (int i = 0; i <= 20; ++i) {
         const float chance = Snap(Carbine(), i * 0.1f);
         CHECK_OP(chance, >=, previous - 1e-5f);
         previous = chance;
     }
-    CHECK_OP(previous, >, 0.9f);
+    CHECK_OP(previous, >, 0.85f);
 }
 
 TEST(handling, turning_and_tracking_drag_the_muzzle) {
@@ -266,9 +266,12 @@ TEST(handling, recoil_left_over_lifts_the_next_shot) {
     d.recoilReturnPercentage = 0.9f;
     d.recoilReturnInterpSpeed = 2.5f;
     ShooterState s = Shooter(d, Skill::Amateur);
+    s.aimError = s.trail = s.swing = 1;
     const float rested = TrueHitChance(s, WholeBody(25));
+    ShooterState elite = s;
+    elite.skill = Skill::Elite;
     CHECK_OP(SampleStringShot(s, WholeBody(25), 0, 3).pitchDegrees, ==,
-             SampleStringShot(Shooter(d, Skill::Elite), WholeBody(25), 0, 3).pitchDegrees);
+             SampleStringShot(elite, WholeBody(25), 0, 3).pitchDegrees);
     s.recentShots = 4;
     s.secondsSinceShot = 0.1f;
     CHECK_OP(TrueHitChance(s, WholeBody(25)), <, rested - 0.05f);

@@ -15,6 +15,15 @@ FireInput Engaging(float metres, Skill skill = Skill::Trained, const WeaponData&
     return in;
 }
 
+// The same with hands as steady as the next one's, for what is about the string and not about
+// how well its shooter aims.
+FireInput Steady(float metres, Skill skill = Skill::Trained, const WeaponData& weapon = Carbine()) {
+    FireInput in = Engaging(metres, skill, weapon);
+    in.shooter.aimError = in.shooter.trail = in.shooter.swing = 1;
+    in.perceivedChance = TrueHitChance(in.shooter, in.target);
+    return in;
+}
+
 // Share of sampled strings in which at least one round lands.
 float Simulate(const ShooterState& s, const TargetView& t, int rounds, int strings) {
     const AimSolution aim = SolveAim(s, t);
@@ -135,13 +144,13 @@ TEST(volley, the_muzzle_climbs_unless_held_down) {
 TEST(volley, the_skilled_hold_the_muzzle_down) {
     WeaponData kicks = Carbine();
     kicks.recoilPattern = {{0.4f, 1.8f}};
-    FireInput in = Engaging(12, Skill::Untrained, kicks);
+    FireInput in = Steady(12, Skill::Untrained, kicks);
     const StringOdds untrained = FireStringOdds(in.shooter, in.target, 8);
     in.shooter.skill = Skill::Elite;
     const StringOdds elite = FireStringOdds(in.shooter, in.target, 8);
     CHECK_OP(elite.expectedHits, >, untrained.expectedHits * 1.3f);
     CHECK_OP(elite.hitChance, >, untrained.hitChance);
-    // ...while for one round skill changes nothing.
+    // ...while for one round hands as steady are as good.
     const float one = TrueHitChance(in.shooter, in.target);
     in.shooter.skill = Skill::Untrained;
     CHECK_OP(TrueHitChance(in.shooter, in.target), ==, one);
@@ -159,7 +168,7 @@ TEST(volley, burst_beats_single_up_close_and_not_at_long_range) {
         return d;
     }();
     // Across a room: three rounds add a real chance of landing one, so they are sent.
-    const FireInput near = Engaging(8, Skill::Trained, burstRifle);
+    const FireInput near = Steady(8, Skill::Trained, burstRifle);
     const float nearSingle = TrueHitChance(near.shooter, near.target);
     const float nearBurst = FireStringOdds(near.shooter, near.target, 3).hitChance;
     CHECK_OP(nearBurst, >, nearSingle + 0.1f);
@@ -171,7 +180,7 @@ TEST(volley, burst_beats_single_up_close_and_not_at_long_range) {
     CHECK(DecideEngagement(near).plan.mode == FireMode::Burst);
 
     // Down a long hall the extra rounds buy next to nothing: one at a time.
-    FireInput far = Engaging(60, Skill::Trained, burstRifle);
+    FireInput far = Steady(60, Skill::Trained, burstRifle);
     far.shooter.aimingDownSights = true;
     far.perceivedChance = TrueHitChance(far.shooter, far.target);
     const float farSingle = TrueHitChance(far.shooter, far.target);
@@ -222,7 +231,7 @@ TEST(volley, short_of_ammunition_they_fire_fewer) {
 
 TEST(volley, the_untrained_spray_where_the_trained_do_not) {
     // Judged truthfully: it is nerve and schooling that keep the finger off the trigger.
-    const FireInput wild = Engaging(22, Skill::Untrained), drilled = Engaging(22, Skill::Trained);
+    const FireInput wild = Steady(22, Skill::Untrained), drilled = Steady(22, Skill::Trained);
     CHECK_OP(PlanFire(wild).rounds, >=, 5);
     CHECK_OP(PlanFire(drilled).rounds, ==, 1);
     // A string is believed as near its true chance as one shot is.
@@ -233,10 +242,13 @@ TEST(volley, the_untrained_spray_where_the_trained_do_not) {
     CHECK_OP(PlanFire(hopeful).perceivedChance, >, PlanFire(hopeful).hitChance);
     CHECK_OP(PlanFire(doubtful).perceivedChance, <, PlanFire(doubtful).hitChance);
     // Fright makes the difference smaller between a round spent and a round saved.
-    FireInput calm = Engaging(15, Skill::Amateur), panicked = calm;
+    FireInput calm = Steady(15, Skill::Amateur), panicked = calm;
     panicked.shooter.stress = 0.9f;
     panicked.perceivedChance = TrueHitChance(panicked.shooter, panicked.target);
     CHECK_OP(PlanFire(panicked).rounds, >=, PlanFire(calm).rounds);
+    // With hands of their own they still do up close, where it buys them something.
+    CHECK_OP(PlanFire(Engaging(15, Skill::Untrained)).rounds, >, PlanFire(Engaging(15, Skill::Trained)).rounds);
+    CHECK_OP(PlanFire(Engaging(5, Skill::Untrained)).rounds, >=, 4);
 }
 
 TEST(volley, a_bystander_near_the_line_is_in_more_danger_from_a_longer_string) {
@@ -255,7 +267,7 @@ TEST(volley, a_bystander_near_the_line_is_in_more_danger_from_a_longer_string) {
 }
 
 TEST(volley, civilians_near_the_line_shorten_or_stop_the_string) {
-    const FireInput open = Engaging(9, Skill::Trained);
+    const FireInput open = Steady(9, Skill::Trained);
     const int free = PlanFire(open).rounds;
     CHECK_OP(free, >, 1);
 

@@ -21,6 +21,7 @@ const StressSpec& Spec(const Tuning::Stress& s, StressEvent event) {
         case StressEvent::DoorBreached: return s.doorBreached;
         case StressEvent::AllyDown: return s.allyDown;
         case StressEvent::Surprised: return s.surprised;
+        case StressEvent::Stunned: return s.stunned;
     }
     return s.shoutedAt;
 }
@@ -43,6 +44,15 @@ float ApplyStress(float current, StressEvent event, float distance, Skill skill)
 float DecayStress(float current, float seconds, Skill skill) {
     const float halfLife = GetTuning().stress.halfLifeSeconds[detail::Index(skill)];
     return Clamp01(current) * detail::Remaining(seconds, halfLife);
+}
+
+float AimedAtStress(float current, float seconds, Skill skill) {
+    const auto& s = GetTuning().stress;
+    const float level = Clamp01(current);
+    if (!(seconds > 0)) return level;
+    // The same however the time is cut up.
+    const float rate = s.aimedAtPerSecond * s.susceptibility[detail::Index(skill)];
+    return Clamp01(1.0f - (1.0f - level) * std::exp(-rate * seconds));
 }
 
 float ApplyMorale(float current, MoraleEvent event, Skill skill) {
@@ -97,21 +107,16 @@ float CompanyMorale(float morale, int companions, float seconds) {
     return 1.0f - (1.0f - level) * detail::Remaining(seconds, halfLife);
 }
 
-float ApplySuppression(float current, float missDistance) {
-    const auto& s = GetTuning().suppression;
+float ApplySuppression(float current, float missDistance, const Composure& composure) {
     const float level = Clamp01(current);
-    if (!(missDistance >= 0) || missDistance >= s.radius) return level;
-    return Clamp01(level + (1.0f - level) * s.gain * (1.0f - missDistance / s.radius));
+    const float reach = std::max(composure.reachCm, 1.0f);
+    if (!(missDistance >= 0) || missDistance >= reach) return level;
+    const float gain = Clamp01(GetTuning().suppression.gain * Clamp(composure.build, 0, 100));
+    return Clamp01(level + (1.0f - level) * gain * (1.0f - missDistance / reach));
 }
 
-float DecaySuppression(float current, float seconds) {
-    return Clamp01(current) * detail::Remaining(seconds, GetTuning().suppression.halfLifeSeconds);
-}
-
-float ReactionSeconds(float surprise, float stress, Skill skill) {
-    const auto& r = GetTuning().reaction;
-    return r.baseSeconds[detail::Index(skill)] * (1.0f + r.surpriseFactor * Clamp01(surprise)) *
-           (1.0f + r.stressFactor * Clamp01(stress));
+float DecaySuppression(float current, float seconds, const Composure& composure) {
+    return Clamp01(current) * detail::Remaining(seconds, composure.halfLife);
 }
 
 Ammo::Ammo(int capacity, int spareMagazines, int loaded)

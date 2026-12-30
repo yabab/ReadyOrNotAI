@@ -1,3 +1,5 @@
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "harness.h"
@@ -68,7 +70,7 @@ TEST(tuning, can_share_a_file_with_other_settings) {
 TEST(tuning, written_defaults_read_back_unchanged) {
     Tuning changed;
     changed.accuracy.targetWidth = 33.3f;
-    changed.reaction.baseSeconds = {5, 4, 3, 2, 1};
+    changed.reaction.low = {5, 4, 3, 2, 1};
     changed.peek.margin = 0.123f;
     const std::string text = FormatTuning(changed);
 
@@ -78,11 +80,29 @@ TEST(tuning, written_defaults_read_back_unchanged) {
     CHECK(errors.empty());
     CHECK(FormatTuning(loaded) == text);
     CHECK_OP(loaded.accuracy.targetWidth, ==, 33.3f);
-    CHECK_OP(loaded.reaction.baseSeconds[0], ==, 5.0f);
+    CHECK_OP(loaded.reaction.low[0], ==, 5.0f);
 
     // The defaults are valid under their own limits.
     Tuning defaults;
     CHECK(ParseTuning(FormatTuning(Tuning{}), defaults));
+}
+
+// "Delete a line to return it to its default", the file says.
+TEST(tuning, the_settings_as_shipped_are_the_defaults) {
+    std::ifstream file(NEOAI_INI, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    CHECK(!text.str().empty());
+    Tuning shipped;
+    std::vector<std::string> errors;
+    CHECK(ParseTuning(text.str(), shipped, &errors, true));
+    for (const std::string& error : errors) harness::Fail(__FILE__, __LINE__, error);
+
+    std::istringstream ours(FormatTuning(shipped)), defaults(FormatTuning(Tuning{}));
+    std::string a, b;
+    while (std::getline(ours, a) && std::getline(defaults, b)) {
+        if (a != b) harness::Fail(__FILE__, __LINE__, "shipped: " + a + "   default: " + b);
+    }
 }
 
 TEST(tuning, reloading_changes_behaviour_at_once) {

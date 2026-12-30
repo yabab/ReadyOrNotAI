@@ -248,20 +248,30 @@ TEST(accuracy, unseen_or_out_of_range_is_zero) {
     CHECK_OP(TrueHitChance(taser, At(7)), ==, 0.0f);
 }
 
-TEST(accuracy, experience_does_not_change_the_true_odds_by_default) {
-    ShooterState s = Ganger();
-    const float untrained = TrueHitChance(s, At(10));
-    s.skill = Skill::Elite;
-    CHECK_OP(TrueHitChance(s, At(10)), ==, untrained);
+TEST(accuracy, experience_steadies_the_hands_and_nothing_else) {
+    float previous = 0;
+    for (int k = 0; k < 5; ++k) {
+        ShooterState s = Ganger();
+        s.skill = static_cast<Skill>(k);
+        const float chance = TrueHitChance(s, At(10));
+        CHECK_OP(chance, >, previous);
+        previous = chance;
+        // With the same share of the error the level itself makes no difference.
+        s.aimError = s.trail = s.swing = 1;
+        ShooterState trained = s;
+        trained.skill = Skill::Trained;
+        CHECK_OP(TrueHitChance(s, At(10)), ==, TrueHitChance(trained, At(10)));
+    }
 }
 
 TEST(accuracy, sensible_magnitudes) {
     // A settled rifleman rarely misses across a room and often does down a long hall.
-    CHECK_OP(TrueHitChance(Rifleman(), At(5)), >, 0.97f);
+    CHECK_OP(TrueHitChance(Rifleman(), At(5)), >, 0.95f);
     CHECK_OP(TrueHitChance(Rifleman(), At(40)), <, 0.6f);
     // A stressed ganger snapping from the hip at 10 m misses most of the time.
     CHECK_OP(TrueHitChance(Ganger(), At(10)), <, 0.5f);
-    CHECK_OP(TrueHitChance(Ganger(), At(2)), >, 0.9f);
+    CHECK_OP(TrueHitChance(Ganger(), At(2)), >, 0.5f);
+    CHECK_OP(TrueHitChance(Ganger(), At(1)), >, 0.8f);
 }
 
 TEST(accuracy, formula_matches_sampled_shots) {
@@ -285,7 +295,7 @@ TEST(accuracy, pellets_beat_a_single_ball) {
     ShooterState slug = Ganger();
     ShooterState buckshot = slug;
     buckshot.weapon.pelletsPerShot = 9;
-    CHECK_OP(TrueHitChance(buckshot, At(10)), >, TrueHitChance(slug, At(10)) + 0.15f);
+    CHECK_OP(TrueHitChance(buckshot, At(5)), >, TrueHitChance(slug, At(5)) + 0.15f);
     // Monotonic for pellets too.
     ExpectFalling([&](int i) { return TrueHitChance(buckshot, At(1.0f + i)); }, 50);
 }

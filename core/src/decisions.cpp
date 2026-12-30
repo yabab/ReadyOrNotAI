@@ -11,7 +11,8 @@ namespace {
 using detail::Clamp;
 using detail::Clamp01;
 
-// The best shot this shooter could line up by stopping, shouldering and waiting.
+// The best shot this shooter could line up by stopping, shouldering and settling. Aim that is
+// still coming on is no reason to wait: it comes on while they shoot.
 ShooterState Settled(ShooterState shooter) {
     shooter.speed = 0;
     shooter.aimingDownSights = true;
@@ -115,9 +116,10 @@ Engagement DecideEngagement(const FireInput& input) {
             return verdict(FireDecision::Reload);
         return verdict(FireDecision::Hold);
     }
-    const std::size_t skill = detail::Index(shooter.skill);
+    const std::size_t skill = detail::Index(FiringSkill(shooter));
+    const float stress = FiringStress(shooter);
     // Everyone but the untrained checks who is downrange.
-    if (input.friendlyInLine && shooter.skill != Skill::Untrained) return verdict(FireDecision::Hold);
+    if (input.friendlyInLine && FiringSkill(shooter) != Skill::Untrained) return verdict(FireDecision::Hold);
 
     out.plan = PlanFire(input);
     // Even the shortest pull is too likely to hit someone it must not.
@@ -129,7 +131,7 @@ Engagement DecideEngagement(const FireInput& input) {
     const float ammo = Clamp01(total / (static_cast<float>(capacity) * (1.0f + f.comfortableSpares)));
     float minimum = (weapon.lethal ? f.minChanceLethal : f.minChanceLessLethal) +
                     f.discipline[skill] + f.scarcity * (1.0f - ammo);
-    minimum *= 1.0f - f.panic[skill] * Clamp01(shooter.stress);
+    minimum *= 1.0f - f.panic[skill] * stress;
     const bool suppressing = input.underFire && weapon.lethal && ammo >= f.suppressiveReserve;
     if (suppressing) minimum = std::min(minimum, f.suppressiveChance);
     minimum = Clamp(minimum, 0.02f, 0.95f);
@@ -143,7 +145,7 @@ Engagement DecideEngagement(const FireInput& input) {
         const bool worthIt = gain >= f.minGain && perceived + gain >= minimum;
         return verdict(worthIt ? FireDecision::ImproveAim : FireDecision::Hold);
     }
-    const float patience = f.patientChance * (1.0f - f.panic[skill] * Clamp01(shooter.stress));
+    const float patience = f.patientChance * (1.0f - f.panic[skill] * stress);
     if (!input.underFire && perceived < patience && gain >= f.patientGain)
         return verdict(FireDecision::ImproveAim);
     return verdict(FireDecision::Fire);

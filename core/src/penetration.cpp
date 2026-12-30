@@ -22,7 +22,7 @@ Vec3 Minus(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b
 // The age of the newest sighting or, for those who trust their ears, sound.
 double SinceContact(const CoverFireInput& input) {
     double newest = input.lastSeen;
-    if (Practised(input.shooter.skill)) newest = std::max(newest, input.lastHeard);
+    if (Practised(FiringSkill(input.shooter))) newest = std::max(newest, input.lastHeard);
     return newest < 0 ? -1.0 : input.now - newest;
 }
 
@@ -92,7 +92,7 @@ const char* CoverFireName(CoverFire kind) {
 
 bool CoverFireDue(const CoverFireInput& input) {
     const auto& c = GetTuning().cover;
-    const Skill skill = input.shooter.skill;
+    const Skill skill = FiringSkill(input.shooter);
     if (input.visibleNow || input.shooter.roundsInMagazine <= 0) return false;
     if (input.now - input.lastString < c.gapSeconds) return false;
     const float window = c.window[detail::Index(skill)];
@@ -101,12 +101,12 @@ bool CoverFireDue(const CoverFireInput& input) {
                        input.uncertaintyRadius <= c.heardUncertaintyCm;
     if (!seen && !heard) return false;
     // The untrained only do this when they have lost their head.
-    return skill != Skill::Untrained || input.shooter.stress > c.sprayStress;
+    return skill != Skill::Untrained || FiringStress(input.shooter) > c.sprayStress;
 }
 
 CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
     const auto& c = GetTuning().cover;
-    const Skill skill = input.shooter.skill;
+    const Skill skill = FiringSkill(input.shooter);
     const bool practised = Practised(skill);
     CoverFireDecision out;
     auto no = [&](const char* why) {

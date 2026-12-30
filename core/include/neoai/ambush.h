@@ -77,12 +77,6 @@ struct AmbushSpot {
 // The higher the better; negative: will not do.
 float AmbushSpotScore(const AmbushSpot& spot);
 
-// How long, s, someone who was waiting for this may dither once the enemy is in view before
-// they are made to act. Negative: as long as the game lets them (CASUAL).
-
-// s from seeing an enemy to opening on them, lying in wait or not: the game's own spread
-// ([trigger]) cut short at the difficulty's longest. The same for one suspect and occasion.
-float OpeningDelay(Difficulty difficulty, std::uint64_t seed, int sighting);
 
 // Whether someone who hears running close by stops and braces for whoever it is, this
 // episode. Numbers: Tuning::brace, under [brace].

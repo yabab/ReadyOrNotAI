@@ -43,7 +43,20 @@ struct Tuning {
         float recoilShotCap = 8.0f;             // recoil stops building after this many
         float trackingLagSeconds = 0.1f;        // lag behind a target moving across
         float pelletSpreadDegrees = 2.5f;       // shotgun default, cone half-angle
-        PerSkill skillAimMultiplier{1, 1, 1, 1, 1};  // 1 = experience never changes true odds
+        // x the error of the hands and of moving; each character draws theirs once, between
+        // these two (docs/design-factions.md, "Aim"). An untrained shooter's is three times
+        // that of somebody trained to a fair standard, an elite one's under theirs.
+        PerSkill aimErrorLow{3.0f, 2.25f, 1.5f, 1.05f, 0.6f};
+        PerSkill aimErrorHigh{3.0f, 2.55f, 1.95f, 1.35f, 0.9f};
+        // The sights trail a target moving across them: x tracking_lag_seconds.
+        PerSkill trail{1.0f, 0.9f, 0.75f, 0.6f, 0.5f};
+        // Turning the weapon onto a target, and the unsteadiness just after: x their seconds.
+        PerSkill swing{1.67f, 1.33f, 1.0f, 0.83f, 0.67f};
+        // What the part aimed at adds while no aim has been built on it: a torso or pelvis
+        // multiplies the shooter's own error, a head or limb adds degrees to it (in quadrature).
+        float torsoFactor = 1.5f;
+        float headDegrees = 0.93f;
+        float limbDegrees = 0.57f;
         float freeAimShare = 0.25f;             // error per degree the muzzle can float
         float freeAimRest = 0.2f;               // ...share left once it has come to rest
         float freeAimRate = 5.0f;               // 1/s it comes to rest, if the weapon says nothing
@@ -53,6 +66,17 @@ struct Tuning {
         float wallFactor = 2.0f;                // x (1 + f * how much the wall crowds the weapon)
         float wallMargin = 50.0f;               // cm the arms and elbows need beyond the muzzle reach
     } accuracy;
+
+    // How aim builds on the person being shot at, and what is shot at (neoai/engage.h).
+    struct Aim {
+        PerSkill buildSeconds{4.0f, 3.0f, 2.0f, 1.5f, 1.0f};  // from nothing to full
+        float slowSpeed = 130.0f;               // cm/s the part moves across at which it takes twice as long
+        float forgetSeconds = 2.0f;             // out of sight this long, and all of it is gone
+        PerSkill keep{0.0f, 0.25f, 0.5f, 0.7f, 0.85f};  // share kept on switching to another part
+        // Each attack: the best shot there is, the head instead, else a limb instead.
+        PerSkill bestShot{0.5f, 0.65f, 0.8f, 0.95f, 1.0f};
+        PerSkill headInstead{0.2f, 0.15f, 0.1f, 0.05f, 0.0f};
+    } aim;
 
     // What the game's weapon numbers mean. The first group converts units; docs/design.md
     // says which are confirmed. The second describes the carbine everything is compared to.
@@ -195,6 +219,8 @@ struct Tuning {
         StressSpec doorBreached{0.20f, 300, 1500};
         StressSpec allyDown{0.25f, 500, 2000};
         StressSpec surprised{0.30f, 100000, 100000};
+        StressSpec stunned{0.10f, 100000, 100000};  // tased, beanbagged, sprayed, flashed
+        float aimedAtPerSecond = 0.15f;         // a gun on them that they can see, share of the calm left
         PerSkill susceptibility{1.3f, 1.1f, 0.85f, 0.65f, 0.5f};
         PerSkill halfLifeSeconds{45, 35, 25, 18, 12};
     } stress;
@@ -224,16 +250,91 @@ struct Tuning {
     } company;
 
     struct Suppression {
-        float radius = 250.0f;                  // rounds passing further than this do nothing
-        float gain = 0.3f;
-        float halfLifeSeconds = 2.0f;
+        PerSkill radius{250.0f, 210.0f, 170.0f, 130.0f, 90.0f};  // cm: rounds passing further off do nothing
+        float gain = 0.3f;                      // of a round right past the ear, x the share below
+        PerSkill build{1.3f, 1.1f, 1.0f, 0.9f, 0.85f};
+        PerSkill halfLifeSeconds{3.0f, 2.5f, 2.0f, 1.5f, 1.0f};
+        // Rounds of their own side count only for somebody this far ahead of the muzzle.
+        float ownSideAheadCm = 100.0f;
+        float noticeCm = 250.0f;                // a round this near is known for what it is, at every level
     } suppression;
 
+    // From seeing an enemy to being able to act on it (neoai/engage.h). HARD's seconds; the
+    // other difficulties multiply them.
     struct Reaction {
-        PerSkill baseSeconds{0.7f, 0.55f, 0.45f, 0.35f, 0.28f};
-        float surpriseFactor = 1.5f;
-        float stressFactor = 0.5f;
+        PerSkill low{0.70f, 0.50f, 0.35f, 0.25f, 0.18f};
+        PerSkill high{1.10f, 0.75f, 0.55f, 0.40f, 0.30f};
+        std::array<float, 3> difficulty{2.5f, 1.5f, 1.0f};  // CASUAL, STANDARD, HARD
+        float surpriseFactor = 1.5f;            // x (1 + this * surprise)
+        float stressFactor = 0.5f;              // x (1 + this * stress)
+        float barelyVisible = 1.5f;             // x this when only a head shows
+        float barelyShown = 0.1f;               // share of the body in sight that is "only a head"
+        float plainlyShown = 0.5f;              // ...and that is as good as all of it
+        float ready = 0.75f;                    // x this with the gun already on where they appear
+        float floorSeconds = 0.17f;             // nobody is quicker than this
+        PerSkill raiseSeconds{0.5f, 0.4f, 0.3f, 0.25f, 0.2f};  // to bring up a lowered gun
+        float forgetSeconds = 4.0f;             // off them this long, seeing them again is a new sighting
     } reaction;
+
+    // Getting out from under a gun that is on them (neoai/engage.h).
+    struct Dodge {
+        PerSkill chance{0.15f, 0.30f, 0.55f, 0.80f, 0.95f};
+        PerSkill pauseLow{3.0f, 2.5f, 1.5f, 0.7f, 0.4f};    // s between two, HARD
+        PerSkill pauseHigh{5.0f, 4.0f, 2.5f, 1.3f, 0.9f};
+        std::array<float, 3> difficulty{2.5f, 1.5f, 1.0f};  // the pause x this: CASUAL, STANDARD, HARD
+        float decentShot = 0.5f;                // a shot they give this chance is taken first
+        float gunOnDegrees = 6.0f;              // a gun pointed this near them is on them
+        float stepCm = 120.0f;                  // how far aside, in the open
+    } dodge;
+
+    // One number per skill level stands for a range this much either way of it, and each
+    // character draws their own once.
+    struct Traits {
+        float spread = 0.2f;
+    } traits;
+
+    // Suspects by faction (neoai/character.h), percent. In the order of neoai::Faction.
+    struct FactionRow {
+        PerSkill skill;                         // untrained, amateur, trained, professional, elite
+        float drugged;
+        std::array<float, 5> will;              // very low, low, medium, high, fanatical
+        std::array<float, 3> friendFalls;       // loses heart, unmoved, rallies
+        std::array<float, 3> refusing;          // stalls, backs away, turns on you
+    };
+    struct Factions {
+        // Not in any of the lists: a mod's own level. Skill comes from the mod's [Skills] then.
+        FactionRow unlisted{{10, 25, 45, 17, 3}, 0, {10, 20, 40, 20, 10}, {50, 35, 15}, {30, 35, 35}};
+        // The two who belong to nobody: a wanted man and an oligarch.
+        FactionRow none{{100, 0, 0, 0, 0}, 0, {40, 40, 20, 0, 0}, {70, 25, 5}, {50, 45, 5}};
+        FactionRow meth{{70, 20, 7, 2, 1}, 100, {30, 35, 20, 10, 5}, {50, 20, 30}, {34, 33, 33}};
+        FactionRow young{{50, 50, 0, 0, 0}, 0, {60, 30, 10, 0, 0}, {85, 15, 0}, {35, 60, 5}};
+        FactionRow cultists{{50, 32, 13, 4, 1}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {30, 5, 65}};
+        FactionRow eco{{30, 45, 18, 6, 1}, 0, {10, 25, 40, 20, 5}, {60, 30, 10}, {60, 25, 15}};
+        FactionRow thugs{{25, 45, 22, 6, 2}, 20, {25, 45, 22, 6, 2}, {70, 20, 10}, {30, 50, 20}};
+        FactionRow bikers{{15, 45, 28, 10, 2}, 15, {5, 10, 25, 45, 15}, {20, 30, 50}, {20, 15, 65}};
+        FactionRow mobsters{{10, 25, 45, 17, 3}, 0, {10, 20, 45, 20, 5}, {55, 35, 10}, {60, 25, 15}};
+        FactionRow pirates{{8, 22, 45, 21, 4}, 0, {10, 25, 40, 20, 5}, {55, 30, 15}, {25, 50, 25}};
+        FactionRow cartel{{5, 18, 45, 26, 6}, 0, {5, 10, 25, 45, 15}, {30, 50, 20}, {25, 20, 55}};
+        FactionRow terrorists{{5, 10, 25, 45, 15}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {15, 10, 75}};
+        FactionRow security{{0, 0, 30, 55, 15}, 0, {5, 25, 45, 20, 5}, {40, 55, 5}, {35, 50, 15}};
+        FactionRow veterans{{0, 0, 15, 60, 25}, 0, {2, 8, 20, 50, 20}, {20, 70, 10}, {20, 55, 25}};
+        FactionRow mlo{{0, 0, 10, 30, 60}, 0, {0, 0, 10, 30, 60}, {5, 70, 25}, {20, 15, 65}};
+        PerSkill officers{0, 0, 30, 55, 15};    // SWAT AI outside Commander Mode
+    } factions;
+
+    // What being drugged does, on top of the skill level (docs/design-factions.md, "Drugged").
+    struct Drugged {
+        float swing = 2.0f;                     // each sighting, the reaction x 1/this to x this
+        float aimStress = 0.45f;                // aim reads at least this much stress
+        float shrug = 0.5f;                     // chance one less-lethal hit does not stop them
+        float shrugSeconds = 10.0f;             // ...but a second within this always does
+        float deaf = 0.4f;                      // share of the shouts that would work that do not
+        float backsAway = 0.5f;                 // of backing away kept; the rest turns on you
+        float rush = 0.15f;                     // chance, each time they meet somebody, to charge
+        float rushSeconds = 6.0f;               // ...for this long
+        float blindFire = 0.5f;                 // of those who would brace for a runner, who shoot instead
+        float blindRounds = 6.0f;               // ...this many rounds
+    } drugged;
 
     struct Surrender {
         // Log-odds. Positive weights push toward giving up.
@@ -250,15 +351,19 @@ struct Tuning {
         float lostMorale = 1.5f;
     } surrender;
 
-    // Suspects above CASUAL hold out (neoai/resolve.h). The pairs are STANDARD, HARD; CASUAL
-    // is left exactly as it was.
+    // Suspects hold out (neoai/resolve.h). Triples are CASUAL, STANDARD, HARD; fives are by
+    // will to fight, very low to fanatical, and give HARD's chances.
     struct Resolve {
-        std::array<float, 2> surprisePenalty{0.5f, 1.4f};  // log-odds off the surprise surrender
-        std::array<float, 2> standFirm{0.45f, 0.8f};       // chance of not giving in to being told
-        std::array<float, 2> holdSeconds{5.0f, 8.0f};      // for this long nothing talks them down
-        std::array<float, 2> again{0.6f, 0.75f};           // the chance times this each time after
-        std::array<float, 3> standardChoice{0.55f, 0.3f, 0.15f};  // stall, back away, turn on them
-        std::array<float, 3> hardChoice{0.3f, 0.35f, 0.35f};
+        std::array<float, 3> surprisePenalty{0.0f, 0.5f, 1.4f};  // log-odds off the surprise surrender
+        std::array<float, 5> firmLow{0.30f, 0.50f, 0.65f, 0.80f, 0.90f};   // ignores a first shout...
+        std::array<float, 5> firmHigh{0.50f, 0.70f, 0.85f, 0.90f, 0.97f};  // ...each draws their own
+        std::array<float, 5> caughtLow{0.65f, 0.55f, 0.40f, 0.25f, 0.10f};  // an Amateur caught out
+        std::array<float, 5> caughtHigh{0.85f, 0.75f, 0.60f, 0.45f, 0.30f};  // gives up
+        std::array<float, 3> firm{0.35f, 0.6f, 1.0f};      // the chance to stand firm, x this
+        std::array<float, 3> fight{0.25f, 0.5f, 1.0f};     // the share that turns on you, x this
+        std::array<float, 3> holdSeconds{3.0f, 5.0f, 8.0f};  // for this long nothing talks them down
+        std::array<float, 3> again{0.45f, 0.6f, 0.75f};    // the chance times this each time after
+        float rally = 0.25f;                               // morale a friend's fall gives one who rallies
         float surpriseLoss = 0.7f;                         // share of the chance full surprise takes
         float behindKeeps = 0.5f;                          // share left with an officer at their back
         float woundLoss = 0.6f;                            // share taken by no health at all
@@ -269,9 +374,9 @@ struct Tuning {
     } resolve;
 
     struct Fire {
-        float minChanceLethal = 0.35f;
+        float minChanceLethal = 0.15f;
         float minChanceLessLethal = 0.45f;
-        PerSkill discipline{-0.15f, -0.07f, 0.0f, 0.05f, 0.08f};  // added to the minimum
+        PerSkill discipline{-0.05f, -0.03f, 0.0f, 0.0f, 0.0f};  // added to the minimum
         // The minimum, and the chance below which they wait for a better shot, x
         // (1 - panic * stress): the more stressed, the poorer the shot they take.
         PerSkill panic{0.75f, 0.6f, 0.45f, 0.3f, 0.2f};
@@ -309,6 +414,7 @@ struct Tuning {
         float motionUncertainty = 0.15f;        // plus this share of how far a moving one goes
         // The decision.
         float minChance = 0.5f;                 // as the AI perceives it, else it waits
+        PerSkill discipline{-0.15f, -0.07f, 0.0f, 0.05f, 0.08f};  // added to it
         float injuryMisjudge = 0.5f;            // a wound misjudges like this much stress
     } melee;
 
@@ -509,17 +615,6 @@ struct Tuning {
         float threatLasts = 2.0f;     // once a threat, one for this long unless they give up
         float shoutSeconds = 1.5f;    // in view and not complying before less-lethal is used
     } roe;
-
-    // NeoAI's own trigger.
-    struct Trigger {
-        // s a suspect takes to open on an enemy newly come to see. The spread is the game's own
-        // AI's, measured over 122 ambush springs: most are quick, one in five waits much
-        // longer. Each difficulty then cuts it short at its longest (CASUAL, STANDARD, HARD).
-        float quickMin = 0.2f, quickMax = 1.9f;
-        float slowShare = 0.2f, slowMax = 8.0f;  // the share that waits past quickMax
-        std::array<float, 3> longest{8.0f, 3.5f, 1.0f};
-        float forgetSeconds = 4.0f;   // off them this long, seeing them again is a new first sight
-    } trigger;
 };
 
 // Applies `key = value` lines under `[section]` headers to `tuning`; `;` or `#` start a
