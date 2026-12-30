@@ -448,9 +448,12 @@ and its scripted fire.
 * **Everyone** opens on one newly seen after their own reaction delay (section 5), and nobody
   sooner: suspects lying in wait and officers alike.
 * **Officers** also follow NeoAI's rules of engagement (`core/include/neoai/roe.h`, `[roe]`), judged on
-  what they can see. Deadly force: at a suspect with a gun on someone, holding a hostage while
-  armed, who has been shooting, is going for a weapon or has just attacked. Never at one who has
-  given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce` says no.
+  what they can see. Deadly force: at a suspect with a gun on someone, coming at an officer or the
+  player with a gun up (`advance_speed`, `advance_degrees`; at any distance from the officer who
+  looks, within 15 m of another), holding a hostage while armed, who has been shooting, is going for a weapon or has just attacked. Never at one who has
+  given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce` (`4B1B900`)
+  says no. The score has nothing against a suspect with a gun up who is alert or fighting; it does
+  protect one who hesitates, hides, plays dead for over 2 s, or has noticed nothing yet.
   Less-lethal: also at a suspect in view 1.5 s who has not complied, and at whom the player orders.
   The game's officers have a rule of their own (RVA 4D38030), which is no longer asked.
 * A suspect shoots a bystander or hostage only when the game's AI pulls at them: hostage takers'
@@ -793,9 +796,9 @@ it is inert, and the game's menus are the game's, with `Orders=0`, the master sw
   squad display shows it at their place. The execute key and a team's Execute also run the waiting
   orders of that team's officers (gold: everyone's), so several queued one by one go together. A
   door order still has the officer stack up as it is queued, them alone. While the team picked has an order
-  waiting, a member without one still gets their own page; the command key shows the team's Execute
-  and Cancel even when an officer is looked at, since the game returns before it works out what is
-  looked at.
+  waiting, a member without one still gets their own menu by their key, as ever: the door or suspect
+  looked at is found, and it stays in the page it is in. The command key shows the team's Execute
+  and Cancel even when an officer is looked at, as in the game.
 * **Headings.** Every menu about one officer (their key, looking at them, at a door, and the
   TO GENERIC page of those) is headed `Codename: Name`, the name being the one the game puts over
   an officer's own menu. The team's menus have no member's name.
@@ -880,6 +883,11 @@ mark on it, so whatever the queue step sends ahead is marked too. The execute ke
 reads the teams' map only: it is hooked to run the officers' as well, and after each build of the
 menu (`4CE95E0`) the default order is set to Execute while one of the team's officers has one
 waiting.
+
+The builder asks first whether the team picked has an order waiting (`4CCFE30`), and told yes makes
+Execute and Cancel and returns: it neither works out what is looked at nor keeps the menu in a page
+under the first. That is hooked, and answers no while the builder is at one officer's menu. The
+execute key asks the same function outside the builder and is answered as ever.
 
 A first page is rebuilt by the game every 0.15 s from `4CE95E0`, which hands it to `4CDF510` with
 a context: 0 nothing, 1 queued orders, 2 a character, 3 a door.

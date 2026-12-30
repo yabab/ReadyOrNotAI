@@ -41,6 +41,34 @@ TEST(roe, a_threat_to_life_is) {
     CHECK(LethalForce(s).shoot);
 }
 
+TEST(roe, coming_at_us_with_a_gun_up_is_a_threat) {
+    Subject s = Standing();
+    s.advancing = true;
+    CHECK(LethalForce(s).shoot);
+    CHECK(LessLethalForce(s, false).shoot);  // no shout first
+    s.armed = false;
+    CHECK(!LethalForce(s).shoot);
+    s.armed = true;
+    s.givenUp = true;
+    CHECK(!LethalForce(s).shoot);
+    s.givenUp = false;
+    s.unjustified = true;
+    CHECK(!LethalForce(s).shoot);
+}
+
+TEST(roe, coming_at_someone_is_towards_them_and_more_than_a_shuffle) {
+    const Vec3 from{0, 0, 0}, officer{1000, 0, 0};
+    CHECK(ComingAt(from, {200, 0, 0}, officer));
+    CHECK(ComingAt(from, {200, 150, 0}, officer));    // 37 degrees off
+    CHECK(!ComingAt(from, {150, 200, 0}, officer));   // 53: across
+    CHECK(!ComingAt(from, {-200, 0, 0}, officer));    // away
+    CHECK(!ComingAt(from, {30, 0, 0}, officer));      // a shuffle
+    CHECK(!ComingAt(from, {0, 0, 0}, officer));
+    CHECK(ComingAt(from, {200, 0, 100}, {1000, 0, 300}));  // up the stairs
+    CHECK(ComingAt(from, {200, 0, 0}, {8000, 0, 0}));      // any distance
+    CHECK(!ComingAt(from, {200, 0, 0}, {0, 0, 300}));      // right overhead
+}
+
 TEST(roe, nobody_who_has_given_up_is_down_is_a_civilian_or_the_score_protects) {
     Subject s = Standing();
     s.gunOnSomeone = s.hasFired = true;

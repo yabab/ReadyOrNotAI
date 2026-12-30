@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cmath>
+
 #include <neoai/roe.h>
 #include <neoai/tuning.h>
 
@@ -7,6 +10,7 @@ namespace {
 // What makes a suspect still standing a threat to life; nullptr: nothing does.
 const char* Threat(const Subject& s) {
     if (s.armed && s.gunOnSomeone) return "gun on someone";
+    if (s.armed && s.advancing) return "coming at us with a gun up";
     if (s.armed && s.holdsHostage) return "armed and holding a hostage";
     if (s.armed && (s.hasFired || s.hurtUs)) return "has been shooting";
     if (s.reaching) return "going for a weapon";
@@ -15,6 +19,17 @@ const char* Threat(const Subject& s) {
 }
 
 }  // namespace
+
+bool ComingAt(const Vec3& from, const Vec3& velocity, const Vec3& to) {
+    const auto& roe = GetTuning().roe;
+    const float x = to.x - from.x, y = to.y - from.y;
+    const float distance = std::hypot(x, y), speed = std::hypot(velocity.x, velocity.y);
+    if (distance < 1.0f || speed < 1.0f) return false;
+    const float towards = (velocity.x * x + velocity.y * y) / distance;
+    if (towards < roe.advanceSpeed) return false;
+    const float off = std::acos(std::clamp(towards / speed, -1.0f, 1.0f)) * 57.29578f;
+    return off <= roe.advanceDegrees;
+}
 
 Ruling LethalForce(const Subject& s) {
     if (!s.suspect) return {false, "a civilian"};

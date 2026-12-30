@@ -451,6 +451,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("penetration", "reserve_share", cv.reserveShare, 0, 1);
     one("penetration", "friend_margin_cm", cv.friendMarginCm, 0, 10000);
     one("penetration", "past_target_cm", cv.pastTargetCm, 0, 10000);
+    many("penetration", "break_off", cv.breakOff, 0, 1);
+    one("penetration", "officer_margin_cm", cv.officerMarginCm, 0, 10000);
 
     auto& go = t.movement;
     one("movement", "walk_share", go.walkShare, 0.1f, 2);
@@ -529,6 +531,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
 
     auto& roe = t.roe;
     one("roe", "gun_on_degrees", roe.gunOnDegrees, 1, 90);
+    one("roe", "advance_speed", roe.advanceSpeed, 1, 1000);
+    one("roe", "advance_degrees", roe.advanceDegrees, 1, 90);
     one("roe", "force_seconds", roe.forceSeconds, 0, 60);
     one("roe", "threat_lasts_seconds", roe.threatLasts, 0, 60);
     one("roe", "shout_seconds", roe.shoutSeconds, 0, 60);

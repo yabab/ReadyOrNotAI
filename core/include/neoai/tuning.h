@@ -537,6 +537,9 @@ struct Tuning {
         float reserveShare = 0.4f;              // of a magazine, kept back
         float friendMarginCm = 100.0f;          // plus the spread, from the line of fire
         float pastTargetCm = 300.0f;            // and this far beyond the point aimed at
+        PerSkill breakOff{0.2f, 0.3f, 0.45f, 0.55f, 0.65f};  // chance, for each time they lose
+                                                // someone, to stop on their way and fire
+        float officerMarginCm = 200.0f;         // friend_margin_cm for an officer
     } cover;
 
     // Speed, getting down and room for others (neoai/movement.h), under [movement].
@@ -629,6 +632,8 @@ struct Tuning {
     // The officers' rules of engagement (roe.h), under [roe].
     struct Roe {
         float gunOnDegrees = 15.0f;   // a gun this near to someone is on them
+        float advanceSpeed = 50.0f;   // cm/s towards an officer, gun up, is coming at them...
+        float advanceDegrees = 45.0f;  // ...if they are headed this near to straight at them
         float forceSeconds = 4.0f;    // an attack this recent makes a threat (the score's own)
         float threatLasts = 2.0f;     // once a threat, one for this long unless they give up
         float shoutSeconds = 1.5f;    // in view and not complying before less-lethal is used

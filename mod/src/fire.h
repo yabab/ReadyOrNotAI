@@ -53,6 +53,9 @@ void Cycle(SDK::ABaseMagazineWeapon* weapon);
 bool StartBlind(Agent& shooter, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
                 const neoai::ShooterState& state, bool launcher, double now);
 void EndBlind(Agent& shooter, const char* why);
+// Whether an officer may fire at `target` through cover: they had just seen them as someone they
+// were allowed to shoot, and nothing they would answer for has changed since.
+bool MayFireThrough(const Roster& roster, const Agent& officer, neoai::ActorId target, double lastSeen, double now);
 // Whether `pull`, a call with no target, is a round of the shooter's string.
 bool BlindPull(Agent& shooter, Pull& pull);
 // The trace the game has just worked out, turned onto the string's point. False: no shot.

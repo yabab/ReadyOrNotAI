@@ -261,6 +261,8 @@ bool IsThreat(const Agent& self, const Agent& other);
 bool SameSide(const Agent& self, const Agent& other);
 // Whether they stand lower than upright: also a suspect, whose crouch is NeoAI's own (lean.h).
 bool Crouched(const Agent& agent);
+// Whether they have a gun up and ready to fire.
+bool GunUp(const Agent& agent);
 
 struct Gun {
     SDK::ABaseMagazineWeapon* weapon = nullptr;

@@ -22,7 +22,7 @@ Vec3 Minus(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b
 // The age of the newest sighting or, for those who trust their ears, sound.
 double SinceContact(const CoverFireInput& input) {
     double newest = input.lastSeen;
-    if (Practised(FiringSkill(input.shooter))) newest = std::max(newest, input.lastHeard);
+    if (!input.officer && Practised(FiringSkill(input.shooter))) newest = std::max(newest, input.lastHeard);
     return newest < 0 ? -1.0 : input.now - newest;
 }
 
@@ -41,8 +41,12 @@ bool FriendNearLine(const CoverFireInput& input, float distance) {
     TargetView target;
     target.distance = distance;
     const float spread = AimErrorDegrees(input.shooter, target) / detail::kDegreesPerRadian;
-    const float margin = c.friendMarginCm + distance * std::tan(std::min(spread, 1.0f));
+    const float margin = (input.officer ? c.officerMarginCm : c.friendMarginCm) + distance * std::tan(std::min(spread, 1.0f));
     for (const Vec3& friendAt : input.friends) {
+        if (input.officer) {
+            if (TooNearForOfficer(input.muzzle, input.aim, c.pastTargetCm, friendAt, margin)) return true;
+            continue;
+        }
         if (DistanceToLine(input.muzzle, input.aim, c.pastTargetCm, friendAt) <= margin) return true;
     }
     return false;
@@ -97,6 +101,8 @@ bool CoverFireDue(const CoverFireInput& input) {
     if (input.now - input.lastString < c.gapSeconds) return false;
     const float window = c.window[detail::Index(skill)];
     const bool seen = input.lastSeen >= 0 && input.now - input.lastSeen <= window;
+    // It takes judgement, and an officer answers for every round.
+    if (input.officer) return seen && Practised(skill);
     const bool heard = Practised(skill) && input.lastHeard >= 0 && input.now - input.lastHeard <= window &&
                        input.uncertaintyRadius <= c.heardUncertaintyCm;
     if (!seen && !heard) return false;
@@ -143,6 +149,7 @@ CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
         out.reason = "worth a hit";
         return out;
     }
+    if (input.officer) return no("not worth the rounds");  // never to keep heads down
     const double age = SinceContact(input);
     if (practised && age >= 0 && age <= c.suppressAge && input.shooter.spareMagazines >= 1 &&
         input.now - input.lastString >= c.suppressInterval) {
@@ -152,6 +159,11 @@ CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
         return out;
     }
     return no("not worth the rounds");
+}
+
+bool BreaksOffToFire(Skill skill, bool givingGround, std::uint64_t seed) {
+    const float chance = GetTuning().cover.breakOff[detail::Index(skill)] * (givingGround ? 0.5f : 1.0f);
+    return detail::Uniform(seed, 11) < chance;
 }
 
 Vec3 CoverAimPoint(const Vec3& believed, float uncertaintyRadius, std::uint64_t seed) {
@@ -174,6 +186,16 @@ float DistanceToLine(const Vec3& from, const Vec3& to, float past, const Vec3& p
     const float t = detail::Clamp(offset.x * unit.x + offset.y * unit.y + offset.z * unit.z, 0.0f,
                                   length + std::max(past, 0.0f));
     return Length({offset.x - unit.x * t, offset.y - unit.y * t, offset.z - unit.z * t});
+}
+
+bool TooNearForOfficer(const Vec3& from, const Vec3& to, float past, const Vec3& point, float margin) {
+    constexpr float kFullAt = 200.0f, kLeastShare = 0.4f;
+    const Vec3 along = Minus(to, from), offset = Minus(point, from);
+    const float length = Length(along);
+    if (length < 1.0f) return Length(offset) < margin;
+    const float ahead = (offset.x * along.x + offset.y * along.y + offset.z * along.z) / length;
+    if (ahead <= 0) return false;
+    return DistanceToLine(from, to, past, point) < margin * detail::Clamp(ahead / kFullAt, kLeastShare, 1.0f);
 }
 
 }  // namespace neoai

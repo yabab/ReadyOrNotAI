@@ -77,10 +77,28 @@ once cover takes more than 10 % of the capacity. Thin walls and doors are lethal
    whatever target the game passes (normally none): write the trace (believed point plus sampled
    spread) as for aimed shots, count the round. Today both leave a call with no target alone.
 3. `StopScriptedFire` when the string ends, the target shows, or a friend is sensed in the way.
+   A string that ends before its first round is counted with the reason in the 30 s log line
+   (`through cover ... never fired (running 2, they show 1)`).
 4. If **P7** shows no round is fired: call `TryFireWeapon(activity, nullptr, false)` once per round
    from `DueRounds` after step 1.
 
 Stock `AIAction_FireAtDoor` stays as it is.
+
+### When it is weighed
+Every half second while the contact is fresh, wherever they are. Somebody who has just lost their
+enemy is nearly always on their way somewhere, so one who walks, or waits at a door, may stop for
+it: `break_off` by skill (0.2 to 0.65), drawn once for each time they lose someone, half that when
+giving ground. The walk is dropped, the gun comes round, and after the string the way is worked out
+anew. One at work on a door (peeking, opening, kicking) sees that through first.
+
+### Officers (`[Officers] CoverFire`)
+The same decision with `officer` set, by `OfficerCoverFire`, from where they stand: their feet are
+the orders'. Only Trained+; only at a suspect they saw themselves, no longer ago than `window`, and
+were allowed to shoot at that moment (`MayFireThrough`); never where the score forbids it or the
+suspect has given up; only a string worth a hit, never to keep heads down. `officer_margin_cm` from
+the line to every officer, civilian and the player, by where they really are: that can only hold
+a round back. Nobody behind the muzzle counts, or a squad abreast would never fire; the margin
+grows to its full width over the first two metres.
 
 ## 3. Posture: hide, hold, advance, flank, fall back
 

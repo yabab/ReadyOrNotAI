@@ -32,6 +32,7 @@ using neoai::Vec3;
 using parts::Part;
 
 constexpr double kThinkEvery = 0.5;
+constexpr float kOfficerStill = 60.0f;    // cm/s: an officer slower than this may fire through cover
 constexpr double kLately = 10.0;          // friends seen and enemies heard of within this count
 constexpr float kClose = 500.0f;          // an enemy newly in view this near ends a commitment
 constexpr float kArrived = 100.0f;
@@ -60,7 +61,7 @@ struct Tally {
     int advance = 0, flank = 0, fallBack = 0, follow = 0, hold = 0;
     int doors = 0, open = 0, peek = 0, kick = 0, shot = 0, flash = 0, doorHold = 0;
     int throws = 0, thrown = 0, lost = 0, launches = 0;
-    int probes = 0, cover = 0, unreachable = 0, charges = 0;
+    int probes = 0, cover = 0, stopped = 0, unreachable = 0, charges = 0;
 } g_tally;
 int g_logged = 0, g_probes = 0;
 double g_nextSquad = 0, g_lastUpdate = -1;
@@ -963,11 +964,40 @@ void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
 
 // ---- Deciding -----------------------------------------------------------------
 
+void Calm(Agent& agent);
+
+// Who must not be hit, as far as the shooter has it. An officer answers for every one of them, so
+// for an officer it is where they really are.
+std::vector<Vec3> NotToHit(Roster& roster, const Agent& agent, double lately, double now) {
+    std::vector<Vec3> out;
+    if (agent.role != neoai::Role::Swat) {
+        for (const auto& [id, seen] : agent.others) {
+            if (now - seen.last <= lately) out.push_back(seen.location);
+        }
+        return out;
+    }
+    for (const Agent* other : roster.All()) {
+        if (other != &agent && other->role != neoai::Role::Suspect && game::IsAlive(other->actor, other->index)) {
+            out.push_back(other->location);
+        }
+    }
+    return out;
+}
+
+// On their way somewhere and free to stop: not once they are at work on a door.
+bool OnTheWay(const State& s) {
+    if (s.task == Task::Door) return s.doorStage == DoorStage::Wait || (s.doorStage == DoorStage::Approach && s.walking);
+    return s.task == Task::Move || (s.task == Task::None && s.walking);
+}
+
 void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Known& known, double now) {
     State& s = agent.tactic;
     const Config& cfg = Cfg();
-    if (!cfg.coverFire || !CanString() || agent.blind.active || agent.volley.active || s.walking ||
-        s.task != Task::None || !known.any || known.visible || g_probes >= kProbesPerFrame) {
+    const bool officer = agent.role == neoai::Role::Swat;
+    const bool onTheWay = OnTheWay(s);
+    if (!(officer ? cfg.officerCoverFire : cfg.coverFire) || !CanString() || agent.blind.active ||
+        agent.volley.active || (s.task != Task::None && !onTheWay) || !known.any || known.visible ||
+        g_probes >= kProbesPerFrame) {
         return;
     }
     const Gun gun = ReadGun(agent, now);
@@ -990,7 +1020,16 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     input.ammoPenetrationDistance = ammo.distance;
     input.ammoLevel = ammo.level;
     input.damage = ammo.damage;
-    input.suspectCap = SuspectCoverCapped();
+    input.suspectCap = !officer && SuspectCoverCapped();
+    input.officer = officer;
+    if (onTheWay) {
+        // Settled once for each time they lose them, not at every thought.
+        const double lost = known.contact.lastSeen >= 0 ? known.contact.lastSeen * 10 : known.contact.lastHeard / 4;
+        if (!neoai::BreaksOffToFire(agent.skill, s.posture.posture == Posture::FallBack,
+                                    neoai::MixSeed(input.seed, static_cast<std::uint64_t>(lost)))) {
+            return;
+        }
+    }
     if (!neoai::CoverFireDue(input) || !perf::HasTraces(40, cfg.traceBudget)) return;
 
     parts::At("probing the cover");
@@ -1001,9 +1040,7 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
                                      neoai::MixSeed(input.seed, static_cast<std::uint64_t>(now)));
     const cover::Probe probe = cover::Measure(world, roster, input.muzzle, input.aim, ammo.level);
     input.path = probe.path;
-    for (const auto& [id, seen] : agent.others) {
-        if (now - seen.last <= kLately) input.friends.push_back(seen.location);
-    }
+    input.friends = NotToHit(roster, agent, kLately, now);
     const neoai::CoverFireDecision decision = neoai::DecideCoverFire(input);
     if (cfg.trace) {
         Log("through cover %s: %s (%s), factor %.2f chance %.2f; %s", game::Name(agent.actor).c_str(),
@@ -1012,6 +1049,11 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     }
     if (decision.kind == neoai::CoverFire::None || decision.rounds <= 0) return;
     parts::At("starting the string");
+    if (onTheWay) {
+        Calm(agent);
+        s.plannedAt = now - 3.0;  // on with it, by a way worked out anew, once the string is over
+        ++g_tally.stopped;
+    }
     if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now)) {
         s.lastString = now;
         ++g_tally.cover;
@@ -1030,12 +1072,42 @@ void CheckCoverFire(Roster& roster, Agent& agent, double now) {
     if (!game::IsAlive(weapon) || !game::IsAlive(weapon->BulletSpawn)) return;
     const Vec3 muzzle = game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation());
     const auto& cover = neoai::GetTuning().cover;
-    for (const auto& [id, seen] : agent.others) {
-        if (now - seen.last > 2.0) continue;
-        if (neoai::DistanceToLine(muzzle, agent.blind.aim, cover.pastTargetCm, seen.location) < cover.friendMarginCm) {
+    const bool officer = agent.role == neoai::Role::Swat;
+    for (const Vec3& at : NotToHit(roster, agent, 2.0, now)) {
+        if (officer ? neoai::TooNearForOfficer(muzzle, agent.blind.aim, cover.pastTargetCm, at, cover.officerMarginCm)
+                    : neoai::DistanceToLine(muzzle, agent.blind.aim, cover.pastTargetCm, at) < cover.friendMarginCm) {
             return fire::EndBlind(agent, "a friend near the line");
         }
     }
+}
+
+// An officer goes where they are ordered: what is weighed here is only a string through cover,
+// from where they stand, at whom they had just seen and might shoot.
+void OfficerCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, bool on, double now) {
+    State& s = agent.tactic;
+    if (!on || !game::IsAlive(agent.actor, agent.index) || !agent.Active() || agent.Impairment() > 0.5f) {
+        return fire::EndBlind(agent, "out of the fight");
+    }
+    const float speed = std::hypot(agent.velocity.x, agent.velocity.y);
+    if (agent.blind.active) {
+        if (s.forced) return;
+        const Known known = Recall(roster, agent, now);
+        if (speed > 2 * kOfficerStill) return fire::EndBlind(agent, "moved on");
+        if (!known.any || !fire::MayFireThrough(roster, agent, known.contact.id, known.contact.lastSeen, now)) {
+            return fire::EndBlind(agent, "not allowed any more");
+        }
+        return CheckCoverFire(roster, agent, now);
+    }
+    s.forced = false;
+    if (now < s.nextThink) return;
+    s.nextThink = now + kThinkEvery;
+    if (!neoai::Practised(agent.skill) || speed > kOfficerStill) return;
+    const Known known = Recall(roster, agent, now);
+    if (!known.any || known.visible ||
+        !fire::MayFireThrough(roster, agent, known.contact.id, known.contact.lastSeen, now)) {
+        return;
+    }
+    ThinkCoverFire(world, roster, agent, known, now);
 }
 
 bool ThinkThrow(SDK::UWorld* world, Agent& agent, const Known& known, double now) {
@@ -1452,6 +1524,13 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     for (Agent* agent : roster.All()) {
         State& s = agent->tactic;
         ++order;
+        if (agent->ai && agent->role == neoai::Role::Swat) {
+            parts::Run(Part::CoverFire, "an officer's fire through cover", [&] {
+                OfficerCoverFire(world, roster, *agent,
+                                 change && cfg.senses && SensesHooked() && cfg.officerCoverFire && cfg.ownTrigger, now);
+            });
+            continue;
+        }
         if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
         // A throw lets go on an event in its animation, which never comes to a frozen skeleton.
         if (game::IsAlive(agent->actor, agent->index)) {
@@ -1567,9 +1646,9 @@ std::string Report() {
     std::snprintf(text, sizeof text,
                   "tactics: %d advanced, %d went round, %d gave ground, %d followed, %d held; %d doors (%d opened, "
                   "%d peeked, %d kicked, %d shot open, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
-                  "%d cover probes, %d strings; %d times unreachable; %d charged",
+                  "%d cover probes, %d strings, %d of them stopping for it; %d times unreachable; %d charged",
                   t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.shot, t.flash,
-                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.unreachable, t.charges);
+                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.stopped, t.unreachable, t.charges);
     return text;
 }
 

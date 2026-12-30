@@ -67,6 +67,7 @@ constexpr std::size_t kContextHit = 0x500;   // widget: weak pointer to what is 
 constexpr std::size_t kGamepad = 0x8B1;      // widget
 // widget: the page under the first stays up whatever is looked at (set from the entry chosen)
 constexpr std::size_t kHoldPage = 0x300;
+constexpr std::size_t kQueueHeld = 0x71C;    // widget, bit 0: a line chosen now is queued
 constexpr std::size_t kInputBlocked = 0x30D9;  // player: no order keys while set
 constexpr std::size_t kActivityCharacter = 0x208;
 constexpr std::size_t kActivityTeamState = 0x248;  // UTeamBaseActivity: its order's data
@@ -160,6 +161,7 @@ using QueueFn = void(__fastcall*)(void* widget, Command* command);
 using QueuedForFn = std::uint8_t(__fastcall*)(const void* manager, std::uint8_t position);
 using WidgetFn = void(__fastcall*)(void* widget);
 using SetTeamFn = void(__fastcall*)(void* widget, std::uint8_t team);
+using HasQueuedFn = std::uint8_t(__fastcall*)(void* widget, std::uint8_t team);
 
 SetPageFn g_setPage = nullptr;
 TickFn g_tick = nullptr;
@@ -177,7 +179,9 @@ QueuedForFn g_queuedFor = nullptr;
 WidgetFn g_execute = nullptr;  // the execute key's order
 WidgetFn g_build = nullptr;    // the menu's builder, which also picks that order
 SetTeamFn g_setTeam = nullptr;  // the menu's team, which drops it back to its first page
+HasQueuedFn g_hasQueued = nullptr;  // whether a team has an order waiting
 int g_building = 0;            // inside the menu's builder
+bool g_spared = false;         // ...which was not told of the team's waiting order
 bool g_ready = false;
 
 // ---------------------------------------------------------------------------------------
@@ -1904,6 +1908,7 @@ void BuildInside(void* widget) {
 // And while an officer of the team picked has an order waiting, the execute key's order is
 // Execute, as it is for a team's: the game's own choice would go to the whole team.
 void __fastcall BuildDetour(void* widget) {
+    g_spared = false;
     if (Active() && widget) {
         Guarded([&] {
             auto* menu = static_cast<Widget*>(widget);
@@ -1913,10 +1918,12 @@ void __fastcall BuildDetour(void* widget) {
         });
     }
     BuildInside(widget);
-    if (Active() && widget && !g_queueOwner && !g_waiting.empty()) {
+    // The execute key's order is still the team's Execute, whoever's menu is up.
+    const bool teams = std::exchange(g_spared, false);
+    if (Active() && widget && !g_queueOwner && (teams || !g_waiting.empty())) {
         Guarded([&] {
             SDK::USWATManager* manager = Manager();
-            if (manager && !Waiters(manager, static_cast<Widget*>(widget)->ActiveTeamType).empty()) {
+            if (manager && (teams || !Waiters(manager, static_cast<Widget*>(widget)->ActiveTeamType).empty())) {
                 manager->CurrentDefaultCommand = static_cast<SDK::ESwatCommand>(kExecute);
             }
         });
@@ -1928,6 +1935,27 @@ void __fastcall BuildDetour(void* widget) {
 void __fastcall SetTeamDetour(void* widget, std::uint8_t team) {
     if (g_building && g_menu.widget.object == widget && g_menu.member.object && Active()) return;
     g_setTeam(widget, team);
+}
+
+// Whether a team has an order waiting. The builder asks it of the team picked before anything
+// else, and told yes makes the page of Execute and Cancel and stops there: it does not see to
+// what is looked at, nor keep a page under the first. One officer's menu is not about the team's
+// order, so for theirs the answer is no; what they have waiting themselves is Arrange's to show.
+std::uint8_t __fastcall HasQueuedDetour(void* widget, std::uint8_t team) {
+    const std::uint8_t waiting = g_hasQueued(widget, team);
+    if (!waiting || !widget || !g_building || g_queueOwner || !Active()) return waiting;
+    bool spare = false;
+    Guarded([&] {
+        Step("menu build: the team has an order waiting");
+        const Officer* member = g_menu.widget.object == widget ? g_menu.member.Get<Officer>() : nullptr;
+        SDK::USWATManager* manager = member ? Manager() : nullptr;
+        // Some other reason than the queues' to say yes stands.
+        spare = manager && static_cast<const Widget*>(widget)->ActiveTeamType == g_menu.team &&
+                Holds(reinterpret_cast<const std::uint8_t*>(&manager->QueuedSwatCommandMap));
+    });
+    if (!spare) return waiting;
+    g_spared = true;
+    return 0;
 }
 
 // The one officer a queued order is about: marked for them, from their menu, or aimed at them.
@@ -2521,6 +2549,9 @@ void InstallHooks() {
         } else if (!Detour(0x4CDF5A0, "48 89 5C 24 18 56 48 83 EC 20 0F B6 81 ?? ?? ?? ??",
                            reinterpret_cast<void*>(&SetTeamDetour), g_setTeam, "the menu's team")) {
             Log("An officer's menu may turn into a team's at a door, as in the game");
+        } else if (!Detour(0x4CCFE30, "88 54 24 10 55 41 56 48 8D 6C 24 B1 48 81 EC A8 00 00 00",
+                           reinterpret_cast<void*>(&HasQueuedDetour), g_hasQueued, "whether a team has an order waiting")) {
+            Log("An officer's menu keeps to its first page while their team has an order waiting");
         }
     } else {
         Log("An officer's queued order takes their team's place, as in the game");
@@ -2902,7 +2933,7 @@ bool PressBack(SDK::UWorld* world) {
     return ready;
 }
 
-bool PressLine(SDK::UWorld* world, int line) {
+bool PressLine(SDK::UWorld* world, int line, bool queue) {
     Press press{};
     bool ready = false;
     Shielded([&] {
@@ -2914,8 +2945,13 @@ bool PressLine(SDK::UWorld* world, int line) {
         press.key = CopyKey(At(page, line - 1)->InputKey);
         ready = true;
     });
-    if (ready) AsTheGame(&PressKey, &press);
-    return ready;
+    if (!ready) return false;
+    auto* held = reinterpret_cast<std::uint8_t*>(press.widget) + kQueueHeld;
+    const std::uint8_t before = *held;
+    if (queue) *held |= 1;
+    AsTheGame(&PressKey, &press);
+    if (queue) Shielded([&] { if (OpenMenu(world) == press.widget) *held = before; });
+    return true;
 }
 
 bool CloseMenu(SDK::UWorld* world) {

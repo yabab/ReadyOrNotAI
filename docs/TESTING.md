@@ -156,7 +156,14 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   none.
 * **Fire through cover** (`CoverFire`). Just after losing you (or on hearing you, for the
   practised) they may put rounds through what is in the way, with real ammunition and the game's
-  penetration figures. The green do not know what stops a bullet.
+  penetration figures. The green do not know what stops a bullet. On their way somewhere, some
+  stop for it. Officers do it too (`[Officers] CoverFire`): standing still, at a suspect they had
+  just seen and were allowed to shoot, with nobody near the line. The log's `through cover` line
+  counts the strings, the rounds, and why any never fired.
+* **A suspect who comes at you or an officer with a gun up** is a threat to the officers who see
+  it, whether or not they have fired or the gun is on anyone yet. Not one who walks past, backs
+  off, or has the gun down. To try: stand where a suspect must come round to you, officers beside
+  you, and hold your own fire.
 * **A change to damage:** the game limits a suspect's round through more than token cover to 4.5
   damage, while yours and SWAT's are not limited. NeoAI lifts that limit, as AI play by the
   player's rules. `[Suspects] SuspectCoverCap=1` puts it back.
@@ -365,6 +372,9 @@ and stairs, so run them on more than one. To look for yourself:
    the first, and neither pushes the other off their spot.
    Then send one of them across and back (`Stack Up Right`, `Stack Up Left`) with someone on both
    sides: they take a free place each time. `scripts\tests\stacking.ps1` does this by itself.
+   Queue an order for one team at a door (hold the queue key), then open the menu of one of them,
+   and of one of the other team, at that door: each finds the door, and stays in the page you go
+   to. The team's own key still shows Execute and Cancel.
 4. With the team stacked up, or fallen in, open an officer's menu: queue places read `2. Delta`,
    not `Bravo`. The squad list reads Alpha, Bravo (red), Charlie, Delta (blue) from the top.
 5. `Equip...`, pick the sidearm: they draw it, and still hold it after moving and after contact.
@@ -499,7 +509,7 @@ the number of steps that failed:
 | `accuracy.ps1` | 10 min | predicted hit chance against what the game counts, about 900 rounds |
 | `melee.ps1` | 15 min | predicted odds of a swing against what the game's sweep strikes, about 340 swings; good swings are taken and hopeless ones held; a knife left to itself still attacks; switching off restores. `-Plan smoke` is a 3 min version, `-Plan measure` re-measures the game's swing |
 | `silhouette.ps1` | 5 min | the model's body rectangles against what a bullet can strike, about 100 views |
-| `coverfire.ps1` | 5 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed |
+| `coverfire.ps1` | 6 min | rounds through a shut door at where the player was; none with `CoverFire=0`; the practised hold with a friend on the line. All passed. An officer does it too, not with `[Officers] CoverFire=0`: added since, not run yet |
 | `throwables.ps1` | 6 min | a given flashbang goes where the player was; none with a friend there, nothing to throw, or `Throwables=0`. All passed (two throws of four tried) |
 | `maneuver.ps1` | 6 min | a heard player gets a decision; an advance takes the door; silent movement does not move their idea of you; the hurt do not advance; the practised pair up; none with `Tactics=0`. Last, a staged fault in the tactics switches off only them. All passed |
 | `movement.ps1` | about 7 min | no faster than your sprint, the multiplier does slow them, walking with a gun up, a calm civilian strolls, the master switch gives speeds back; a civilian cowers and officers and suspects crouch under fire; an officer leaves a doorway, gets out of your way, waits rather than cross your sights; the surrendered are left alone; nobody shoots running. All passed. A timed case that fails while the game runs slowly (in the background) says it could not be measured |

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 
 #include <neoai/ambush.h>
@@ -63,8 +64,11 @@ struct Tally {
     int longest = 0;
     int blind = 0, blindRounds = 0, refused = 0;  // through cover
 } g_tally;
+std::map<std::string, int> g_unfired;  // why strings through cover ended before a round
 
 constexpr double kTurnSeconds = 0.4;  // to bring the gun round before the first blind round
+constexpr double kStopSeconds = 1.2;  // ...and to come to a stop for it, if they were on their way
+constexpr float kNearUs = 1500.0f;    // cm: whom a suspect comes at counts for the other officers too
 
 neoai::Vec3 g_sent;  // direction of the last shot let through
 int g_echoes = 0;
@@ -552,7 +556,10 @@ void EndBlind(Agent& agent, const char* why) {
             controller->K2_ClearFocus();
         }
         g_tally.blindRounds += blind.fired;
-        if (!blind.fired) ++g_tally.refused;
+        if (!blind.fired) {
+            ++g_tally.refused;
+            ++g_unfired[why[0] ? why : "over"];
+        }
         if (Cfg().trace) {
             Log("through cover %s: %s, %d of %d rounds%s%s", Who(agent), neoai::CoverFireName(blind.kind), blind.fired,
                 blind.planned, why[0] ? ", ended: " : "", why);
@@ -888,6 +895,21 @@ bool GunOnSomeone(const Roster& roster, const Agent& suspect) {
     return false;
 }
 
+// Whether they are coming, gun up, at the officer who is looking or at another of us nearby.
+bool Advancing(const Roster& roster, const Agent& officer, const Agent& suspect) {
+    if (!GunUp(suspect) || suspect.actor->bLowReadyPointUp || suspect.actor->bLowReadyPointDown) return false;
+    if (neoai::ComingAt(suspect.location, suspect.velocity, officer.location)) return true;
+    for (const Agent* other : roster.All()) {
+        if (other == &officer || (other->role != neoai::Role::Swat && other->role != neoai::Role::Player) ||
+            other->down || !game::IsAlive(other->actor, other->index) ||
+            game::Distance(suspect.location, other->location) > kNearUs) {
+            continue;
+        }
+        if (neoai::ComingAt(suspect.location, suspect.velocity, other->location)) return true;
+    }
+    return false;
+}
+
 // What the rules of engagement are to judge `other` on, as this officer has it. The last of
 // it is the mission score's own rule, asked so that no round of an officer's costs the player.
 neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent& other, double now) {
@@ -905,6 +927,7 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     const SDK::ABaseItem* item = them->GetEquippedItem();
     s.armed = gun || (game::IsAlive(item) && game::IsA(item, SDK::AMeleeWeapon::StaticClass()));
     s.gunOnSomeone = gun && GunOnSomeone(roster, other);
+    s.advancing = gun && Advancing(roster, officer, other);
     s.reaching = them->bDrawingWeapon || them->bPickingUpWeapon;
     s.hasFired = them->bHasEverShot;
     s.hurtUs = them->bHasDamagedSWATTeam;
@@ -1022,6 +1045,29 @@ void Turn(Agent& agent, const neoai::Vec3& at, double now) {
     agent.actor->K2_SetActorRotation(facing, false);
 }
 
+// Brings the gun up; true if it was not.
+bool Raise(SDK::ACyberneticCharacter* character) {
+    if (character->bIsStrafing) return false;
+    character->bIsStrafing = true;
+    if (SDK::URoNMoveStyleComponent* style = character->MoveStyle; game::IsAlive(style)) {
+        style->bIsStrafing = true;
+        style->OnRep_IsStrafing();
+    }
+    return true;
+}
+
+// Whether the gun is round for the next round of a string at a place; turns them if it is not.
+bool RoundOnto(Agent& agent, const BlindString& blind, double now) {
+    Raise(static_cast<SDK::ACyberneticCharacter*>(agent.actor));
+    const neoai::Vec3 eyes = game::Eyes(agent.actor);
+    const neoai::Vec3 to{blind.aim.x - eyes.x, blind.aim.y - eyes.y, blind.aim.z - eyes.z};
+    if (game::AngleDegrees(game::WeaponDirection(agent.actor), to) <= kOnThem) return true;
+    Turn(agent, blind.aim, now);
+    // As with someone in view, the pose can hang: the body round is then enough.
+    return now - blind.roundAt > kHung &&
+           game::BearingDegrees(game::Forward(agent.actor), agent.location, blind.aim) <= kOnThem;
+}
+
 // Whether a round is to be asked for this frame. Whether it then goes, and where, is
 // HoldTrigger's: the same discipline and aim as ever.
 bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, Due& out) {
@@ -1066,14 +1112,7 @@ bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, 
             controller->SetAwarenessState(SDK::EAIAwarenessState::Alerted);
         }
     }
-    if (!character->bIsStrafing) {
-        character->bIsStrafing = true;
-        if (SDK::URoNMoveStyleComponent* style = character->MoveStyle; game::IsAlive(style)) {
-            style->bIsStrafing = true;
-            style->OnRep_IsStrafing();
-        }
-        if (e.raisedAt < 0) e.raisedAt = now;  // once: the game may take the pose back
-    }
+    if (Raise(character) && e.raisedAt < 0) e.raisedAt = now;  // once: the game may take the pose back
     const neoai::Vec3 eyes = game::Eyes(agent.actor);
     const neoai::Vec3 to{target->location.x - eyes.x, target->location.y - eyes.y, target->location.z - eyes.z};
     const bool off = game::Distance(agent.location, target->location) > kPointBlank &&
@@ -1099,6 +1138,17 @@ bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, 
 }
 
 }  // namespace
+
+bool MayFireThrough(const Roster& roster, const Agent& officer, neoai::ActorId target, double lastSeen, double now) {
+    const Agent* other = roster.ById(target);
+    const Engagement& e = officer.engage;
+    if (!other || other->down || !game::IsAlive(other->actor, other->index) || e.target != target ||
+        lastSeen - e.lawfulAt > neoai::GetTuning().roe.threatLasts) {
+        return false;
+    }
+    const neoai::Subject subject = SubjectOf(roster, officer, *other, now);
+    return subject.suspect && !subject.givenUp && !subject.unjustified;
+}
 
 void GameAsks(Agent& shooter, const Agent& target, double now) {
     shooter.engage.asked = target.id;
@@ -1173,16 +1223,17 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
                     EndBlind(*agent, "weapon changed");
                 } else if (weapon->bReloading) EndBlind(*agent, "reloading");
                 else if (Loaded(weapon) <= 0) EndBlind(*agent, "magazine empty");
-                else if (!movement::MayFire(*agent, now)) EndBlind(*agent, "running");
+                else if (!movement::MayFire(*agent, now)) {
+                    // One who broke off a walk for it has yet to stop and get the gun back up.
+                    if (blind.fired || now - blind.startedAt > kStopSeconds) EndBlind(*agent, "running");
+                }
                 else if (now - blind.startedAt > 3.0 + blind.planned * 0.5) {
                     if (Cfg().trace && !blind.fired) LogGates(*agent, blind);
                     EndBlind(*agent, "the game would not fire");
                 }
                 else if (now >= blind.roundAt && Cooldown(weapon) <= 0.0f && count < capacity) {
                     // Fired by NeoAI, nothing else waits for the gun to come round.
-                    const neoai::Vec3 eyes = game::Eyes(agent->actor);
-                    const neoai::Vec3 to{blind.aim.x - eyes.x, blind.aim.y - eyes.y, blind.aim.z - eyes.z};
-                    if (!own || game::AngleDegrees(game::WeaponDirection(agent->actor), to) <= kOnThem) {
+                    if (!own || RoundOnto(*agent, blind, now)) {
                         out[count++] = {blind.activity, nullptr, own};
                     }
                 }
@@ -1283,14 +1334,22 @@ std::string Report() {
     if (!g_tally.strings[0] && !g_tally.strings[1] && !g_tally.strings[2] && !g_tally.fired && !g_tally.blind) {
         return {};
     }
-    char text[300];
+    char text[400];
     std::snprintf(text, sizeof text,
                   "strings: %d single, %d burst, %d auto; rounds planned %d, fired %d, longest %d, cut short %d; "
                   "through cover %d strings, %d rounds, %d that never fired",
                   g_tally.strings[0], g_tally.strings[1], g_tally.strings[2], g_tally.planned, g_tally.fired,
                   g_tally.longest, g_tally.cut, g_tally.blind, g_tally.blindRounds, g_tally.refused);
+    std::string line = text;
+    const char* before = " (";
+    for (const auto& [why, times] : g_unfired) {
+        line += before + why + " " + std::to_string(times);
+        before = ", ";
+    }
+    if (!g_unfired.empty()) line += ")";
+    g_unfired.clear();
     g_tally = {};
-    return text;
+    return line;
 }
 
 }  // namespace mod::fire

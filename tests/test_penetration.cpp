@@ -141,6 +141,62 @@ TEST(penetration, only_the_frightened_untrained_spray_at_concrete) {
     CHECK_OP(d.rounds, ==, 8);
 }
 
+TEST(penetration, an_officer_fires_only_at_whom_they_saw_and_only_to_hit) {
+    CoverFireInput in = BehindDrywall();
+    in.officer = true;
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    in.lastSeen = -1;  // heard only
+    in.lastHeard = 9;
+    CHECK(!CoverFireDue(in));
+    in.lastSeen = 9;
+    in.shooter.skill = Skill::Amateur;
+    CHECK(!CoverFireDue(in));
+    in.shooter.skill = Skill::Untrained;
+    in.shooter.stress = 1;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+
+    harness::DefaultTuningAfter restore;
+    Tuning tuning;
+    tuning.cover.killValue = 0.99f;
+    SetTuning(tuning);
+    in = BehindDrywall();
+    CHECK(DecideCoverFire(in).kind == CoverFire::Suppress);
+    in.officer = true;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+}
+
+TEST(penetration, an_officer_gives_others_more_room) {
+    CoverFireInput in = BehindDrywall();
+    in.friends = {{650, 190, 150}};
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    in.officer = true;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.friends = {{-50, 60, 150}, {-5, -90, 150}};  // abreast of them, behind the muzzle
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    in.friends = {{75, 60, 150}};  // a step ahead
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.friends = {{250, 150, 150}};
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.friends = {{1200, 0, 150}};  // well beyond where a round is watched to
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+}
+
+TEST(penetration, the_practised_stop_for_it_more_often_and_nobody_always) {
+    int stops[5] = {}, giving = 0;
+    constexpr int kDraws = 4000;
+    for (int s = 0; s < 5; ++s) {
+        for (int i = 0; i < kDraws; ++i) {
+            const std::uint64_t seed = MixSeed(17, static_cast<std::uint64_t>(i));
+            stops[s] += BreaksOffToFire(static_cast<Skill>(s), false, seed);
+            if (s == 4) giving += BreaksOffToFire(Skill::Elite, true, seed);
+        }
+        CHECK_NEAR(stops[s] / static_cast<float>(kDraws), GetTuning().cover.breakOff[static_cast<std::size_t>(s)], 0.03);
+        if (s) CHECK_OP(stops[s], >, stops[s - 1]);
+    }
+    CHECK_OP(stops[4], <, kDraws);
+    CHECK_NEAR(giving / static_cast<float>(kDraws), 0.325, 0.03);
+}
+
 TEST(penetration, keeps_two_fifths_of_a_magazine_back) {
     CoverFireInput in = BehindDrywall();
     in.shooter.roundsInMagazine = 12;

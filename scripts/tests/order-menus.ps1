@@ -12,7 +12,9 @@
 #     not on the TO GENERIC page, which is the team's, of an officer looked at;
 #   - an order to one officer flashes in that colour, a team's order does not;
 #   - Cover and Focus told to one officer are two different orders: Cover takes them out of the
-#     line to watch the spot, Focus only turns them and they stay in it.
+#     line to watch the spot, Focus only turns them and they stay in it;
+#   - while a team has an order waiting, a member's menu, theirs or the other team's, still finds
+#     the door looked at and stays in a page it is in; the team's own shows Execute and Cancel.
 # -Map picks the level (RoN_<Name>_BarricadedSuspects_Core); doors and officers' places
 # differ from one to the next. The log is kept in out\tests as it goes. Exit 1 on any failure.
 param([string]$Map)
@@ -30,12 +32,12 @@ function Keep-Log { [void](Save-SessionLog $out) }
 
 function Get-Menu {
     $items = @((Send-Stage 'menu do=show').Items)
-    $menu = [pscustomobject]@{ Open = $false; BottomText = ''; Title = ''; Heading = $false; Colour = ''; Lines = @() }
+    $menu = [pscustomobject]@{ Open = $false; Depth = 0; BottomText = ''; Title = ''; Heading = $false; Colour = ''; Lines = @() }
     if ($items.Count -eq 0 -or $items[0] -notmatch
-        '^open=1 team=\d+ depth=-?\d+ member=\S+ bottom=-?\d+ heading=(-?\d+) colour=(\S+) bottomtext=(.*?) title=(.*)$') {
+        '^open=1 team=\d+ depth=(?<depth>-?\d+) member=\S+ bottom=-?\d+ heading=(-?\d+) colour=(\S+) bottomtext=(.*?) title=(.*)$') {
         return $menu
     }
-    $menu.Open = $true
+    $menu.Open = $true; $menu.Depth = [int]$Matches['depth']
     $menu.Colour = $Matches[2]; $menu.BottomText = $Matches[3]; $menu.Title = $Matches[4]
     # ESlateVisibility 1 and 2: collapsed and hidden.
     $menu.Heading = @(0, 3, 4) -contains [int]$Matches[1]
@@ -367,6 +369,43 @@ try {
         Assert-That ($queue.Seen -ge 1 -and $queue.Wrong.Count -eq 0) `
             "$($officer.Codename), stacked $($officer.Area):$($officer.Place), queue places named ($($queue.Seen) entries; $($queue.Wrong -join ', '))"
         Assert-That ($menu.Title -eq (Get-Title $officer)) "and headed '$($menu.Title)'"
+        Close-Menu
+    }
+
+    # ---- A member's menu while a team has an order waiting -------------------------------
+    [void](Send-Stage "atdoor who=player id=$($door.id) side=$side dist=150")
+    Start-Sleep -Seconds 1
+    $menu = Invoke-Menu 'team' 'team=1'
+    # Something to do at the door that is not Stack Up, or failing that any order of one key.
+    $wait = @($menu.Lines | Where-Object { $_.Subs -eq 0 -and @(19, 102, 103) -notcontains $_.Type })[0]
+    if ($wait) {
+        $keys = @($wait.Path -split '\.')
+        for ($i = 0; $i -lt $keys.Count - 1; $i++) { [void](Invoke-Menu 'line' "line=$($keys[$i])") }
+        [void](Invoke-Menu 'queue' "line=$($keys[-1])")
+    }
+    Close-Menu
+    $menu = Invoke-Menu 'team' 'team=1'
+    $queued = @($menu.Lines | Where-Object { $_.Type -eq 102 }).Count -gt 0
+    Assert-That $queued "red team has an order waiting, and its menu shows Execute ($($wait.Text))"
+    Close-Menu
+    if ($queued) {
+        foreach ($codename in 'Alpha', 'Charlie') {     # of the team with the order, and of the other
+            $menu = Invoke-Menu 'member' "pos=$($positions[$codename])"
+            Assert-That ($menu.BottomText -eq 'TO GENERIC' -and @($menu.Lines | Where-Object { $_.Type -eq 102 }).Count -eq 0) `
+                "red's order waiting, ${codename}'s menu finds the door ('$($menu.BottomText)', $($menu.Lines.Count) lines)"
+            $page = @($menu.Lines | Where-Object { $_.Subs -gt 0 -and $_.Path -notmatch '\.' })[0]
+            if ($page) {
+                $in = Invoke-Menu 'line' "line=$($page.Path)"
+                Start-Sleep -Seconds 1                  # several rebuilds
+                $after = Get-Menu
+                Assert-That ($in.Depth -ne $menu.Depth -and $after.Depth -eq $in.Depth) `
+                    "and it stays in '$($page.Text)' (depth $($menu.Depth), $($in.Depth), then $($after.Depth))"
+            }
+            else { Assert-That $false "${codename}'s menu has a page to enter" }
+            Close-Menu
+        }
+        $menu = Invoke-Menu 'team' 'team=1'
+        Assert-That (Press-Order $menu 103) "red's order is cancelled"
         Close-Menu
     }
 }

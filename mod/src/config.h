@@ -96,6 +96,7 @@ struct Config {
 
     // [Officers] (docs/design.md, "SWAT officers").
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game
+    bool officerCoverFire = true;  // officers fire through thin cover at whom they had just seen
     bool followAmmo = true;        // you change the type of ammunition, they change to its like
     bool followUps = true;         // what follows from an order stays with whoever got it
     bool waitForTeam = true;       // a Move and Clear: nobody goes in until all ordered are stacked

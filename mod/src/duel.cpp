@@ -109,11 +109,6 @@ void Follow(Agent& agent, const Agent& target, double now) {
     s.sampledAt = now;
 }
 
-bool GunUp(const Agent& agent) {
-    auto* weapon = agent.actor->GetEquippedWeapon();
-    return game::IsAlive(weapon) && !weapon->bReloading && (agent.actor->bAiming || agent.actor->bIsStrafing);
-}
-
 void Aim(const Roster& roster, Agent& agent, double now) {
     State& s = agent.duel;
     const float seconds = static_cast<float>(std::clamp(now - s.updatedAt, 0.0, 0.1));

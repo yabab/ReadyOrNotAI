@@ -2599,6 +2599,7 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         else if (act == "team") done = orders::PressTeam(world, static_cast<int>(c.Number("team", 5)));
         else if (act == "back") done = orders::PressBack(world);
         else if (act == "line") done = orders::PressLine(world, static_cast<int>(c.Number("line", 1)));
+        else if (act == "queue") done = orders::PressLine(world, static_cast<int>(c.Number("line", 1)), true);
         else if (act == "close") done = orders::CloseMenu(world);
         else if (act == "open") done = orders::PressOpen(world);  // the game's own button
         else if (act == "fault") orders::FaultNext();  // the next member page faults half-way

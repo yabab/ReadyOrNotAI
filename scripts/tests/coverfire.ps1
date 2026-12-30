@@ -2,9 +2,11 @@
 #   - a suspect who has just seen the player through a doorway, with the door then shut in
 #     their face, sends rounds through it at where the player was;
 #   - none does with CoverFire=0;
-#   - the practised hold their fire with a friend on the line.
+#   - the practised hold their fire with a friend on the line;
+#   - an officer who has just had a suspect's gun on them does it too, and not with [Officers]
+#     CoverFire=0.
 # Rounds through cover and the reasons are read from the log (Debug Trace). A case that could
-# not be staged fails. Exit 1 on any failure. About five minutes.
+# not be staged fails. Exit 1 on any failure. About six minutes.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
@@ -139,6 +141,58 @@ try {
     }
     if ($weighed) { Assert-That ($fired -eq 0) "a practised suspect holds fire with a friend on the line ($weighed tried)" }
     else { Assert-That $false 'could be staged: a practised suspect weighing a shot with a friend on the line' }
+
+    # ---- an officer ----------------------------------------------------------------------
+    # The suspect points a gun at them through the doorway, held there, and is hard to put down;
+    # the player stands behind the officer.
+    $officer = @(Get-Characters | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' } |
+            Where-Object { [int](Fields "mind who=$($_.id)").skill -ge 2 } | ForEach-Object { [int]$_.id })[0]
+    Assert-That ($null -ne $officer) 'could be staged: a practised officer'
+    if ($null -ne $officer) {
+        $castInPlay.Add($officer); Update-Parked
+        $name = Get-Name $officer
+        $results = @{}
+        foreach ($on in 1, 0) {
+            Set-Setting 'Officers' 'CoverFire' $on
+            $tried = 0; $rounds = 0; $lines = 0
+            foreach ($attempt in 1..6) {
+                if ($tried -ge 3 -or $rounds -gt 0) { break }
+                $door = Get-Door
+                $suspect = Get-Suspect -Again
+                if (-not $door -or $null -eq $suspect) { break }
+                [void](Stage 'release')
+                $length = [math]::Max((Gap $door.mine $door.beyond), 1)
+                $behind = @(0, 1 | ForEach-Object { $door.mine[$_] + ($door.mine[$_] - $door.beyond[$_]) / $length * 250 }) + $door.mine[2]
+                [void](Stage "teleport who=$officer pos=$(Join-Point $door.mine)")
+                [void](Stage "teleport who=$suspect pos=$(Join-Point $door.beyond)")
+                [void](Stage "teleport who=player pos=$(Join-Point $behind)")
+                foreach ($who in $officer, $suspect) { [void](Stage "refill who=$who"); [void](Stage "hold who=$who") }
+                [void](Stage "set who=$suspect max=5000")
+                $from = Get-LogMark
+                [void](Stage "door id=$($door.id) who=$officer action=open")
+                $seen = $false
+                foreach ($i in 1..12) {
+                    [void](Stage "face who=$suspect at=$officer"); [void](Stage "face who=$officer at=$suspect")
+                    Start-Sleep -Milliseconds 200
+                    $b = Fields "beliefs who=$officer about=$suspect"
+                    if ($i -ge 6 -and $b.sightAge -and [double]$b.sightAge -ge 0 -and [double]$b.sightAge -lt 0.4) { $seen = $true; break }
+                }
+                [void](Stage "door id=$($door.id) who=$officer action=close")
+                if (-not $seen) { Write-Host "  officer $officer never saw suspect $suspect through door $($door.id)"; continue }
+                $tried++
+                Start-Sleep -Seconds 4
+                $rounds += Get-Through $name $from
+                $lines += @(Get-Lines $from "through cover ${name}:").Count
+                Write-Host "  CoverFire=$on, officer $officer at door $($door.id): $rounds rounds through it, weighed $lines times"
+            }
+            $results[$on] = [pscustomobject]@{ Tried = $tried; Rounds = $rounds; Lines = $lines }
+        }
+        Set-Setting 'Officers' 'CoverFire' 1
+        Assert-That ($results[1].Tried -ge 1 -and $results[0].Tried -ge 1) `
+            "could be staged: an officer who saw a suspect through a door ($($results[1].Tried) and $($results[0].Tried))"
+        Assert-That ($results[1].Rounds -ge 1) "an officer fires through the shut door at them ($($results[1].Rounds) rounds)"
+        Assert-That ($results[0].Lines -eq 0) 'with [Officers] CoverFire=0 they do not'
+    }
 
     $log = Get-SessionLog
     $log | Where-Object { $_ -match '\] through cover ' } | Select-Object -Last 12 | ForEach-Object { Write-Host "  $_" }

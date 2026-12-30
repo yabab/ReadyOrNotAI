@@ -85,6 +85,11 @@ bool SameSide(const Agent& self, const Agent& other) {
 
 bool Crouched(const Agent& agent) { return agent.lean.crouch > 0.5f || game::Crouched(agent.actor); }
 
+bool GunUp(const Agent& agent) {
+    auto* weapon = agent.actor->GetEquippedWeapon();
+    return game::IsAlive(weapon) && !weapon->bReloading && (agent.actor->bAiming || agent.actor->bIsStrafing);
+}
+
 bool IsThreat(const Agent& self, const Agent& other) {
     using neoai::Role;
     const bool police = other.role == Role::Swat || other.role == Role::Player;

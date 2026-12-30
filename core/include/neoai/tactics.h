@@ -66,6 +66,8 @@ struct CoverFireInput {
     // Friends and civilians the shooter has seen lately, where they were.
     std::vector<Vec3> friends;
     double lastString = -100;       // when this shooter last fired through cover
+    // An officer: only what they saw themselves, only rounds worth a hit, and more room for others.
+    bool officer = false;
 };
 
 struct CoverFireDecision {
@@ -82,6 +84,10 @@ CoverFireDecision DecideCoverFire(const CoverFireInput& input);
 // cheap part of the decision, to ask before tracing anything.
 bool CoverFireDue(const CoverFireInput& input);
 
+// Whether one on their way somewhere stops to fire through cover: drawn once for each time they
+// lose someone (`seed`), more often the more practised, half as often when giving ground.
+bool BreaksOffToFire(Skill skill, bool givingGround, std::uint64_t seed);
+
 // The point one string is aimed at: the believed position, off by a seeded amount inside
 // the uncertainty (level, never up or down).
 Vec3 CoverAimPoint(const Vec3& believed, float uncertaintyRadius, std::uint64_t seed);
@@ -91,6 +97,11 @@ float UncertaintyDegrees(float uncertaintyRadius, float distance);
 
 // How near `point` comes to the line from `from` through `to` and `past` cm beyond it.
 float DistanceToLine(const Vec3& from, const Vec3& to, float past, const Vec3& point);
+
+// Whether an officer's round from `from` through `to` would pass too near `point`. Nobody behind the
+// muzzle is in danger, so a teammate abreast of them does not count; ahead of it the room asked for
+// grows to `margin` over the first two metres.
+bool TooNearForOfficer(const Vec3& from, const Vec3& to, float past, const Vec3& point, float margin);
 
 // ---- Push, hold or give ground ------------------------------------------------
 
