@@ -5,8 +5,10 @@
 #     all the way would; Untrained ones mostly just lean, and end up anywhere.
 # The odds by level are unit tested (tests\test_engage.cpp); this is whether it works on bodies
 # and walls. -Map: a level name. About a minute and a half once the level is up.
+#   -Measure   only print how far the officers' animation, standing, takes the eyes at every amount,
+#              for the shares in mod\src\lean.cpp
 # Exit 1 on any failure.
-param([string]$Map, [int]$Each = 3, [int]$Seconds = 40)
+param([string]$Map, [int]$Each = 3, [int]$Seconds = 40, [switch]$Measure)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')
@@ -27,13 +29,48 @@ try {
     if ($Map) { Open-Mission "${Map}?game=coop" } else { Open-Mission }
     [void](Send-Stage 'god on=1')
 
-    # ---- bodies -------------------------------------------------------------------------
     $everyone = @(Get-Characters)
+    if ($Measure) {
+        $officers = @($everyone | Where-Object { $_.role -eq 'swat' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
+        foreach ($id in $officers) {
+            [void](Stage "hold who=$id")
+            [void](Stage "pose who=$id")
+            [void](Stage "aim who=$id seconds=200")
+        }
+        Start-Sleep -Seconds 2
+        foreach ($id in $officers) { [void](Stage "lean who=$id x=0 z=0") }
+        $all = @(-40, -30, -20, -10, -5, 5, 10, 20, 30, 40 | ForEach-Object { "$_,0" }) +
+            @(-40, -30, -20, -10, 10, 20, 30 | ForEach-Object { "0,$_" }) + '20,-20', '-20,-20'
+        # Every amount by two of them, each officer at another one meanwhile.
+        $queue = $all + @($all[7..($all.Count - 1)]) + @($all[0..6])
+        $went = @{}
+        for ($at = 0; $at -lt $queue.Count; $at += $officers.Count) {
+            $now = @{}
+            for ($k = 0; $k -lt $officers.Count -and $at + $k -lt $queue.Count; $k++) {
+                $now[$officers[$k]] = $queue[$at + $k]
+                $x, $z = $queue[$at + $k] -split ','
+                [void](Stage "lean who=$($officers[$k]) x=$x z=$z keep=1")
+            }
+            Start-Sleep -Milliseconds 700
+            foreach ($id in $now.Keys) { $went[$now[$id]] += , (Point (Fields "lean who=$id").eyes) }
+        }
+        foreach ($to in $all) {
+            Write-Host ('{0,7}: across {1}   up {2}' -f $to,
+                (($went[$to] | ForEach-Object { '{0,6:0.0}' -f $_[1] }) -join ' '),
+                (($went[$to] | ForEach-Object { '{0,6:0.0}' -f $_[2] }) -join ' '))
+        }
+        foreach ($id in $officers) { [void](Stage "lean who=$id x=0 z=0 keep=1") }
+        Start-Sleep -Milliseconds 700
+        return
+    }
+
+    # ---- bodies -------------------------------------------------------------------------
     $bodies = @()
     foreach ($role in 'swat', 'suspect') {
         $one = $everyone | Where-Object { $_.role -eq $role -and $_.armed -eq '1' -and $_.down -eq '0' } | Select-Object -First 1
         if (-not $one) { Assert-That $false "somebody of role $role on this map"; continue }
         $bodies += [pscustomobject]@{ role = $role; id = [int]$one.id; went = @{} }
+        [void](Stage "hold who=$($one.id)")
         [void](Stage "pose who=$($one.id)")
         [void](Stage "aim who=$($one.id) seconds=40")
     }
@@ -58,7 +95,9 @@ try {
     }
     foreach ($b in $bodies) {
         $side = '10,0', '20,0', '30,0', '40,0' | ForEach-Object { $b.went[$_][1] }
-        Assert-That ($side[0] -gt 2 -and $side[1] -gt $side[0] -and $side[2] -gt $side[1] -and $side[3] -gt $side[2]) `
+        # The officers' animation does nothing yet at 10.
+        $begun = $b.role -eq 'swat' -or $side[0] -gt 2
+        Assert-That ($begun -and $side[1] -gt $side[0] -and $side[2] -gt $side[1] -and $side[3] -gt $side[2]) `
             "$($b.role): the further they lean the further the eyes go ($(($side | ForEach-Object { '{0:0}' -f $_ }) -join ', ') cm)"
         [void](Stage "lean who=$($b.id) x=0 z=0")
     }
@@ -75,8 +114,9 @@ try {
         [void](Stage "character who=$id skill=$skill drugged=0")
         # The first settles where the player stands; the rest go round that spot.
         $stay = if ($first) { '' } else { 'stay=1' }
-        $placed = Stage "place shooter=$id target=player dist=900 tol=0.3 covermin=0.3 covermax=0.9 seed=$i $stay" 120
+        $placed = Stage "place shooter=$id target=player dist=900 tol=0.45 covermin=0.25 covermax=0.95 seed=$i $stay" 120
         if (-not $placed.Ok) { Write-Host "     no spot for one of level ${skill}: $($placed.Message)"; continue }
+        if ($first) { [void](Stage 'navsample count=500 radius=1600 around=player' 120) }  # to go round them
         $first = $false
         $level[(Get-Name $id)] = $skill
     }

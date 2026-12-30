@@ -269,11 +269,11 @@ void Park(Agent& agent, int slot) {
     actor->K2_SetActorLocation(game::ToGame(at), false, nullptr, true);
 }
 
-void SampleNavigation(SDK::UWorld* world, Roster& roster, int count, float radius) {
+void SampleNavigation(SDK::UWorld* world, Roster& roster, int count, float radius, const Agent* around = nullptr) {
     g_points.clear();
     std::vector<neoai::Vec3> origins;
     for (const Agent* agent : roster.All()) {
-        if (agent->location.z > -5000.0f) origins.push_back(agent->location);
+        if (agent->location.z > -5000.0f && (!around || agent == around)) origins.push_back(agent->location);
     }
     for (int i = 0; i < count * 3 && static_cast<int>(g_points.size()) < count && !origins.empty(); ++i) {
         SDK::FVector out{};
@@ -2190,16 +2190,16 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             }
         } else if (c.verb == "lean") {
             // x= and z= (the game's measure) have them lean that far until told otherwise, with
-            // placement off. Then, or without, where that has their eyes, in cm from where they
+            // placement off (keep=1: still measured against how they stood last time). Then, or without, where that has their eyes, in cm from where they
             // were upright (ahead, right, up), and where NeoAI expects them.
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else {
                 if (!c.Text("x").empty() || !c.Text("z").empty()) {
-                    lean::Look(*who, game::Time(world), true);
+                    if (c.Number("keep", 0) <= 0) lean::Look(*who, game::Time(world), true);
                     lean::Want(*who, {c.Number("x", 0), c.Number("z", 0)});
                 }
-                const neoai::Vec3 aim = game::WeaponDirection(who->actor), ahead = game::Forward(who->actor);
-                const float yaw = std::abs(aim.z) < 0.35f ? std::atan2(aim.y, aim.x) : std::atan2(ahead.y, ahead.x);
+                const neoai::Vec3 ahead = game::Forward(who->actor);
+                const float yaw = std::atan2(ahead.y, ahead.x);
                 lean::Points upright, leaned;
                 const bool known = lean::Leaned(*who, lean::Amount{}, upright) && lean::Leaned(*who, lean::Now(*who), leaned);
                 const neoai::Vec3 eyes = lean::ToLocal(game::Eyes(who->actor), game::Location(who->actor), yaw);
@@ -2476,7 +2476,10 @@ bool Run(SDK::UWorld* world, Roster* roster, const Command& c) {
         return true;
     }
     if (c.verb == "navsample") {
-        SampleNavigation(world, *roster, static_cast<int>(c.Number("count", 400)), c.Number("radius", 6000));
+        // around=: near that one only, else near everybody.
+        const std::string around = c.Text("around");
+        SampleNavigation(world, *roster, static_cast<int>(c.Number("count", 400)), c.Number("radius", 6000),
+                         around.empty() ? nullptr : Named(*roster, around));
         Reply(c, "ok", "points=%zu", g_points.size());
         return true;
     }

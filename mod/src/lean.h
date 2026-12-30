@@ -23,7 +23,7 @@ class Roster;
 namespace mod::lean {
 
 // The points of a body that matter for seeing and being seen, cm in the character's own
-// frame: x along its aim, y to its right, z up, from the actor's location.
+// frame: x the way it faces, y to its right, z up, from the actor's location.
 struct Points {
     neoai::Vec3 eye, muzzle, head, chest, pelvis, kneeLeft, kneeRight, footLeft, footRight;
 };

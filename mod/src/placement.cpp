@@ -864,21 +864,28 @@ bool Learn(Agent& agent, const Belief& threat, float yaw, double now) {
     State& s = agent.place;
     lean::Points expected;
     if (!lean::Settled(agent, now, kFollowed) || !lean::Leaned(agent, lean::Now(agent), expected)) return false;
+    // Nobody stands quite still: what it comes to over a few looks, not where they are just now.
+    const bool first = s.eyesOff.x == 0 && s.eyesOff.y == 0 && s.eyesOff.z == 0;
     const auto off = [&](const Vec3& really, const Vec3& foreseen, Vec3& out) {
         const Vec3 by = lean::ToLocal(really, agent.location, yaw) - foreseen;
         if (std::hypot(by.x, by.y, by.z) > kElsewhere) return false;
-        out = by;
+        out = first ? by : out + (by - out) * 0.5f;
         return true;
     };
     const Vec3 eyes = game::Eyes(agent.actor);
+    if (Cfg().trace) {
+        const Vec3 by = lean::ToLocal(eyes, agent.location, yaw) - expected.eye - s.eyesOff;
+        Log("LEAN %s: at rest %.0f cm from where that was worked out to be%s", game::Name(agent.actor).c_str(),
+            std::hypot(by.x, by.y, by.z), first ? ", first time" : "");
+    }
     if (!off(eyes, expected.eye, s.eyesOff)) return false;
-    // The muzzle says nothing while the gun is down: then it goes with the eyes.
-    s.muzzleOff = s.eyesOff;
     const auto* weapon = agent.actor->GetEquippedWeapon();
     if (game::IsAlive(weapon) && game::IsAlive(weapon->BulletSpawn) &&
         game::AngleDegrees(game::WeaponDirection(agent.actor), threat.chest - eyes) < 15) {
-        off(game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation()), expected.muzzle, s.muzzleOff);
+        if (off(game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation()), expected.muzzle, s.muzzleOff)) return true;
     }
+    // The muzzle says nothing while the gun is down: then it goes with the eyes.
+    s.muzzleOff = s.eyesOff;
     return true;
 }
 

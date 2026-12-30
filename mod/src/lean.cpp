@@ -264,6 +264,19 @@ void Square(SDK::USkeletalMeshComponent* mesh, float share) {
     }
 }
 
+// The line a lean goes about: the gun's, which keeps the muzzle on it, while that is about where
+// they face. An idle gun may point anywhere, and the lean then goes to the side of where they face.
+V LeanLine(SDK::AReadyOrNotCharacter* character) {
+    const neoai::Vec3 gun = game::WeaponDirection(character), ahead = game::Forward(character);
+    const V along = Unit({gun.x, gun.y, gun.z}, {1, 0, 0}), facing = Unit({ahead.x, ahead.y, 0}, {1, 0, 0});
+    const double off = game::AngleDegrees({gun.x, gun.y, 0}, {ahead.x, ahead.y, 0});
+    const double share = std::clamp((35.0 - off) / 20.0, 0.0, 1.0);  // all of it to 15 degrees, none from 35
+    V line = Unit(facing * (1.0 - share) + along * share, facing);
+    // A gun held low or high is not where the aim is: take no more than a moderate slope from it.
+    line.z = std::clamp(line.z, -0.55, 0.55);
+    return Unit(line);
+}
+
 // Bends the freshly evaluated pose in `mesh`.
 void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mesh, float x, float z, float crouch,
           float kneeling) {
@@ -275,11 +288,7 @@ void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mes
 
     // Up and the line of aim, in the mesh's own space.
     const Q inverse = Back(ToQ(mesh->K2_GetComponentToWorld().Rotation));
-    const neoai::Vec3 gun = game::WeaponDirection(character);
-    V aimWorld = Unit({gun.x, gun.y, gun.z}, {1, 0, 0});
-    // Leaning about the line of aim keeps the muzzle on it. A gun held low or high is not
-    // where the aim is: take no more than a moderate slope from it.
-    aimWorld.z = std::clamp(aimWorld.z, -0.55, 0.55);
+    const V aimWorld = LeanLine(character);
 
     V joint[kSegments];
     for (int k = 0; k < kSegments; ++k) {
@@ -287,7 +296,7 @@ void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mes
         joint[k] = {b.t[0], b.t[1], b.t[2]};
     }
     Move moves[kSegments];
-    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, Unit(aimWorld))), x, z, crouch, kneeling, moves);
+    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, aimWorld)), x, z, crouch, kneeling, moves);
 
     for (int i = 0; i < bones->num; ++i) {
         const int k = rig->segment[i];
@@ -322,11 +331,24 @@ const Measured kMeasured[2][6] = {
      {{-3, 51, -17}, {-3, 51, -16}, {-4, 47, -14}, {-6, 42, -13}}},
 };
 
-// The same at any lean: in proportion between those, which is how the animation blends.
+// How much of that it does part of the way, at quarters (sideways) and thirds (up) of a full lean:
+// nothing at all for the first quarter to a side. Down goes in proportion. Measured standing, with
+// scripts\tests\lean.ps1 -Measure.
+constexpr float kLeftShare[] = {0, 0, 0.37f, 0.85f, 1}, kRightShare[] = {0, 0, 0.45f, 0.75f, 1};
+constexpr float kUpShare[] = {0, 0.55f, 0.92f, 1};
+
+template <std::size_t N>
+float Along(const float (&curve)[N], float share) {
+    const float at = std::clamp(share, 0.0f, 1.0f) * (N - 1);
+    const std::size_t i = std::min(static_cast<std::size_t>(at), N - 2);
+    return curve[i] + (curve[i + 1] - curve[i]) * (at - i);
+}
+
+// The same at any lean.
 Measured MeasuredAt(bool crouched, const Amount& amount) {
-    const float side = std::min(std::abs(amount.x) / kSide, 1.0f);
-    const float down = std::clamp(-amount.z / kDown, 0.0f, 1.0f), up = std::clamp(amount.z / kUp, 0.0f, 1.0f);
     const bool left = amount.x < 0;
+    const float side = Along(left ? kLeftShare : kRightShare, std::abs(amount.x) / kSide);
+    const float down = std::clamp(-amount.z / kDown, 0.0f, 1.0f), up = Along(kUpShare, amount.z / kUp);
     const Measured* const all = kMeasured[crouched ? 1 : 0];
     const std::pair<const Measured*, float> parts[] = {
         {&all[left ? 0 : 1], side * (1 - down)}, {&all[3], down * (1 - side)}, {&all[left ? 4 : 5], side * down},
@@ -450,9 +472,9 @@ void Look(Agent& agent, double now, bool fresh) {
     const neoai::Vec3 origin = agent.location = game::Location(agent.actor);
     const neoai::Vec3 aim = game::WeaponDirection(agent.actor);
     const neoai::Vec3 facing = game::Forward(agent.actor);
-    // A gun held low does not say where the body is turned.
-    const bool level = std::abs(aim.z) < 0.35f;
-    const float yaw = level ? std::atan2(aim.y, aim.x) : std::atan2(facing.y, facing.x);
+    // Only a gun that is up says where the muzzle will be, and none says where the body is turned.
+    const bool level = std::abs(aim.z) < 0.35f && game::AngleDegrees(aim, facing) < 20;
+    const float yaw = std::atan2(facing.y, facing.x);
     const auto local = [&](const neoai::Vec3& p) { return ToLocal(p, origin, yaw); };
 
     for (int k = 0; k < kSegments; ++k) upright.joint[k] = local(game::ToCore(mesh->GetSocketLocation(kNames[k])));

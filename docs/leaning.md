@@ -151,6 +151,8 @@ One adjustment is made a frame, about 25 traces (34 at most), out of `TraceBudge
 * A lean set before the character turns away is dropped once they face more than 45 degrees off.
 * Which way to lean, and from where, is still chosen by what full leans show. Someone very frightened
   may stay down where a small lean would have been worth it to them.
-* Between upright and a full lean, SWAT are taken to move in proportion.
+* The officers' animation does not lean evenly: nothing for the first quarter to a side, then most of
+  it by three quarters (`kLeftShare`, `kRightShare`, `kUpShare` in `lean.cpp`, measured standing with
+  `lean.ps1 -Measure`; crouched is taken to be the same).
 * Cost: line traces stay within `[Mod] TraceBudget`, at most `[Placement] Traces` of it a frame
   (soft: a step under way finishes).
