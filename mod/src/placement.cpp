@@ -51,6 +51,7 @@ constexpr double kFollowed = 0.2;  // s after a lean stops, the body is there to
 constexpr float kElsewhere = 40.0f;  // cm: further off than this they are doing something else
 constexpr float kSteady = 3.0f;    // cm of the head's way: not worth moving for
 constexpr int kAdjustTraces = 34;  // the most one adjustment is likely to cost
+constexpr int kCoverTraces = 10;   // and more of it, to see whether the lean is what covers them
 constexpr double kNotAwaited = 0.5;  // s a look waits for the traces to work it out
 
 Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -909,16 +910,20 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     State& s = agent.place;
     if (now < s.adjustAt) return;
     const double again = agent.traits.adjustSeconds;
-    const lean::Amount hide = lean::Full(s.hide), peek = lean::Full(s.peek);
+    // Hiding no better than looking, they only watch: then they lean out from upright.
+    const bool watches = s.hide == s.peek;
+    const lean::Amount hide = watches ? lean::Amount{} : lean::Full(s.hide), peek = lean::Full(s.peek);
     const auto allTheWay = [&] {
-        if (!s.fitted) s.peekAt = peek, s.enough = 1, s.past = 0;
+        if (!s.fitted) {
+            s.peekAt = lean::Between({}, peek, s.draw.judges ? 1.0f : s.draw.guess);
+            s.enough = 1, s.past = 0;
+        }
         s.fitted = true;
         s.adjustAt = now + again;
     };
     Belief threat;
-    // Nowhere to hide any better than where they look from: there is no less to show.
     if (hide == peek || !StillKnown(roster, agent, now, threat)) return allTheWay();
-    if (g_adjusted || !perf::HasTraces(kAdjustTraces, Cfg().traceBudget)) {
+    if (g_adjusted || !perf::HasTraces(kAdjustTraces + (watches ? kCoverTraces : 0), Cfg().traceBudget)) {
         if (!s.fitted && now - s.lookAt > kNotAwaited) allTheWay();
         return;
     }
@@ -967,7 +972,10 @@ void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     lean::Amount to = s.peekAt;
     if (fresh || s.draw.judges) {
         s.enough = 1;
-        if (point && (s.draw.judges || Cfg().trace)) {
+        // Where the lean itself is what covers them, less of it would show more.
+        const bool covers = watches && Shown(world, agent, threat, out, agent.location, yaw, s.lower) <
+                                           Shown(world, agent, threat, hidden, agent.location, yaw, s.lower);
+        if (point && !covers && (s.draw.judges || Cfg().trace)) {
             float least = 0;
             for (int i = 0; i < 6; ++i) {
                 const float middle = (least + s.enough) / 2;

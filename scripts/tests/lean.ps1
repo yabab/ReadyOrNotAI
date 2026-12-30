@@ -72,9 +72,9 @@ try {
         $bodies += [pscustomobject]@{ role = $role; id = [int]$one.id; went = @{} }
         [void](Stage "hold who=$($one.id)")
         [void](Stage "pose who=$($one.id)")
-        [void](Stage "aim who=$($one.id) seconds=40")
+        [void](Stage "aim who=$($one.id) seconds=60")
     }
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 5  # the gun comes up first: upright is measured against that
     foreach ($to in '10,0', '20,0', '30,0', '40,0', '-20,0', '-40,0', '0,-20', '0,-40', '20,-20') {
         $x, $z = $to -split ','
         foreach ($b in $bodies) {  # each from upright, which is what they are measured against
@@ -105,7 +105,7 @@ try {
     # ---- looks --------------------------------------------------------------------------
     [void](Stage 'navsample count=600 radius=7000' 120)
     [void](Initialize-Cast)
-    $level = @{}
+    $level = @{}; $ids = @()
     $first = $true
     foreach ($i in 1..(2 * $Each)) {
         $id = Get-Suspect
@@ -119,13 +119,19 @@ try {
         if ($first) { [void](Stage 'navsample count=500 radius=1600 around=player' 120) }  # to go round them
         $first = $false
         $level[(Get-Name $id)] = $skill
+        $ids += $id
     }
     Assert-That (@($level.Values | Where-Object { $_ -eq 4 }).Count -ge 1 -and @($level.Values | Where-Object { $_ -eq 0 }).Count -ge 1) `
         "suspects of both levels about the player ($($level.Count))"
-    foreach ($id in @($script:castInPlay)) { if ($level.ContainsKey((Get-Name $id))) { [void](Stage "hold who=$id on=0") } }
+    foreach ($id in $ids) { [void](Stage "hold who=$id on=0") }
     $from = Get-LogMark
     Set-Setting 'Features' 'Placement' 1
-    Start-Sleep -Seconds $Seconds
+    Start-Sleep -Seconds ($Seconds / 2)
+    foreach ($id in $ids) {  # and once more from other spots
+        [void](Stage "place shooter=$id target=player dist=900 tol=0.45 covermin=0.25 covermax=0.95 seed=$(100 + $id) stay=1" 120)
+        [void](Stage "hold who=$id on=0")
+    }
+    Start-Sleep -Seconds ($Seconds / 2)
 
     $looks = foreach ($line in @(Get-Lines $from '\] LEAN ')) {
         if ($line -match 'LEAN (\S+): (\w+), ([\w-]+), (judges it|guesses): it takes (\d+)% for (.+?), goes to (-?\d+) cm past that, shows (\d+)% \(all the way (\d+)%\)') {
