@@ -36,6 +36,20 @@ INSTALL
   there: the two cannot be used together. Updating NeoAI replaces NeoAI.ini: keep a copy if
   you changed it.
 
+IF WINDOWS DEFENDER BLOCKS IT
+  Defender may report NeoAI.dll as Trojan:Win32/Wacatac.C!ml. The "!ml" means a machine-learning
+  verdict rather than a match with known malware. The game then runs with its stock AI, and
+  NeoAI\loader.log shows error 225, or 126 once the file has been removed.
+
+  If you would rather not trust the download, you can read the source and build it yourself; the
+  steps are in its README. Defender may flag your own build too.
+    https://github.com/yabab/ReadyOrNotAI
+
+  To use the download anyway, open Windows Security, Virus & threat protection:
+    1. Manage settings, Add or remove exclusions: add the folder
+       ReadyOrNot\Binaries\Win64\NeoAI in the game's folder. Defender no longer scans it.
+    2. Protection history: restore NeoAI.dll. If it is not listed, extract the zip again.
+
 UNINSTALL
   Delete version.dll and the NeoAI folder from ReadyOrNot\Binaries\Win64. The four "Command Menu" key
   bindings NeoAI added to your Input.ini stay behind; they do nothing without it.
@@ -60,5 +74,6 @@ REPORTING A FAULT
   before you next start the game (each start overwrites it). Say which map and mode. For a
   crash, add the newest folder in %LOCALAPPDATA%\ReadyOrNot\Saved\Crashes.
 
+Source code (MIT License): https://github.com/yabab/ReadyOrNotAI
 This mod's code was written by AI (Anthropic's Claude) under the author's direction.
 Not affiliated with or endorsed by VOID Interactive.
