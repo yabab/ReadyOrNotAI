@@ -17,6 +17,7 @@
 #include "log.h"
 #include "perf.h"
 #include "search.h"
+#include "traps.h"
 
 namespace mod::placement {
 namespace {
@@ -816,7 +817,8 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
         auto* controller = ControllerOf(agent);
         // Someone already on their way somewhere keeps going: the game's orders come first.
         if (!controller || controller->GetMoveStatus() != SDK::EPathFollowingStatus::Idle ||
-            controller->MoveToLocation(game::ToGame(spot.goal), 20.0f, false, true, false, true, {}, false) ==
+            controller->MoveToLocation(game::ToGame(spot.goal), 20.0f, false, true, false, true,
+                                       traps::Rules(agent, spot.goal), false) ==
                 SDK::EPathFollowingRequestResult::Failed) {
             s.nextSearch = now + 3.0;
             return;

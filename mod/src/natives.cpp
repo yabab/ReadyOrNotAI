@@ -16,6 +16,7 @@
 #include "director.h"
 #include "doorforce.h"
 #include "doorpull.h"
+#include "traps.h"
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
@@ -1022,6 +1023,7 @@ void InstallNativeHooks() {
 
     doorpull::InstallHooks();
     doorforce::InstallHooks();
+    traps::InstallHooks();
     g_doorsHooked = Hook(kInteractRva, kInteractBytes, reinterpret_cast<void*>(&InteractDetour),
                          reinterpret_cast<void**>(&g_interact), "a door's use");
     if (g_doorsHooked && Code(kLineTextSlipRva[0], kLineTextSlip, "the prompt's fourth line") &&

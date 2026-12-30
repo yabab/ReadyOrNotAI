@@ -424,6 +424,10 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("tactics", "kick_stun_low", mv.kickStunLow, 0, 60);
     one("tactics", "kick_stun_high", mv.kickStunHigh, 0, 60);
     one("tactics", "kick_shove", mv.kickShove, 0, 2000);
+    one("tactics", "disarm_low", mv.disarmLow, 0, 1);
+    one("tactics", "disarm_high", mv.disarmHigh, 0, 1);
+    many("tactics", "disarm_detour_cm", mv.disarmDetourCm, 0, 100000);
+    many("tactics", "disarm_pace", mv.disarmPace, 0.3f, 3);
     one("tactics", "throw_cooldown", mv.throwCooldown, 0, 600);
     many("tactics", "throw_age", mv.throwAge, 0, 600);
     many("tactics", "throw_chance", mv.throwChance, 0, 1);

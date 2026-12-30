@@ -29,6 +29,7 @@
 #include "placement.h"
 #include "rooms.h"
 #include "tactics.h"
+#include "traps.h"
 #include <neoai/names.h>
 
 namespace mod::movement {
@@ -447,7 +448,8 @@ bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vec
         s.step = activities::MoveTo(world, agent, floor, doing);
         if (!s.step.Any()) {
             auto* controller = ControllerOf(agent);
-            if (!controller || controller->MoveToLocation(game::ToGame(floor), 20.0f, false, true, false, true, {},
+            if (!controller || controller->MoveToLocation(game::ToGame(floor), 20.0f, false, true, false, true,
+                                                          traps::Rules(agent, floor),
                                                           false) == SDK::EPathFollowingRequestResult::Failed) {
                 return false;
             }
@@ -735,7 +737,7 @@ void Resume(SDK::UWorld* world, Agent& agent, double now) {
     ++g_tally.resumed;
     // Onto the spot itself when a threshold may lie right beside it.
     controller->MoveToLocation(game::ToGame(to), noPlace ? kThere : orderGone ? 10.0f : 40.0f, false, true, false,
-                               true, {}, true);
+                               true, traps::Rules(agent, to), true);
     if (Cfg().trace) {
         Log("movement: %s %s, on to %.0f,%.0f", game::Name(agent.actor).c_str(),
             orderGone   ? "had stopped short of their order, which is gone"

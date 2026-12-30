@@ -25,7 +25,7 @@ Move KindOf(const SDK::FAIActionData& action);
 
 enum class Task { None, Move, Door, Throw };
 // Where a door task has got to.
-enum class DoorStage { Approach, Wait, Peek, Act, Bang };
+enum class DoorStage { Approach, Wait, Disarm, Peek, Act, Bang };
 enum class ThrowStage { Equip, Release, Recover };
 // For whoever picks the gait and stance (docs/design-movement-civilians.md).
 enum class Urgency { Walk, Hurry, Run };
@@ -132,5 +132,7 @@ bool GiveGround(SDK::UWorld* world, Agent& agent, const neoai::Vec3& from, doubl
 bool ForceThrow(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, bool launcherOnly, double now,
                 std::string& why);
 bool ForceFire(SDK::UWorld* world, Agent& agent, const neoai::Vec3& at, int rounds, double now, std::string& why);
+// ...through this door, taking a trap of their own off it first.
+bool ForceThrough(SDK::UWorld* world, Agent& agent, SDK::ADoor* door, double now, std::string& why);
 
 }  // namespace mod::tactics

@@ -22,6 +22,7 @@
 #include "mind.h"
 #include "placement.h"
 #include "rooms.h"
+#include "traps.h"
 #include <neoai/names.h>
 
 namespace mod::civilian {
@@ -214,7 +215,8 @@ void Walk(Agent& agent) {
     State& s = agent.civ;
     if (auto* controller = ControllerOf(agent)) {
         const auto result =
-            controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, true);
+            controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, traps::Rules(agent, s.spot),
+                                       true);
         if (Cfg().trace || Cfg().stage) {
             Log("civilian %s: told to move, result %d", game::Name(agent.actor).c_str(),
                 static_cast<int>(result));
@@ -363,6 +365,7 @@ int LockedExit(SDK::UWorld* world, const Agent& agent, int room) {
         const neoai::Portal& portal = building.portals[i];
         if (portal.a != room && portal.b != room) continue;
         const rooms::Way& way = building.ways[i];
+        if (way.door && game::IsAlive(way.door, way.doorIndex) && traps::Bars(agent, way.door)) continue;
         if (way.door && game::IsAlive(way.door, way.doorIndex) && way.door->IsLocked() && !way.door->IsOpen() &&
             !way.door->IsDoorBroken()) {
             barred.push_back(way.middle);
@@ -576,7 +579,7 @@ bool OpenDoorAhead(SDK::UWorld* world, const Agent& agent) {
     for (const rooms::Way& way : rooms::Get(world).ways) {
         SDK::ADoor* door = way.door;
         if (!door || !game::IsAlive(door, way.doorIndex) || door->IsOpen() || door->IsLocked() ||
-            door->IsDoorBroken()) {
+            door->IsDoorBroken() || traps::Bars(agent, door)) {
             continue;
         }
         if (Flat(agent.location, way.middle) > kAtShutDoor || std::fabs(way.middle.z - agent.location.z) > 150) continue;

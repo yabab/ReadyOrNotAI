@@ -12,6 +12,7 @@
 #include "config.h"
 #include "cover.h"
 #include "doorforce.h"
+#include "doorleaf.h"
 #include "doorpull.h"
 #include "doors.h"
 #include "fire.h"
@@ -22,6 +23,7 @@
 #include "perf.h"
 #include "resolve.h"
 #include "rooms.h"
+#include "traps.h"
 #include <neoai/names.h>
 
 namespace mod::tactics {
@@ -59,7 +61,7 @@ constexpr int kLogLines = 80;             // without [Debug] Trace, per level
 
 struct Tally {
     int advance = 0, flank = 0, fallBack = 0, follow = 0, hold = 0;
-    int doors = 0, open = 0, peek = 0, kick = 0, shot = 0, flash = 0, doorHold = 0;
+    int doors = 0, open = 0, peek = 0, kick = 0, shot = 0, flash = 0, doorHold = 0, disarmed = 0;
     int throws = 0, thrown = 0, lost = 0, launches = 0;
     int probes = 0, cover = 0, stopped = 0, unreachable = 0, charges = 0;
 } g_tally;
@@ -273,7 +275,8 @@ void Order(SDK::UWorld* world, Agent& agent, bool plain) {
         if (s.walk.Any()) return;
     }
     if (auto* controller = ControllerOf(agent)) {
-        controller->MoveToLocation(game::ToGame(s.walkTo), 30.0f, false, true, false, true, {}, false);
+        controller->MoveToLocation(game::ToGame(s.walkTo), 30.0f, false, true, false, true,
+                                   traps::Rules(agent, s.walkTo), false);
     }
 }
 
@@ -326,24 +329,30 @@ struct Ways {
     int mine = -1, theirs = -1;
     neoai::Route direct, round;
     bool flank = false;         // the way round is another, and not much longer
+    bool trapped = false;       // no way but through a trap of their own that they leave on
     int farther = -1;
 };
 
-Ways Look(SDK::UWorld* world, const Agent& agent, const Vec3& enemy) {
+// `pressing`: going at the enemy, for which they may take a trap off a door.
+Ways Look(SDK::UWorld* world, const Agent& agent, const Vec3& enemy, bool pressing = true) {
     Ways ways;
     if (!Cfg().roomMoves) return ways;
     const rooms::Building& building = rooms::Get(world);
     ways.mine = rooms::RoomOf(world, agent.location);
     ways.theirs = rooms::RoomOf(world, enemy);
     if (ways.mine < 0 || ways.theirs < 0) return ways;
-    ways.direct = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy);
+    const std::vector<float> tolls = traps::Tolls(agent, building, pressing, agent.tactic.decision.drive);
+    ways.direct = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy, -1, tolls);
+    ways.trapped = !ways.direct.found && !tolls.empty() &&
+                   neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy).found;
     if (ways.direct.found && !ways.direct.portals.empty()) {
         const int last = ways.direct.portals.back();
-        ways.round = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy, last);
+        ways.round = neoai::FindRoute(building.portals, ways.mine, agent.location, ways.theirs, enemy, last, tolls);
         ways.flank = ways.round.found && !ways.round.portals.empty() && ways.round.portals.back() != last &&
                      ways.round.length <= neoai::GetTuning().maneuver.flankPathRatio * ways.direct.length;
     }
-    ways.farther = neoai::FartherRoom(building.portals, ways.mine, agent.location, ways.theirs);
+    ways.farther = neoai::FartherRoom(building.portals, ways.mine, agent.location, ways.theirs,
+                                      tolls.empty() ? tolls : traps::Tolls(agent, building, false, 0));
     return ways;
 }
 
@@ -394,6 +403,12 @@ bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known,
         case Posture::Advance:
         case Posture::Flank: {
             const Ways ways = Look(world, agent, enemy);
+            if (ways.trapped) {
+                if (Cfg().trace) {
+                    Log("tactics: their own trap is on the only way for %s; stays", game::Name(agent.actor).c_str());
+                }
+                return false;
+            }
             const bool round = posture == Posture::Flank && ways.flank;
             const neoai::Route& route = round ? ways.round : ways.direct;
             if (route.found && !route.portals.empty()) {
@@ -420,7 +435,8 @@ bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known,
             }
             if (!best) return false;
             const neoai::Route route =
-                neoai::FindRoute(building.portals, ways.mine, agent.location, ways.farther, *best);
+                neoai::FindRoute(building.portals, ways.mine, agent.location, ways.farther, *best, -1,
+                                 traps::Tolls(agent, building, false, 0));
             if (!route.found) return false;
             Lay(world, s, route, ways.mine, Floor(*best));
             s.urgency = Urgency::Run;
@@ -438,7 +454,9 @@ bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known,
             const int theirs = mine >= 0 ? rooms::RoomOf(world, seen.location) : -1;
             neoai::Route route;
             if (theirs >= 0) {
-                route = neoai::FindRoute(rooms::Get(world).portals, mine, agent.location, theirs, point);
+                const rooms::Building& building = rooms::Get(world);
+                route = neoai::FindRoute(building.portals, mine, agent.location, theirs, point, -1,
+                                         traps::Tolls(agent, building, false, 0));
             }
             Lay(world, s, route, mine, Floor(point));
             s.urgency = std::hypot(seen.moving.x, seen.moving.y) > 250 ? Urgency::Run : Urgency::Walk;
@@ -452,6 +470,7 @@ bool Plan(SDK::UWorld* world, Agent& agent, Posture posture, const Known& known,
 void EndTask(Agent& agent) {
     State& s = agent.tactic;
     activities::Finish(agent, s.doorJob);
+    traps::Stop(agent);
     s.task = Task::None;
 }
 
@@ -692,8 +711,9 @@ bool Claimed(const Roster& roster, const Agent& agent, int way) {
     return false;
 }
 
-bool Passable(const SDK::ADoor* door) {
-    return door->IsOpen() || door->IsDoorBroken();
+// Standing open, and no trap of their own in it.
+bool Passable(const Agent& agent, const SDK::ADoor* door) {
+    return (door->IsOpen() || door->IsDoorBroken()) && !traps::Bars(agent, door);
 }
 
 void HoldAtDoor(Agent& agent, const rooms::Way& way, double now) {
@@ -716,8 +736,29 @@ void PutAway(Agent& agent) {
     });
 }
 
+// At a door with a trap of their own side's on it. Those going at the enemy may take it off;
+// anybody else, and they too if they would rather not, leaves the door alone.
+void AtTrap(Agent& agent, SDK::ADoor* door, const rooms::Way& way, double now) {
+    State& s = agent.tactic;
+    parts::At("at a trapped door");
+    const bool pressing = (s.purpose == Posture::Advance || s.purpose == Posture::Flank) && !s.charging;
+    if (!pressing) return GiveUp(agent, "their own trap is on the door");
+    StopWalk(agent);
+    if ((!s.forced && traps::Toll(agent, door, true, s.decision.drive) < 0) || !traps::Begin(agent, door, now)) {
+        Note(agent, "their own trap is on the door; holds it");
+        return HoldAtDoor(agent, way, now);
+    }
+    s.task = Task::Door;
+    s.doorStage = DoorStage::Disarm;
+    s.stageAt = now;
+    Note(agent, "takes their own trap off a door");
+    Vec3 at;
+    if (traps::LookAt(agent, at)) Focus(agent, s, at);
+}
+
 void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* door, const rooms::Way& way,
                  double now) {
+    if (traps::Bars(agent, door)) return AtTrap(agent, door, way, now);
     State& s = agent.tactic;
     const Config& cfg = Cfg();
     const Known known = Recall(roster, agent, now);
@@ -859,7 +900,7 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
                 StopWalk(agent);
             }
             if (doorforce::Busy(door)) return;  // held shut, and they are seeing to it
-            if (Passable(door)) return Onward(world, agent, now);
+            if (Passable(agent, door)) return Onward(world, agent, now);
             if (Claimed(roster, agent, step.way)) {
                 // Someone is on it: stand back and go in behind them.
                 s.doorStage = DoorStage::Wait;
@@ -876,12 +917,29 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
                 StopWalk(agent);
                 Focus(agent, s, Up(way.middle, 40));
             }
-            if (Passable(door)) return Onward(world, agent, now);
+            if (Passable(agent, door)) return Onward(world, agent, now);
             if (!Claimed(roster, agent, step.way) || now - s.stageAt > kDoorWait) {
                 s.doorStage = DoorStage::Approach;
                 StartWalk(world, agent, step.at, now);
             }
             return;
+        case DoorStage::Disarm: {
+            parts::At("taking a trap off a door");
+            // Not with an enemy there: the trap stays on, and they see to that first.
+            if (!s.forced && (Recall(roster, agent, now).visible || now - agent.woundedAt < 1.0)) {
+                return GiveUp(agent, "leaves the trap for an enemy");
+            }
+            const traps::Work work = traps::Drive(agent, now);
+            if (work == traps::Work::Going) return;
+            if (work == traps::Work::Failed) return HoldAtDoor(agent, way, now);
+            ++g_tally.disarmed;
+            // It stood wide open: in. Ajar from their reaching round it, or shut: taken as any other.
+            if (Passable(agent, door) &&
+                std::fabs(doorleaf::Target(door)) > std::fabs(door->IncrementAngle) + doorleaf::kShut) {
+                return Onward(world, agent, now);
+            }
+            return ChooseEntry(world, roster, agent, door, way, now);
+        }
         case DoorStage::Peek:
             parts::At("opening a peeked door");
             if (now - s.stageAt < kPeekSeconds || doorpull::Busy(door) || doorforce::Busy(door)) return;
@@ -897,14 +955,14 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         case DoorStage::Bang:
             parts::At("going in after a bang");
             if (!s.banged && now - s.stageAt < kBangSeconds) return;
-            if (!Passable(door) && !door->IsLocked()) door->OpenDoor(agent.actor, false, true, false);
+            if (!Passable(agent, door) && !door->IsLocked()) door->OpenDoor(agent.actor, false, true, false);
             return Onward(world, agent, now);
         case DoorStage::Act: break;
     }
     parts::At("going through an opened door");
     // Not into the leaf as it comes, nor while they are getting the better of who holds it shut.
     if (doorpull::Busy(door) || doorforce::Busy(door)) return;
-    if (s.pulled && !Passable(door)) {
+    if (s.pulled && !Passable(agent, door)) {
         // It had no room to come, or not enough: pushed after all.
         Note(agent, "cannot pull it; pushes");
         s.pulled = false;
@@ -914,7 +972,7 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     }
 
     // In after the kick or the door swinging, at once.
-    if (Passable(door)) return Onward(world, agent, now);
+    if (Passable(agent, door)) return Onward(world, agent, now);
     const bool forced = s.entry == neoai::Entry::Kick || s.entry == neoai::Entry::Shoot;
     const bool over = forced && s.doorJob.Any() && activities::Done(s.doorJob) && now - s.stageAt > 1.0;
     const double allowed = s.entry == neoai::Entry::Shoot ? kShootSeconds : forced ? 6.0 : 2.5;
@@ -952,7 +1010,7 @@ void DriveMove(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     if (step.way >= 0 && static_cast<std::size_t>(step.way) < building.ways.size() && walked == Walked::There) {
         const rooms::Way& way = building.ways[static_cast<std::size_t>(step.way)];
         parts::At("reaching a door");
-        if (game::IsAlive(way.door, way.doorIndex) && !Passable(way.door)) {
+        if (game::IsAlive(way.door, way.doorIndex) && !Passable(agent, way.door)) {
             StopWalk(agent);
             s.task = Task::Door;
             s.doorStage = DoorStage::Approach;
@@ -1354,7 +1412,7 @@ bool RunAt(SDK::UWorld* world, Agent& agent, const Vec3& enemy, bool gun, double
     s.unreachable = false;
     s.enemyAt = enemy;
     s.urgency = Urgency::Run;
-    const Ways ways = Look(world, agent, enemy);
+    const Ways ways = Look(world, agent, enemy, false);  // not one to stop for a trap
     if (ways.direct.found && !ways.direct.portals.empty()) {
         const Vec3 in = rooms::SideOf(rooms::Get(world), ways.direct.portals.back(), ways.theirs, kDoorSide);
         Lay(world, s, ways.direct, ways.mine, Floor(ShortOf(in, enemy, stop)));
@@ -1642,13 +1700,15 @@ std::string Status(Roster& roster, const Agent& agent, double now) {
 std::string Report() {
     const Tally& t = g_tally;
     if (!t.advance && !t.flank && !t.fallBack && !t.follow && !t.hold && !t.doors && !t.throws && !t.probes) return {};
-    char text[400];
+    char text[480];
     std::snprintf(text, sizeof text,
                   "tactics: %d advanced, %d went round, %d gave ground, %d followed, %d held; %d doors (%d opened, "
-                  "%d peeked, %d kicked, %d shot open, %d flashed, %d held at); %d throws (%d away, %d lost, %d launched); "
+                  "%d peeked, %d kicked, %d shot open, %d flashed, %d held at, %d rid of a trap); %d throws (%d away, "
+                  "%d lost, %d launched); "
                   "%d cover probes, %d strings, %d of them stopping for it; %d times unreachable; %d charged",
                   t.advance, t.flank, t.fallBack, t.follow, t.hold, t.doors, t.open, t.peek, t.kick, t.shot, t.flash,
-                  t.doorHold, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.stopped, t.unreachable, t.charges);
+                  t.doorHold, t.disarmed, t.throws, t.thrown, t.lost, t.launches, t.probes, t.cover, t.stopped, t.unreachable,
+                  t.charges);
     return text;
 }
 
@@ -1731,6 +1791,37 @@ bool ForceThrow(SDK::UWorld* world, Agent& agent, const Vec3& at, bool launcherO
     if (!begun) return why = parts::On(Part::Throwing) ? "cannot" : "throwing is off after a fault", false;
     agent.tactic.forced = true;
     return true;
+}
+
+bool ForceThrough(SDK::UWorld* world, Agent& agent, SDK::ADoor* door, double now, std::string& why) {
+    if (!Eligible(agent)) return why = "not someone who can", false;
+    const rooms::Building& building = rooms::Get(world);
+    int index = -1;
+    for (std::size_t i = 0; i < building.ways.size() && index < 0; ++i) {
+        const SDK::ADoor* one = building.ways[i].door;
+        if (one && (one == door || door->DriveSubDoor == one)) index = static_cast<int>(i);
+    }
+    if (index < 0) return why = "no way through the building by that door", false;
+    const rooms::Way& way = building.ways[static_cast<std::size_t>(index)];
+    const neoai::Portal& portal = building.portals[static_cast<std::size_t>(index)];
+    const float side = (agent.location.x - way.middle.x) * way.normal.x + (agent.location.y - way.middle.y) * way.normal.y;
+    const int room = side > 0 ? portal.a : portal.b;
+    bool begun = false;
+    parts::Run(Part::Tactics, "a staged way through a door", [&] {
+        State& s = agent.tactic;
+        Calm(agent);
+        s.step = 0;
+        s.purpose = Posture::Advance;
+        s.plannedAt = now;
+        neoai::Route route;
+        route.found = true;
+        route.portals = {index};
+        Lay(world, s, route, room, Floor(rooms::SideOf(building, index, room, -250.0f)));
+        Begin(world, agent, now);
+        s.forced = begun = true;
+    });
+    if (!begun) why = "the tactics are off after a fault";
+    return begun;
 }
 
 bool ForceFire(SDK::UWorld*, Agent& agent, const Vec3& at, int rounds, double now, std::string& why) {

@@ -303,6 +303,40 @@ TEST(maneuver, routes_take_the_shortest_way_and_a_second_one_round) {
     CHECK(!FindRoute(house, 0, from, 9, to).found);
 }
 
+TEST(maneuver, a_toll_sends_them_round_unless_that_is_further) {
+    const std::vector<Portal> house = House();
+    const Vec3 from{100, 0, 0}, to{1200, 0, 0};
+    const Route direct = FindRoute(house, 0, from, 2, to);
+    const Route round = FindRoute(house, 0, from, 2, to, 1);
+    const float further = round.length - direct.length;
+    std::vector<float> tolls(house.size(), 0.0f);
+    tolls[1] = further - 10;
+    const Route through = FindRoute(house, 0, from, 2, to, -1, tolls);
+    CHECK_OP(through.portals.back(), ==, 1);
+    CHECK_NEAR(through.length, direct.length + tolls[1], 0.1);
+    tolls[1] = further + 10;
+    CHECK_OP(FindRoute(house, 0, from, 2, to, -1, tolls).portals.back(), ==, 3);
+    // The first door of a way costs as much as a later one.
+    tolls = std::vector<float>(house.size(), 0.0f);
+    tolls[0] = further + 10;
+    CHECK_OP(FindRoute(house, 0, from, 2, to, -1, tolls).portals.front(), ==, 2);
+}
+
+TEST(maneuver, a_barred_way_is_never_taken) {
+    const std::vector<Portal> house = House();
+    const Vec3 from{100, 0, 0}, to{1200, 0, 0};
+    std::vector<float> tolls(house.size(), 0.0f);
+    tolls[1] = -1;
+    CHECK_OP(FindRoute(house, 0, from, 2, to, -1, tolls).portals.back(), ==, 3);
+    tolls[2] = -1;
+    CHECK(!FindRoute(house, 0, from, 2, to, -1, tolls).found);
+    // Nor to give ground: the dead end is shut, so it is the room on the other way round.
+    tolls = std::vector<float>(house.size(), 0.0f);
+    tolls[4] = -1;
+    CHECK_OP(FartherRoom(house, 0, {100, 0, 0}, 1), ==, 4);
+    CHECK_OP(FartherRoom(house, 0, {100, 0, 0}, 1, tolls), ==, 3);
+}
+
 TEST(maneuver, gives_ground_away_from_the_enemy_and_not_through_them) {
     const std::vector<Portal> house = House();
     // Enemy in room 2: from room 1 the farthest reachable without entering 2 is the dead end.

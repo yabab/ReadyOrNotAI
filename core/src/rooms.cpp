@@ -16,17 +16,20 @@ float Walk(const Vec3& a, const Vec3& b) {
 bool Touches(const Portal& portal, int room) { return portal.a == room || portal.b == room; }
 int Beyond(const Portal& portal, int room) { return portal.a == room ? portal.b : portal.a; }
 
+float TollOf(const std::vector<float>& tolls, std::size_t portal) { return portal < tolls.size() ? tolls[portal] : 0.0f; }
+
 // Ways to each room from `start`, counted in portals passed; rooms not reached are absent.
 // `closed`, when not -1, is a room that may not be entered.
-std::map<int, int> Hops(const std::vector<Portal>& portals, int start, int closed) {
+std::map<int, int> Hops(const std::vector<Portal>& portals, int start, int closed, const std::vector<float>& tolls) {
     std::map<int, int> hops{{start, 0}};
     std::queue<int> next;
     next.push(start);
     while (!next.empty()) {
         const int room = next.front();
         next.pop();
-        for (const Portal& portal : portals) {
-            if (!Touches(portal, room)) continue;
+        for (std::size_t i = 0; i < portals.size(); ++i) {
+            const Portal& portal = portals[i];
+            if (!Touches(portal, room) || TollOf(tolls, i) < 0) continue;
             const int other = Beyond(portal, room);
             if (other < 0 || other == closed || hops.count(other)) continue;
             hops[other] = hops[room] + 1;
@@ -39,7 +42,7 @@ std::map<int, int> Hops(const std::vector<Portal>& portals, int start, int close
 }  // namespace
 
 Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& from, int toRoom,
-                const Vec3& to, int avoid) {
+                const Vec3& to, int avoid, const std::vector<float>& tolls) {
     Route route;
     if (fromRoom < 0 || toRoom < 0) return route;
     if (fromRoom == toRoom) {
@@ -66,8 +69,9 @@ Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& fr
     const int count = static_cast<int>(portals.size());
     for (int i = 0; i < count; ++i) {
         const Portal& portal = portals[static_cast<std::size_t>(i)];
-        if (i != avoid && Touches(portal, fromRoom)) {
-            offer(i, Beyond(portal, fromRoom), Walk(from, portal.middle), -1);
+        const float toll = TollOf(tolls, static_cast<std::size_t>(i));
+        if (i != avoid && toll >= 0 && Touches(portal, fromRoom)) {
+            offer(i, Beyond(portal, fromRoom), Walk(from, portal.middle) + toll, -1);
         }
     }
     float shortest = -1;
@@ -91,8 +95,9 @@ Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& fr
         }
         for (int i = 0; i < count; ++i) {
             const Portal& portal = portals[static_cast<std::size_t>(i)];
-            if (i == avoid || i == node.portal || !Touches(portal, node.room)) continue;
-            offer(i, Beyond(portal, node.room), node.cost + Walk(at, portal.middle), here);
+            const float toll = TollOf(tolls, static_cast<std::size_t>(i));
+            if (i == avoid || i == node.portal || toll < 0 || !Touches(portal, node.room)) continue;
+            offer(i, Beyond(portal, node.room), node.cost + Walk(at, portal.middle) + toll, here);
         }
     }
     if (last < 0) return route;
@@ -105,10 +110,11 @@ Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& fr
     return route;
 }
 
-int FartherRoom(const std::vector<Portal>& portals, int self, const Vec3& from, int enemy) {
+int FartherRoom(const std::vector<Portal>& portals, int self, const Vec3& from, int enemy,
+                const std::vector<float>& tolls) {
     if (self < 0 || enemy < 0 || self == enemy) return -1;
-    const std::map<int, int> fromEnemy = Hops(portals, enemy, -1);
-    const std::map<int, int> ours = Hops(portals, self, enemy);
+    const std::map<int, int> fromEnemy = Hops(portals, enemy, -1, {});
+    const std::map<int, int> ours = Hops(portals, self, enemy, tolls);
     const auto here = fromEnemy.find(self);
     if (here == fromEnemy.end()) return -1;
     int best = -1, bestHops = here->second, bestExits = 0;

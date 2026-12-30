@@ -20,6 +20,7 @@
 #include "log.h"
 #include "natives.h"
 #include "sdk.h"
+#include "traps.h"
 
 namespace mod::doorpull {
 namespace {
@@ -142,7 +143,7 @@ float Degrees(const Job& job) {
 
 bool Start(Character* who, SDK::ADoor* door, Kind kind, bool instant, bool handle, bool noClose) {
     if (std::any_of(g_jobs.begin(), g_jobs.end(), [&](const Job& job) { return job.door.Is(door); })) return true;
-    if (!Comes(door, kind)) return false;
+    if (!Comes(door, kind) || traps::Refuses(door, who, "pulling")) return false;
     Job job;
     job.who = Kept<Character>(who);
     job.door = Kept<SDK::ADoor>(door);
@@ -270,6 +271,7 @@ bool Same(const Told& told, SDK::ADoor* door) {
 }
 
 float __fastcall OpenDetour(void* door, void* who, std::uint8_t instant, std::uint8_t handle, std::uint8_t noClose) {
+    if (traps::Refuses(door, who, "opening")) return doorleaf::Target(static_cast<SDK::ADoor*>(door));
     bool ours = false;
     if (door && who && !g_opening && !g_told.empty()) {
         Guarded([&] {

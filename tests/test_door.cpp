@@ -305,3 +305,53 @@ TEST(door, a_boxed_in_player_leaves_the_door_room_to_swing) {
     const Vec3 step = StepClear(leaves, at, 100, kRoom, 30);
     CHECK(Clearance(leaves, Moved(at, step), 100) >= Clearance(leaves, at, 100));
 }
+
+TEST(door, their_own_trap_is_gone_round_unless_they_mean_to_go_through) {
+    Trapped t;
+    t.skill = Skill::Trained;
+    t.drive = 1;
+    CHECK_OP(TrapToll(t), <, 0.0f);  // following or giving ground: never through it
+    t.pressing = true;
+    const auto willing = [&](float drive) {
+        t.drive = drive;
+        int through = 0;
+        for (int i = 0; i < 4000; ++i) {
+            t.seed = MixSeed(91, static_cast<std::uint64_t>(i));
+            through += TrapToll(t) >= 0;
+        }
+        return through / 4000.0f;
+    };
+    CHECK_NEAR(willing(0.0f), 0.25, 0.03);
+    CHECK_NEAR(willing(1.0f), 0.85, 0.03);
+    CHECK_NEAR(willing(5.0f), 0.85, 0.03);  // no more than all of it
+    t.locked = true;
+    CHECK_NEAR(willing(1.0f), 0.0, 0.0001);
+}
+
+TEST(door, the_practised_go_further_round_and_work_faster) {
+    Trapped t;
+    t.pressing = true;
+    t.drive = 1;
+    float before = 0, pace = 0;
+    for (const Skill skill : {Skill::Untrained, Skill::Amateur, Skill::Trained, Skill::Professional, Skill::Elite}) {
+        t.skill = skill;
+        float sum = 0, least = 1e9f, most = 0, work = 0;
+        int count = 0;
+        for (int i = 0; i < 4000; ++i) {
+            t.seed = MixSeed(17, static_cast<std::uint64_t>(i));
+            const float toll = TrapToll(t);
+            CHECK_NEAR(toll, TrapToll(t), 0.0001);  // of one mind about one door
+            work += DisarmPace(skill, t.seed);
+            if (toll < 0) continue;
+            sum += toll;
+            least = std::min(least, toll);
+            most = std::max(most, toll);
+            ++count;
+        }
+        CHECK_OP(sum / count, >, before);
+        CHECK_OP(most, >, least * 1.5f);  // a range, not a figure
+        CHECK_OP(work, >, pace);
+        before = sum / count;
+        pace = work;
+    }
+}

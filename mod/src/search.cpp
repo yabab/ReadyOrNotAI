@@ -11,6 +11,7 @@
 #include "lean.h"
 #include "log.h"
 #include "targeting.h"
+#include "traps.h"
 
 namespace mod::search {
 namespace {
@@ -165,7 +166,8 @@ bool Go(Agent& agent, double now) {
     SDK::AAIController* controller = ControllerOf(agent);
     if (!controller) return false;
     // No partial paths: a place that cannot be reached is left out, not half walked to.
-    if (controller->MoveToLocation(game::ToGame(s.goal), 30.0f, false, true, false, true, {}, false) ==
+    if (controller->MoveToLocation(game::ToGame(s.goal), 30.0f, false, true, false, true, traps::Rules(agent, s.goal),
+                                   false) ==
         SDK::EPathFollowingRequestResult::Failed) {
         return false;
     }

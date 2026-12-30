@@ -277,6 +277,19 @@ stun (`UInventoryComponent::IsWearingAntiFlashGoggles`).
 * **Who took a door.** `ADoor::KickDoor` (`49CDE50`) writes `LastDoorUser` (+0x810) before its
   effects and before `OnDoorKicked`; `RamDoor` (`49DB5B0`) does so through `49DE8E0`. C.
 
+* **Traps on doors.** `ADoor::AttachedTrap` (+0x820, both leaves), `ATrapActor::TrapStatus` (+0x339:
+  0 live, 1 gone off, 2 taken off). Set off by: the door's tick (`49E5350`), the leaf opened the
+  trap's way past `IncrementAngle`; the trap's tick (`4A55DE0`), a character in the wire box within 5 m
+  on its side, or with the door open, for whom +0x738 (`4A4F7E0`) is true: AI officers are passed
+  over before it, suspects only while placing one; and the breaking of the door (`49BF070`). C.
+  `496DB90` raises `OnTrapTriggered`, `496DB10` `OnTrapDisarmed`. `49E05E0` puts one on a door by its
+  `TypeOfTrap`. C.
+* **Who knows.** `SetDoorTrapKnowledge(suspects, known)` is the door's flag byte +0x860 (0x08
+  officers, 0x10 suspects). `AttachTrap` (`49BC270`) clears both and no native code sets the
+  suspects'. The AI's door opening (`4B32780`) refuses a trapped door only to a side that knows. C.
+* **Route rules and traps.** A live trap makes the doorway `NavArea_TrappedDoor`. All the suspects'
+  filters bar it but `NavQuery_FlankingSuspect` (`4D06B30`, the flanking combat move). C.
+
 ## 5d. Damage
 
 `TakeDamage` (`4EB8630`) is one function for the player, officers, suspects and civilians. Full

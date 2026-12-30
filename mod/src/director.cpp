@@ -19,6 +19,7 @@
 #include "config.h"
 #include "doorforce.h"
 #include "doorpull.h"
+#include "traps.h"
 #include "doors.h"
 #include "cover.h"
 #include "duel.h"
@@ -145,6 +146,7 @@ void EnterWorld(const SDK::UWorld* world) {
     ammotypes::Reset();
     doorpull::Reset();
     doorforce::Reset();
+    traps::Reset();
     weapons::Clear();
     lowready::Clear();
     lean::Reset();
@@ -645,6 +647,7 @@ void Frame() {
     officers::Frame(world);
     ammotypes::Frame(g_roster, now, g_change);
     parts::Run(parts::Part::Doors, "the door prompt and press", [&] { doors::Frame(world, g_change); });
+    parts::Run(parts::Part::Doors, "the suspects' own traps", [&] { traps::Frame(world, now, g_change); });
     parts::Run(parts::Part::Doors, "the AI's pulls", [&] { doorpull::Frame(world, g_roster, now, g_change); });
     parts::Run(parts::Part::Doors, "doors held shut and kicked", [&] { doorforce::Frame(g_roster, now, g_change); });
     const bool acting = g_change && Cfg().senses;

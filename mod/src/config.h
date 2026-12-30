@@ -47,6 +47,7 @@ struct Config {
     bool aiDoorPull = true;       // the AI can too: officers on orders, suspects as they see fit
     bool blockedDoors = true;     // an AI pulls or kicks a door somebody holds shut
     bool kickStun = true;         // a door kicked open stuns whoever it hits
+    bool ownTraps = true;         // suspects do not set off the traps on their own doors
     bool officerAmmo = true;      // officers' reloads use up what they carry
     bool ammoTypes = true;        // AI go on loading the type of ammunition they have in the gun
     bool officerHealth = true;    // officers have a suspect's health

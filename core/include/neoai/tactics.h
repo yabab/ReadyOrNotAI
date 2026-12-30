@@ -234,15 +234,19 @@ struct Portal {
 // one room, or there is no way: `found` says which.
 struct Route {
     bool found = false;
-    float length = 0;               // cm
+    float length = 0;               // cm, tolls counted in
     std::vector<int> portals;       // indices into the list given
 };
+// `tolls`, when given, has for each portal what going through it costs on top, in cm of walking;
+// below 0 it is not gone through at all.
 Route FindRoute(const std::vector<Portal>& portals, int fromRoom, const Vec3& from, int toRoom,
-                const Vec3& to, int avoid = -1);
+                const Vec3& to, int avoid = -1, const std::vector<float>& tolls = {});
 
 // A room to give ground to: more ways between it and `enemy` than from where we are,
 // reached without going through theirs; the most such, then the fewest ways in, then the
-// shortest walk. -1: there is none.
-int FartherRoom(const std::vector<Portal>& portals, int self, const Vec3& from, int enemy);
+// shortest walk. -1: there is none. A portal with a toll below 0 is no way for us, but may be
+// one for the enemy.
+int FartherRoom(const std::vector<Portal>& portals, int self, const Vec3& from, int enemy,
+                const std::vector<float>& tolls = {});
 
 }  // namespace neoai

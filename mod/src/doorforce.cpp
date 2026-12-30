@@ -20,6 +20,7 @@
 #include "mind.h"
 #include "natives.h"
 #include "sdk.h"
+#include "traps.h"
 
 namespace mod::doorforce {
 namespace {
@@ -275,6 +276,7 @@ void Flies(SDK::ADoor* door, const Character* kicker, const Roster& roster, doub
 }
 
 void __fastcall KickDetour(void* door, void* who, std::uint8_t both, std::uint8_t force) {
+    if (traps::Refuses(door, who, "kicking")) return;
     g_kick(door, who, both, force);
     // Only noted: the kicks of NeoAI's own AI come from inside its handler.
     if (door && who && g_kicked.size() < 16) {

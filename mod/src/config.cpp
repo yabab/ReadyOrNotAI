@@ -347,6 +347,7 @@ void Load() {
     Read(L"Features", L"AiDoorPull", c.aiDoorPull);
     Read(L"Features", L"BlockedDoors", c.blockedDoors);
     Read(L"Features", L"KickStun", c.kickStun);
+    Read(L"Features", L"OwnTraps", c.ownTraps);
     Read(L"Doors", L"HoldSeconds", c.doorHoldSeconds);
     Read(L"Doors", L"DoubleTapSeconds", c.doorTapSeconds);
     c.doorTapSeconds = std::clamp(c.doorTapSeconds, 0.1f, 1.0f);

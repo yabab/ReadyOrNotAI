@@ -197,4 +197,17 @@ bool Pulls(const Choice& c) {
     return detail::Uniform(c.seed, 2) < (c.ajar ? t.pullAjar : t.pullOpen)[skill];
 }
 
+float TrapToll(const Trapped& trapped) {
+    if (!trapped.pressing || trapped.locked) return -1;
+    const auto& t = GetTuning().maneuver;
+    const float drive = detail::Clamp(trapped.drive, 0.0f, 1.0f);
+    const float chance = t.disarmLow + (t.disarmHigh - t.disarmLow) * drive;
+    if (detail::Uniform(trapped.seed, 4) >= chance) return -1;
+    return t.disarmDetourCm[detail::Index(trapped.skill)] * (0.7f + 0.6f * detail::Uniform(trapped.seed, 5));
+}
+
+float DisarmPace(Skill skill, std::uint64_t seed) {
+    return GetTuning().maneuver.disarmPace[detail::Index(skill)] * (0.88f + 0.24f * detail::Uniform(seed, 6));
+}
+
 }  // namespace neoai::door

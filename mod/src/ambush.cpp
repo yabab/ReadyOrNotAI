@@ -21,6 +21,7 @@
 #include "rooms.h"
 #include "search.h"
 #include "senses.h"
+#include "traps.h"
 
 namespace mod::ambush {
 namespace {
@@ -357,6 +358,8 @@ bool Choose(SDK::UWorld* world, Roster& roster, Agent& agent) {
     std::size_t onWay = 0;
     const std::vector<Way> openings = Openings(world, agent, onWay);
     const int mine = rooms::RoomOf(world, agent.location);
+    // Their own way to the places; whoever they wait for does not know of a trap.
+    const std::vector<float> tolls = traps::Tolls(agent, building, false, 0);
     std::vector<neoai::Choke> chokes;
     std::vector<Way> offered;
     for (std::size_t i = 0; i < openings.size(); ++i) {
@@ -368,7 +371,7 @@ bool Choose(SDK::UWorld* world, Roster& roster, Agent& agent) {
         if (choke.walk > a.walkMaxCm) continue;  // farther even as the crow flies
         if (w.room != mine) {
             const neoai::Route route =
-                neoai::FindRoute(building.portals, mine, agent.location, w.room, before);
+                neoai::FindRoute(building.portals, mine, agent.location, w.room, before, -1, tolls);
             if (!route.found) continue;
             choke.walk = route.length;
         }
@@ -539,7 +542,8 @@ void Order(SDK::UWorld* world, Agent& agent, bool plain) {
         if (s.walk.Any()) return;
     }
     if (auto* controller = ControllerOf(agent)) {
-        controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, {}, false);
+        controller->MoveToLocation(game::ToGame(s.spot), 30.0f, false, true, false, true, traps::Rules(agent, s.spot),
+                                   false);
     }
 }
 
@@ -660,7 +664,8 @@ void Walking(SDK::UWorld* world, const Roster& roster, Agent& agent, double now)
             s.movedAt = now;
             activities::Finish(agent, s.walk);
             if (auto* controller = ControllerOf(agent)) {
-                controller->MoveToLocation(game::ToGame(s.spot), 5.0f, false, true, false, true, {}, false);
+                controller->MoveToLocation(game::ToGame(s.spot), 5.0f, false, true, false, true,
+                                           traps::Rules(agent, s.spot), false);
             }
         }
         return;
@@ -768,7 +773,8 @@ void MakeRoom(SDK::UWorld* world, Agent& agent, const Vec3& toward, double now) 
         if (!game::ClearLine(world, eyes, toward, agent.actor, nullptr)) continue;
         const float left = Room(world, agent, eyes, toward, s.blockedCm);
         if (left > 0 && left < s.blockedCm) continue;
-        controller->MoveToLocation(game::ToGame(point), 5.0f, false, true, false, true, {}, false);
+        controller->MoveToLocation(game::ToGame(point), 5.0f, false, true, false, true, traps::Rules(agent, point),
+                                   false);
         s.spot = point;
         Note(agent, "something %.0f cm before the gun: stepping %.0f cm to make room", room, Flat(feet, point));
         return;

@@ -105,3 +105,35 @@ only shoved: the game lets nothing but gas stun you behind one.
 
 A pulled door is otherwise in the state a door is in when someone on the far side opened it, which
 the AI handle as they always have.
+
+## Their own traps
+
+`[Features] OwnTraps=0` turns this off.
+
+The game sets traps on doors for the suspects and never tells the suspects. Its own officers cannot
+trip a wire; suspects can, and whatever NeoAI had them do at a door asked nothing about a trap. With
+this on:
+
+* **They know.** Every live trap on a door is known to all suspects (the game's own flag for it, looked
+  at twice a second). The game's route rules for suspects already leave such doors out, and its own
+  opening of doors now refuses them.
+* **They go round.** Planning a way through the building, a trapped door counts as so much further to
+  walk (`disarm_detour_cm`, by skill, give or take 30%), so any way round no longer than that is
+  taken. Following a friend, giving ground, setting an ambush or charging, it is no way at all.
+  Plain moves that the game would lead through the door are asked for again by its rules for suspects,
+  and its flanking move, the one of its moves that allowed trapped doors, goes by them too.
+* **Or they take it off.** One going at you who has no better way may disarm it: a chance between
+  `disarm_low` and `disarm_high` by how much they want to get at you, and they stay of one mind about
+  one door. They do it as your officers do: at the trap, with the same animation and the door ajar if
+  the trap is on its far side. It takes them about 7 to 14 s by skill (`disarm_pace`). Then they go
+  in as through any other door. An enemy in view or a hit, and they leave it, live.
+* **Or they stay.** Otherwise they hold the door and watch it. A locked door with a trap on it is
+  always left.
+* **Whatever else happens**, a suspect does not open, pull, peek or kick a door with a live trap, and
+  their feet do not trip its wire. The log says so when it comes to that, with who and where, and it
+  says who set off any trap that goes off.
+
+Shooting a door to pieces or blowing it up still sets the trap off, whoever does it. Civilians are not
+told, but NeoAI no longer has them open or kick a trapped door, as the game's route rules never led
+them through one. When a suspect takes a trap off you get the points for it, which you could not earn any
+more, and no message.

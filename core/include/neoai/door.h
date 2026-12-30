@@ -125,4 +125,21 @@ Blow Struck(const Leaf& leaf, const Vec3& at, float radius, float degrees, std::
 // The leaf coming the other way.
 Leaf Reversed(Leaf leaf);
 
+// ---- A trap of their own on the door ---------------------------------------------------------
+
+// Somebody of the side that set it wants through. Going round is the rule; taking it off costs
+// time with their back to the room, so it is for a way round that is long, or that is not there.
+struct Trapped {
+    Skill skill = Skill::Amateur;
+    float drive = 0;           // how much they want to get at the enemy (PostureDecision::drive)
+    bool pressing = false;     // going at the enemy, not following or giving ground
+    bool locked = false;       // the door is, besides
+    std::uint64_t seed = 0;    // of them and this door: they stay of one mind about it
+};
+// What that door is worth to them as a way, in cm of walking: they go round if it is no further
+// than this. Below 0: they do not go through it, whatever else there is.
+float TrapToll(const Trapped& trapped);
+// How fast they work at it, against the pace of an officer's.
+float DisarmPace(Skill skill, std::uint64_t seed);
+
 }  // namespace neoai::door

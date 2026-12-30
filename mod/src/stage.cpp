@@ -40,6 +40,7 @@
 #include "resolve.h"
 #include "rooms.h"
 #include "tactics.h"
+#include "traps.h"
 #include "targeting.h"
 #include <neoai/names.h>
 
@@ -1740,6 +1741,67 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
         } else {
             const bool begun = doorpull::Begin(*who, door, c.Number("ajar", 0) > 0 ? doorpull::Kind::Ajar : doorpull::Kind::Open);
             Reply(c, begun ? "ok" : "fail", "begun=%d", static_cast<int>(begun));
+        }
+    } else if (c.verb == "trap") {
+        // A trap on door id=. do=set puts one there as the game does, of the kind row= or else an
+        // alarm; do=through has the suspect who= go through the door, taking it off on the way;
+        // otherwise how it stands. side=1: who= is on the side it is on.
+        SDK::ADoor* door = DoorById(world, static_cast<int>(c.Number("id", -1)));
+        Agent* who = Named(roster, c.Text("who", "player"));
+        const std::string what = c.Text("do", "info");
+        if (!door || !who) Reply(c, "fail", "no such door or character");
+        else if (what == "set") {
+            using SpawnFn = void(__fastcall*)(void* door);
+            const auto spawn = reinterpret_cast<SpawnFn>(
+                Code(0x49E05E0, "40 55 53 48 8D AC 24 F8 FB FF FF 48 81 EC 08 05 00 00", "a door's trap put there"));
+            SDK::UDataTable* table = const_cast<SDK::UDataTable*>(door->TypeOfTrap.DataTable);
+            if (!spawn || !game::IsAlive(table)) {
+                Reply(c, "fail", "no table of traps");
+                return true;
+            }
+            SDK::TArray<SDK::FName> rows;
+            SDK::UDataTableFunctionLibrary::GetDataTableRowNames(table, &rows);
+            const std::string wanted = c.Text("row", "alarm");
+            std::string names;
+            int chosen = -1;
+            for (int i = 0; i < rows.Num(); ++i) {
+                const std::string name = rows[i].ToString();
+                names += " " + name;
+                if (chosen < 0 && neoai::names::Has(name, wanted.c_str())) chosen = i;
+            }
+            if (chosen < 0) {
+                Reply(c, "fail", "no such trap; there are%s", names.c_str());
+                return true;
+            }
+            // With one there already, used or not, the game would put no other.
+            if (SDK::AActor* old = door->AttachedTrap; game::IsAlive(old)) old->K2_DestroyActor();
+            door->AttachedTrap = nullptr;
+            if (game::IsAlive(door->DriveSubDoor)) door->DriveSubDoor->AttachedTrap = nullptr;
+            door->TypeOfTrap.RowName = rows[chosen];
+            struct Call {
+                SpawnFn spawn;
+                SDK::ADoor* door;
+            } call{spawn, door};
+            AsTheGame(
+                [](void* context) {
+                    auto* k = static_cast<Call*>(context);
+                    k->spawn(k->door);
+                },
+                &call);
+            Reply(c, traps::On(door) ? "ok" : "fail", "row=%s of%s", rows[chosen].ToString().c_str(), names.c_str());
+        } else if (what == "through") {
+            std::string why;
+            if (tactics::ForceThrough(world, *who, door, game::Time(world), why)) Reply(c, "ok", "on their way");
+            else Reply(c, "fail", "%s", why.c_str());
+        } else {
+            const SDK::ATrapActorAttachedToDoor* trap = door->AttachedTrap;
+            const bool there = game::IsAlive(trap);
+            Reply(c, "ok", "there=%d status=%d knows=%d swat=%d side=%d open=%d broken=%d locked=%d", static_cast<int>(there),
+                  there ? static_cast<int>(trap->TrapStatus) : -1, static_cast<int>(door->DoesSuspectKnowTrapState()),
+                  static_cast<int>(door->DoesSWATKnowTrapState()),
+                  there ? static_cast<int>(door->IsActorSameSideAsTrap(who->actor)) : -1,
+                  static_cast<int>(door->IsOpen()), static_cast<int>(door->IsDoorBroken()),
+                  static_cast<int>(door->IsLocked()));
         }
     } else if (c.verb == "doorinfo" || c.verb == "lookat") {
         // The door pull (doors.h): what the prompt and the door are doing; or turns the player
