@@ -1,16 +1,7 @@
-# Bugs
-
-1. The title for individual command menus can still be colored wrong, even though the command menu itself is colored correctly.
-
-# Improvements
-
-1. The AI isn't equipped to use the pull peek and pull open commands.
-2. The AI's difficulty isn't tuned properly
-3. The AI needs to be able to communicate with each other
-
 # Features
 
 1. Picking up guns from the ground
 2. Seeker gameplay loop when extracing VIP's (The Fifth Gate maps and any map including VIP's)
 3. 'On Call' game mode: a roguelike experience where levels and equipment are randomly generated.
 4. Enemy squads: a squad that behaves like the SWAT squad, one leader and 4 members split across two teams.
+5. The AI needs to be able to communicate with each other
