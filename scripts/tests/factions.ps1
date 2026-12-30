@@ -46,17 +46,23 @@ try {
     }
 
     # ---- officers and suspects alike -------------------------------------------------
-    # Some suspects have a health of their own in the game's data: the usual one is what counts.
-    $usual = @($suspects | ForEach-Object { (Fields "parity who=$($_.id)").max } | Group-Object |
-            Sort-Object Count -Descending)[0].Name
+    # What it takes to put them down: whoever can be incapacitated has a pool that many times
+    # as large, the rest of which only decides whether they die. Some suspects have a health of
+    # their own in the game's data: the usual one is what counts.
+    function Get-Stands($Who) {
+        $sheet = Fields "sheet who=$($Who.id)"
+        $share = if ($sheet.incapable -eq '1') { [double]$sheet.mult } else { 1 }
+        [math]::Round([double](Fields "parity who=$($Who.id)").max / $share)
+    }
+    $usual = @($suspects | ForEach-Object { Get-Stands $_ } | Group-Object | Sort-Object Count -Descending)[0].Name
     foreach ($o in $officers) {
-        $max = (Fields "parity who=$($o.id)").max
-        Assert-That ($max -eq $usual) "officer $($o.id) has $max health, a suspect $usual"
+        $stands = Get-Stands $o
+        Assert-That ("$stands" -eq $usual) "officer $($o.id) goes down after $stands damage, a suspect after $usual"
     }
     if ($officers.Count) {
         $id = $officers[0].id
         Assert-That ((Fields "parity who=$id").gas -eq '1') 'gas does something to an officer without a mask'
-        foreach ($type in 'flash', 'gas', 'taser') {
+        foreach ($type in 'gas', 'taser') {
             Assert-That ((Fields "stun who=$id type=$type seconds=2").stunned -eq '1') "  a $type stops them"
             foreach ($i in 1..20) {
                 Start-Sleep -Milliseconds 500
@@ -69,6 +75,12 @@ try {
         [void](Stage "give who=$id folder=facewear item=BP_Facewear_Goggles")
         Assert-That ((Fields "stun who=$id type=flash seconds=2").stunned -eq '0') 'nor a flash through anti-flash goggles'
         Assert-That ((Fields "stun who=$id type=taser seconds=2").stunned -eq '1') '  which do not help against a taser'
+        # Another officer, stripped: the loadout may well have goggles in it.
+        $id = $officers[-1].id
+        [void](Stage "disarm who=$id")
+        Start-Sleep -Seconds 1
+        Assert-That ((Fields "parity who=$id").flashproof -eq '0') 'an officer without goggles'
+        Assert-That ((Fields "stun who=$id type=flash seconds=2").stunned -eq '1') '  is stopped by a flash'
     } else { Assert-That $false 'officers to check on this map' }
 
     [void](Stage 'navsample count=600 radius=7000' 120)
@@ -78,14 +90,19 @@ try {
     $id = Get-Suspect
     [void](Stage "place shooter=$id target=player dist=900 covermin=0.95 seed=1" 120)
     foreach ($gun in @(@{ name = 'a rifle'; item = 'Primary_M4A1'; hold = '1' }, @{ name = 'a pistol'; item = 'Secondary_G19_V2'; hold = '2' })) {
+        # That gun and no other, or they change over to the one they like better.
+        [void](Stage "disarm who=$id")
         if (-not (Stage "arm who=$id weapon=$($gun.item) folder=revised").Ok) {
             Assert-That $false "arm a suspect with $($gun.name)"
             continue
         }
         [void](Stage "pose who=$id")
-        [void](Stage "aim who=$id seconds=12")
-        Start-Sleep -Seconds 3
-        $up = Fields "parity who=$id"
+        [void](Stage "aim who=$id seconds=20")
+        foreach ($i in 1..16) {  # until the gun is up
+            Start-Sleep -Milliseconds 500
+            $up = Fields "parity who=$id"
+            if ($i -ge 4 -and [math]::Abs([double]$up.gunoff) -le 8) { break }
+        }
         [void](Stage "kneel who=$id on=1")
         Start-Sleep -Milliseconds 1500
         $down = Fields "parity who=$id"
@@ -95,8 +112,8 @@ try {
         Assert-That ($down.animated -eq '1' -and $down.style -eq 'rifle_crouch_strafe' -and $down.hold -eq $gun.hold) "with $($gun.name) a suspect crouches in the game's animation ($($down.style))"
         Assert-That ([double]$down.hips -lt [double]$up.hips - 25) "  hips from $($up.hips) to $($down.hips) cm above the feet"
         $off = [math]::Abs([double]$down.gunoff - [double]$up.gunoff)
-        Assert-That ($off -le 15) "  the gun points $off degrees from where it did"
-        Assert-That ($again.style -eq $up.style -and [double]$again.hips -gt [double]$up.hips - 10) "  and is up again, in $($again.style)"
+        Assert-That ($off -le 15) "  the gun points $off degrees from where it did ($($up.gunoff), then $($down.gunoff); playing $($down.montage))"
+        Assert-That ($again.overriding -eq '0' -and [double]$again.hips -gt [double]$up.hips - 10) "  and is up again, in $($again.style)"
     }
     Remove-Suspect $id
 
@@ -115,6 +132,7 @@ try {
     Remove-Suspect $id
 
     # ---- charging ----------------------------------------------------------------------
+    Set-Setting 'Features' 'Tactics' 1  # a charge is one of them, and they are off in tests
     $charged = $false
     foreach ($try in 1..4) {
         $id = Get-Suspect
@@ -136,7 +154,7 @@ try {
     }
     Assert-That $charged 'drugged, one runs at the player on meeting them'
 
-    $faults = @(Get-Lines 0 '(?i)fault|does not match its signature|Could not detour')
+    $faults = @(Get-Lines 0 '(?i)\bfault|does not match its signature|Could not detour|cannot be stunned here|not to be had here')
     $faults | ForEach-Object { Write-Host "     $_" }
     Assert-That ($faults.Count -eq 0) 'nothing of NeoAI has faulted or could not be put in'
 } finally {
