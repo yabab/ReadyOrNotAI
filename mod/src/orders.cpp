@@ -1458,6 +1458,15 @@ void Tint(SDK::UImage* image, const std::array<float, 3>& colour) {
     }
 }
 
+void Tint(SDK::UTextWidget* text, const std::array<float, 3>& colour) {
+    if (!game::IsAlive(text) || !game::IsAlive(text->txt_Text)) return;
+    auto* block = reinterpret_cast<SDK::UTextBlock*>(text->txt_Text);
+    SDK::FSlateColor shade = block->ColorAndOpacity;
+    if (Shaded(shade.SpecifiedColor, colour)) return;
+    shade.SpecifiedColor = Shade(colour, shade.SpecifiedColor.A);
+    block->SetColorAndOpacity(shade);
+}
+
 // The four parts of a menu line that the game gives a team's colour: border, icon and words.
 void PaintEntry(SDK::USwatCommandEntryWidget* entry, const std::array<float, 3>& colour) {
     if (!game::IsAlive(entry)) return;
@@ -1466,14 +1475,8 @@ void PaintEntry(SDK::USwatCommandEntryWidget* entry, const std::array<float, 3>&
         border->SetBrushColor(Shade(colour, border->BrushColor.A));
     }
     Tint(entry->ExtendedImage, colour);
-    for (SDK::UTextWidget* text : {entry->CommandText, entry->KeybindText}) {
-        if (!game::IsAlive(text) || !game::IsAlive(text->txt_Text)) continue;
-        auto* block = reinterpret_cast<SDK::UTextBlock*>(text->txt_Text);
-        SDK::FSlateColor shade = block->ColorAndOpacity;
-        if (Shaded(shade.SpecifiedColor, colour)) continue;
-        shade.SpecifiedColor = Shade(colour, shade.SpecifiedColor.A);
-        block->SetColorAndOpacity(shade);
-    }
+    Tint(entry->CommandText, colour);
+    Tint(entry->KeybindText, colour);
 }
 
 // A menu about one officer is in the colour of orders to one officer throughout. The game
@@ -1490,9 +1493,17 @@ void PaintMenu(Widget* widget) {
         }
         Tint(widget->DivTop, *colour);
         Tint(widget->DivBottom, *colour);
+        Tint(widget->CommandDirectoryText, *colour);
         g_painted = true;
-    } else if (std::exchange(g_painted, false)) {
-        g_game.refresh(widget);  // the game's own colours again
+        return;
+    }
+    if (std::exchange(g_painted, false)) g_game.refresh(widget);  // the game's own colours again
+    // The game colours the heading on the pages behind the first only. Over a first page, where it
+    // shows none of its own, an officer's name would keep the colour of whatever was last open.
+    SDK::UImage* line = widget->DivTop;
+    if (Active() && g_menu.widget.object == widget && !g_menu.title.empty() && game::IsAlive(line)) {
+        const SDK::FLinearColor& page = line->ColorAndOpacity;
+        Tint(widget->CommandDirectoryText, {page.R, page.G, page.B});
     }
 }
 
@@ -2719,6 +2730,17 @@ void PressKey(void* context) {
     });
 }
 
+std::string Colour(const SDK::FLinearColor& colour) {
+    char text[64];
+    snprintf(text, sizeof text, "%.3f,%.3f,%.3f,%.2f", colour.R, colour.G, colour.B, colour.A);
+    return text;
+}
+
+std::string Colour(SDK::UTextWidget* text) {
+    if (!game::IsAlive(text) || !game::IsAlive(text->txt_Text)) return "none";
+    return Colour(reinterpret_cast<SDK::UTextBlock*>(text->txt_Text)->ColorAndOpacity.SpecifiedColor);
+}
+
 void DescribeMenu(SDK::UWorld* world, std::vector<std::string>& out) {
     Step("stage: list the menu");
     Widget* widget = g_ready ? OpenMenu(world) : nullptr;
@@ -2728,20 +2750,14 @@ void DescribeMenu(SDK::UWorld* world, std::vector<std::string>& out) {
     char line[640];
     // The two texts may hold spaces: last, in this order.
     SDK::UTextWidget* heading = widget->CommandDirectoryText;
-    snprintf(line, sizeof line, "open=1 team=%d depth=%d member=%s bottom=%d heading=%d bottomtext=%s title=%s",
+    snprintf(line, sizeof line, "open=1 team=%d depth=%d member=%s bottom=%d heading=%d colour=%s bottomtext=%s title=%s",
              static_cast<int>(widget->ActiveTeamType), widget->LastSubCommandPageIndex,
              member ? Codename(member) : "none",
              game::IsAlive(back) ? static_cast<int>(back->GetVisibility()) : -1,
-             game::IsAlive(heading) ? static_cast<int>(heading->GetVisibility()) : -1,
+             game::IsAlive(heading) ? static_cast<int>(heading->GetVisibility()) : -1, Colour(heading).c_str(),
              game::IsAlive(back) ? Shown(back->CommandText).c_str() : "", Shown(heading).c_str());
     out.push_back(line);
     Describe(AsArray(widget->ActiveCommandPage), "", out);
-}
-
-std::string Colour(const SDK::FLinearColor& colour) {
-    char text[64];
-    snprintf(text, sizeof text, "%.3f,%.3f,%.3f,%.2f", colour.R, colour.G, colour.B, colour.A);
-    return text;
 }
 
 // One entry's three coloured parts: its border, its icon and its words.
@@ -2751,11 +2767,7 @@ std::string Colours(SDK::USwatCommandEntryWidget* entry) {
     out += game::IsAlive(entry->EntryBorder) ? Colour(entry->EntryBorder->BrushColor) : "none";
     out += " image=";
     out += game::IsAlive(entry->ExtendedImage) ? Colour(entry->ExtendedImage->ColorAndOpacity) : "none";
-    SDK::UTextWidget* label = entry->CommandText;
-    out += " label=";
-    out += game::IsAlive(label) && game::IsAlive(label->txt_Text)
-               ? Colour(reinterpret_cast<SDK::UTextBlock*>(label->txt_Text)->ColorAndOpacity.SpecifiedColor)
-               : "none";
+    out += " label=" + Colour(entry->CommandText);
     return out;
 }
 
@@ -2898,10 +2910,7 @@ std::vector<std::string> Screens(SDK::UWorld* world, const std::string& act, int
                 if (!row) continue;
                 std::string line = "name=" + Shown(row->SwatName_Text);
                 for (SDK::UTextWidget* text : {row->CurrentCommand_Text, row->CurrentCommand_Pulse_Text}) {
-                    line += " command=" + Shown(text) + " colour=" +
-                            (game::IsAlive(text) && game::IsAlive(text->txt_Text)
-                                 ? Colour(reinterpret_cast<SDK::UTextBlock*>(text->txt_Text)->ColorAndOpacity.SpecifiedColor)
-                                 : std::string("none"));
+                    line += " command=" + Shown(text) + " colour=" + Colour(text);
                 }
                 out.push_back(line);
             }

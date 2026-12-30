@@ -34,7 +34,7 @@ function Get-Menu {
     $menu = [pscustomobject]@{ Open = $false; Team = 0; Depth = 0; Member = 'none'; Bottom = -1; BottomText = ''
         Title = ''; Heading = $false; Lines = @() }
     if ($items.Count -eq 0 -or $items[0] -notmatch
-        '^open=1 team=(\d+) depth=(-?\d+) member=(\S+) bottom=(-?\d+) heading=(-?\d+) bottomtext=(.*?) title=(.*)$') {
+        '^open=1 team=(\d+) depth=(-?\d+) member=(\S+) bottom=(-?\d+) heading=(-?\d+) colour=\S+ bottomtext=(.*?) title=(.*)$') {
         return $menu
     }
     $menu.Open = $true

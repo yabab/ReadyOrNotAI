@@ -8,7 +8,9 @@
 #   - a member's key has the player say the codename, not the team's name;
 #   - with the squad fallen in, or stacked up at a door, "Swap With" reads "N. Codename" for
 #     who is N-th in the queue;
-#   - an order to one officer flashes in [Orders] IndividualColour, a team's order does not;
+#   - the heading of one officer's menu is in [Orders] IndividualColour on every page of it, and
+#     not on the TO GENERIC page, which is the team's, of an officer looked at;
+#   - an order to one officer flashes in that colour, a team's order does not;
 #   - Cover and Focus told to one officer are two different orders: Cover takes them out of the
 #     line to watch the spot, Focus only turns them and they stay in it.
 # -Map picks the level (RoN_<Name>_BarricadedSuspects_Core); doors and officers' places
@@ -28,13 +30,13 @@ function Keep-Log { [void](Save-SessionLog $out) }
 
 function Get-Menu {
     $items = @((Send-Stage 'menu do=show').Items)
-    $menu = [pscustomobject]@{ Open = $false; BottomText = ''; Title = ''; Heading = $false; Lines = @() }
+    $menu = [pscustomobject]@{ Open = $false; BottomText = ''; Title = ''; Heading = $false; Colour = ''; Lines = @() }
     if ($items.Count -eq 0 -or $items[0] -notmatch
-        '^open=1 team=\d+ depth=-?\d+ member=\S+ bottom=-?\d+ heading=(-?\d+) bottomtext=(.*?) title=(.*)$') {
+        '^open=1 team=\d+ depth=-?\d+ member=\S+ bottom=-?\d+ heading=(-?\d+) colour=(\S+) bottomtext=(.*?) title=(.*)$') {
         return $menu
     }
     $menu.Open = $true
-    $menu.BottomText = $Matches[2]; $menu.Title = $Matches[3]
+    $menu.Colour = $Matches[2]; $menu.BottomText = $Matches[3]; $menu.Title = $Matches[4]
     # ESlateVisibility 1 and 2: collapsed and hidden.
     $menu.Heading = @(0, 3, 4) -contains [int]$Matches[1]
     $menu.Lines = @($items | Select-Object -Skip 1 | ForEach-Object {
@@ -83,6 +85,10 @@ function Get-Flash {
     $line = @((Send-Stage 'menu do=flash').Items | Where-Object { $_ -match '^override=' })[0]
     if ($line -notmatch 'entryteam=(-?\d+) .*?border=(\S+) image=(\S+) label=(\S+)') { return $null }
     [pscustomobject]@{ Team = [int]$Matches[1]; Border = $Matches[2]; Image = $Matches[3]; Label = $Matches[4]; Line = $line }
+}
+# Whether the menu's heading has this red, green and blue.
+function Test-TitleColour($Menu, [double[]]$Colour) {
+    Test-Painted ([pscustomobject]@{ Border = $Menu.Colour; Image = ''; Label = '' }) $Colour
 }
 # Whether any part of a flash has this red, green and blue.
 function Test-Painted($Flash, [double[]]$Colour) {
@@ -224,6 +230,7 @@ try {
         $menu = Open-Member $positions[$officer.Codename]
         Assert-That ($menu.Open -and $menu.Heading -and $menu.Title -eq (Get-Title $officer)) `
             "$($officer.Codename)'s key: headed '$($menu.Title)'"
+        Assert-That (Test-TitleColour $menu $individual) "in the individual colour ($($menu.Colour))"
         Start-Sleep -Seconds 1
         $heard = Get-LogSince $mark
         $said = @($heard | Where-Object { $_ -match "Orders: the player says '$($officer.Codename)' " })
@@ -235,6 +242,21 @@ try {
         $queue = Test-QueueNames $menu (@($line | Where-Object { $_.Codename -eq $officer.Codename })[0]) $line
         Assert-That ($queue.Seen -ge 4 -and $queue.Wrong.Count -eq 0) `
             "$($officer.Codename)'s Swap With names the line ($($queue.Seen) entries; $($queue.Wrong -join ', '))"
+        $sub = @($menu.Lines | Where-Object { $_.Subs -gt 0 })[0]
+        if ($sub) {
+            $menu = Invoke-Menu 'line' "line=$($sub.Path)"
+            Assert-That ($menu.Open -and (Test-TitleColour $menu $individual)) `
+                "and the page behind '$($sub.Text)' too ($($menu.Colour))"
+        }
+        Close-Menu
+        # The colour must not stay behind on the team's pages.
+        $menu = Invoke-Menu 'team' 'team=1'
+        $sub = @($menu.Lines | Where-Object { $_.Subs -gt 0 })[0]
+        if ($sub) {
+            $menu = Invoke-Menu 'line' "line=$($sub.Path)"
+            Assert-That ($menu.Open -and -not (Test-TitleColour $menu $individual)) `
+                "red team's '$($sub.Text)' is headed in its own colour ($($menu.Colour))"
+        }
         Close-Menu
         Start-Sleep -Seconds 1
     }
@@ -293,8 +315,10 @@ try {
     if ($found) {
         $names = @(Get-Squad | ForEach-Object { Get-Title $_ })
         Assert-That ($found.Heading -and $names -contains $found.Title) "it is headed by them ('$($found.Title)')"
+        Assert-That (Test-TitleColour $found $individual) "in the individual colour ($($found.Colour))"
         $generic = Invoke-Menu 'back'
         Assert-That ($generic.Heading -and $generic.Title -eq $found.Title) "TO GENERIC keeps the heading ('$($generic.Title)')"
+        Assert-That (-not (Test-TitleColour $generic $individual)) "in the team page's colour ($($generic.Colour))"
         # An order of their own from this menu, which the game itself flashes white.
         $again = Invoke-Menu 'back'
         Assert-That (Press-Order $again 97) 'their own order: focus on my position'
