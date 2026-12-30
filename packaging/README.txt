@@ -4,6 +4,24 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.1
+  Officers can pull doors: "Pull Door..." is a new last line on the menu of a door, for a team
+  or for one officer. Suspects now choose between pulling and pushing a door too.
+  A door held shut from the other side no longer stops the AI: they pull it or kick it.
+  A door kicked open stuns whoever it hits and throws them back: suspects, civilians,
+  officers and you.
+  Suspects know the traps their own side has set: they go round, or take one off first.
+  Leaning is by degrees now: the skilled show only as much of themselves as a look takes.
+  The AI reload with the type of ammunition they have loaded. Change yours and your officers
+  change to the same kind, if they carry it.
+  Suspects fire through cover more often, also on the move. Officers can do it too, at a
+  suspect they had just seen and were allowed to shoot.
+  Officers treat a suspect who comes at them or you with a gun up as a threat.
+  Fixed: one officer's menu dropped back to its first page, or missed the door or suspect you
+  looked at, while the team picked had an order waiting.
+  Fixed: the heading of one officer's menu could have the wrong colour.
+  NeoAI.ini has new settings again: use the new file and make your changes in it.
+
 NEW IN 1.2.0
   Suspects now fight like who they are: 13 factions, from meth addicts to MLO, each with its
   own mix of skill, will to fight and ways of refusing to give up.
