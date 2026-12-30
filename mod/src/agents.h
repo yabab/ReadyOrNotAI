@@ -191,6 +191,7 @@ struct Agent {
 
     // Less-lethal hits (natives.cpp): the last, and what came of it.
     double stunnedAt = -100;
+    double stunBegan = -100;   // the first of what counts as that one
     bool shrugged = false;
 
     // Melee (melee.cpp).

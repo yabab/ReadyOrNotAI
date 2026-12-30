@@ -57,6 +57,7 @@ constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
 constexpr double kOneHitSeconds = 0.5;
+constexpr double kEnduresSeconds = 1.5;  // of one spray that a drugged one can shrug off
 constexpr float kArmsReach = 200.0f;
 constexpr float kAtTheDoor = 300.0f;  // whoever is breaking one in is this near it
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
@@ -556,7 +557,16 @@ bool Stunned(const SDK::UObject* character, int stun) {
     // one every frame.
     const double since = now - who->stunnedAt;
     who->stunnedAt = now;
-    if (since >= 0 && since < kOneHitSeconds) return who->shrugged;
+    if (since >= 0 && since < kOneHitSeconds) {
+        // Kept in a spray, it gets to them in the end.
+        if (who->shrugged && now - who->stunBegan > kEnduresSeconds) {
+            who->shrugged = false;
+            who->Decide(now, "STOPPED");
+            Log("stun: %s, drugged, is stopped by it after all", game::Name(who->actor).c_str());
+        }
+        return who->shrugged;
+    }
+    who->stunBegan = now;
     who->shrugged = Cfg().drugged && neoai::ShrugsOff(who->traits, since >= 0 ? static_cast<float>(since) : -1.0f,
                                                        who->Seed());
     if (Cfg().stress) mind::Stress(*who, neoai::StressEvent::Stunned, 0);

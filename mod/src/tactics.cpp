@@ -999,7 +999,8 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
 void CheckCoverFire(Roster& roster, Agent& agent, double now) {
     if (!agent.blind.active || agent.tactic.forced || agent.blind.launcher) return;
     if (Recall(roster, agent, now).visible) return fire::EndBlind(agent, "they show");
-    if (!neoai::Practised(agent.skill)) return;
+    // The green and the drugged do not look who else is there.
+    if (!neoai::Practised(agent.skill) || agent.traits.drugged) return;
     const auto* weapon = agent.actor->GetEquippedWeapon();
     if (!game::IsAlive(weapon) || !game::IsAlive(weapon->BulletSpawn)) return;
     const Vec3 muzzle = game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation());
@@ -1275,6 +1276,7 @@ void EndCharge(Agent& agent, const char* why) {
     s.charging = 0;
     s.chargeUntil = -100;
     s.forced = false;
+    s.nextThink = 0;
     if (s.task != Task::Throw) Calm(agent);
 }
 
@@ -1291,6 +1293,7 @@ void Charge(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         if (!Cfg().drugged || !Cfg().tactics) return EndCharge(agent, "switched off");
         if (!them || them->down || them->compliant) return EndCharge(agent, "nobody left to run at");
         if (now >= s.chargeUntil) return EndCharge(agent, "it has worn off");
+        if (s.unreachable) return EndCharge(agent, "could not get to them");
         if (!inView(them->id)) return EndCharge(agent, "lost sight of them");
         const bool gun = ReadGun(agent, now).weapon != nullptr;
         if (Flat(agent.location, them->location) <= kChargeUpon[gun ? 0 : 1]) return EndCharge(agent, "upon them");

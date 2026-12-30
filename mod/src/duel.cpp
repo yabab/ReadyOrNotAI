@@ -307,6 +307,7 @@ float Across(const Agent& agent, neoai::ActorId target, double now, float otherw
 
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     for (Agent* agent : roster.All()) {
+        agent->duel.under = 0;
         if (!agent->ai || !agent->Active() || !game::IsAlive(agent->actor, agent->index)) continue;
         parts::Run(parts::Part::Dodging, "their aim and the guns on them", [&] {
             const GunOn* on = UnderGun(roster, *agent, now);
