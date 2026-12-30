@@ -64,10 +64,27 @@ bool WillDodge(Skill skill, std::uint64_t seed);
 // s until the next, dodged or not.
 float DodgePause(Difficulty difficulty, Skill skill, std::uint64_t seed);
 
+// How far a dodge's lean goes, of a full one. Another seed for every dodge.
+float DodgeLean(std::uint64_t seed);
+
 enum class DodgeWay { None, Duck, Lean, Step };
 const char* DodgeWayName(DodgeWay way);
 // Into cover if they are at some. In the `open`, aside or to another lean, as drawn; else
 // another lean. The other one of the two when only that can be done.
 DodgeWay ChooseDodge(bool cover, bool open, bool canLean, bool canStep, std::uint64_t seed);
+
+// ---- How far to lean ----------------------------------------------------------
+
+// How somebody goes about one look round, or over, what hides them, or about getting back
+// behind it. Drawn for each: hand it another seed every time. Numbers under [peek].
+struct LeanDraw {
+    bool judges = true;             // they see how far it takes; if not they just lean
+    float pastCm = 0;               // judging: how much further than that they go (negative: short of it)
+    float guess = 1;                // not judging: how far they go, of a full lean
+};
+LeanDraw DrawLean(const Traits& traits, std::uint64_t seed);
+// Where one who judges it ends up between hidden (0) and as far out as that lean goes (1).
+// `enough` is the least that will do, and the head goes `travelCm` from 0 to 1.
+float LeanTo(const LeanDraw& draw, float enough, float travelCm);
 
 }  // namespace neoai

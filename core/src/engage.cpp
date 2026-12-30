@@ -14,7 +14,7 @@ using detail::Clamp01;
 using detail::Uniform;
 
 constexpr std::uint64_t kDelay = 301, kErratic = 303, kChoice = 305, kDodge = 307, kPause = 309,
-                        kWay = 311;
+                        kWay = 311, kJudges = 313, kPast = 315, kGuess = 317, kDodgeLean = 319;
 
 float Between(float low, float high, float draw) { return low + (high - low) * draw; }
 
@@ -85,6 +85,10 @@ float DodgePause(Difficulty difficulty, Skill skill, std::uint64_t seed) {
            d.difficulty[static_cast<std::size_t>(difficulty)];
 }
 
+float DodgeLean(std::uint64_t seed) {
+    return Between(Clamp01(GetTuning().dodge.leanLow), 1.0f, Uniform(seed, kDodgeLean));
+}
+
 const char* DodgeWayName(DodgeWay way) {
     switch (way) {
         case DodgeWay::Duck: return "ducks";
@@ -101,6 +105,20 @@ DodgeWay ChooseDodge(bool cover, bool open, bool canLean, bool canStep, std::uin
     }
     if (canLean) return DodgeWay::Lean;
     return canStep ? DodgeWay::Step : DodgeWay::None;
+}
+
+LeanDraw DrawLean(const Traits& traits, std::uint64_t seed) {
+    const auto& k = GetTuning().peek;
+    const std::size_t i = detail::Index(traits.skill);
+    LeanDraw out;
+    out.judges = Uniform(seed, kJudges) < k.judgeChance[i];
+    out.pastCm = Between(k.pastLowCm[i], k.pastHighCm[i], Uniform(seed, kPast));
+    out.guess = Between(Clamp01(k.guessLow), 1.0f, Uniform(seed, kGuess));
+    return out;
+}
+
+float LeanTo(const LeanDraw& draw, float enough, float travelCm) {
+    return Clamp01(Clamp01(enough) + draw.pastCm / std::max(travelCm, 1.0f));
 }
 
 }  // namespace neoai

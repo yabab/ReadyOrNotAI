@@ -59,6 +59,7 @@ struct Traits {
     float buildSeconds = 2;         // to build aim from nothing to full
     float keep = 0.5f;              // of it, on switching to another part
     float raiseSeconds = 0.3f;      // to bring up a lowered gun
+    float adjustSeconds = 1;        // to see that a lean no longer serves (neoai/engage.h)
     Composure composure;
 };
 // The character this seed is, being of that faction and level. Officers and the player have a

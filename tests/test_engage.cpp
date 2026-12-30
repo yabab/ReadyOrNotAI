@@ -240,3 +240,76 @@ TEST(engage, dodging) {
     }
     CHECK(steps > 900 && steps < 1100);
 }
+
+TEST(engage, the_skilled_lean_no_further_than_it_takes) {
+    // A corner half a lean away, 50 cm of the head's way in all.
+    constexpr float kEnough = 0.5f, kTravel = 50.0f;
+    constexpr int kMany = 20000;
+    const float judged[] = {10, 40, 75, 95, 100};
+    float past[5], close[5], byLuck[5];
+    for (int k = 0; k < 5; ++k) {
+        const Traits traits = DrawTraits(Faction::Cartel, static_cast<Skill>(k), 7);
+        int judges = 0, good = 0, lucky = 0;
+        double sum = 0;
+        Range all;
+        for (int i = 0; i < kMany; ++i) {
+            const LeanDraw draw = DrawLean(traits, Seed(i));
+            const float share = draw.judges ? LeanTo(draw, kEnough, kTravel) : draw.guess;
+            const float cm = (share - kEnough) * kTravel;
+            judges += draw.judges;
+            sum += std::fabs(cm);
+            all.Add(share);
+            if (std::fabs(cm) > 4) continue;
+            ++good;
+            lucky += !draw.judges;
+        }
+        CHECK_NEAR(100.0 * judges / kMany, judged[k], 1.2);
+        past[k] = static_cast<float>(sum / kMany);
+        close[k] = 100.0f * good / kMany;
+        byLuck[k] = good ? 100.0f * lucky / good : 0;
+        if (k == 4) {
+            // An elite always sees, and never shows more than a couple of cm for it.
+            CHECK_OP(all.low, >=, kEnough);
+            CHECK_OP(all.high, <=, kEnough + 2.01f / kTravel);
+        }
+        if (k == 0) {
+            CHECK_OP(all.low, <, 0.32f);
+            CHECK_OP(all.high, >, 0.98f);
+        }
+    }
+    for (int k = 1; k < 5; ++k) {
+        CHECK_OP(past[k], <, past[k - 1]);
+        CHECK_OP(close[k], >, close[k - 1]);
+    }
+    CHECK_OP(close[4], ==, 100.0f);
+    // The untrained are seldom right, and then mostly by accident.
+    CHECK_OP(close[0], <, 30.0f);
+    CHECK_OP(byLuck[0], >, 85.0f);
+}
+
+TEST(engage, a_lean_stays_between_hidden_and_all_the_way) {
+    LeanDraw draw;
+    draw.pastCm = 30;
+    CHECK_OP(LeanTo(draw, 0.9f, 50), ==, 1.0f);
+    draw.pastCm = -30;
+    CHECK_OP(LeanTo(draw, 0.1f, 50), ==, 0.0f);
+    draw.pastCm = 5;
+    CHECK_NEAR(LeanTo(draw, 0.4f, 50), 0.5f, 1e-5);
+    CHECK_OP(LeanTo(draw, 0.4f, 0), <=, 1.0f);      // no way to go at all
+
+    // The same draw follows what it takes as that changes.
+    CHECK_OP(LeanTo(draw, 0.6f, 50), >, LeanTo(draw, 0.5f, 50));
+
+    Range dodge;
+    for (int i = 0; i < 4000; ++i) dodge.Add(DodgeLean(Seed(i)));
+    CHECK_NEAR(dodge.low, 0.5f, 0.01);
+    CHECK_NEAR(dodge.high, 1.0f, 0.01);
+
+    // The skilled are also quicker to see that it no longer does.
+    float before = 100;
+    for (int k = 0; k < 5; ++k) {
+        const float seconds = DrawTraits(Faction::Cartel, static_cast<Skill>(k), 7).adjustSeconds;
+        CHECK_OP(seconds, <, before);
+        before = seconds;
+    }
+}

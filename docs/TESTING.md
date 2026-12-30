@@ -48,7 +48,7 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
 | `GAVE UP` | surrendered through NeoAI |
 | `lean down-left` | the lean their body is in now |
 | `placing: walking 130 cm to right` | on their way to a spot, to lean right there |
-| `placing: peeking down (sees 100%, shows 20% / 20%)` | holding a spot: the pose (`hiding` while ducked back), how much of you it shows them, and how much of them it shows you when peeking / hiding |
+| `placing: peeking right 45% (sees 100%, shows 20% / 0%)` | holding a spot: the pose (`hiding` while ducked back) and how far into it, how much of you it shows them, and how much of them it shows you when peeking / hiding |
 | `placing: on a way in, peeking left (...)` | holding a spot before anyone has turned up, watching where they would come from |
 | `searching: walking to a doorway, stop 2 of 4` | gone to look for someone they lost |
 | `moving: held to 240, down` | the speed cap on them, whether they are down, and what they just did about others (`waiting for a line of fire`, `out of a doorway`, `out of your way`) |
@@ -285,6 +285,10 @@ threat to them while showing less of themselves:
 * **SWAT** only work an angle on someone they can see, and step at most 1 m.
 * Where lean and no lean show about the same, they just stand. Someone already walking somewhere
   is left to it.
+* **How far** they lean goes by skill. An Elite comes out just as far as it takes to have a shot at
+  you, and follows you as you move; an Untrained mostly leans any old amount, too far or not far
+  enough to see you, and may leave a shoulder out when ducking back. With `Log=1` and `Trace=1`
+  every look has a `LEAN` line: what it took, how far past that they went, and what that shows.
 
 To look at the leans themselves, set `LeanTest=left` (or `right`, `up`, `down`, `downleft`,
 `downright`, `cycle`) under `[Debug]`, with `LeanTestRole=suspect`, `civilian`, `swat` or empty for
@@ -498,6 +502,7 @@ the number of steps that failed:
 | `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear, a double tap checks the lock and moves nothing; no pull line on Close, a one-way door or with the mod off, where Check Lock is the game's hold again; an officer walks through a pulled door and closes it |
 | `gates.ps1` | 4 min | Greased Palms: the way across a shutter goes by a door; an officer ordered from outside to cuff a civilian behind it goes by the door beside it, opening it if closed, and the arrest completes; with the mod off the walking map is the game's |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
+| `lean.ps1` | about 2 min and the loading; `-Map` picks the level | an officer and a suspect lean part of the way when told to, the further the further, to within 20 cm of where NeoAI expects them; Elite suspects peeking at the player go as far as it takes and no further, and show less than a full lean would; Untrained ones miss that by a good deal |
 | `factions.ps1` | about 4 min; `-Map` picks the level (Twisted Nerve unless said) | every suspect comes from a roster entry NeoAI knows; officers are Trained or better, have a suspect's health and are stopped by a flash, gas and a taser but not through goggles or a mask; a suspect crouches in the game's animation with a rifle and with a pistol, gun on target; a drugged suspect shrugs off one beanbag and not a second, and charges; nothing has faulted or failed to install |
 | `surrender.ps1` | about 10 min; `-Map` picks the level (Hospital unless said) | the game's difficulties are read; no fewer give up on CASUAL than on HARD, some stand firm on STANDARD and HARD, sneaking up still works; one told to give up backs away or turns on you; company takes stress down and lifts morale. `-Part company`, `difficulty`, `ambush`, `stand` for one or several (commas) of them |
 | `recoil.ps1` | not timed | the player's AKs climb as `[WeaponRecoil.*]` says, against the game's own |

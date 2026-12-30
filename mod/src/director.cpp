@@ -380,7 +380,7 @@ bool LeanTest(double now) {
                            : agent->role == neoai::Role::Swat  ? "swat"
                                                                : "civilian";
         const bool chosen = cfg.leanTestRole.empty() || _stricmp(cfg.leanTestRole.c_str(), role) == 0;
-        lean::Want(*agent, wanted && chosen ? direction : Lean::None);
+        lean::Want(*agent, lean::Full(wanted && chosen ? direction : Lean::None));
     }
     return wanted;
 }
@@ -725,7 +725,7 @@ void Frame() {
     placement::Update(world, g_roster, now, g_change && !testing);
     movement::Update(world, g_roster, now, g_change);  // after whatever else moves them
     for (Agent* agent : g_roster.All()) {
-        if (!g_change) lean::Want(*agent, neoai::Lean::None);
+        if (!g_change) lean::Want(*agent, {});
         if (lean::Needed(*agent, now)) lean::Update(*agent, now);
     }
 

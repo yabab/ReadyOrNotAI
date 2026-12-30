@@ -35,7 +35,7 @@ constexpr float kPassing = 35.0f;        // cm from the chest a line of fire sti
 constexpr double kChanceLasts = 0.3;     // s the odds last worked out are good for
 constexpr double kLeanHeld = 1.0;        // s a dodge's lean lasts at least, once made
 constexpr float kDazed = 0.3f;
-constexpr int kTraces = 12;              // the most one dodge is likely to cost
+constexpr int kTraces = 12;              // the most one dodge is likely to cost, and as much again at cover
 
 int g_ducks = 0, g_leans = 0, g_steps = 0, g_stayed = 0;
 
@@ -180,8 +180,9 @@ float ReadyShot(const Agent& agent, double now) {
     return agent.perceivedChance;
 }
 
-// Another lean than the one they are in, with room for it. False when there is none.
-bool AnotherLean(SDK::UWorld* world, const Agent& agent, const Agent& from, Lean& out) {
+// Another lean than the one they are in, going as far as it happens to, with room for it. At
+// `cover`, whoever judges it takes none that shows more of them. False when there is none.
+bool AnotherLean(SDK::UWorld* world, Agent& agent, const Agent& from, bool cover, lean::Amount& out) {
     if (!Cfg().lean) return false;
     const Lean now = lean::Current(agent);
     lean::Points upright;
@@ -190,18 +191,33 @@ bool AnotherLean(SDK::UWorld* world, const Agent& agent, const Agent& from, Lean
     // A lean is made to either side of where they face.
     if (game::BearingDegrees(game::Forward(agent.actor), agent.location, from.location) > 45) return false;
     const Vec3 eye = lean::ToWorld(upright.eye, agent.location, yaw), chest = lean::ToWorld(upright.chest, agent.location, yaw);
-    std::vector<Lean> room;
+    const bool careful = cover && neoai::DrawLean(agent.traits, agent.Seed()).judges;
+    const Vec3 theirs = game::Eyes(from.actor);
+    const auto shows = [&](const lean::Points& p) {  // head and chest: 0 to 2
+        int seen = 0;
+        for (const Vec3& each : {p.head, p.chest}) {
+            seen += game::ClearLine(world, theirs, lean::ToWorld(each, agent.location, yaw), agent.actor, from.actor);
+        }
+        return seen;
+    };
+    lean::Points present;
+    const int shown = careful && lean::Leaned(agent, lean::Now(agent), present) ? shows(present) : 2;
+    const float share = neoai::DodgeLean(agent.Seed());
+    std::vector<lean::Amount> room;
     for (const Lean each : {Lean::Left, Lean::Right, Lean::Down, Lean::DownLeft, Lean::DownRight}) {
         if (each == now) continue;
+        const lean::Amount amount = lean::Between({}, lean::Full(each), share);
         lean::Points leaned;
-        if (!lean::Leaned(agent, each, leaned)) continue;
+        if (!lean::Leaned(agent, amount, leaned)) continue;
         if (!game::ClearLine(world, eye, lean::ToWorld(leaned.eye, agent.location, yaw), agent.actor, from.actor) ||
             !game::ClearLine(world, chest, lean::ToWorld(leaned.chest, agent.location, yaw), agent.actor, from.actor)) {
             continue;
         }
-        room.push_back(each);
+        if (shown < 2 && shows(leaned) > shown) continue;
+        room.push_back(amount);
     }
-    if (now != Lean::None) room.push_back(Lean::None);  // back upright is a change too
+    // Back upright is a change too.
+    if (now != Lean::None && (shown == 2 || shows(upright) <= shown)) room.push_back({});
     if (room.empty()) return false;
     out = room[neoai::MixSeed(agent.id, static_cast<std::uint64_t>(agent.duel.dodges) + agent.draws) % room.size()];
     return true;
@@ -243,7 +259,8 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
     gun.reaction = on->reaction;
     gun.shot = ReadyShot(agent, now);
     if (!neoai::ShouldDodge(gun)) return;
-    if (!perf::HasTraces(kTraces, Cfg().traceBudget)) return;  // next frame
+    const bool cover = AtCover(agent);
+    if (!perf::HasTraces(cover ? 2 * kTraces : kTraces, Cfg().traceBudget)) return;  // next frame
 
     const float pause = neoai::DodgePause(resolve::Level(), agent.skill, agent.Seed());
     s.nextDodge = now + pause;
@@ -251,10 +268,9 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
         ++g_stayed;
         return;
     }
-    const bool cover = AtCover(agent);
     const bool duck = cover && agent.place.peeking && agent.place.hide != agent.place.peek;
-    Lean other = Lean::None;
-    const bool lean = !duck && AnotherLean(world, agent, *from, other);
+    lean::Amount other;
+    const bool lean = !duck && AnotherLean(world, agent, *from, cover, other);
     const std::uint64_t seed = agent.Seed();
     DodgeWay way = neoai::ChooseDodge(duck, !cover, lean, !cover && movement::MayStep(agent, now), seed);
     if (way == DodgeWay::Step && !movement::StepAside(world, roster, agent, Aside(agent, *from, seed), now)) {
@@ -276,10 +292,13 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
     s.dodgedAt = now;
     ++s.dodges;
     if (Cfg().trace) {
-        Log("dodge: %s %s%s%s, under %s's gun for %.2f s (took %.2f to see it), own shot %.2f, next in %.1f s",
-            game::Name(agent.actor).c_str(), neoai::DodgeWayName(way), way == DodgeWay::Lean ? " " : "",
-            way == DodgeWay::Lean ? lean::Name(other) : "", game::Name(from->actor).c_str(), gun.seconds, gun.reaction,
-            gun.shot, pause);
+        char leaning[32] = "";
+        if (way == DodgeWay::Lean) {
+            std::snprintf(leaning, sizeof leaning, " %s %.0f%%", lean::Name(lean::Direction(other)), lean::Share(other) * 100);
+        }
+        Log("dodge: %s %s%s, under %s's gun for %.2f s (took %.2f to see it), own shot %.2f, next in %.1f s",
+            game::Name(agent.actor).c_str(), neoai::DodgeWayName(way), leaning, game::Name(from->actor).c_str(), gun.seconds,
+            gun.reaction, gun.shot, pause);
     }
 }
 

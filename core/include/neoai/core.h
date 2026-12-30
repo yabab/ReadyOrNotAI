@@ -184,6 +184,7 @@ enum class AimChoice { Best, Head, Limb };
 struct ShooterState {
     Stance stance = Stance::Standing;
     Lean lean = Lean::None;
+    float leanShare = 1;                // 0..1: how far into it, of as far as that lean goes
     float speed = 0;                    // cm/s
     float stress = 0;                   // 0..1
     float health = 1;                   // 0..1

@@ -121,6 +121,10 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     const SDK::AReadyOrNotCharacter* c = agent.actor;
     neoai::ShooterState state;
     state.stance = Crouched(agent) ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    // As far as they lean: the player's own free lean counts by how far it goes too. The quick
+    // lean leaves those two alone, and is all of one.
+    const lean::Amount amount = agent.lean.held ? lean::Now(agent) : lean::Amount{c->FreeLeanX, c->FreeLeanZ};
+    if (amount != lean::Amount{}) state.leanShare = lean::Share(amount);
     if (agent.lean.held) state.lean = lean::Current(agent);
     else if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
     else if (c->bLeaningDown && c->bLeaningRight) state.lean = neoai::Lean::DownRight;

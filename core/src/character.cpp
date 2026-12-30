@@ -20,7 +20,8 @@ using detail::Uniform;
 // Independent draws from one character's seed.
 constexpr std::uint64_t kSkill = 201, kDrugs = 203, kWill = 205, kFirm = 207, kCaught = 209, kAimError = 211,
                         kTrail = 213, kSwing = 215, kBuild = 217, kKeep = 219, kRaise = 221, kReach = 223,
-                        kSuppressed = 225, kWearsOff = 227, kFall = 229, kShrug = 231, kCharge = 233, kBlind = 235;
+                        kSuppressed = 225, kWearsOff = 227, kFall = 229, kShrug = 231, kCharge = 233, kBlind = 235,
+                        kAdjust = 237;
 
 bool Same(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
@@ -197,6 +198,7 @@ Traits DrawTraits(Faction faction, Skill skill, std::uint64_t seed) {
     out.swing = Vary(t.accuracy.swing[i], seed, kSwing);
     out.buildSeconds = Vary(t.aim.buildSeconds[i], seed, kBuild);
     out.raiseSeconds = Vary(t.reaction.raiseSeconds[i], seed, kRaise);
+    out.adjustSeconds = Vary(t.peek.adjustSeconds[i], seed, kAdjust);
     const Composure middle = ComposureOf(skill);
     out.composure = {Vary(middle.reachCm, seed, kReach), Vary(middle.build, seed, kSuppressed),
                      Vary(middle.halfLife, seed, kWearsOff)};

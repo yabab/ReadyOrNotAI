@@ -34,6 +34,7 @@ over cover is a 19 x 28 cm target aimed at the head. Without `body.measured` the
     moving   = movingDegrees(kind) × heft × run × skill (× sway_ads_multiplier if ADS)
     σ0       = sqrt(hand² + floating² + moving²)
                × crouch × lean × (1 + stress_factor × stress²) × (1 + injury_factor × (1 − health))
+               (lean: 1 + (its multiplier − 1) × leanShare, how far into it they are)
                × (1 + suppression_factor × suppression) × (1 + impairment_factor × impairment)
                × (1 + settle_factor × e^(−settled / settleSeconds)) × wall
     lag      = InertiaDragAimRotation × 0.022 s
@@ -669,7 +670,7 @@ the `movementSpread` field and its subtraction in `fire.cpp`.
 ### B. Shooter state, kept up to date
 | `ShooterState` | How |
 | --- | --- |
-| as before | stance, lean, speed, stress, health, `aimingDownSights`, ammunition, skill, suppression, impairment |
+| as before | stance, lean and how far into it (`leanShare`), speed, stress, health, `aimingDownSights`, ammunition, skill, suppression, impairment |
 | `secondsOnTarget` | since the shooter started bringing the weapon onto this target (best: after the reaction delay) |
 | `acquireDegrees` | angle between where the weapon pointed and the target at that moment; keep it until the target changes |
 | `turnRate` | how fast the aim direction is turning now, deg/s |

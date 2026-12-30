@@ -170,6 +170,14 @@ TEST(accuracy, posture_and_patience_help) {
     diagonal.lean = Lean::DownRight;
     CHECK_OP(TrueHitChance(leaning, At(10)), <, TrueHitChance(hip, At(10)));
     CHECK_OP(TrueHitChance(diagonal, At(10)), <, TrueHitChance(leaning, At(10)));
+
+    // Part of a lean costs part of it, and hardly any of one next to nothing.
+    ShooterState half = leaning, hardly = leaning;
+    half.leanShare = 0.5f;
+    hardly.leanShare = 0;
+    CHECK_OP(TrueHitChance(half, At(10)), >, TrueHitChance(leaning, At(10)));
+    CHECK_OP(TrueHitChance(half, At(10)), <, TrueHitChance(hip, At(10)));
+    CHECK_NEAR(TrueHitChance(hardly, At(10)), TrueHitChance(hip, At(10)), 1e-6);
 }
 
 TEST(accuracy, sights_help_only_as_far_as_they_are_raised) {

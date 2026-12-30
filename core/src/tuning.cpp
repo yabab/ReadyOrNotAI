@@ -236,6 +236,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("dodge", "gun_on_degrees", dg.gunOnDegrees, 0.1f, 90);
     one("dodge", "step_cm", dg.stepCm, 20, 1000);
     one("dodge", "step_share", dg.stepShare, 0, 1);
+    one("dodge", "lean_low", dg.leanLow, 0, 1);
 
     one("traits", "spread", t.traits.spread, 0, 1);
 
@@ -360,6 +361,11 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("peek", "look_see", k.lookSee, 0, 100);
     one("peek", "look_enough", k.lookEnough, 0.01f, 1);
     one("peek", "look_exposure", k.lookExposure, 0, 100);
+    many("peek", "judge_chance", k.judgeChance, 0, 1);
+    many("peek", "past_low_cm", k.pastLowCm, -200, 200);
+    many("peek", "past_high_cm", k.pastHighCm, -200, 200);
+    one("peek", "guess_low", k.guessLow, 0, 1);
+    many("peek", "adjust_seconds", k.adjustSeconds, 0.05f, 600);
 
     auto& c = t.tactics;
     one("tactics", "near_cm", c.nearCm, 1, 10000);

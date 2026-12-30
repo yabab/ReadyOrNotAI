@@ -172,7 +172,7 @@ bool Go(Agent& agent, double now) {
     s.phase = Phase::Going;
     s.slowAt = now;
     s.moveDeadline = now + 4.0 + Flat(agent.location, s.goal) / 100.0;
-    lean::Want(agent, neoai::Lean::None);
+    lean::Want(agent, {});
     LookAt(agent, s.goal + Up(kBodyMiddle));
     return true;
 }

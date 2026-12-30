@@ -283,6 +283,9 @@ should be hard for a human player to aim at.
 * **Shooting comes first:** with a decent shot ready they take it. They dodge between attacks,
   and while raising the gun, reloading or facing a poor shot.
 * **Which way:** duck into cover if they have it; otherwise change lean; in the open, step aside.
+* **How far they lean**, dodging or looking out, is an amount. Looking out, an Elite goes just as
+  far as it takes to have a shot, and an Untrained mostly just leans: [leaning.md](leaning.md), "How
+  far".
 
 | Level | Chance to dodge | Pause between dodges |
 |---|---|---|

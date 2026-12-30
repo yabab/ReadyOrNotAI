@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,6 +83,7 @@ struct Held {
 };
 
 struct Search {
+    std::optional<neoai::Vec3> stays;  // the floor under a target that is not to be moved
     std::vector<std::pair<int, int>> pairs;  // indices into the nav points: shooter, target
     std::size_t next = 0;
     bool active = false;
@@ -344,9 +346,14 @@ void StartSearch(Roster& roster, const Command& c) {
     if (g_points.empty()) SampleNavigation(SDK::UWorld::GetWorld(), roster, 400, 6000.0f);
     const float wanted = c.Number("dist", 700.0f), tolerance = c.Number("tol", 0.1f);
     g_random = static_cast<unsigned>(c.Number("seed", 1.0f)) * 2654435761u + 7u;
+    // stay=1: the target stays where they are, and only the shooter is put somewhere.
+    const Agent* target = Named(roster, c.Text("target", "player"));
+    if (c.Number("stay", 0) > 0 && target) {
+        g_search.stays = {target->location.x, target->location.y, target->location.z - kHalfHeight};
+    }
     for (std::size_t i = 0; i < g_points.size(); ++i) {
-        for (std::size_t j = 0; j < g_points.size(); ++j) {
-            const neoai::Vec3 &a = g_points[i], &b = g_points[j];
+        for (std::size_t j = 0; j < (g_search.stays ? 1 : g_points.size()); ++j) {
+            const neoai::Vec3 &a = g_points[i], &b = g_search.stays ? *g_search.stays : g_points[j];
             const float flat = std::hypot(a.x - b.x, a.y - b.y);
             if (std::fabs(flat - wanted) > tolerance * wanted || std::fabs(a.z - b.z) > 150.0f) continue;
             g_search.pairs.push_back({static_cast<int>(i), static_cast<int>(j)});
@@ -356,6 +363,15 @@ void StartSearch(Roster& roster, const Command& c) {
         std::swap(g_search.pairs[i - 1], g_search.pairs[static_cast<std::size_t>(Random(static_cast<int>(i)))]);
     }
     g_search.active = true;
+}
+
+// Somebody else stands, or is to stand, within 3 m of `at`.
+bool Crowded(Roster& roster, const Agent& self, const neoai::Vec3& at) {
+    for (const Agent* other : roster.All()) {
+        if (other == &self || !other->Active()) continue;
+        if (std::hypot(other->location.x - at.x, other->location.y - at.y) < 300.0f) return true;
+    }
+    return false;
 }
 
 // True when the command is finished.
@@ -370,7 +386,10 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
     const bool targetCrouched = c.Number("tcrouch", 0) > 0, shooterCrouched = c.Number("scrouch", 0) > 0;
     for (int tried = 0; tried < kPairsPerFrame && g_search.next < g_search.pairs.size(); ++tried) {
         const auto [i, j] = g_search.pairs[g_search.next++];
-        const neoai::Vec3 a = g_points[static_cast<std::size_t>(i)], b = g_points[static_cast<std::size_t>(j)];
+        const neoai::Vec3 a = g_points[static_cast<std::size_t>(i)],
+                          b = g_search.stays ? *g_search.stays : g_points[static_cast<std::size_t>(j)];
+        // Nobody else within reach of them.
+        if (g_search.stays && Crowded(roster, *shooter, a)) continue;
         const neoai::Vec3 eye{a.x, a.y, a.z + (shooterCrouched ? 105.0f : 155.0f)};
         // Room to stand in both places, and a floor under them.
         if (!game::ClearLine(world, {a.x, a.y, a.z + 15}, {a.x, a.y, a.z + 175}, shooter->actor, target->actor)) continue;
@@ -381,10 +400,10 @@ bool ContinueSearch(SDK::UWorld* world, Roster& roster, const Command& c) {
         StopMoving(shooter->actor);
         const neoai::Vec3 from{a.x, a.y, a.z + kHalfHeight + 2}, to{b.x, b.y, b.z + kHalfHeight + 2};
         shooter->actor->K2_SetActorLocation(game::ToGame(from), false, nullptr, true);
-        target->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
+        if (!g_search.stays) target->actor->K2_SetActorLocation(game::ToGame(to), false, nullptr, true);
         Face(shooter->actor, to, std::atan2(to.z - from.z, std::max(std::hypot(to.x - from.x, to.y - from.y), 1.0f)) /
                                      kRadians);
-        Face(target->actor, from, 0, c.Number("turn", 0));
+        if (!g_search.stays) Face(target->actor, from, 0, c.Number("turn", 0));
         Held& held = g_held[KeyOf(*shooter)];
         held.hold = true;
         held.crouch = shooterCrouched;
@@ -626,12 +645,14 @@ void ReportTactics(SDK::UWorld* world, Roster& roster, const Command& c) {
     static const char* const kPlace[] = {"idle", "moving", "holding"};
     Reply(c, "ok",
           "tracked=%d chosen=%d search=%s stops=%d quarry=%d searchGoal=%.0f,%.0f,%.0f opening=%d place=%s "
-          "approach=%d watch=%.0f,%.0f,%.0f peek=%s hide=%s sees=%.2f shows=%.2f threatAge=%.1f still=%.1f "
-          "skill=%d %s",
+          "approach=%d watch=%.0f,%.0f,%.0f peek=%s hide=%s sees=%.2f shows=%.2f peeking=%d fitted=%d judges=%d "
+          "enough=%.2f past=%.1f leanx=%.1f leanz=%.1f threatAge=%.1f still=%.1f skill=%d %s",
           IndexOf(roster, brain->TargetingComponent->TrackedTarget), index(who->chosenThreat),
           kSearch[static_cast<int>(s.phase)], s.stops, index(s.quarry), s.goal.x, s.goal.y, s.goal.z,
           static_cast<int>(s.opening), kPlace[static_cast<int>(p.phase)], static_cast<int>(p.approach), p.threatAt.x,
-          p.threatAt.y, p.threatAt.z, lean::Name(p.peek), lean::Name(p.hide), p.sees, p.shows, now - who->threatAt,
+          p.threatAt.y, p.threatAt.z, lean::Name(p.peek), lean::Name(p.hide), p.sees, p.shows,
+          static_cast<int>(p.peeking), static_cast<int>(p.fitted), static_cast<int>(p.draw.judges), p.enough, p.past,
+          who->lean.x, who->lean.z, now - who->threatAt,
           p.stillSince < 0 ? -1.0 : now - p.stillSince, static_cast<int>(who->skill),
           tactics::Status(roster, *who, now).c_str());
 }
@@ -2166,6 +2187,27 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             else {
                 lean::Crouch(*who, c.Number("on", 1) > 0);
                 Reply(c, "ok", "animated=%d", static_cast<int>(who->lean.animated));
+            }
+        } else if (c.verb == "lean") {
+            // x= and z= (the game's measure) have them lean that far until told otherwise, with
+            // placement off. Then, or without, where that has their eyes, in cm from where they
+            // were upright (ahead, right, up), and where NeoAI expects them.
+            if (!who || !who->ai) Reply(c, "fail", "no such AI");
+            else {
+                if (!c.Text("x").empty() || !c.Text("z").empty()) {
+                    lean::Look(*who, game::Time(world), true);
+                    lean::Want(*who, {c.Number("x", 0), c.Number("z", 0)});
+                }
+                const neoai::Vec3 aim = game::WeaponDirection(who->actor), ahead = game::Forward(who->actor);
+                const float yaw = std::abs(aim.z) < 0.35f ? std::atan2(aim.y, aim.x) : std::atan2(ahead.y, ahead.x);
+                lean::Points upright, leaned;
+                const bool known = lean::Leaned(*who, lean::Amount{}, upright) && lean::Leaned(*who, lean::Now(*who), leaned);
+                const neoai::Vec3 eyes = lean::ToLocal(game::Eyes(who->actor), game::Location(who->actor), yaw);
+                Reply(c, "ok", "x=%.1f z=%.1f known=%d there=%d eyes=%.1f,%.1f,%.1f expected=%.1f,%.1f,%.1f",
+                      who->lean.x, who->lean.z, static_cast<int>(known),
+                      static_cast<int>(lean::Settled(*who, game::Time(world), 0.2)), eyes.x - upright.eye.x,
+                      eyes.y - upright.eye.y, eyes.z - upright.eye.z, leaned.eye.x - upright.eye.x,
+                      leaned.eye.y - upright.eye.y, leaned.eye.z - upright.eye.z);
             }
         } else if (c.verb == "parity") {
             // What officers and suspects are to have alike, and how somebody is crouched.

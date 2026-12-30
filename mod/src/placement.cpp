@@ -14,7 +14,6 @@
 #include "civilian.h"
 #include "config.h"
 #include "game.h"
-#include "lean.h"
 #include "log.h"
 #include "perf.h"
 #include "search.h"
@@ -48,6 +47,11 @@ constexpr float kSameGoal = 75.0f;  // a path ends on the navmesh, not quite at 
 constexpr double kStayPut = 8.0;
 constexpr float kThreatShift = 200.0f;
 constexpr int kLogLines = 60;    // decisions logged per level without [Debug] Trace
+constexpr double kFollowed = 0.2;  // s after a lean stops, the body is there too
+constexpr float kElsewhere = 40.0f;  // cm: further off than this they are doing something else
+constexpr float kSteady = 3.0f;    // cm of the head's way: not worth moving for
+constexpr int kAdjustTraces = 34;  // the most one adjustment is likely to cost
+constexpr double kNotAwaited = 0.5;  // s a look waits for the traces to work it out
 
 Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 operator-(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -112,10 +116,11 @@ bool g_gathered = false;
 double g_gatherAt = 0;
 int g_logged = 0;
 int g_frameTraces = 0;
+bool g_adjusted = false;  // somebody's lean has been worked out this frame
 std::vector<Doorway> g_doorways;
 std::vector<Vec3> g_coverFloor;
 struct {
-    int searches, reviews, moves, arrived, gaveUp, holds, stayed, traces, ambushes;
+    int searches, reviews, moves, arrived, gaveUp, holds, stayed, traces, ambushes, looks, guessed;
 } g_stats{};
 
 bool Clear(SDK::UWorld* world, const Vec3& from, const Vec3& to, const Agent& self, const Belief& threat) {
@@ -188,11 +193,44 @@ bool Knows(const Agent& agent, double now) {
     return now - agent.threatAt <= kThreatSeconds && !ambush::Watching(agent, watched);
 }
 
+// Where that one is, as far as this character knows.
+Belief BeliefOf(const Agent& self, Agent& other, const neoai::Contact& contact, double now) {
+    static const SDK::FName kHead = game::MakeName(L"head"), kChest = game::MakeName(L"spine_3");
+    Belief out;
+    out.actor = &other;
+    out.id = contact.id;
+    const auto sight = self.sights.find(contact.id);
+    out.seen = sight != self.sights.end() && now - sight->second.last < 0.6 && game::IsAlive(other.actor->Mesh);
+    if (out.seen) {
+        out.at = other.location;
+        out.eyes = game::Eyes(other.actor);
+        out.head = game::ToCore(other.actor->Mesh->GetSocketLocation(kHead));
+        out.chest = game::ToCore(other.actor->Mesh->GetSocketLocation(kChest));
+    } else {
+        out.at = contact.believedLocation;
+        out.eyes = out.head = out.at + Up(65);
+        out.chest = out.at + Up(30);
+        out.spread = contact.uncertaintyRadius;
+    }
+    return out;
+}
+
+// A way in, watched for whoever may come through at `at`.
+Belief WayIn(const Vec3& at) {
+    Belief out;
+    out.approach = true;
+    out.at = at;
+    out.eyes = out.head = at + Up(65);
+    out.chest = at + Up(30);
+    out.spread = 40;
+    return out;
+}
+
 // The threat this character would watch: the nearest it knows of, freshest first.
 bool Believe(Roster& roster, const Agent& self, double now, Belief& out) {
-    static const SDK::FName kHead = game::MakeName(L"head"), kChest = game::MakeName(L"spine_3");
     float best = 1e9f;
     neoai::Contact chosen;
+    Agent* actor = nullptr;
     for (const neoai::Contact& contact : self.memory.Contacts(now)) {
         Agent* other = roster.ById(contact.id);
         if (!other || other->down || !IsThreat(self, *other)) continue;
@@ -204,25 +242,27 @@ bool Believe(Roster& roster, const Agent& self, double now, Belief& out) {
         if (score >= best) continue;
         best = score;
         chosen = contact;
-        out.actor = other;
+        actor = other;
     }
-    if (best >= 1e9f) return false;
-    out.id = chosen.id;
-    const auto sight = self.sights.find(chosen.id);
-    out.seen = sight != self.sights.end() && now - sight->second.last < 0.6 && game::IsAlive(out.actor->actor->Mesh);
-    if (out.seen) {
-        out.at = out.actor->location;
-        out.eyes = game::Eyes(out.actor->actor);
-        out.head = game::ToCore(out.actor->actor->Mesh->GetSocketLocation(kHead));
-        out.chest = game::ToCore(out.actor->actor->Mesh->GetSocketLocation(kChest));
-        out.spread = 0;
-    } else {
-        out.at = chosen.believedLocation;
-        out.eyes = out.head = out.at + Up(65);
-        out.chest = out.at + Up(30);
-        out.spread = chosen.uncertaintyRadius;
-    }
+    if (!actor) return false;
+    out = BeliefOf(self, *actor, chosen, now);
     return true;
+}
+
+// Whoever they are peeking at as they know of them now, or the way in they are watching.
+bool StillKnown(Roster& roster, const Agent& self, double now, Belief& out) {
+    if (self.place.approach) {
+        out = WayIn(self.place.threatAt);
+        return true;
+    }
+    Agent* other = roster.ById(self.place.threat);
+    if (!other) return false;
+    for (const neoai::Contact& contact : self.memory.Contacts(now)) {
+        if (contact.id != self.place.threat) continue;
+        out = BeliefOf(self, *other, contact, now);
+        return true;
+    }
+    return false;
 }
 
 // Someone who could be waiting for whoever comes: an armed suspect on their feet.
@@ -280,12 +320,7 @@ bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now,
         // Just on our side of it, at the height of a body: whoever comes through appears there.
         at = door.middle + door.across * (ours * 30.0f) + Up(90);
     }
-    out = {};
-    out.approach = true;
-    out.at = at;
-    out.eyes = out.head = at + Up(65);
-    out.chest = at + Up(30);
-    out.spread = 40;
+    out = WayIn(at);
     return true;
 }
 
@@ -518,6 +553,20 @@ bool CanLean(SDK::UWorld* world, const Agent& self, const Spot& spot, Lean lean)
                  g_job.belief);
 }
 
+// The share of a body posed like that, at `at` and facing `yaw`, that the threat can see.
+float Shown(SDK::UWorld* world, const Agent& self, const Belief& threat, const lean::Points& p, const Vec3& at,
+            float yaw, float lower) {
+    const Vec3 shoulder{-std::sin(yaw) * 18, std::cos(yaw) * 18, 0};
+    const Vec3 chest = lean::ToWorld(p.chest, at, yaw);
+    float head = 0, upper = 0;
+    if (Clear(world, threat.eyes, lean::ToWorld(p.head, at, yaw), self, threat)) head += 0.5f;
+    if (Clear(world, threat.eyes, lean::ToWorld(p.eye, at, yaw), self, threat)) head += 0.5f;
+    if (Clear(world, threat.eyes, chest, self, threat)) upper += 1.0f / 3;
+    if (Clear(world, threat.eyes, chest + shoulder, self, threat)) upper += 1.0f / 3;
+    if (Clear(world, threat.eyes, chest - shoulder, self, threat)) upper += 1.0f / 3;
+    return 0.2f * head + 0.45f * upper + 0.35f * lower;
+}
+
 // One pose closely: every part of the threat from eyes and muzzle, more of ourselves from theirs.
 void Measure(SDK::UWorld* world, const Agent& self, Spot& spot, Lean lean) {
     const Belief& threat = g_job.belief;
@@ -557,15 +606,7 @@ void Measure(SDK::UWorld* world, const Agent& self, Spot& spot, Lean lean) {
     option.muzzleBlocked = shootable <= 0 && option.targetVisible > 0;
     if (!option.muzzleBlocked) option.targetVisible = shootable;
 
-    const Vec3 shoulder{-std::sin(yaw) * 18, std::cos(yaw) * 18, 0};
-    const Vec3 chest = world_(p.chest);
-    float head = 0, upper = 0;
-    if (Clear(world, threat.eyes, world_(p.head), self, threat)) head += 0.5f;
-    if (Clear(world, threat.eyes, eye, self, threat)) head += 0.5f;
-    if (Clear(world, threat.eyes, chest, self, threat)) upper += 1.0f / 3;
-    if (Clear(world, threat.eyes, chest + shoulder, self, threat)) upper += 1.0f / 3;
-    if (Clear(world, threat.eyes, chest - shoulder, self, threat)) upper += 1.0f / 3;
-    option.selfExposed = 0.2f * head + 0.45f * upper + 0.35f * spot.lowerShown;
+    option.selfExposed = Shown(world, self, threat, p, spot.at, yaw, spot.lowerShown);
 }
 
 float LeastShown(const Spot& spot) {
@@ -665,7 +706,7 @@ void Stop(Agent& agent, double now, double again) {
         }
     }
     s.focused = false;
-    lean::Want(agent, Lean::None);
+    lean::Want(agent, {});
     s.phase = Phase::Idle;
     s.approach = false;
     s.nextSearch = now + again;
@@ -673,10 +714,11 @@ void Stop(Agent& agent, double now, double again) {
 
 void Hold(Agent& agent, double now) {
     State& s = agent.place;
+    if (s.phase != Phase::Holding) s.eyesOff = s.muzzleOff = {};
     s.phase = Phase::Holding;
     s.checked = false;
-    s.settledAt = -1;
     s.peeking = true;
+    s.judged = false;
     s.switchAt = now + (s.civilian ? Span(agent, now, 0.6, 1.5) : Span(agent, now, 1.2, 3.0));
     s.nextSearch = now + kReviewEvery;
     ++g_stats.holds;
@@ -762,6 +804,8 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
     s.decidedAt = now;
     s.doors = DoorsAt(spot.at);
     s.civilian = agent.role == neoai::Role::Civilian;
+    if (s.peek != peek || s.hide != hide) s.judged = false;
+    s.lower = spot.lowerShown;
     s.peek = peek;
     s.hide = hide;
     s.sees = sees;
@@ -780,7 +824,7 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
         ++g_stats.moves;
         s.movedAt = now;
         s.movedThreat = g_job.belief.at;
-        lean::Want(agent, Lean::None);
+        lean::Want(agent, {});
         s.phase = Phase::Moving;
         s.spot = spot.at;
         s.goal = spot.goal;
@@ -800,27 +844,178 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
     if (fresh || chosen >= 0) Write(agent, "holding", spot, 0);
 }
 
-// Once per held spot: how far the eyes really are from where the choosing expected them.
-void Check(Agent& agent, double now, Lean wanted) {
+// ---- How far to lean -----------------------------------------------------------
+
+// A look begins, or they get back behind it: how they judge it this time. Getting back, one
+// who judges it goes all the way, which shows the least there is to show.
+void Judge(Agent& agent, double now) {
     State& s = agent.place;
-    if (s.checked || wanted == Lean::None) return;
-    if (!lean::Settled(agent)) {
-        s.settledAt = -1;
+    s.judged = true;
+    s.judgedPeeking = s.peeking;
+    s.draw = neoai::DrawLean(agent.traits, agent.Seed());
+    s.fitted = false;
+    s.lookAt = s.adjustAt = now;
+    if (!s.peeking) s.hideAt = lean::Between({}, lean::Full(s.hide), s.draw.judges ? 1.0f : s.draw.guess);
+}
+
+// The body never ends up just where the leaning was to put it. By how much is noted, and goes
+// into what is worked out next. False while it is still on its way.
+bool Learn(Agent& agent, const Belief& threat, float yaw, double now) {
+    State& s = agent.place;
+    lean::Points expected;
+    if (!lean::Settled(agent, now, kFollowed) || !lean::Leaned(agent, lean::Now(agent), expected)) return false;
+    const auto off = [&](const Vec3& really, const Vec3& foreseen, Vec3& out) {
+        const Vec3 by = lean::ToLocal(really, agent.location, yaw) - foreseen;
+        if (std::hypot(by.x, by.y, by.z) > kElsewhere) return false;
+        out = by;
+        return true;
+    };
+    const Vec3 eyes = game::Eyes(agent.actor);
+    if (!off(eyes, expected.eye, s.eyesOff)) return false;
+    // The muzzle says nothing while the gun is down: then it goes with the eyes.
+    s.muzzleOff = s.eyesOff;
+    const auto* weapon = agent.actor->GetEquippedWeapon();
+    if (game::IsAlive(weapon) && game::IsAlive(weapon->BulletSpawn) &&
+        game::AngleDegrees(game::WeaponDirection(agent.actor), threat.chest - eyes) < 15) {
+        off(game::ToCore(weapon->BulletSpawn->K2_GetComponentLocation()), expected.muzzle, s.muzzleOff);
+    }
+    return true;
+}
+
+// The body at that lean, going by what it has been found to be off by.
+bool BodyAt(const Agent& agent, const lean::Amount& amount, lean::Points& out) {
+    if (!lean::Leaned(agent, amount, out)) return false;
+    const State& s = agent.place;
+    out.eye = out.eye + s.eyesOff;
+    out.head = out.head + s.eyesOff;
+    out.chest = out.chest + s.eyesOff;
+    out.muzzle = out.muzzle + s.muzzleOff;
+    return true;
+}
+
+// Works out how far they lean for this look, and again every so often while it lasts: the
+// least that gives eyes and gun a line to what they are after, somewhere between the pose that
+// hides them and the full lean that was chosen, and then as far past it as they misjudge it.
+// Whoever does not judge it leans as they happen to, and thinks again only if that shows them
+// nothing.
+void Adjust(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
+    State& s = agent.place;
+    if (now < s.adjustAt) return;
+    const double again = agent.traits.adjustSeconds;
+    const lean::Amount hide = lean::Full(s.hide), peek = lean::Full(s.peek);
+    const auto allTheWay = [&] {
+        if (!s.fitted) s.peekAt = peek, s.enough = 1, s.past = 0;
+        s.fitted = true;
+        s.adjustAt = now + again;
+    };
+    Belief threat;
+    // Nowhere to hide any better than where they look from: there is no less to show.
+    if (hide == peek || !StillKnown(roster, agent, now, threat)) return allTheWay();
+    if (g_adjusted || !perf::HasTraces(kAdjustTraces, Cfg().traceBudget)) {
+        if (!s.fitted && now - s.lookAt > kNotAwaited) allTheWay();
         return;
     }
-    if (s.settledAt < 0) s.settledAt = now;
-    if (now - s.settledAt < 0.2) return;  // the pose follows a frame or two later
+    g_adjusted = true;
+
+    const float yaw = YawTo(agent.location, threat.at);
+    const bool learned = Learn(agent, threat, yaw, now);
+    lean::Points hidden, out;
+    if (!BodyAt(agent, hide, hidden) || !BodyAt(agent, peek, out)) return allTheWay();
+
+    const auto world_ = [&](const Vec3& local) { return lean::ToWorld(local, agent.location, yaw); };
+    const auto sees = [&](const lean::Points& p, const Vec3& point) {
+        return Sees(world, world_(p.eye), point, agent, threat);
+    };
+    const auto reaches = [&](const lean::Points& p, const Vec3& point) {
+        return Clear(world, world_(p.muzzle), point, agent, threat);
+    };
+    // What they are after: a shot at the chest, else at the head, else at the waist. Without a
+    // gun, or where it gets to none of them, a look at one.
+    const Vec3* point = nullptr;
+    bool shoots = false;
+    for (const Vec3* each : {&threat.chest, &threat.head, &threat.at}) {
+        if (!sees(out, *each)) continue;
+        const bool shot = !s.civilian && reaches(out, *each);
+        if (!point || shot) point = each, shoots = shot;
+        if (shot || s.civilian) break;
+    }
+    if (!point && s.fitted) {  // out of reach for now: no reason to come out further
+        s.adjustAt = now + again;
+        return;
+    }
+    const auto serves = [&](const lean::Amount& amount) {
+        lean::Points p;
+        if (!point || !BodyAt(agent, amount, p)) return false;
+        return sees(p, *point) && (!shoots || reaches(p, *point));
+    };
+    // To one who does not judge it, seeing anything of them is good enough.
+    const auto glimpses = [&](const lean::Amount& amount) {
+        lean::Points p;
+        return BodyAt(agent, amount, p) && (sees(p, threat.chest) || sees(p, threat.head));
+    };
+
+    const bool serving = s.fitted && (s.draw.judges ? serves(s.peekAt) : glimpses(s.peekAt));
+    const bool fresh = !s.fitted || (point && !serving);
+    if (s.fitted && fresh) s.draw = neoai::DrawLean(agent.traits, agent.Seed());  // that was no good
+    lean::Amount to = s.peekAt;
+    if (fresh || s.draw.judges) {
+        s.enough = 1;
+        if (point && (s.draw.judges || Cfg().trace)) {
+            float least = 0;
+            for (int i = 0; i < 6; ++i) {
+                const float middle = (least + s.enough) / 2;
+                if (serves(lean::Between(hide, peek, middle))) s.enough = middle;
+                else least = middle;
+            }
+        }
+        // Guessing, they come out from upright, or up from where they were down.
+        const float travel = game::Distance(hidden.eye, out.eye);
+        if (s.draw.judges) to = lean::Between(hide, peek, neoai::LeanTo(s.draw, s.enough, travel));
+        else if (s.peek == Lean::None) to = lean::Between(hide, peek, s.draw.guess);
+        else to = lean::Between({}, peek, s.draw.guess);
+    }
+    lean::Points there, was;
+    if (!BodyAt(agent, to, there) || !BodyAt(agent, s.peekAt, was)) return allTheWay();
+    if (serving && game::Distance(there.eye, was.eye) < kSteady) to = s.peekAt, there = was;
+
+    const Vec3 way = out.eye - hidden.eye, gone = there.eye - hidden.eye;
+    const float length = std::max(std::hypot(way.x, way.y, way.z), 1.0f);
+    s.past = (gone.x * way.x + gone.y * way.y + gone.z * way.z) / length - s.enough * length;
+    s.shows = Shown(world, agent, threat, there, agent.location, yaw, s.lower);
+    s.peekAt = to;
+    s.fitted = true;
+    // Nobody has moved and the body is where it was thought to be: no hurry.
+    const bool still = learned && Flat(threat.at, s.fitThreat) < 3 && Flat(agent.location, s.fitFrom) < 3;
+    s.fitThreat = threat.at;
+    s.fitFrom = agent.location;
+    s.adjustAt = now + (still ? std::max(again, 1.0) : again);
+    if (!fresh) return;
+    ++g_stats.looks;
+    g_stats.guessed += !s.draw.judges;
+    if (!Cfg().trace) return;
+    Log("LEAN %s: %s, %s, %s: it takes %.0f%% for %s, goes to %.0f cm past that, shows %.0f%% (all the way %.0f%%)",
+        game::Name(agent.actor).c_str(), neoai::SkillName(agent.skill), lean::Name(s.peek),
+        s.draw.judges ? "judges it" : "guesses", s.enough * 100,
+        !point ? "nothing" : shoots ? "a shot" : "a look", s.past, s.shows * 100,
+        Shown(world, agent, threat, out, agent.location, yaw, s.lower) * 100);
+}
+
+// Once per held spot: how far the eyes really are from where the choosing expected them.
+void Check(Agent& agent, double now, const lean::Amount& wanted) {
+    State& s = agent.place;
+    if (s.checked || lean::Direction(wanted) == Lean::None || !lean::Settled(agent, now, kFollowed)) return;
     s.checked = true;
     lean::Points p;
     if ((!Cfg().trace && g_logged >= kLogLines) || !lean::Leaned(agent, wanted, p)) return;
     ++g_logged;
     const Vec3 expected = lean::ToWorld(p.eye, agent.location, YawTo(agent.location, s.threatAt));
-    Log("PEEK %s: leaning %s, eyes %.0f cm from where expected", game::Name(agent.actor).c_str(), lean::Name(wanted),
+    Log("PEEK %s: leaning %s %.0f%%, eyes %.0f cm from where expected", game::Name(agent.actor).c_str(),
+        lean::Name(lean::Direction(wanted)), lean::Share(wanted) * 100,
         game::Distance(expected, game::Eyes(agent.actor)));
 }
 
 // Carries out the decision taken for one character.
-void Drive(Roster& roster, Agent& agent, double now) {
+void Drive(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     State& s = agent.place;
     const Gun gun = ReadGun(agent, now);
     const Agent* threat = s.approach ? nullptr : roster.ById(s.threat);
@@ -886,9 +1081,15 @@ void Drive(Roster& roster, Agent& agent, double now) {
         s.peeking = false;
         s.switchAt = now + Span(agent, now, 0.8, 1.8);
     }
+    if (!s.judged || s.judgedPeeking != s.peeking) Judge(agent, now);
     // A lean is meant relative to the threat: hold it only while facing that way, standing.
     const bool facing = game::BearingDegrees(game::Forward(agent.actor), agent.location, s.threatAt) < 45;
-    const Lean wanted = facing && speed < 40 ? (s.peeking ? s.peek : s.hide) : Lean::None;
+    lean::Amount wanted;
+    if (facing && speed < 40) {
+        if (s.peeking) Adjust(world, roster, agent, now);
+        // Until it is known how far out to go they stay as they are.
+        wanted = !s.peeking ? s.hideAt : s.fitted ? s.peekAt : lean::Now(agent);
+    }
     lean::Want(agent, wanted);
     Check(agent, now, wanted);
 }
@@ -966,6 +1167,8 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     g_job.belief = belief;
     g_job.shooter = ShooterOf(agent, gun, now);
     g_job.shooter.lookOnly = agent.role == neoai::Role::Civilian;
+    // What another pose has to beat is the look they have chosen, however far into it they are.
+    if (s.phase == Phase::Holding) g_job.shooter.lean = s.peek;
     g_job.height = static_cast<float>(agent.actor->CapsuleComponent->GetScaledCapsuleHalfHeight());
     // While a held spot still looks sound, or it has only just moved, only the poses where
     // it stands are judged: no shuffling to and fro.
@@ -1049,6 +1252,7 @@ void Reset() {
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const Config& cfg = Cfg();
     const bool on = change && cfg.placement && cfg.lean;
+    g_adjusted = false;
     for (Agent* agent : roster.All()) {
         // How long they have been standing: what someone waiting does.
         const float speed = std::hypot(agent->velocity.x, agent->velocity.y);
@@ -1056,7 +1260,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         else if (agent->place.stillSince < 0 || agent->place.stillSince > now) agent->place.stillSince = now;
         if (agent->place.phase == Phase::Idle) continue;
         if (!on || tactics::Busy(*agent) || ambush::Going(*agent) || !civilian::MayPlace(*agent)) Stop(*agent, now, 0);
-        else Drive(roster, *agent, now);
+        else Drive(world, roster, *agent, now);
     }
     if (!on) {
         g_job.active = false;
@@ -1081,9 +1285,11 @@ std::string Describe(const Agent& agent) {
         snprintf(line, sizeof line, "placing: walking %.0f cm to %s", Flat(agent.location, s.spot),
                  lean::Name(s.peek));
     } else if (s.phase == Phase::Holding) {
-        snprintf(line, sizeof line, "placing: %s%s %s (sees %.0f%%, shows %.0f%% / %.0f%%)",
+        const lean::Amount amount = s.peeking ? s.peekAt : s.hideAt;
+        snprintf(line, sizeof line, "placing: %s%s %s %.0f%% (sees %.0f%%, shows %.0f%% / %.0f%%)",
                  s.approach ? "on a way in, " : "", s.peeking ? "peeking" : "hiding",
-                 lean::Name(s.peeking ? s.peek : s.hide), s.sees * 100, s.shows * 100, s.hideShows * 100);
+                 lean::Name(lean::Direction(amount)), lean::Share(amount) * 100, s.sees * 100, s.shows * 100,
+                 s.hideShows * 100);
     } else {
         return {};
     }
@@ -1095,9 +1301,9 @@ std::string Report() {
     char text[256];
     snprintf(text, sizeof text,
              "placement: %d searches, %d reviews, %d moves (%d arrived, %d gave up), %d holds, %d stayed upright, "
-             "%d traces, %d positions on a way in",
+             "%d traces, %d positions on a way in, %d leans judged and %d guessed",
              g_stats.searches, g_stats.reviews, g_stats.moves, g_stats.arrived, g_stats.gaveUp, g_stats.holds,
-             g_stats.stayed, g_stats.traces, g_stats.ambushes);
+             g_stats.stayed, g_stats.traces, g_stats.ambushes, g_stats.looks - g_stats.guessed, g_stats.guessed);
     g_stats = {};
     return text;
 }

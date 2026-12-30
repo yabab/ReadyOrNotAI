@@ -286,6 +286,7 @@ struct Tuning {
         float gunOnDegrees = 6.0f;              // a gun pointed this near them is on them
         float stepCm = 120.0f;                  // how far aside, in the open
         float stepShare = 0.5f;                 // of dodges in the open that are a step, not a lean
+        float leanLow = 0.5f;                   // a dodge's lean goes from this share of a full one to all of it
     } dodge;
 
     // One number per skill level stands for a range this much either way of it, and each
@@ -434,6 +435,14 @@ struct Tuning {
         float lookSee = 0.5f;                   // what a mere look is worth (civilians)
         float lookEnough = 0.3f;                // share of the target that satisfies a look
         float lookExposure = 2.0f;              // x exposure cost for someone only looking
+        // How far to lean (neoai/engage.h, LeanDraw). The chance that they judge at all how far
+        // it takes; then they go this much past it, cm of the head's way. The others lean
+        // anything from guessLow of a full lean to all of it.
+        PerSkill judgeChance{0.1f, 0.4f, 0.75f, 0.95f, 1.0f};
+        PerSkill pastLowCm{-15.0f, -10.0f, -4.0f, 0.0f, 0.0f};
+        PerSkill pastHighCm{30.0f, 20.0f, 12.0f, 6.0f, 2.0f};
+        float guessLow = 0.3f;
+        PerSkill adjustSeconds{2.5f, 1.5f, 0.8f, 0.45f, 0.25f};  // between two looks at whether it still does
     } peek;
 
     // Which enemy to take on, and where to look or wait for one that is not in view.

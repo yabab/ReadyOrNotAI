@@ -81,6 +81,9 @@ takes turns at a search. Only the believed position is used unless the threat is
    A lean that neither hides nor shows 20 points more than standing is not taken, and nobody who
    has just moved moves again for 8 s unless the threat has shifted 2 m.
 
+These poses are all full leans: they settle where to stand, which way to look out and how to hide.
+How far to go is the next section.
+
 Body points for a pose are not measured by posing anyone. For suspects and civilians the same
 bending that will be applied is run on their own upright skeleton; SWAT use a table measured from
 the player animation. In play the eyes ended up 1 to 30 cm from where expected (median 9; one
@@ -89,6 +92,45 @@ case of 47 before stopped skeletons were woken first). The log says how far for 
 Deviations from a fuller design: edges are searched sideways only (low cover is covered by the
 low and up leans and the cover points); only the nearest door frame is tried; a sight trace treats
 a thin door like a brick wall.
+
+## How far
+
+A lean is an amount, anywhere from upright to the player's limits, not one of six poses
+(`lean::Amount`). `Adjust` in `placement.cpp` works it out for every look:
+
+1. **What it takes.** Between the pose that hides them and the full lean that was chosen, the least
+   that gives eyes and muzzle a clear line to the threat's chest (else the head, else the waist;
+   without a gun, or where the gun gets to none, for the eyes alone). Six halvings, about 18 traces.
+   As it runs from the hiding pose, it is a partial lean round a corner, but also a partial rise
+   from behind something low.
+2. **How well they judge that**, drawn afresh for every look (`DrawLean`, `[peek]`):
+
+   | | Untrained | Amateur | Trained | Professional | Elite |
+   | --- | --- | --- | --- | --- | --- |
+   | Judges what it takes | 10% | 40% | 75% | 95% | 100% |
+   | ...and goes past it by, cm of the head's way | -15 to 30 | -10 to 20 | -4 to 12 | 0 to 6 | 0 to 2 |
+   | Sees that it no longer does after (20% either way) | 2.5 s | 1.5 s | 0.8 s | 0.45 s | 0.25 s |
+
+   Whoever does not judge it leans anything from 30% of a full lean to all of it. If that shows them
+   anything they leave it at that; if not, they try again after the time in the last row.
+3. **Keeping it up.** After that same time the skilled work it out again, so the lean follows a
+   threat that moves. Less than 3 cm is not worth moving for, and when nobody has moved it is looked
+   at once a second at most.
+
+Getting back behind it, one who judges goes all the way, which shows least. One who does not may
+leave something sticking out.
+
+The body never ends up quite where leaning was expected to put it, which matters more to somebody
+going 2 cm past an edge than it did to a full lean. So once a lean has come to rest the difference is
+measured, eyes and muzzle apart, and goes into the next working out.
+
+A dodge's lean goes 50 to 100% of the way (`[dodge] lean_low`), and at cover whoever judges it takes
+none that shows more of them than they show already.
+
+The aim penalty for leaning goes by how far too, for the player's own free lean as well.
+
+One adjustment is made a frame, about 25 traces (34 at most), out of `TraceBudget` and on top of
+`[Placement] Traces`.
 
 ## Core additions
 
@@ -107,5 +149,8 @@ a thin door like a brick wall.
 * Host only: in co-op, clients are not sent the bend of suspects and civilians.
 * The lean is checked for room at head and chest; hips and a stepped-out foot can clip furniture.
 * A lean set before the character turns away is dropped once they face more than 45 degrees off.
+* Which way to lean, and from where, is still chosen by what full leans show. Someone very frightened
+  may stay down where a small lean would have been worth it to them.
+* Between upright and a full lean, SWAT are taken to move in proportion.
 * Cost: line traces stay within `[Mod] TraceBudget`, at most `[Placement] Traces` of it a frame
   (soft: a step under way finishes).

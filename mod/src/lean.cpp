@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "agents.h"
@@ -321,17 +322,30 @@ const Measured kMeasured[2][6] = {
      {{-3, 51, -17}, {-3, 51, -16}, {-4, 47, -14}, {-6, 42, -13}}},
 };
 
-float Approach(float value, float target, float step) {
-    return value < target ? std::min(value + step, target) : std::max(value - step, target);
+// The same at any lean: in proportion between those, which is how the animation blends.
+Measured MeasuredAt(bool crouched, const Amount& amount) {
+    const float side = std::min(std::abs(amount.x) / kSide, 1.0f);
+    const float down = std::clamp(-amount.z / kDown, 0.0f, 1.0f), up = std::clamp(amount.z / kUp, 0.0f, 1.0f);
+    const bool left = amount.x < 0;
+    const Measured* const all = kMeasured[crouched ? 1 : 0];
+    const std::pair<const Measured*, float> parts[] = {
+        {&all[left ? 0 : 1], side * (1 - down)}, {&all[3], down * (1 - side)}, {&all[left ? 4 : 5], side * down},
+        {&all[2], up}};
+    Measured out{};
+    for (const auto& [measured, share] : parts) {
+        const auto add = [share = share](neoai::Vec3& to, const neoai::Vec3& by) {
+            to = {to.x + by.x * share, to.y + by.y * share, to.z + by.z * share};
+        };
+        add(out.eye, measured->eye);
+        add(out.muzzle, measured->muzzle);
+        add(out.chest, measured->chest);
+        add(out.pelvis, measured->pelvis);
+    }
+    return out;
 }
 
-void Target(neoai::Lean direction, float& x, float& z) {
-    using neoai::Lean;
-    x = z = 0;
-    if (direction == Lean::Left || direction == Lean::DownLeft) x = -kSide;
-    if (direction == Lean::Right || direction == Lean::DownRight) x = kSide;
-    if (direction == Lean::Up) z = kUp;
-    if (direction == Lean::Down || direction == Lean::DownLeft || direction == Lean::DownRight) z = -kDown;
+float Approach(float value, float target, float step) {
+    return value < target ? std::min(value + step, target) : std::max(value - step, target);
 }
 
 // The game keeps flags beside the two amounts; its own tick derives only the side ones.
@@ -362,6 +376,7 @@ void Release(Agent& agent) {
     State& s = agent.lean;
     s.held = s.animated = s.pistol = false;
     s.x = s.z = s.crouch = 0;
+    s.thereAt = -1;
     WriteFields(agent.actor, 0, 0);
     agent.actor->bFreeLeaning = false;
     pose::Release(agent.actor, agent.pose, pose::Leaning);
@@ -374,9 +389,47 @@ const char* Name(neoai::Lean direction) {
     return names[static_cast<int>(direction)];
 }
 
+Amount Full(neoai::Lean direction) {
+    using neoai::Lean;
+    Amount out;
+    if (direction == Lean::Left || direction == Lean::DownLeft) out.x = -kSide;
+    if (direction == Lean::Right || direction == Lean::DownRight) out.x = kSide;
+    if (direction == Lean::Up) out.z = kUp;
+    if (direction == Lean::Down || direction == Lean::DownLeft || direction == Lean::DownRight) out.z = -kDown;
+    return out;
+}
+
+Amount Between(const Amount& from, const Amount& to, float share) {
+    return {from.x + (to.x - from.x) * share, from.z + (to.z - from.z) * share};
+}
+
+neoai::Lean Direction(const Amount& amount) {
+    using neoai::Lean;
+    // A tenth of the way is a lean; less is as good as upright.
+    const bool left = amount.x < -0.1f * kSide, right = amount.x > 0.1f * kSide;
+    const bool down = amount.z < -0.1f * kDown, up = amount.z > 0.1f * kUp;
+    if (down && left) return Lean::DownLeft;
+    if (down && right) return Lean::DownRight;
+    if (left) return Lean::Left;
+    if (right) return Lean::Right;
+    if (down) return Lean::Down;
+    if (up) return Lean::Up;
+    return Lean::None;
+}
+
+float Share(const Amount& amount) {
+    return std::clamp(std::max(std::abs(amount.x) / kSide, std::max(amount.z / kUp, -amount.z / kDown)), 0.0f, 1.0f);
+}
+
 neoai::Vec3 ToWorld(const neoai::Vec3& local, const neoai::Vec3& at, float yawRadians) {
     const float c = std::cos(yawRadians), s = std::sin(yawRadians);
     return {at.x + c * local.x - s * local.y, at.y + s * local.x + c * local.y, at.z + local.z};
+}
+
+neoai::Vec3 ToLocal(const neoai::Vec3& world, const neoai::Vec3& at, float yawRadians) {
+    const float c = std::cos(yawRadians), s = std::sin(yawRadians);
+    const float dx = world.x - at.x, dy = world.y - at.y;
+    return {c * dx + s * dy, -s * dx + c * dy, world.z - at.z};
 }
 
 void Look(Agent& agent, double now, bool fresh) {
@@ -400,11 +453,7 @@ void Look(Agent& agent, double now, bool fresh) {
     // A gun held low does not say where the body is turned.
     const bool level = std::abs(aim.z) < 0.35f;
     const float yaw = level ? std::atan2(aim.y, aim.x) : std::atan2(facing.y, facing.x);
-    const float c = std::cos(yaw), s = std::sin(yaw);
-    const auto local = [&](const neoai::Vec3& p) {
-        const float dx = p.x - origin.x, dy = p.y - origin.y;
-        return neoai::Vec3{c * dx + s * dy, -s * dx + c * dy, p.z - origin.z};
-    };
+    const auto local = [&](const neoai::Vec3& p) { return ToLocal(p, origin, yaw); };
 
     for (int k = 0; k < kSegments; ++k) upright.joint[k] = local(game::ToCore(mesh->GetSocketLocation(kNames[k])));
     Points& points = upright.points;
@@ -427,7 +476,9 @@ void Look(Agent& agent, double now, bool fresh) {
     upright.at = now;
 }
 
-bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
+bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) { return Leaned(agent, Full(direction), out); }
+
+bool Leaned(const Agent& agent, const Amount& amount, Points& out) {
     // On the way down it is where they will be that counts: as last seen down, or for the first
     // time as the bending would have them.
     const bool crouched = Kneeling(agent) || (agent.lean.low && agent.lean.animated && agent.lean.upright[1].valid);
@@ -435,10 +486,10 @@ bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
     if (!upright.valid) return false;
     out = upright.points;
     const float crouch = agent.lean.low && !crouched ? 1.0f : 0.0f;
-    if (direction == neoai::Lean::None && crouch == 0) return true;
+    if (amount == Amount{} && crouch == 0) return true;
 
     if (GameAnimated(agent)) {
-        const Measured& m = kMeasured[crouched ? 1 : 0][static_cast<int>(direction) - 1];
+        const Measured m = MeasuredAt(crouched, amount);
         const auto add = [](neoai::Vec3& p, const neoai::Vec3& by) { p = {p.x + by.x, p.y + by.y, p.z + by.z}; };
         add(out.eye, m.eye);
         add(out.head, m.eye);
@@ -448,12 +499,10 @@ bool Leaned(const Agent& agent, neoai::Lean direction, Points& out) {
         return true;
     }
 
-    float x = 0, z = 0;
-    Target(direction, x, z);
     V joint[kSegments];
     for (int k = 0; k < kSegments; ++k) joint[k] = {upright.joint[k].x, upright.joint[k].y, upright.joint[k].z};
     Move moves[kSegments];
-    Solve(joint, {0, 0, 1}, {1, 0, 0}, x, z, crouch, crouched ? 1.0f : 0.0f, moves);
+    Solve(joint, {0, 0, 1}, {1, 0, 0}, amount.x, amount.z, crouch, crouched ? 1.0f : 0.0f, moves);
     const auto move = [&](neoai::Vec3& p, int k) {
         const V q = moves[k]({p.x, p.y, p.z});
         p = {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z)};
@@ -481,12 +530,12 @@ bool GameAnimated(const Agent& agent) {
     return game::IsAlive(mesh) && game::IsA(mesh->AnimScriptInstance, SDK::UReadyOrNotAnimInstance::StaticClass());
 }
 
-void Want(Agent& agent, neoai::Lean direction) {
-    agent.lean.want = direction;
+void Want(Agent& agent, const Amount& amount) {
+    agent.lean.want = amount;
 }
 
-void Dodge(Agent& agent, neoai::Lean direction, double until) {
-    agent.lean.dodge = direction;
+void Dodge(Agent& agent, const Amount& amount, double until) {
+    agent.lean.dodge = amount;
     agent.lean.dodgeUntil = until;
 }
 
@@ -502,14 +551,12 @@ void Crouch(Agent& agent, bool down) {
 
 bool Needed(const Agent& agent, double now) {
     const State& s = agent.lean;
-    return s.held || s.low || s.want != neoai::Lean::None || now < s.wakeUntil || now < s.dodgeUntil;
+    return s.held || s.low || s.want != Amount{} || now < s.wakeUntil || now < s.dodgeUntil;
 }
 
-bool Settled(const Agent& agent) {
+bool Settled(const Agent& agent, double now, double seconds) {
     const State& s = agent.lean;
-    float x = 0, z = 0;
-    Target(s.want, x, z);
-    return s.held && s.want != neoai::Lean::None && s.x == x && s.z == z;
+    return s.held && s.thereAt >= 0 && now - s.thereAt >= seconds && Now(agent) == s.want;
 }
 
 bool Posed(const Agent& agent, double now) {
@@ -527,27 +574,28 @@ void Update(Agent& agent, double now) {
     State& s = agent.lean;
     if (!agent.ai) return;
     if (agent.down || agent.compliant || !Cfg().lean) {
-        s.want = neoai::Lean::None;
+        s.want = {};
         s.dodgeUntil = -100;
     }
-    const neoai::Lean want = now < s.dodgeUntil ? s.dodge : s.want;
+    const Amount want = now < s.dodgeUntil ? s.dodge : s.want;
     if (s.low && (agent.down || agent.compliant)) Crouch(agent, false);
     const float seconds = s.at < 0 ? 0.0f : static_cast<float>(std::clamp(now - s.at, 0.0, 0.1));
     s.at = now;
 
-    float x = 0, z = 0;
-    Target(want, x, z);
     if (agent.down) {
         s.x = s.z = s.crouch = 0;
     } else {
         const float step = Cfg().leanSpeed * seconds;
-        s.x = Approach(s.x, x, step);
-        s.z = Approach(s.z, z, step);
+        s.x = Approach(s.x, want.x, step);
+        s.z = Approach(s.z, want.z, step);
         s.crouch = Approach(s.crouch, s.low ? 1.0f : 0.0f, seconds / std::max(Cfg().crouchSeconds, 0.05f));
         if (!s.low && s.crouch == 0) s.animated = s.pistol = false;
     }
 
-    const bool leaning = want != neoai::Lean::None || s.x != 0 || s.z != 0 || s.low || s.crouch != 0;
+    if (Now(agent) != want) s.thereAt = -1;
+    else if (s.thereAt < 0) s.thereAt = now;
+
+    const bool leaning = want != Amount{} || s.x != 0 || s.z != 0 || s.low || s.crouch != 0;
     const bool needed = leaning || (now < s.wakeUntil && !agent.down && Cfg().lean);
     if (needed && !s.held) {
         Take(agent);
@@ -579,17 +627,8 @@ void OnPose(const SDK::UObject* animInstance, Roster& roster, double now) {
     Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f);
 }
 
-neoai::Lean Current(const Agent& agent) {
-    using neoai::Lean;
-    const State& s = agent.lean;
-    const bool left = s.x < -12, right = s.x > 12, down = s.z < -12, up = s.z > 9;
-    if (down && left) return Lean::DownLeft;
-    if (down && right) return Lean::DownRight;
-    if (left) return Lean::Left;
-    if (right) return Lean::Right;
-    if (down) return Lean::Down;
-    if (up) return Lean::Up;
-    return Lean::None;
-}
+Amount Now(const Agent& agent) { return {agent.lean.x, agent.lean.z}; }
+
+neoai::Lean Current(const Agent& agent) { return Direction(Now(agent)); }
 
 }  // namespace mod::lean

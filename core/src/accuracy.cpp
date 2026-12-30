@@ -16,7 +16,7 @@ constexpr float kRootThird = 0.57735027f;  // uniform +-a has standard deviation
 // pending amount averages about this times a times sqrt(n).
 constexpr float kPendingPerShot = 0.4607f;
 
-float LeanMultiplier(const Tuning::Accuracy& a, Lean lean) {
+float FullLeanMultiplier(const Tuning::Accuracy& a, Lean lean) {
     switch (lean) {
         case Lean::Left:
         case Lean::Right: return a.sideLeanMultiplier;
@@ -26,6 +26,10 @@ float LeanMultiplier(const Tuning::Accuracy& a, Lean lean) {
         case Lean::DownRight: return a.diagonalLeanMultiplier;
         default: return 1.0f;
     }
+}
+// Half a lean costs half of what all of it does.
+float LeanMultiplier(const Tuning::Accuracy& a, const ShooterState& shooter) {
+    return 1.0f + (FullLeanMultiplier(a, shooter.lean) - 1.0f) * Clamp01(shooter.leanShare);
 }
 
 // Area under the normal distribution's cumulative curve up to `z`.
@@ -109,7 +113,7 @@ float OnPart(const ShooterState& shooter, int part, float sigma) {
 float StateFactor(const ShooterState& shooter) {
     const auto& a = GetTuning().accuracy;
     float factor = shooter.stance == Stance::Crouched ? a.crouchMultiplier : 1.0f;
-    factor *= LeanMultiplier(a, shooter.lean);
+    factor *= LeanMultiplier(a, shooter);
     const float stress = Clamp01(shooter.stress);
     factor *= 1.0f + a.stressFactor * stress * stress;
     return factor * (1.0f + a.injuryFactor * (1.0f - Clamp01(shooter.health)));
