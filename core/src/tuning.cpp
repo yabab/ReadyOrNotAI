@@ -235,6 +235,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("dodge", "decent_shot", dg.decentShot, 0, 1);
     one("dodge", "gun_on_degrees", dg.gunOnDegrees, 0.1f, 90);
     one("dodge", "step_cm", dg.stepCm, 20, 1000);
+    one("dodge", "step_share", dg.stepShare, 0, 1);
 
     one("traits", "spread", t.traits.spread, 0, 1);
 

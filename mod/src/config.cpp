@@ -38,6 +38,7 @@ constexpr std::array<std::array<float, 3>, kKinds> kWeapons{{
 }};
 
 Config g_config;
+int g_reads = 0;
 std::map<std::string, float, neoai::names::Less> g_weights;
 std::map<std::string, Recoil, neoai::names::Less> g_recoils;
 std::wstring g_path;
@@ -328,6 +329,8 @@ void Load() {
     Read(L"Features", L"Movement", c.movement);
     Read(L"Features", L"Yield", c.yield);
     Read(L"Features", L"CrouchUnderFire", c.crouchUnderFire);
+    Read(L"Features", L"Dodge", c.dodge);
+    Read(L"Features", L"Drugged", c.drugged);
     Read(L"Features", L"Civilians", c.civilians);
     Read(L"Features", L"Company", c.company);
     Read(L"Features", L"Defiance", c.defiance);
@@ -395,6 +398,9 @@ void Load() {
     Read(L"Lean", L"DownHunch", c.leanDownHunch);
     Read(L"Lean", L"UpRise", c.leanUpRise);
     Read(L"Lean", L"UpStretch", c.leanUpStretch);
+    Read(L"Lean", L"CrouchDrop", c.crouchDrop);
+    Read(L"Lean", L"CrouchHunch", c.crouchHunch);
+    Read(L"Lean", L"CrouchSeconds", c.crouchSeconds);
     Read(L"Lean", L"Speed", c.leanSpeed);
     Read(L"Placement", L"Range", c.peekRange);
     Read(L"Placement", L"SearchRadius", c.peekSearch);
@@ -426,6 +432,7 @@ void Load() {
     LoadWeights();
     LoadRecoil();
     LoadTuning();
+    ++g_reads;
 }
 
 bool WriteTime(FILETIME& out) {
@@ -458,6 +465,10 @@ bool ConfigPoll() {
     return true;
 }
 
+int ConfigReads() {
+    return g_reads;
+}
+
 const Config& Cfg() {
     return g_config;
 }
@@ -474,10 +485,8 @@ bool Listed(const std::vector<std::string>& list, const std::string& archetype) 
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role) {
     const char* fallback = "DefaultSuspect";
     neoai::Skill skill = neoai::Skill::Amateur;
-    if (role == neoai::Role::Swat) {
-        fallback = "Swat";
-        skill = neoai::Skill::Professional;
-    } else if (role == neoai::Role::Player) {
+    if (role == neoai::Role::Swat) return neoai::Skill::Professional;  // see identity.h
+    if (role == neoai::Role::Player) {
         fallback = "Player";
         skill = neoai::Skill::Professional;
     } else if (role == neoai::Role::Civilian) {

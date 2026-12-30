@@ -36,9 +36,11 @@ struct Config {
     bool movement = true;         // AI go no faster than the player can, and hold fire while running
     bool yield = true;            // out of doorways, the player's way and lines of fire
     bool crouchUnderFire = true;  // get down when rounds come close
+    bool dodge = true;            // suspects and officers get out from under a gun that is on them
     bool civilians = true;        // civilians act on what they have seen and heard (needs senses)
     bool company = true;          // others of their side about calm them and lift their morale
-    bool defiance = true;         // STANDARD and HARD suspects stand firm when told to give up
+    bool defiance = true;         // who gives up, and what they do instead, is NeoAI's to decide
+    bool drugged = true;          // some suspects are, and act it ([drugged])
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
     bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
@@ -151,6 +153,9 @@ struct Config {
     float leanDownHunch = 12;      // degrees
     float leanUpRise = 8;          // cm, up on the toes
     float leanUpStretch = 6;       // degrees
+    float crouchDrop = 36;         // cm the hips sink when crouched; their animations have none
+    float crouchHunch = 14;        // degrees
+    float crouchSeconds = 0.35f;   // to get down or up
     float leanSpeed = 130;         // lean units per second; a full side lean is 40
 
     // [Placement]
@@ -188,6 +193,8 @@ struct Recoil {
 void ConfigInit(const std::wstring& path);
 // Returns true when the file changed and was read again. Game thread only.
 bool ConfigPoll();
+// Counts the times it has been read: what was worked out from it is worked out again.
+int ConfigReads();
 const Config& Cfg();
 // The folder NeoAI.ini is in, with a trailing backslash.
 const std::wstring& ConfigFolder();
@@ -195,7 +202,8 @@ const std::wstring& ConfigFolder();
 // Whether the archetype is on one of the [Breach] lists.
 bool Listed(const std::vector<std::string>& list, const std::string& archetype);
 
-// From [Skills]: the archetype's own entry, else the role's default.
+// From [Skills]: the archetype's own entry, else the role's default. For civilians, the player
+// and the suspects of levels NeoAI does not know; the rest get theirs from identity.h.
 neoai::Skill SkillFor(const std::string& archetype, neoai::Role role);
 // Fill-ins for what the game leaves unset on a weapon, by its short name ("M249"): a weight
 // in kg from [WeaponWeight] (0 = none), a recoil block from [WeaponRecoil.<name>].

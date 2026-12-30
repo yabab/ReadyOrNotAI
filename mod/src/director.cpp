@@ -18,6 +18,7 @@
 #include "config.h"
 #include "doors.h"
 #include "cover.h"
+#include "duel.h"
 #include "fire.h"
 #include "game.h"
 #include "kit.h"
@@ -56,6 +57,7 @@ constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
 constexpr float kArmsReach = 200.0f;
+constexpr float kAtTheDoor = 300.0f;  // whoever is breaking one in is this near it
 constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
 // One bang is one fright, and one cry one scream, however many times the game reports it.
 constexpr double kOneBangSeconds = 2.0;
@@ -107,7 +109,7 @@ std::string Status() {
              "NeoAI %s  (%s on/off, %s hide)\nsuspects %d  civilians %d  SWAT %d\n"
              "AI shots %d, held back %d, NeoAI surrenders %d\n"
              "stress:%s surrender:%s discipline:%s aim:%s bursts:%s lean:%s placement:%s senses:%s melee:%s orders:%s\n"
-             "movement:%s yield:%s crouch:%s civilians:%s company:%s defiance:%s%s doors:%s",
+             "movement:%s yield:%s crouch:%s dodge:%s civilians:%s company:%s defiance:%s%s doors:%s",
              g_change ? "ON" : "OFF (stock AI)", neoai::orders::KeyName(cfg.masterKey).c_str(),
              neoai::orders::KeyName(cfg.overlayKey).c_str(), suspects, civilians, swat, g_shotsAllowed, g_shotsHeld,
              mind::Surrenders(), cfg.stress ? "on" : "off", cfg.surpriseSurrender ? "on" : "off",
@@ -119,7 +121,9 @@ std::string Status() {
              !MeleeHooked() ? "UNAVAILABLE" : cfg.melee ? "on" : "off",
              !orders::Hooked() ? "UNAVAILABLE" : orders::Failed() ? "OFF (fault)" : cfg.orders ? "on" : "off",
              !movement::SpeedsAvailable() ? "UNAVAILABLE" : cfg.movement ? "on" : "off", cfg.yield ? "on" : "off",
-             cfg.crouchUnderFire ? "on" : "off", !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off",
+             cfg.crouchUnderFire ? "on" : "off",
+             !parts::On(parts::Part::Dodging) ? "OFF (fault)" : cfg.dodge ? "on" : "off",
+             !cfg.senses ? "off (needs senses)" : cfg.civilians ? "on" : "off",
              cfg.company ? "on" : "off",
              !parts::On(parts::Part::Defiance) ? "OFF (fault)" : !cfg.defiance ? "off" : "on ",
              parts::On(parts::Part::Defiance) && cfg.defiance ? resolve::LevelName() : "",
@@ -143,6 +147,7 @@ void EnterWorld(const SDK::UWorld* world) {
     routes::Reset();
     ambush::Reset();
     movement::Reset();
+    duel::Reset();
     civilian::Reset();
     rooms::Reset();
     cover::Reset();
@@ -247,9 +252,9 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
                 game::Distance(at, agent->location), felt, before, agent->stress);
         }
         if (felt < 600.0f) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
-        // It says nothing of where the thrower is, only that they are about (and an officer's
-        // own side's grenade not even that).
-        if (agent->ai && (thrower ? IsThreat(*agent, *thrower) : agent->role != neoai::Role::Swat)) {
+        // It says nothing of where the thrower is, only that they are about (and their own
+        // side's grenade not even that).
+        if (agent->ai && !(thrower && (agent == thrower || SameSide(*agent, *thrower)))) {
             agent->memory.Startle(now);
         }
     }
@@ -303,6 +308,32 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
             mind::Morale(*agent, neoai::MoraleEvent::EnemyDown);
         }
     }
+}
+
+// One of them has given up: what it does to those of their side who see it.
+void OnGaveUp(SDK::UWorld* world, const Agent& who) {
+    for (Agent* agent : g_roster.All()) {
+        if (agent == &who || !agent->ai || !agent->Active() || !SameSide(*agent, who)) continue;
+        if (game::Distance(who.location, agent->location) > kAllyDownRange || !senses::Faces(*agent, who.location) ||
+            !game::ClearLine(world, game::Eyes(agent->actor), game::Eyes(who.actor), agent->actor, who.actor)) {
+            continue;
+        }
+        mind::Morale(*agent, neoai::MoraleEvent::AllySurrendered);
+    }
+}
+
+// Whoever is kicking or ramming this door in: the game notes who last had a hand in it before
+// the noise is made. Failing that, whoever is nearest to it.
+const Agent* BreakingIn(const SDK::ADoor& door, const neoai::Vec3& at) {
+    const Agent* user = g_roster.Find(door.LastDoorUser);
+    if (user && user->Active() && game::Distance(user->location, at) < kAtTheDoor) return user;
+    const Agent* nearest = nullptr;
+    for (const Agent* agent : g_roster.All()) {
+        const float distance = game::Distance(agent->location, at);
+        if (!agent->Active() || agent->role == neoai::Role::Civilian || distance >= kAtTheDoor) continue;
+        if (!nearest || distance < game::Distance(nearest->location, at)) nearest = agent;
+    }
+    return nearest;
 }
 
 // How fast the character's view is swinging round, smoothed over a tenth of a second.
@@ -621,8 +652,12 @@ void Frame() {
                 parts::Run(parts::Part::Throwing, "arming a suspect", [&] { kit::Issue(world, *agent); });
             }
             // The player has no mind of ours, but what stresses them wears off all the same.
-            if (!agent->ai) {
-                agent->stress = agent->Feels() ? neoai::DecayStress(agent->stress, seconds, agent->skill) : 0.0f;
+            if (!agent->ai) mind::ThinkPlayer(world, g_roster, *agent, seconds);
+            if (!agent->compliant) {
+                agent->reportedGivenUp = false;
+            } else if (!agent->reportedGivenUp && !agent->down) {
+                agent->reportedGivenUp = true;
+                OnGaveUp(world, *agent);
             }
             mind::Think(world, g_roster, *agent, seconds, now, g_change);
             // What the player carries is lowered near a wall by how far it sticks out.
@@ -641,6 +676,7 @@ void Frame() {
     }
 
     const bool testing = LeanTest(now);
+    duel::Update(world, g_roster, now, g_change && !testing);  // before the leans it may override
     resolve::Update(world, g_roster, now, g_change && !testing);
     ambush::Update(world, g_roster, now, g_change && !testing);  // before the tactics, which leave theirs be
     tactics::Update(world, g_roster, now, g_change && !testing);
@@ -650,9 +686,7 @@ void Frame() {
     movement::Update(world, g_roster, now, g_change);  // after whatever else moves them
     for (Agent* agent : g_roster.All()) {
         if (!g_change) lean::Want(*agent, neoai::Lean::None);
-        if (agent->lean.held || agent->lean.want != neoai::Lean::None || now < agent->lean.wakeUntil) {
-            lean::Update(*agent, now);
-        }
+        if (lean::Needed(*agent, now)) lean::Update(*agent, now);
     }
 
     if (g_overlay) overlay::Update(world, g_roster, now, Status());
@@ -684,6 +718,8 @@ void Frame() {
         if (!lying.empty()) Log("%s", lying.c_str());
         const std::string walking = movement::Report();
         if (!walking.empty()) Log("%s", walking.c_str());
+        const std::string dodging = duel::Report();
+        if (!dodging.empty()) Log("%s", dodging.c_str());
         const std::string people = civilian::Report();
         if (!people.empty()) Log("%s", people.c_str());
         const std::string senses = targeting::Report();
@@ -989,13 +1025,20 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             const bool charge = game::IsA(object, SDK::ADoor::StaticClass()) &&
                                 static_cast<const SDK::ADoor*>(object)->LastDoorDamage ==
                                     SDK::EDoorDamageType::DDT_Blasting;
+            // Charges are the police's; a kick or a ram is whoever's is at the door.
+            const Agent* maker = !charge && game::IsA(object, SDK::ADoor::StaticClass())
+                                     ? BreakingIn(*static_cast<const SDK::ADoor*>(object), at)
+                                     : nullptr;
             ambush::Heard(world, g_roster, charge ? neoai::Commotion::Explosion : neoai::Commotion::Breach, at, nullptr,
                           now);
+            if (g_change && maker) ambush::Banged(world, g_roster, at, maker, now);
             for (Agent* agent : g_roster.All()) {
                 const float distance = game::Distance(at, agent->location);
                 if (distance >= kBreachRange) continue;
-                // Whoever is on the far side of it has been warned; the officers doing it not.
-                if (agent->ai && !agent->down && agent->role != neoai::Role::Swat) agent->memory.Alarm(now, true);
+                // Whoever is on the far side of it has been warned; the side doing it not.
+                const bool theirs = charge ? agent->role == neoai::Role::Swat
+                                           : maker && (agent == maker || SameSide(*agent, *maker));
+                if (agent->ai && !agent->down && !theirs) agent->memory.Alarm(now, true);
                 if (Cfg().stress) Breach(*agent, distance, now);
             }
             break;

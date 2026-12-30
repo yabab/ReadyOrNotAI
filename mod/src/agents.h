@@ -10,11 +10,15 @@
 #include <unordered_map>
 #include <vector>
 
+#include <neoai/character.h>
 #include <neoai/core.h>
+#include <neoai/engage.h>
 #include <neoai/tactics.h>
 
 #include "ambush.h"
 #include "civilian.h"
+#include "duel.h"
+#include "identity.h"
 #include "lean.h"
 #include "movement.h"
 #include "placement.h"
@@ -33,6 +37,11 @@ struct Sight {
     float offAngle = 0;    // degrees between the gun and them when they came into view
     neoai::Vec3 moving;    // how they were moving at that last look
     neoai::Vec3 facing;    // ...and which way they faced
+    // Taking them in, this time they came into view (senses::Sighted).
+    neoai::Sighting sighting;
+    std::uint64_t draw = 0;
+    double from = -100;      // when they are taken to have appeared: between two looks
+    double actsAt = -100;    // nothing is done about them before this
 };
 
 // Someone who is no threat, as last seen: who to stay with, and who not to hit.
@@ -88,8 +97,8 @@ struct Urge {
 // game's AI last pulled at.
 struct Engagement {
     neoai::ActorId target = 0;
-    int sighting = 0;          // counts first sights, for the draw
-    double opensAt = -1;       // no round before this
+    int attack = 0;            // counts attacks, for the draw of what each is aimed at
+    double choseAt = -100;     // when that was last drawn
     double lawfulAt = -100;    // officers: last time the rules allowed a round at them
     double seen = -100;        // last frame they were on this one
     neoai::ActorId asked = 0;
@@ -117,6 +126,9 @@ struct Agent {
     neoai::Skill skill = neoai::Skill::Amateur;
     bool ai = false;
     std::string archetype;
+    identity::State who;
+    neoai::Traits traits;  // what is their own of what their faction and skill level give
+    std::uint64_t draws = 0;
     bool issued = false;  // whether they get a grenade has been decided (kit.h)
 
     // Read from the game on every refresh.
@@ -125,6 +137,7 @@ struct Agent {
     bool down = false;       // dead, unconscious or incapacitated
     bool compliant = false;  // surrendered or arrested
     bool reportedDown = false;  // allies have already reacted to losing them
+    bool reportedGivenUp = false;  // ...to their giving up
 
     // Mind.
     neoai::Memory memory;
@@ -135,6 +148,7 @@ struct Agent {
     float surprise = 0;        // of the last first contact
     double surpriseAt = -100;
     double noticedAt = -100;   // when the current threat was first noticed
+    float noticeSeconds = 0;   // ...and how long it takes them to act on that
     double threatAt = -100;    // last time a threat was seen, heard close by or shot near us
     double seenAt = -100;      // last time one was seen
     double blindedAt = -100;   // last time they were found flashed
@@ -171,6 +185,13 @@ struct Agent {
     std::uint64_t shotSeed = 0;
     neoai::ActorId triggerTarget = 0;  // whom the trigger was last held on, and when
     double heldAt = -100, countedAt = -100;
+
+    neoai::AimBuild aim;       // built up on whoever they are shooting at (duel.cpp)
+    duel::State duel;
+
+    // Less-lethal hits (natives.cpp): the last, and what came of it.
+    double stunnedAt = -100;
+    bool shrugged = false;
 
     // Melee (melee.cpp).
     float swingChance = -1, swingPerceived = -1;  // of the swing last weighed, for the readout
@@ -219,6 +240,8 @@ struct Agent {
     double decisionAt = -100;
 
     void Decide(double now, std::string text);
+    // Another each time, for what is drawn afresh at every occasion.
+    std::uint64_t Seed() { return neoai::MixSeed(id, 0x9E3779B97F4A7C15ull * ++draws); }
     bool Active() const { return !down && !compliant; }  // can still see, think and act
     // The first-contact surprise, held for a few seconds after it happened.
     float Surprise(double now) const;
@@ -233,6 +256,10 @@ struct Agent {
 
 // Whether `other` is someone `self` would treat as a threat.
 bool IsThreat(const Agent& self, const Agent& other);
+// Whether both are of the police, or both suspects.
+bool SameSide(const Agent& self, const Agent& other);
+// Whether they stand lower than upright: also a suspect, whose crouch is NeoAI's own (lean.h).
+bool Crouched(const Agent& agent);
 
 struct Gun {
     SDK::ABaseMagazineWeapon* weapon = nullptr;

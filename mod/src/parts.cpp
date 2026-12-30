@@ -13,7 +13,7 @@ namespace {
 
 constexpr const char* kNames[kParts] = {"tactics", "rooms", "throwing", "cover fire", "defiance",
                                         "ambush", "doors", "routes",
-                                        "the trigger"};
+                                        "the trigger", "aim and dodging"};
 
 bool g_off[kParts] = {};
 bool g_faultNext[kParts] = {};

@@ -67,11 +67,15 @@ struct State {
     double ranAt = -100, listenedAt = -100, turnedAt = -100;
     double saidAt = -100;  // the last steps written to the log
     double facedAt = -100;  // the body last turned toward what they make ready for
+    double paranoidAt = -100;  // drugged, last shot at a way in for a noise beyond it
 };
 
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.
 void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const neoai::Vec3& at, const Agent* maker,
            double now);
+// Somebody of the other side is kicking or ramming the door at `at`: one drugged behind it may
+// open fire at it.
+void Banged(SDK::UWorld* world, Roster& roster, const neoai::Vec3& at, const Agent* maker, double now);
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 
 // Making their way to their place: nothing else of NeoAI's orders them about.

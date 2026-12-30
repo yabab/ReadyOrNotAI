@@ -1,8 +1,8 @@
-// What rounds do to people in the game (docs/design.md, "Wounds"): the third armour-piercing
-// round to hit a suspect or civilian kills them, one or two in a limb are likelier to put
-// them down than kill, hollow points kill more readily, battle rifles hurt limbs more, and
-// somebody down and restrained counts as arrested. The decisions are
-// core/include/neoai/wounds.h.
+// What rounds do to people in the game (docs/design.md, "Wounds"), officers and the player
+// included: the third armour-piercing round to hit somebody kills them, one or two in a limb
+// are likelier to put them down than kill, hollow points kill more readily, battle rifles hurt
+// limbs more, and a suspect or civilian down and restrained counts as arrested. The decisions
+// are core/include/neoai/wounds.h.
 #pragma once
 
 #include "agents.h"

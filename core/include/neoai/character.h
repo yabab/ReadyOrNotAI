@@ -25,6 +25,8 @@ const char* FactionName(Faction faction);
 // (with or without what the game puts before it) and "sp_m_meth_cook". Case does not matter.
 Faction FactionOf(std::string_view table, std::string_view row);
 
+const char* SkillName(Skill skill);
+
 // How much it takes to make them give up.
 enum class Will { VeryLow, Low, Medium, High, Fanatical };
 const char* WillName(Will will);

@@ -66,7 +66,8 @@ float DodgePause(Difficulty difficulty, Skill skill, std::uint64_t seed);
 
 enum class DodgeWay { None, Duck, Lean, Step };
 const char* DodgeWayName(DodgeWay way);
-// Into cover if they are at some, else another lean, else aside.
-DodgeWay ChooseDodge(bool cover, bool canLean, bool canStep);
+// Into cover if they are at some. In the `open`, aside or to another lean, as drawn; else
+// another lean. The other one of the two when only that can be done.
+DodgeWay ChooseDodge(bool cover, bool open, bool canLean, bool canStep, std::uint64_t seed);
 
 }  // namespace neoai

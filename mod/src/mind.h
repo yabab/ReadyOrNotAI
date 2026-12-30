@@ -11,6 +11,12 @@ namespace mod::mind {
 void Stress(Agent& agent, neoai::StressEvent event, float distance);
 void Morale(Agent& agent, neoai::MoraleEvent event);
 
+// They give up, here and now. False when they are past that already.
+bool GiveUp(Agent& agent, double now, const char* why);
+// What wears off the player's nerves and what tells on them, when [Features] PlayerPenalties
+// has them feel anything at all.
+void ThinkPlayer(SDK::UWorld* world, const Roster& roster, Agent& player, float seconds);
+
 // Recovery, the game's own stress value, and surrender. `seconds` since the last call.
 void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, double now, bool change);
 

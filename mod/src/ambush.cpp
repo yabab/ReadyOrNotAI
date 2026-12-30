@@ -10,6 +10,7 @@
 #include "agents.h"
 #include "body.h"
 #include "config.h"
+#include "fire.h"
 #include "game.h"
 #include "log.h"
 #include "natives.h"
@@ -63,13 +64,15 @@ constexpr double kWatchedFor = 60.0;       // s past its end that someone may go
 constexpr double kListen = 0.25;           // s between listening for someone running
 constexpr double kTurnTo = 1.0;            // s between turning a braced one after the steps
 constexpr double kInItFor = 5.0;           // seen an enemy or been shot at within this: no bracing
+constexpr double kParanoidAgain = 6.0;     // s between two drugged strings at a way in
+constexpr float kOfThatDoor = 150.0f;      // cm between a door's own place and the middle of its opening
 constexpr double kUrge = 0.3;              // s the pull of a late shot stays asked for
 constexpr float kTurnRate = 270.0f;        // degrees a second a braced one comes round
 constexpr float kTurnSlack = 10.0f;        // ...and near enough
 
 struct Tally {
     int heard = 0, joined = 0, declined = 0, nowhere = 0, set = 0, sprung = 0, left = 0;
-    int runners = 0, braced = 0, pressed = 0;
+    int runners = 0, braced = 0, pressed = 0, paranoid = 0;
 };
 Tally g_tally;
 int g_logged = 0;
@@ -836,6 +839,26 @@ void Brace(SDK::UWorld* world, Agent& agent, const Vec3& where, double now) {
     ++g_tally.braced;
 }
 
+// Drugged, they may not wait to see who it is: they open fire at the way in, braced for whoever
+// is behind it, through a shut door and whoever else may stand there. False when they do not,
+// or there is no way in to be seen to shoot at.
+bool ShootAtWayIn(SDK::UWorld* world, Agent& agent, const Vec3& where, const char* why, double now) {
+    State& s = agent.ambush;
+    if (!Cfg().drugged || !Cfg().coverFire || now - s.paranoidAt < kParanoidAgain) return false;
+    if (!neoai::ShootsBlind(agent.traits, agent.Seed())) return false;
+    const Gun gun = ReadGun(agent, now);
+    if (!gun.weapon || gun.rounds <= 0) return false;
+    Brace(world, agent, where, now);
+    if (s.way < 0 || !game::ClearLine(world, game::Eyes(agent.actor), s.watch, agent.actor, nullptr)) return true;
+    const int rounds = static_cast<int>(neoai::GetTuning().drugged.blindRounds);
+    if (fire::StartBlind(agent, s.watch, rounds, neoai::CoverFire::Spray, ShooterOf(agent, gun, now), false, now)) {
+        s.paranoidAt = now;
+        ++g_tally.paranoid;
+        Note(agent, "%s: drugged, fires %d rounds at the way in", why, rounds);
+    }
+    return true;
+}
+
 // A gun in hand, or one put away that Hold will draw.
 bool Armed(const Agent& agent, double now) {
     if (ReadGun(agent, now).weapon) return true;
@@ -904,6 +927,7 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
              cares ? "nothing to meet it with" : "thinks nothing of it");
         return;
     }
+    if (ShootAtWayIn(world, agent, where, "hears running", now)) return;
     Brace(world, agent, where, now);
     Note(agent, "hears running %.0f cm off (%s): braces for it", heard, neoai::DifficultyName(level));
 }
@@ -962,8 +986,9 @@ void Run(SDK::UWorld* world, Roster& roster, Agent& agent, double now, int& weig
             Note(agent, "sprung: enemy in view %.0f cm off after %.1f s waiting", sighted, now - s.since);
             ++g_tally.sprung;
             Unlook(agent);  // the gun is the game's to aim now
-            s.limit = neoai::OpeningDelay(resolve::Level(world), agent.id, s.brace ? s.runner.episode
-                                                                                      : s.trouble.episode);
+            // Their time to take it in, which is all the trigger waits for too (fire.cpp).
+            const auto sight = agent.sights.find(enemy->id);
+            s.limit = sight != agent.sights.end() ? static_cast<float>(std::max(sight->second.actsAt - now, 0.0)) : 0.0f;
             s.pressed = s.told = s.late = false;
             Enter(agent, Phase::Sprung, now);
             return;
@@ -1031,6 +1056,36 @@ void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const Vec3
     parts::Run(Part::Ambush, "hearing a commotion", [&] {
         for (Agent* agent : roster.All()) {
             if (agent != maker && Suspect(*agent) && agent->Active()) Listen(world, *agent, what, at, maker, now);
+        }
+    });
+}
+
+void Banged(SDK::UWorld* world, Roster& roster, const Vec3& at, const Agent* maker, double now) {
+    if (!Cfg().brace || !Cfg().drugged || !Cfg().senses) return;
+    parts::Run(Part::Ambush, "shooting at a door being broken in", [&] {
+        const rooms::Building& building = rooms::Get(world);
+        int door = -1;
+        for (int i = 0; i < static_cast<int>(building.ways.size()); ++i) {
+            const Vec3& middle = building.ways[static_cast<std::size_t>(i)].middle;
+            if (std::fabs(middle.z - at.z) < 150 && Flat(middle, at) < kOfThatDoor &&
+                (door < 0 || Flat(middle, at) < Flat(building.ways[static_cast<std::size_t>(door)].middle, at))) {
+                door = i;
+            }
+        }
+        if (door < 0) return;
+        const Vec3 middle = building.ways[static_cast<std::size_t>(door)].middle;
+        const Vec3 normal = building.ways[static_cast<std::size_t>(door)].normal;
+        for (Agent* agent : roster.All()) {
+            if (!Suspect(*agent) || !agent->traits.drugged || !agent->Active() || !Free(*agent) || agent == maker ||
+                (maker && !IsThreat(*agent, *maker)) || agent->ambush.phase == Phase::Sprung ||
+                now - agent->seenAt < kInItFor || Flat(agent->location, middle) > neoai::GetTuning().brace.hearCm / 2) {
+                continue;
+            }
+            // From beyond the door, as they would hear somebody come: the way in is then this one.
+            const Vec3 to{agent->location.x - middle.x, agent->location.y - middle.y, 0};
+            const float side = to.x * normal.x + to.y * normal.y < 0 ? 1.0f : -1.0f;
+            const Vec3 beyond{middle.x + normal.x * side * 100, middle.y + normal.y * side * 100, agent->location.z};
+            ShootAtWayIn(world, *agent, beyond, "a door being broken in", now);
         }
     });
 }
@@ -1144,12 +1199,16 @@ std::string Status(const Agent& agent) {
 
 std::string Report() {
     const Tally& t = g_tally;
-    if (!t.heard && !t.joined && !t.declined && !t.set && !t.sprung && !t.left && !t.nowhere && !t.runners) return {};
+    if (!t.heard && !t.joined && !t.declined && !t.set && !t.sprung && !t.left && !t.nowhere && !t.runners &&
+        !t.paranoid) {
+        return {};
+    }
     char text[320];
     snprintf(text, sizeof text,
              "ambush: %d heard trouble, %d set out, %d did not, %d found nowhere, %d in place, %d sprung, %d left off; "
-             "%d heard running, %d braced; %d shots pulled for them",
-             t.heard, t.joined, t.declined, t.nowhere, t.set, t.sprung, t.left, t.runners, t.braced, t.pressed);
+             "%d heard running, %d braced, %d shot at the way in; %d shots pulled for them",
+             t.heard, t.joined, t.declined, t.nowhere, t.set, t.sprung, t.left, t.runners, t.braced, t.paranoid,
+             t.pressed);
     g_tally = {};
     return text;
 }

@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include <neoai/tuning.h>
+
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#include "resolve.h"
 
 namespace mod::senses {
 namespace {
@@ -17,9 +20,32 @@ constexpr float kWalkingSpeed = 150.0f;
 constexpr double kSamePlaceSeconds = 3.0;
 constexpr float kAlarmRange = 2000.0f;  // a noise further off than this is somebody else's
 constexpr float kAroundRange = 2500.0f;  // friends and civilians further off are not looked for
+constexpr double kOutOfView = 0.6;      // s unseen after which they come into view anew
+constexpr double kLookEvery = 0.2;      // about how long there is between two looks
+constexpr float kReadyDegrees = 15.0f;  // a raised gun this near where they appear was waiting for them
 
 float FootstepRange(const Agent& walker) {
-    return game::Crouched(walker.actor) ? kQuietFootstepRange : kFootstepRange;
+    return Crouched(walker) ? kQuietFootstepRange : kFootstepRange;
+}
+
+neoai::Sighting SightingBy(const Agent& self, float surprise) {
+    neoai::Sighting s;
+    s.difficulty = resolve::Level();
+    s.skill = self.skill;
+    s.surprise = surprise;
+    s.stress = self.stress;
+    s.drugged = self.traits.drugged;
+    return s;
+}
+
+// Whether they were waiting for whoever has just appeared `offAngle` from where their gun
+// points: it is up and on the place, or they lie in wait and look that way.
+bool WasReady(const Agent& self, const neoai::Vec3& to, float offAngle) {
+    if (self.ambush.phase == ambush::Phase::Holding || self.ambush.phase == ambush::Phase::Sprung) {
+        return game::AngleDegrees(game::ViewDirection(self.actor), to) <= 2 * kReadyDegrees;
+    }
+    return (self.actor->bAiming || self.actor->bIsStrafing) && offAngle <= kReadyDegrees &&
+           game::IsAlive(self.actor->GetEquippedWeapon());
 }
 
 // How far round and how far a character sees: what the game itself gives that AI, so that
@@ -116,11 +142,57 @@ void Notice(Agent& self, const Agent& threat, bool fresh, bool sighted, double n
         // the appearance, so a shout or a noise before it does not use it up, and what was
         // seen before a flash does not count.
         const double since = sighted ? self.seenAt : self.threatAt;
-        if (now - since > kForgetSightSeconds || since <= self.blindedAt) self.noticedAt = now;
+        if (now - since > kForgetSightSeconds || since <= self.blindedAt) {
+            self.noticedAt = now;
+            const auto sight = self.sights.find(threat.id);
+            self.noticeSeconds =
+                sighted && sight != self.sights.end()
+                    ? static_cast<float>(std::max(sight->second.actsAt - now, 0.0))
+                    : neoai::ReactionDelay(SightingBy(self, self.Surprise(now)), self.Seed());
+        }
     }
     if (sighted) self.seenAt = now;
     self.threatAt = now;
     self.memory.Alarm(now, true);
+}
+
+void Sighted(Agent& self, const Agent& other, float visible, double now) {
+    Sight& sight = self.sights[other.id];
+    const double away = now - sight.last;
+    if (away > kOutOfView || away < 0) {
+        sight.since = now;
+        // How far the gun has to come round, before the game starts bringing it.
+        const neoai::Vec3 eyes = game::Eyes(self.actor);
+        const neoai::Vec3 to{other.location.x - eyes.x, other.location.y - eyes.y, other.location.z - eyes.z};
+        sight.offAngle = game::AngleDegrees(game::WeaponDirection(self.actor), to);
+        const bool ready = WasReady(self, to, sight.offAngle);
+        // One they had in view a moment ago, or were waiting for, comes as no surprise.
+        const bool expected = ready || (away >= 0 && away < neoai::GetTuning().reaction.forgetSeconds &&
+                                        sight.last > self.blindedAt);
+        sight.sighting = SightingBy(self, expected ? 0.0f
+                                                   : self.memory.Surprise(other.id, self.location,
+                                                                          game::ViewDirection(self.actor),
+                                                                          other.location, now));
+        sight.sighting.ready = ready;
+        sight.sighting.shown = visible;
+        sight.draw = self.Seed();
+        // Somewhere between this look and the last.
+        sight.from = now - std::clamp(now - self.lookedAt, 0.0, kLookEvery) / 2;
+        sight.actsAt = sight.from + neoai::ReactionDelay(sight.sighting, sight.draw);
+    } else if (now < sight.actsAt && visible > sight.sighting.shown) {
+        // More of them to see before it had sunk in: it does so sooner, by the same draw.
+        sight.sighting.shown = visible;
+        sight.actsAt = std::max(sight.from + neoai::ReactionDelay(sight.sighting, sight.draw), now);
+    }
+    sight.visible = visible;
+    sight.last = now;
+    sight.moving = other.velocity;
+    sight.facing = game::Forward(other.actor);
+}
+
+bool Reacted(const Agent& self, neoai::ActorId other, double now) {
+    const auto sight = self.sights.find(other);
+    return sight != self.sights.end() && now >= sight->second.actsAt;
 }
 
 void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
@@ -156,18 +228,7 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
             if (visible > 0.05f) {
                 seen = true;
                 const bool fresh = IsFresh(self, *other, now);
-                Sight& sight = self.sights[other->id];
-                if (now - sight.last > 0.6) {
-                    sight.since = now;
-                    // How far the gun has to come round, before the game starts bringing it.
-                    const neoai::Vec3 to{other->location.x - eyes.x, other->location.y - eyes.y,
-                                         other->location.z - eyes.z};
-                    sight.offAngle = game::AngleDegrees(game::WeaponDirection(self.actor), to);
-                }
-                sight.visible = visible;
-                sight.last = now;
-                sight.moving = other->velocity;
-                sight.facing = game::Forward(other->actor);
+                Sighted(self, *other, visible, now);
 
                 neoai::Stimulus stimulus;
                 stimulus.source = other->id;

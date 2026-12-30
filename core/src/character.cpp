@@ -107,6 +107,11 @@ Faction FactionOf(std::string_view table, std::string_view row) {
     return Faction::Unlisted;
 }
 
+const char* SkillName(Skill skill) {
+    constexpr const char* kNames[] = {"untrained", "amateur", "trained", "professional", "elite"};
+    return kNames[detail::Index(skill)];
+}
+
 const char* WillName(Will will) {
     constexpr const char* kNames[] = {"very low", "low", "medium", "high", "fanatical"};
     return kNames[std::clamp(static_cast<int>(will), 0, 4)];

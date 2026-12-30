@@ -228,8 +228,15 @@ TEST(engage, dodging) {
         CHECK_NEAR(pause.high, high[k], 0.01);
         CHECK_NEAR(casual.high, high[k] * 2.5f, 0.02);
     }
-    CHECK(ChooseDodge(true, true, true) == DodgeWay::Duck);
-    CHECK(ChooseDodge(false, true, true) == DodgeWay::Lean);
-    CHECK(ChooseDodge(false, false, true) == DodgeWay::Step);
-    CHECK(ChooseDodge(false, false, false) == DodgeWay::None);
+    CHECK(ChooseDodge(true, true, true, true, 1) == DodgeWay::Duck);
+    CHECK(ChooseDodge(false, false, true, true, 1) == DodgeWay::Lean);
+    CHECK(ChooseDodge(false, false, false, true, 1) == DodgeWay::Step);
+    CHECK(ChooseDodge(false, true, true, false, 1) == DodgeWay::Lean);
+    CHECK(ChooseDodge(false, true, false, false, 1) == DodgeWay::None);
+    // In the open, one or the other, about as often.
+    int steps = 0;
+    for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+        steps += ChooseDodge(false, true, true, true, seed) == DodgeWay::Step;
+    }
+    CHECK(steps > 900 && steps < 1100);
 }

@@ -249,20 +249,24 @@ void SetSpeed(Agent& agent, double now, bool change, bool free) {
 //
 // What shows depends on who it is. Your officers have the player's animations, which crouch.
 // A civilian cowers with the montage the game has for that. Suspects' animations have no
-// crouch at all (the flag only swaps in their crouched hit reactions), so nothing is
-// pretended of them.
+// crouch at all (the flag only swaps in their crouched hit reactions): theirs is made by
+// bending the body the animation has posed, as their free lean is (lean.h).
 
 const SDK::FName& Cower() {
     static const SDK::FName name = game::MakeName(L"tp_civ_cower");
     return name;
 }
 
-bool Officer(const Agent& agent) { return agent.role == neoai::Role::Swat; }
+// Those whose own animation crouches.
+bool Officer(const Agent& agent) {
+    return agent.role == neoai::Role::Swat || (agent.role == neoai::Role::Suspect && lean::GameAnimated(agent));
+}
+bool Bends(const Agent& agent) { return agent.role == neoai::Role::Suspect && !lean::GameAnimated(agent); }
 
-// Whether there would be anything to see: not for a suspect, nor for a civilian who is going
-// somewhere, whom the montage would drag along.
+// Whether there would be anything to see: not for a civilian who is going somewhere, whom the
+// montage would drag along.
 bool CanGetDown(const Agent& agent) {
-    if (Officer(agent)) return true;
+    if (Officer(agent) || Bends(agent)) return true;
     if (agent.role != neoai::Role::Civilian || !agent.actor->DoesMontageFromTableExist(Cower())) return false;
     if (Speed2d(agent.velocity) > neoai::GetTuning().movement.stillSpeed) return false;
     auto* controller = ControllerOf(agent);
@@ -271,6 +275,7 @@ bool CanGetDown(const Agent& agent) {
 
 bool DownAlready(const Agent& agent) {  // by someone else's doing
     if (Officer(agent)) return agent.actor->bIsCrouching || agent.actor->bIsCrouched;
+    if (Bends(agent)) return false;
     return agent.actor->IsTableMontagePlayingByName(Cower());
 }
 
@@ -278,6 +283,9 @@ void GoDown(Agent& agent, double now) {
     if (Officer(agent)) {
         agent.actor->bIsCrouching = true;  // what the game's own code reads
         if (!agent.actor->bIsCrouched) agent.actor->Crouch(false);  // what shows
+    } else if (Bends(agent)) {
+        agent.actor->bIsCrouching = true;
+        lean::Crouch(agent, true);
     } else if (now - agent.move.cowerAt >= kCowerAgain && !agent.actor->IsTableMontagePlayingByName(Cower())) {
         agent.actor->PlayMontageFromTableByName(Cower());
         agent.move.cowerAt = now;
@@ -288,6 +296,9 @@ void GetUp(Agent& agent) {
     if (Officer(agent)) {
         agent.actor->bIsCrouching = false;
         agent.actor->UnCrouch(false);
+    } else if (Bends(agent) || agent.lean.low) {
+        agent.actor->bIsCrouching = false;
+        lean::Crouch(agent, false);
     } else {
         agent.actor->StopTPMontageFromTable(Cower(), 0.3f);
         agent.move.cowerAt = -100;
@@ -398,7 +409,7 @@ void EndStep(Agent& agent) {
     State& s = agent.move;
     if (!s.stepping) return;
     activities::Finish(agent, s.step);
-    s.stepping = false;
+    s.stepping = s.dodging = false;
 }
 
 void FollowStep(Agent& agent, double now, bool free) {
@@ -413,9 +424,9 @@ void FollowStep(Agent& agent, double now, bool free) {
 }
 
 bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vector<Vec3>& spots, double now,
-          const char* why, const wchar_t* doing) {
+          const char* why, const wchar_t* doing, bool dodge = false) {
     State& s = agent.move;
-    if (s.stepping || now - s.stepAt < kStepEvery) return false;
+    if (s.stepping || (now - s.stepAt < kStepEvery && !dodge)) return false;
     s.stepAt = now;
     for (const Vec3& spot : spots) {
         Vec3 floor;
@@ -430,6 +441,7 @@ bool Step(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vec
             }
         }
         s.stepping = true;
+        s.dodging = dodge;
         s.stepTo = floor;
         s.stepFrom = agent.location;
         s.note = why;
@@ -835,7 +847,8 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         State& s = agent->move;
         const bool free = Free(*agent);
         if (!yield) {
-            EndStep(*agent);
+            if (s.dodging && change) FollowStep(*agent, now, free);
+            else EndStep(*agent);
             s.waitUntil = -100;
             s.lineSince = s.doorSince = -1;
         } else {
@@ -850,7 +863,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
 
 void Tick(Roster& roster) {
     for (Agent* agent : roster.All()) {
-        if (agent->move.down && Officer(*agent) && game::IsAlive(agent->actor, agent->index)) {
+        if (agent->move.down && agent->role != neoai::Role::Civilian && game::IsAlive(agent->actor, agent->index)) {
             agent->actor->bIsCrouching = true;
         }
     }
@@ -871,6 +884,23 @@ void Ordered(const void* officer) { g_ordered[officer] = -1; }
 void TeamMoved(int team, const neoai::Vec3& at) {
     g_moved.team = team;
     g_moved.at = at;
+}
+
+bool MayStep(const Agent& agent, double now) {
+    const State& s = agent.move;
+    if (!Free(agent) || s.stepping || s.waitUntil > now || s.stepAt > now ||  // stepAt ahead: they did not budge
+        Speed2d(agent.velocity) > 100 || OnAJob(agent, false) || tactics::Busy(agent) || ambush::Going(agent) ||
+        agent.place.phase == placement::Phase::Moving || game::IsAlive(agent.actor->EscortedCharacter)) {
+        return false;
+    }
+    if (agent.role != neoai::Role::Swat) return true;
+    auto* controller = ControllerOf(agent);
+    return controller && game::IsA(controller, SDK::ACyberneticController::StaticClass()) &&
+           !MoveOrder(static_cast<SDK::ACyberneticController*>(controller));
+}
+
+bool StepAside(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vector<Vec3>& spots, double now) {
+    return Step(world, roster, agent, spots, now, "out of their sights", L"Taking Cover", true);
 }
 
 bool MayFire(Agent& agent, double now) {

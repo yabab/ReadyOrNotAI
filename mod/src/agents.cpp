@@ -75,6 +75,14 @@ void UpdateAim(Agent& agent, double now, bool change) {
     else if (agent.aimSince < 0) agent.aimSince = now;
 }
 
+bool SameSide(const Agent& self, const Agent& other) {
+    using neoai::Role;
+    const auto police = [](const Agent& a) { return a.role == Role::Swat || a.role == Role::Player; };
+    return (police(self) && police(other)) || (self.role == Role::Suspect && other.role == Role::Suspect);
+}
+
+bool Crouched(const Agent& agent) { return agent.lean.crouch > 0.5f || game::Crouched(agent.actor); }
+
 bool IsThreat(const Agent& self, const Agent& other) {
     using neoai::Role;
     const bool police = other.role == Role::Swat || other.role == Role::Player;
@@ -110,7 +118,7 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     constexpr double kQuietSeconds = 2.0;  // after this a string of fire is over
     const SDK::AReadyOrNotCharacter* c = agent.actor;
     neoai::ShooterState state;
-    state.stance = game::Crouched(c) ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    state.stance = Crouched(agent) ? neoai::Stance::Crouched : neoai::Stance::Standing;
     if (agent.lean.held) state.lean = lean::Current(agent);
     else if (c->bLeaningDown && c->bLeaningLeft) state.lean = neoai::Lean::DownLeft;
     else if (c->bLeaningDown && c->bLeaningRight) state.lean = neoai::Lean::DownRight;
@@ -141,6 +149,11 @@ neoai::ShooterState ShooterOf(const Agent& agent, const Gun& gun, double now) {
     state.weapon = gun.profile;
     state.suppression = agent.suppression;
     state.impairment = agent.Impairment();
+    // The player's hands and eyes are their own.
+    if (agent.ai) {
+        state.stress = neoai::AimStress(agent.traits, agent.stress);
+        neoai::ApplyAim(state, agent.aim, agent.aim.target, agent.traits);
+    }
     return state;
 }
 
@@ -193,7 +206,7 @@ void Roster::Refresh(SDK::UWorld* world, double now) {
                 // Spread the sense updates over the interval instead of doing them all at once.
                 slot->nextSense = now + 0.2 * (i % 16) / 16.0;
             }
-            slot->skill = SkillFor(slot->archetype, slot->role);  // [Skills] can be edited live
+            identity::Update(world, *slot, now);
             ReadState(*slot);
         }
     }

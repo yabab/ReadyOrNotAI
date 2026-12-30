@@ -69,10 +69,12 @@ add_library(NeoAI SHARED
     src/cover.cpp
     src/director.cpp
     src/doors.cpp
+    src/duel.cpp
     src/events.cpp
     src/fire.cpp
     src/game.cpp
     src/hook.cpp
+    src/identity.cpp
     src/kit.cpp
     src/lean.cpp
     src/lowready.cpp

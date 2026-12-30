@@ -12,6 +12,13 @@ namespace mod::senses {
 // time runs from (core Memory::Alarm).
 void Notice(Agent& self, const Agent& threat, bool fresh, bool sighted, double now);
 
+// `self` has `other` in view just now, `visible` (0..1) of them. Coming into view, how long
+// they take to act on it is drawn (core ReactionDelay), afresh each time: Sight::actsAt. To be
+// called before the look is remembered (Memory::Observe, Notice), which ends the surprise.
+void Sighted(Agent& self, const Agent& other, float visible, double now);
+// Whether they have had time to act on seeing them.
+bool Reacted(const Agent& self, neoai::ActorId other, double now);
+
 // Whether `self` is looking toward `at`, within sight of it, and not flashed. No trace.
 bool Faces(const Agent& self, const neoai::Vec3& at);
 

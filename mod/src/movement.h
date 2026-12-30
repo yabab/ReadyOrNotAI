@@ -45,6 +45,7 @@ struct State {
     neoai::Vec3 stepTo;
     double stepAt = -100;
     neoai::Vec3 stepFrom;
+    bool dodging = false;    // that step is out from under a gun, not to make room
     const char* note = "";
     double noteAt = -100;
     double nextThink = 0;
@@ -64,6 +65,13 @@ void Reset();  // a new level
 void TeamMoved(int team, const neoai::Vec3& at);
 // An officer has been given an order, of whatever kind: what they were about before is over.
 void Ordered(const void* officer);
+
+// Whether they could take a step aside now: their feet are their own, and nothing has them on
+// the way somewhere. Never an officer with a place to be by an order, whose step would take
+// the order's place.
+bool MayStep(const Agent& agent, double now);
+// ...and has them take it, to the first of `spots` that can be walked to.
+bool StepAside(SDK::UWorld* world, const Roster& roster, Agent& agent, const std::vector<neoai::Vec3>& spots, double now);
 
 // Whether a gun can be fired: not while running, nor just after. True when Movement is off.
 bool MayFire(Agent& agent, double now);

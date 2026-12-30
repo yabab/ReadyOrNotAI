@@ -12,6 +12,7 @@
 #include "body.h"
 #include "config.h"
 #include "cover.h"
+#include "duel.h"
 #include "game.h"
 #include "log.h"
 #include "mind.h"
@@ -35,6 +36,8 @@ constexpr float kBystanderBehind = 1500.0f;  // cm past the target a stray round
 constexpr double kAskAgainSeconds = 0.1;   // a held trigger is reconsidered this often
 constexpr double kLookAgainSeconds = 0.1;  // how long the body traces stay good
 constexpr double kStaleLookSeconds = 0.5;  // ...and how long when the frame cannot afford new ones
+constexpr double kChoiceLasts = 1.0;       // s without a round after which what to aim at is chosen afresh
+constexpr float kRoundReach = 8000.0f;     // cm a round is followed for the scares it gives
 constexpr std::uintptr_t kWeaponCooldown = 0x15BC;  // seconds until the weapon may fire again
 
 struct Ray {
@@ -191,8 +194,8 @@ bool LookAt(SDK::UWorld* world, Agent& agent, const Agent& target, const Ray& ra
             neoai::TargetView& view, neoai::Vec3& chest) {
     chest = Chest(target);
     view.distance = game::Distance(ray.origin, chest);
-    view.stance = game::Crouched(target.actor) ? neoai::Stance::Crouched : neoai::Stance::Standing;
-    view.speedAcross = SpeedAcross(target.velocity, Between(ray.origin, chest));
+    view.stance = Crouched(target) ? neoai::Stance::Crouched : neoai::Stance::Standing;
+    view.speedAcross = duel::Across(agent, target.id, now, SpeedAcross(target.velocity, Between(ray.origin, chest)));
     view.facingDegrees = game::BearingDegrees(game::Forward(target.actor), target.location, agent.location);
 
     BodyCache& cache = agent.look;
@@ -354,12 +357,13 @@ bool ContinueVolley(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& tar
         EndVolley(agent, "lost sight of them");
         return true;
     }
-    if (volley.shooter.skill != neoai::Skill::Untrained &&
+    if (neoai::FiringSkill(volley.shooter) != neoai::Skill::Untrained &&
         FriendlyInLine(roster, agent, target, ray, view.distance)) {
         EndVolley(agent, "friend in the way");
         return true;
     }
     agent.targetSeen = now;
+    neoai::ApplyAim(volley.shooter, agent.aim, target.id, agent.traits);  // it goes on coming on
     if (Cfg().aimModel) {
         const Laid laid = Aim(agent, ray, chest, volley.shooter, view, volley.fired, volley.seed);
         Record(agent, target, weapon, laid, ray, chest, volley.shooter, view, volley.fired, volley.planned,
@@ -370,8 +374,31 @@ bool ContinueVolley(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& tar
     return false;
 }
 
+// How near the round came to them, cm, as far as it could be told: the nearest point of its way,
+// which ends where something stops it, with nothing solid between there and them. Negative when
+// it never came near.
+float Passed(SDK::UWorld* world, const Agent& shooter, const Agent& other, const Ray& ray, float travels) {
+    const neoai::Vec3 chest = Chest(other);
+    float along, off;
+    ray.Measure(chest, along, off);
+    if (along <= 0) return -1;
+    // A round that ends beside them ends a hand's breadth short of the wall it is in.
+    const float at = along < travels ? along : std::max(travels - 5.0f, 0.0f);
+    if (SameSide(shooter, other) && at < neoai::GetTuning().suppression.ownSideAheadCm) return -1;
+    const neoai::Vec3 passed{ray.origin.x + ray.direction.x * at, ray.origin.y + ray.direction.y * at,
+                           ray.origin.z + ray.direction.z * at};
+    const float miss = game::Distance(passed, chest);
+    if (miss > neoai::GetTuning().suppression.noticeCm) return -1;
+    if (!game::ClearLine(world, passed, chest, shooter.actor, other.actor) &&
+        !game::ClearLine(world, passed, game::Eyes(other.actor), shooter.actor, other.actor)) {
+        return -1;
+    }
+    return miss;
+}
+
 // The noise, the fright and the near misses of a shot that is really going out.
-void Consequences(Roster& roster, Agent& shooter, const Ray& ray, double now) {
+void Consequences(SDK::UWorld* world, Roster& roster, Agent& shooter, const SDK::ABaseMagazineWeapon* weapon,
+                  const Ray& ray, double now) {
     shooter.recentShots = now - shooter.lastShot > 2.0 ? 1 : shooter.recentShots + 1;
     shooter.lastShot = now;
     ++shooter.fired;
@@ -379,16 +406,31 @@ void Consequences(Roster& roster, Agent& shooter, const Ray& ray, double now) {
     const bool loud = now - shooter.gunshotAt > 0.5;
     if (loud) shooter.gunshotAt = now;
 
+    // Its way is only worked out when there is somebody it could have told on.
+    const float notice = neoai::GetTuning().suppression.noticeCm;
+    float furthest = 0;
+    for (const Agent* other : roster.All()) {
+        if (other == &shooter || other->down || !other->Feels()) continue;
+        float along, off;
+        ray.Measure(Chest(*other), along, off);
+        if (along > 0 && along < kRoundReach && off < notice) furthest = std::max(furthest, along);
+    }
+    const float travels =
+        furthest > 0 ? cover::Travels(world, roster, ray.origin, ray.direction, furthest, cover::AmmoOf(weapon)) : 0.0f;
+
     for (Agent* other : roster.All()) {
         if (other == &shooter || other->down) continue;
         const float distance = game::Distance(other->location, shooter.location);
         float along, off;
         ray.Measure(Chest(*other), along, off);
-        const bool nearMiss = along > 0 && along < 8000.0f && off < 250.0f;
+        const float miss = furthest > 0 && other->Feels() && along > 0 && along < kRoundReach && off < notice
+                               ? Passed(world, shooter, *other, ray, travels)
+                               : -1.0f;
+        const bool nearMiss = miss >= 0;
         // Freshness is judged before this shot itself is remembered.
         const bool fresh = senses::IsFresh(*other, shooter, now);
         if (nearMiss) {
-            other->suppression = neoai::ApplySuppression(other->suppression, off);
+            other->suppression = neoai::ApplySuppression(other->suppression, miss, other->traits.composure);
             if (now - other->shotAtAt > 0.5) {
                 other->shotAtAt = now;
                 mind::Stress(*other, neoai::StressEvent::ShotAt, distance);
@@ -411,9 +453,7 @@ void Acquire(Agent& agent, const Agent& target, const neoai::Vec3& chest, double
     const auto sight = agent.sights.find(target.id);
     if (sight != agent.sights.end() && now - sight->second.last < 1.0) {
         // In view for a while already: the gun started to move once the news had sunk in.
-        const double reacted =
-            agent.noticedAt + neoai::ReactionSeconds(agent.Surprise(now), agent.stress, agent.skill);
-        agent.targetSince = std::clamp(reacted, std::min(sight->second.since, now), now);
+        agent.targetSince = std::clamp(sight->second.actsAt, std::min(sight->second.since, now), now);
         agent.acquireDegrees = sight->second.offAngle;
     }
 }
@@ -611,18 +651,28 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     const float stockError = ray.DegreesTo(chest);
     const neoai::Vec3 eyes = game::Eyes(agent.actor);
 
+    const bool sees = view.visibleFraction > 0 && !agent.Blinded();
+    if (sees) senses::Sighted(agent, target, view.visibleFraction, now);
     Acquire(agent, target, chest, now);
-    if (view.visibleFraction > 0 && !agent.Blinded()) {
+    if (sees) {
         agent.targetSeen = now;
         senses::Notice(agent, target, senses::IsFresh(agent, target, now), true, now);
     }
 
     neoai::ShooterState shooter = ShooterOf(agent, gun, now);
+    neoai::ApplyAim(shooter, agent.aim, target.id, agent.traits);
+    // What this attack is meant for: drawn once for each, and again when it comes to nothing.
+    Engagement& e = agent.engage;
+    if (now - e.choseAt > kChoiceLasts || now < e.choseAt) {
+        ++e.attack;
+        e.choseAt = now;
+    }
+    shooter.choice = neoai::ChooseTarget(agent.traits, neoai::MixSeed(agent.id, 0x61696d00ull + e.attack));
     shooter.secondsOnTarget = static_cast<float>(now - agent.targetSince);
     shooter.clearanceCm = Ahead(world, agent, eyes, chest, view.body, gun.profile.handling.blockedCm);
     const float trueChance = neoai::TrueHitChance(shooter, view);
-    const float perceived = neoai::PerceivedHitChance(trueChance, agent.skill,
-                                                      agent.stress, neoai::BeliefSeed(agent.id));
+    const float perceived = neoai::PerceivedHitChance(trueChance, neoai::FiringSkill(shooter),
+                                                      neoai::FiringStress(shooter), neoai::BeliefSeed(agent.id));
     agent.trueChance = trueChance;
     agent.perceivedChance = perceived;
     agent.chanceAt = now;
@@ -637,15 +687,20 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     const neoai::Engagement engagement = neoai::DecideEngagement(input);
     const neoai::FireDecision decision = engagement.decision;
     const bool blocked = neoai::WeaponBlocked(shooter);
+    // The aim goes on coming on for the part they have settled on.
+    if (sees) {
+        const int part = neoai::SolveAim(shooter, view).part;
+        if (part >= 0) neoai::BuildAim(agent.aim, target.id, part, 0, 0, agent.traits);
+    }
     // On the harder difficulties one lying in wait whose wait is up does not go on weighing it:
     // the first round goes whatever the odds, if it can go without hitting a wall or a friend.
     const bool overdue = agent.role == neoai::Role::Suspect && resolve::Level(world) != neoai::Difficulty::Casual &&
                          !ambush::MayHesitate(agent, now) && agent.lastShot < agent.ambush.since &&
                          view.visibleFraction > 0 && !blocked && !input.friendlyInLine &&
                          engagement.plan.bystanderRisk <= 0.05f;
-    // Still no faster than they can react, though surprise and stress no longer add to it.
-    const bool reacting = now - agent.noticedAt < neoai::ReactionSeconds(overdue ? 0.0f : agent.Surprise(now),
-                                                                         overdue ? 0.0f : agent.stress, agent.skill);
+    // Never faster than they can take in whom they see. A bystander is shot only because the
+    // game's AI has long made up its mind to.
+    const bool reacting = sees && IsThreat(agent, target) && !senses::Reacted(agent, target.id, now);
 
     if (cfg.trace) {
         char seen[64];
@@ -720,8 +775,11 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     if (!strings) plan.rounds = 1;
 
     const std::uint64_t seed = neoai::MixSeed(agent.id, ++agent.shotSeed);
+    e.choseAt = -100;  // the next attack is another
+    int part = -1;     // what this one stays on
     if (cfg.aimModel) {
         const Laid laid = Aim(agent, ray, chest, shooter, view, 0, seed);
+        part = laid.point.part;
         Record(agent, target, gun.weapon, laid, ray, chest, shooter, view, 0, plan.rounds, plan.mode, seed, perceived,
                now);
     }
@@ -735,6 +793,7 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
         volley.weapon = gun.weapon;
         volley.plan = plan;
         volley.shooter = shooter;
+        volley.shooter.holdPart = part;
         volley.seed = seed;
         volley.planned = plan.rounds;
         volley.magazineBefore = Loaded(gun.weapon);
@@ -801,13 +860,10 @@ void AfterPull(Roster& roster, Pull& pull, double now) {
 namespace {
 
 constexpr double kAskLasts = 1.5;    // s a pull of the game's AI counts as meant
-constexpr double kRaise = 0.3;       // s from a lowered gun to the first round
 constexpr float kOnThem = 30.0f;     // degrees the gun may be off them when it fires
 constexpr float kPointBlank = 200.0f;  // cm within which where it points is not asked
 constexpr double kHung = 1.5;        // s after which a body turned to them is enough
 constexpr float kCornered = 300.0f;  // cm within which one running off shoots
-constexpr double kInAFight = 6.0;    // s after their own shot with no wait for the next one seen
-constexpr double kUnderFire = 3.0;   // ...and after being shot at or wounded
 
 // Whether the officer's weapon is one that is not meant to kill.
 bool LessLethal(const SDK::ABaseMagazineWeapon* weapon) {
@@ -948,21 +1004,10 @@ const Agent* Quarry(const Roster& roster, Agent& agent, double now) {
     return nearest;
 }
 
-// When they may open on one newly come to: at once for an officer (the rules have spoken),
-// for a bystander the game's AI means to shoot, and if already in a fight or under fire; else
-// after their wait for the difficulty.
-double OpensAt(SDK::UWorld* world, const Agent& agent, const Agent& target, double now) {
-    if (agent.role == neoai::Role::Swat || !IsThreat(agent, target)) return now;
-    if (now - agent.lastShot < kInAFight || now - agent.shotAtAt < kUnderFire || now - agent.woundedAt < kUnderFire) {
-        return now;
-    }
-    const neoai::Difficulty level = resolve::Level(world);
-    const ambush::State& lying = agent.ambush;
-    const bool waiting = lying.phase == ambush::Phase::Holding || lying.phase == ambush::Phase::Sprung;
-    // Lying in wait, the occasion is the trouble they are waiting out, as the ambush counts it.
-    const int occasion = !waiting ? agent.engage.sighting
-                         : lying.brace ? lying.runner.episode : lying.trouble.episode;
-    return now + neoai::OpeningDelay(level, agent.id, occasion);
+// Whether they may open on this one: suspect or officer, once they have taken in whom they see.
+// At once on a bystander, whom the game's AI has already made up its mind to shoot.
+bool MayOpen(const Agent& agent, const Agent& target, double now) {
+    return !IsThreat(agent, target) || !agent.sights.contains(target.id) || senses::Reacted(agent, target.id, now);
 }
 
 // Turns the body after what the gun has not come round to.
@@ -990,21 +1035,16 @@ bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, 
     };
     if (!target) return stop("no one in view to shoot at");
 
-    if (e.target != target->id || now - e.seen > neoai::GetTuning().trigger.forgetSeconds || now < e.seen) {
+    if (e.target != target->id || now - e.seen > neoai::GetTuning().reaction.forgetSeconds || now < e.seen) {
         e.target = target->id;
-        ++e.sighting;
-        e.opensAt = OpensAt(world, agent, *target, now);
         e.raisedAt = e.offSince = -1;
     }
     e.seen = now;
-    const bool urged = now < agent.urge.until && agent.urge.target == target->id;
-    const bool hit = now - agent.shotAtAt < kUnderFire || now - agent.woundedAt < kUnderFire;
-    if ((urged || hit) && e.opensAt > now) e.opensAt = now;
-    // Lying in wait, the gun comes up and round while they make up their mind, so that the wait
-    // is all there is between seeing and firing.
+    // Lying in wait, the gun comes up and round while they take it in, so that this is all
+    // there is between seeing and firing.
     const bool lying = agent.ambush.phase == ambush::Phase::Sprung;
-    const bool open = now >= e.opensAt;
-    if (!open && !lying) return stop("their wait is not up");
+    const bool open = MayOpen(agent, *target, now);
+    if (!open && !lying) return stop("still taking them in");
 
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (character->bIsFleeing && game::Distance(agent.location, target->location) > kCornered) return stop("fleeing");
@@ -1044,8 +1084,8 @@ bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, 
         if (e.offSince < 0) e.offSince = now;
         if (lying || now - e.offSince > 0.5) Turn(agent, target->location, now);
     }
-    if (!open) return stop("their wait is not up");
-    if (e.raisedAt >= 0 && now - e.raisedAt < kRaise) return stop("the gun is coming up");
+    if (!open) return stop("still taking them in");
+    if (e.raisedAt >= 0 && now - e.raisedAt < agent.traits.raiseSeconds) return stop("the gun is coming up");
     // The pose can lag or hang, and must not be what decides: the body round is then enough, at
     // once for one lying in wait.
     if (off && ((!lying && now - e.offSince < kHung) ||
@@ -1224,7 +1264,7 @@ void OnShot(Roster& roster, SDK::ABaseMagazineWeapon* weapon, void* params, doub
     if (agent->ai) ReadAimTrace(*agent, ray);
 
     g_sent = ray.direction;
-    Consequences(roster, *agent, ray, now);
+    if (SDK::UWorld* world = game::World()) Consequences(world, roster, *agent, weapon, ray, now);
 }
 
 void OnEcho(void* params) {

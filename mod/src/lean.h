@@ -5,7 +5,9 @@
 // SWAT use the player's animation blueprint, which leans from the game's own fields, so
 // writing those is all it takes. Suspects and civilians use a blueprint that ignores them:
 // for those the upper body is bent after each animation evaluation, before the game moves
-// hitboxes, sockets, attachments and eyes to the bones, so everything moves together.
+// hitboxes, sockets, attachments and eyes to the bones, so everything moves together. A
+// suspect's crouch, which their animations lack, is made the same way: hips down, knees bent,
+// feet where the animation has them, walking or standing.
 #pragma once
 
 #include <neoai/core.h>
@@ -37,8 +39,12 @@ struct Upright {
 struct State {
     neoai::Lean want = neoai::Lean::None;
     Upright upright[2];  // standing, crouched
+    neoai::Lean dodge = neoai::Lean::None;  // comes before `want` until then (Dodge)
+    double dodgeUntil = -100;
     float x = 0, z = 0;  // where the lean is now
-    double at = -1;      // game time x and z were last advanced
+    bool low = false;    // told to crouch (Crouch)
+    float crouch = 0;    // 0..1: how far down that has them
+    double at = -1;      // game time x, z and crouch were last advanced
     bool held = false;   // the game's fields are ours, and the mesh is kept posed
     double takenAt = -100, wakeUntil = -100;  // see Wake
 };
@@ -56,6 +62,12 @@ neoai::Vec3 ToWorld(const neoai::Vec3& local, const neoai::Vec3& at, float yawRa
 void Reset();  // a new level
 
 void Want(Agent& agent, neoai::Lean direction);
+// Leaves that lean for another until the given time, to get out from under a gun.
+void Dodge(Agent& agent, neoai::Lean direction, double until);
+// Down into a crouch, or up again, for those whose animation has none.
+void Crouch(Agent& agent, bool down);
+// Something is left to do for them (Update).
+bool Needed(const Agent& agent, double now);
 // Whether the lean asked for (other than none) has been reached.
 bool Settled(const Agent& agent);
 // The game stops posing the skeletons of characters far off or unseen. `Posed` says whether

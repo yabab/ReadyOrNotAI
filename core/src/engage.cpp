@@ -13,7 +13,8 @@ using detail::Clamp;
 using detail::Clamp01;
 using detail::Uniform;
 
-constexpr std::uint64_t kDelay = 301, kErratic = 303, kChoice = 305, kDodge = 307, kPause = 309;
+constexpr std::uint64_t kDelay = 301, kErratic = 303, kChoice = 305, kDodge = 307, kPause = 309,
+                        kWay = 311;
 
 float Between(float low, float high, float draw) { return low + (high - low) * draw; }
 
@@ -93,8 +94,11 @@ const char* DodgeWayName(DodgeWay way) {
     }
 }
 
-DodgeWay ChooseDodge(bool cover, bool canLean, bool canStep) {
+DodgeWay ChooseDodge(bool cover, bool open, bool canLean, bool canStep, std::uint64_t seed) {
     if (cover) return DodgeWay::Duck;
+    if (canLean && canStep) {
+        return open && Uniform(seed, kWay) < GetTuning().dodge.stepShare ? DodgeWay::Step : DodgeWay::Lean;
+    }
     if (canLean) return DodgeWay::Lean;
     return canStep ? DodgeWay::Step : DodgeWay::None;
 }

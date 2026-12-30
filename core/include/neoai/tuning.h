@@ -285,6 +285,7 @@ struct Tuning {
         float decentShot = 0.5f;                // a shot they give this chance is taken first
         float gunOnDegrees = 6.0f;              // a gun pointed this near them is on them
         float stepCm = 120.0f;                  // how far aside, in the open
+        float stepShare = 0.5f;                 // of dodges in the open that are a step, not a lean
     } dodge;
 
     // One number per skill level stands for a range this much either way of it, and each

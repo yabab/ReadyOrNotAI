@@ -153,10 +153,22 @@ Probe Measure(SDK::UWorld* world, const Roster& roster, const Vec3& from, const 
     std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.at < b.at; });
     for (const Found& one : found) {
         probe.solids.push_back(one.solid);
+        probe.at.push_back(one.at);
         probe.names.push_back(one.name);
     }
     probe.path = neoai::MeasureCover(probe.solids.data(), static_cast<int>(probe.solids.size()), ammoLevel);
     return probe;
+}
+
+float Travels(SDK::UWorld* world, const Roster& roster, const Vec3& from, const Vec3& direction, float reach,
+              const Ammo& ammo) {
+    const Vec3 to{from.x + direction.x * reach, from.y + direction.y * reach, from.z + direction.z * reach};
+    const Probe probe = Measure(world, roster, from, to, ammo.level);
+    for (std::size_t i = 0; i < probe.solids.size(); ++i) {
+        const neoai::CoverPath path = neoai::MeasureCover(probe.solids.data(), static_cast<int>(i) + 1, ammo.level);
+        if (neoai::CoverFactor(ammo.distance, path) <= 0) return std::min(probe.at[i], reach);
+    }
+    return reach;
 }
 
 std::string Describe(const Probe& probe) {

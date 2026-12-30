@@ -1,5 +1,5 @@
 // The game decides dead, incapacitated or fighting from health alone: at or under half of
-// full a suspect or civilian is incapacitated, at none they are dead, wherever and with what
+// full whoever can be is incapacitated, at none they are dead, wherever and with what
 // they were hit. A round's damage is worked out in AReadyOrNotCharacter::TakeDamage (armour,
 // then the ammunition's multiplier for the part of the body) and taken off by
 // DecreaseHealth. NeoAI notes what hit whom in the first and changes the amount in the
@@ -174,11 +174,11 @@ void Classify(Blow& blow, const SDK::FAmmoTypeData* ammo) {
 
 float Roll() { return std::uniform_real_distribution<float>(0, 1)(g_random); }
 
-// The outcome rules are for suspects and civilians: officers and the player have rules of
-// their own.
+// The outcome rules are for everybody: suspects, civilians, officers and the player, who all
+// take their damage through the same two functions.
 bool Person(const SDK::AReadyOrNotCharacter* who) {
-    return game::IsA(who, SDK::ASuspectCharacter::StaticClass()) ||
-           game::IsA(who, SDK::ACivilianCharacter::StaticClass());
+    return game::IsA(who, SDK::ACyberneticCharacter::StaticClass()) ||
+           game::IsA(who, SDK::APlayerCharacter::StaticClass());
 }
 
 // Those of them the game can leave incapacitated.

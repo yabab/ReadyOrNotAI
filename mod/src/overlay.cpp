@@ -40,10 +40,6 @@ const char* RoleName(neoai::Role role) {
     return "?";
 }
 
-const char* SkillName(neoai::Skill skill) {
-    static const char* const names[] = {"untrained", "amateur", "trained", "professional", "elite"};
-    return names[static_cast<int>(skill)];
-}
 
 // What the gun in hand is like to shoot: how big, how quick to bring round, how it kicks
 // and what its selector offers.
@@ -151,11 +147,25 @@ void SetColor(Block& block, float r, float g, float b) {
 std::string Describe(const Agent& agent, double now) {
     char line[200];
     std::string text;
-    snprintf(line, sizeof line, "%s %s  %s\n", RoleName(agent.role), SkillName(agent.skill),
+    snprintf(line, sizeof line, "%s %s  %s\n", RoleName(agent.role), neoai::SkillName(agent.skill),
              agent.down ? "down" : agent.compliant ? "compliant" : Awareness(agent, now));
     text += line;
+    const std::string who = identity::Describe(agent);
+    if (!who.empty()) text += who + "\n";
     snprintf(line, sizeof line, "stress %.0f%%  morale %.0f%%", agent.stress * 100, agent.morale * 100);
     text += line;
+    if (agent.suppression > 0.05f) {
+        snprintf(line, sizeof line, "  suppressed %.0f%%", agent.suppression * 100);
+        text += line;
+    }
+    if (agent.aim.target && agent.aim.built > 0) {
+        snprintf(line, sizeof line, "  aim %.0f%%", agent.aim.built * 100);
+        text += line;
+    }
+    if (now - agent.duel.dodgedAt < 2.0) {
+        snprintf(line, sizeof line, "\ndodging: %s", neoai::DodgeWayName(agent.duel.way));
+        text += line;
+    }
     const Gun gun = ReadGun(agent, now);
     if (gun.weapon) {
         snprintf(line, sizeof line, "  ammo %d/%d +%d", gun.rounds, gun.profile.magazineCapacity, gun.spares);
