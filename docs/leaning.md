@@ -154,6 +154,9 @@ One adjustment is made a frame, about 25 traces (39 at most), out of `TraceBudge
 * A lean set before the character turns away is dropped once they face more than 45 degrees off.
 * Which way to lean, and from where, is still chosen by what full leans show. Someone very frightened
   may stay down where a small lean would have been worth it to them.
+* Officers do not always lean straight to the side of the way they face: the line has been up to 40
+  degrees off, and neither the gun nor the body says by how much. Their first sideways lean at a spot
+  can so end up some 20 cm from where it was worked out to be, until that has been measured there.
 * The officers' animation does not lean evenly: nothing for the first quarter to a side, then most of
   it by three quarters (`kLeftShare`, `kRightShare`, `kUpShare` in `lean.cpp`, measured standing with
   `lean.ps1 -Measure`; crouched is taken to be the same).

@@ -2190,8 +2190,10 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             }
         } else if (c.verb == "lean") {
             // x= and z= (the game's measure) have them lean that far until told otherwise, with
-            // placement off (keep=1: still measured against how they stood last time). Then, or without, where that has their eyes, in cm from where they
-            // were upright (ahead, right, up), and where NeoAI expects them.
+            // placement off (keep=1: still measured against how they stood last time). Then, or
+            // without, where that has their eyes, in cm from where they were upright (ahead,
+            // right, up), and where NeoAI expects them; and how far to the right of where they
+            // face the gun points, and the body is turned.
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else {
                 if (!c.Text("x").empty() || !c.Text("z").empty()) {
@@ -2200,14 +2202,19 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 }
                 const neoai::Vec3 ahead = game::Forward(who->actor);
                 const float yaw = std::atan2(ahead.y, ahead.x);
+                const neoai::Vec3 gun = game::WeaponDirection(who->actor);
+                const auto turned = [&](float to) { return std::remainder(to - yaw, 6.2831853f) * 57.29578f; };
+                // The body blueprints have their mesh a quarter turn to the left.
+                const float body = static_cast<float>(who->actor->Mesh->K2_GetComponentRotation().Yaw) / 57.29578f + 1.5707963f;
                 lean::Points upright, leaned;
                 const bool known = lean::Leaned(*who, lean::Amount{}, upright) && lean::Leaned(*who, lean::Now(*who), leaned);
                 const neoai::Vec3 eyes = lean::ToLocal(game::Eyes(who->actor), game::Location(who->actor), yaw);
-                Reply(c, "ok", "x=%.1f z=%.1f known=%d there=%d eyes=%.1f,%.1f,%.1f expected=%.1f,%.1f,%.1f",
+                Reply(c, "ok", "x=%.1f z=%.1f known=%d there=%d eyes=%.1f,%.1f,%.1f expected=%.1f,%.1f,%.1f gun=%.0f body=%.0f",
                       who->lean.x, who->lean.z, static_cast<int>(known),
                       static_cast<int>(lean::Settled(*who, game::Time(world), 0.2)), eyes.x - upright.eye.x,
                       eyes.y - upright.eye.y, eyes.z - upright.eye.z, leaned.eye.x - upright.eye.x,
-                      leaned.eye.y - upright.eye.y, leaned.eye.z - upright.eye.z);
+                      leaned.eye.y - upright.eye.y, leaned.eye.z - upright.eye.z, turned(std::atan2(gun.y, gun.x)),
+                      turned(body));
             }
         } else if (c.verb == "parity") {
             // What officers and suspects are to have alike, and how somebody is crouched.

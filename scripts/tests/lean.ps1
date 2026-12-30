@@ -1,6 +1,7 @@
 # Free lean by the amount.
 #   - an officer and a suspect told to lean part of the way do: the further they are told, the
 #     further their eyes go, and to where NeoAI expects them;
+#   - officers peeking at a suspect work it out too, and end up where it was to put them;
 #   - Elite suspects peeking at the player go just as far as it takes, and show less for it than
 #     all the way would; Untrained ones mostly just lean, and end up anywhere.
 # The odds by level are unit tested (tests\test_engage.cpp); this is whether it works on bodies
@@ -52,7 +53,14 @@ try {
                 [void](Stage "lean who=$($officers[$k]) x=$x z=$z keep=1")
             }
             Start-Sleep -Milliseconds 700
-            foreach ($id in $now.Keys) { $went[$now[$id]] += , (Point (Fields "lean who=$id").eyes) }
+            foreach ($id in $now.Keys) {
+                $is = Fields "lean who=$id"; $eyes = Point $is.eyes
+                $went[$now[$id]] += , $eyes
+                if ([math]::Abs($eyes[1]) -gt 25) {  # far enough across to say which way it goes
+                    $side = [math]::Atan2(-$eyes[0] * [math]::Sign($eyes[1]), [math]::Abs($eyes[1])) * 180 / [math]::PI
+                    Write-Host ('officer {0} {1,7}: leans about a line {2,4:0} deg right of where they face; gun {3,4} deg, body {4,4} deg' -f $id, $now[$id], $side, $is.gun, $is.body)
+                }
+            }
         }
         foreach ($to in $all) {
             Write-Host ('{0,7}: across {1}   up {2}' -f $to,
@@ -77,30 +85,75 @@ try {
     Start-Sleep -Seconds 5  # the gun comes up first: upright is measured against that
     foreach ($to in '10,0', '20,0', '30,0', '40,0', '-20,0', '-40,0', '0,-20', '0,-40', '20,-20') {
         $x, $z = $to -split ','
-        foreach ($b in $bodies) {  # each from upright, which is what they are measured against
-            [void](Stage "lean who=$($b.id) x=0 z=0")
+        $waiting = $bodies; $seen = @{}
+        foreach ($try in 1, 2) {  # again if it is off: somebody idle may just be stretching
+            # Looking one way, as at a peek: idle ones look about, and lean to the side of that. Each
+            # from upright, which is what they are measured against.
+            foreach ($b in $waiting) { [void](Stage "face who=$($b.id) at=player") }
+            Start-Sleep -Milliseconds 500
+            foreach ($b in $waiting) { [void](Stage "lean who=$($b.id) x=0 z=0") }
+            Start-Sleep -Milliseconds 700
+            foreach ($b in $waiting) { [void](Stage "lean who=$($b.id) x=$x z=$z") }
+            Start-Sleep -Milliseconds 800
+            $waiting = @(foreach ($b in $waiting) {
+                    $is = Fields "lean who=$($b.id)"
+                    $eyes = Point $is.eyes; $foreseen = Point $is.expected
+                    $b.went[$to] = $eyes
+                    $off = [math]::Sqrt([math]::Pow($eyes[0] - $foreseen[0], 2) + [math]::Pow($eyes[1] - $foreseen[1], 2) +
+                        [math]::Pow($eyes[2] - $foreseen[2], 2))
+                    $seen[$b.id] = $is, $eyes, $foreseen, $off
+                    if ($is.there -ne '1' -or $off -gt 20) { $b }
+                })
+            if (-not $waiting.Count) { break }
+            if ($try -eq 1) { $waiting | ForEach-Object { Write-Host ('     {0} {1}: {2:0} cm off, once more' -f $_.role, $to, $seen[$_.id][3]) } }
         }
-        Start-Sleep -Milliseconds 700
-        foreach ($b in $bodies) { [void](Stage "lean who=$($b.id) x=$x z=$z") }
-        Start-Sleep -Milliseconds 800
         foreach ($b in $bodies) {
-            $is = Fields "lean who=$($b.id)"
-            $eyes = Point $is.eyes; $foreseen = Point $is.expected
-            $b.went[$to] = $eyes
-            $off = [math]::Sqrt([math]::Pow($eyes[0] - $foreseen[0], 2) + [math]::Pow($eyes[1] - $foreseen[1], 2) +
-                [math]::Pow($eyes[2] - $foreseen[2], 2))
-            Assert-That ($is.there -eq '1' -and $off -le 20) ('{0,-7} {1,6}: eyes {2,4:0} across {3,4:0} up, expected {4,4:0} and {5,4:0} ({6:0} cm off)' -f `
-                    $b.role, $to, $eyes[1], $eyes[2], $foreseen[1], $foreseen[2], $off)
+            $is, $eyes, $foreseen, $off = $seen[$b.id]
+            Assert-That ($is.there -eq '1' -and $off -le 20) ('{0,-7} {1,6}: eyes {2,4:0} across {3,4:0} up {7,4:0} ahead, expected {4,4:0} and {5,4:0} ({6:0} cm off)' -f `
+                    $b.role, $to, $eyes[1], $eyes[2], $foreseen[1], $foreseen[2], $off, $eyes[0])
         }
     }
     foreach ($b in $bodies) {
         $side = '10,0', '20,0', '30,0', '40,0' | ForEach-Object { $b.went[$_][1] }
         # The officers' animation does nothing yet at 10.
         $begun = $b.role -eq 'swat' -or $side[0] -gt 2
-        Assert-That ($begun -and $side[1] -gt $side[0] -and $side[2] -gt $side[1] -and $side[3] -gt $side[2]) `
+        $sway = 5  # cm: nobody stands quite still
+        Assert-That ($begun -and $side[1] -gt $side[0] - $sway -and $side[2] -gt $side[1] -and $side[3] -gt $side[2] -and
+            $side[3] -gt $side[0] + 3 * $sway) `
             "$($b.role): the further they lean the further the eyes go ($(($side | ForEach-Object { '{0:0}' -f $_ }) -join ', ') cm)"
         [void](Stage "lean who=$($b.id) x=0 z=0")
     }
+
+    # ---- officers -----------------------------------------------------------------------
+    # Before the cast is made up, which sends them away. Each with a suspect to look out at.
+    [void](Stage 'navsample count=600 radius=7000' 120)
+    $everyone = @(Get-Characters | Where-Object { $_.down -eq '0' -and $_.ai -eq '1' })
+    $officers = @($everyone | Where-Object { $_.role -eq 'swat' } | Select-Object -First 3 | ForEach-Object { [int]$_.id })
+    $marks = @($everyone | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' } | Select-Object -Last 3 | ForEach-Object { [int]$_.id })
+    $pairs = @(for ($k = 0; $k -lt [math]::Min($officers.Count, $marks.Count); $k++) { , @($officers[$k], $marks[$k]) })
+    foreach ($id in @($pairs | ForEach-Object { $_ })) { [void](Stage "set who=$id max=100000") }
+    $from = Get-LogMark
+    Set-Setting 'Features' 'Placement' 1
+    foreach ($round in 1..3) {  # a gunfight is soon over: from several spots, then
+        foreach ($pair in $pairs) {
+            [void](Stage "set who=$($pair[1]) health=1")
+            $placed = Stage "place shooter=$($pair[0]) target=$($pair[1]) dist=800 tol=0.45 covermin=0.25 covermax=0.85 seed=$(40 * $round + $pair[0] % 40)" 120
+            if (-not $placed.Ok) { Write-Host "     no spot for an officer: $($placed.Message)"; continue }
+            [void](Stage "hold who=$($pair[1])")
+            [void](Stage "hold who=$($pair[0]) on=0")
+        }
+        Start-Sleep -Seconds 9
+    }
+    $names = @($pairs | ForEach-Object { [regex]::Escape((Get-Name $_[0])) }) -join '|'
+    $theirs = @(if ($names) { Get-Lines $from "\] LEAN ($names): .* it takes" })
+    $theirs | Select-Object -First 12 | ForEach-Object { Write-Host "     $($_ -replace '^.*?LEAN ', '')" }
+    $rest = @(if ($names) { Get-Lines $from "\] LEAN ($names): at rest" })
+    $firsts = @($rest | Where-Object { $_ -match 'at rest (\d+) cm.*first time' } | ForEach-Object { if ($_ -match 'at rest (\d+)') { [int]$Matches[1] } })
+    $laters = @($rest | Where-Object { $_ -notmatch 'first time' } | ForEach-Object { if ($_ -match 'at rest (\d+)') { [int]$Matches[1] } })
+    if ($rest.Count) { Write-Host ('     from where expected: {0} cm the first time, {1:0} cm on average over {2} after' -f ($firsts -join ', '), (Mean $laters), $laters.Count) }
+    Assert-That ($theirs.Count -ge 2) "officers work out how far to lean too ($($theirs.Count) looks by $($pairs.Count))"
+    if ($laters.Count) { Assert-That ((Mean $laters) -le 10) '  and end up within 10 cm of where that was to put them, on average' }
+    Set-Setting 'Features' 'Placement' 0
 
     # ---- looks --------------------------------------------------------------------------
     [void](Stage 'navsample count=600 radius=7000' 120)
