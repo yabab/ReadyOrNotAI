@@ -4,6 +4,19 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.2
+  Suspects surrender only to an officer who has a gun on them with nothing in between, you or
+  one of yours. A yell round a corner no longer brings anybody to their knees.
+  Yelled at with nobody on them, the scared ones hide in a closet, under a bed or wherever the
+  map has a spot nearby, or get away. Others stay put or cover the way in.
+  With a gun on them they may give up, stall, back away, turn on you or fake it. It helps to
+  catch them from behind, to have more officers on them, to hit them with less-lethal, to
+  shake them and to tell them again. If one of you is behind them, that is the one who counts.
+  A suspect can fake a surrender with the gun still in hand: once, and rarely.
+  Suspects and civilians do not stay hidden for ever: they come out when found, after a while,
+  or when they hear nobody around. Check a room before you turn your back on it.
+  NeoAI.ini has new settings again: use the new file and make your changes in it.
+
 NEW IN 1.2.1
   Officers can pull doors: "Pull Door..." is a new last line on the menu of a door, for a team
   or for one officer. Suspects now choose between pulling and pushing a door too.

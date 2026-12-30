@@ -212,7 +212,7 @@ try {
         Assert-That $held 'one standing firm does not give up, unarmed and told to'
 
         Set-Firm 0
-        Set-Setting 'resolve' 'per_friend' 0
+        Set-Setting 'resolve' 'each_friend' 0
         Set-Setting 'resolve' 'most_chance' 1
         $from = Get-LogMark
         $gave = 0; $tried = 0

@@ -299,8 +299,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("resolve", "side", rs.side, -100, 100);
     one("resolve", "stress", rs.stress, -100, 100);
     one("resolve", "lost_morale", rs.lostMorale, -100, 100);
-    one("resolve", "per_officer", rs.perOfficer, -100, 100);
-    one("resolve", "per_friend", rs.perFriend, -100, 100);
+    one("resolve", "each_officer", rs.perOfficer, -100, 100);
+    one("resolve", "each_friend", rs.perFriend, -100, 100);
     one("resolve", "unarmed", rs.unarmed, -100, 100);
     many("resolve", "told_again", rs.toldAgain, -100, 100);
     one("resolve", "negotiator", rs.negotiator, -100, 100);
