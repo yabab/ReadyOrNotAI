@@ -500,6 +500,14 @@ struct Tuning {
         float kickDrive = 0.5f;                 // kicks a locked door from here up
         float recklessDrive = 0.6f;             // the unpractised kick an unlocked one
         float peekAge = 5.0f;                   // s: a contact this old, the best peek first
+        PerSkill pullAjar{0.1f, 0.2f, 0.35f, 0.5f, 0.6f};      // of a peek: the door pulled, not pushed
+        PerSkill pullOpen{0.05f, 0.1f, 0.2f, 0.3f, 0.35f};     // of opening it to go in
+        PerSkill pullLook{0.1f, 0.35f, 0.65f, 0.9f, 0.97f};    // of seeing that a friend is in its way
+        PerSkill kickBlocked{0.3f, 0.35f, 0.45f, 0.5f, 0.55f};  // of kicking a door held shut, not pulling it
+        PerSkill blockedSeconds{1.4f, 1.1f, 0.8f, 0.6f, 0.5f};  // to set about that, give or take 40%
+        float kickStunLow = 0.8f;               // s: who a door kicked open hits is stunned from this...
+        float kickStunHigh = 2.2f;              // ...to this, less near the hinge
+        float kickShove = 280.0f;               // cm/s: and thrown back
         float throwCooldown = 8.0f;
         PerSkill throwAge{2, 4, 8, 8, 8};
         PerSkill throwChance{0.25f, 0.35f, 0.6f, 0.8f, 0.8f};  // per time it is weighed

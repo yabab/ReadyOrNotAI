@@ -69,6 +69,7 @@ struct State {
     double stageAt = 0;
     activities::Given doorJob;
     int doorTries = 0;
+    bool pulled = false;                            // towards them, not pushed (doorpull.h)
     bool banged = false;
 
     // Throwing.

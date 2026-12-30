@@ -10,6 +10,7 @@
 #include <neoai/door.h>
 
 #include "config.h"
+#include "doorleaf.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
@@ -20,15 +21,15 @@
 namespace mod::doors {
 namespace {
 
-// ADoor: the angle the leaf is swinging to (GetTargetAngle), which the SDK does not name.
-constexpr std::uintptr_t kTargetAngle = 0x87C;
-// What the leaf keeps off the player beyond their capsule, or the game takes them to be in
-// its way and shuts the door again. cm.
-constexpr float kMargin = 10.0f;
 constexpr float kFarthestStep = 200.0f;  // cm
 constexpr float kStepSpeed = 350.0f;     // cm/s, a quick step back
 constexpr float kShortestStep = 0.15f;   // s
-constexpr float kShut = 0.5f;            // degrees: a leaf no further round than this is shut
+
+using doorleaf::kShut;
+using doorleaf::LeafOf;
+using doorleaf::PanelMiddle;
+using doorleaf::Room;
+using doorleaf::Target;
 
 // A door's open or peek spot.
 struct Spot {
@@ -63,7 +64,7 @@ struct Press {
     float fill = 0;  // of the prompt's ring
 };
 
-// A leaf the player's own pull peek left ajar, for as long as it stays so.
+// A leaf that a pull peek, the player's or an AI's, left ajar, for as long as it stays so.
 struct Ajar {
     SDK::ADoor* door = nullptr;
     int index = -1;
@@ -107,10 +108,6 @@ bool Locked(const Spot& spot) {
     return spot.door->IsLocked() || (other && other->IsLocked());
 }
 
-float& Target(SDK::ADoor* door) {
-    return *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(door) + kTargetAngle);
-}
-
 // Not shut since, opened wide or swung across: a shove that moves it a little does not count.
 bool StillAjar(const Ajar& a) {
     if (!game::IsAlive(a.door, a.index)) return false;
@@ -118,8 +115,7 @@ bool StillAjar(const Ajar& a) {
     return target * a.angle > 0 && std::fabs(target) <= std::fabs(a.door->IncrementAngle) + 0.5f;
 }
 
-// The spot's leaves stand as the player's pull peek left them: at least one ajar by it, and any
-// other shut.
+// The spot's leaves stand as a pull peek left them: at least one ajar by it, and any other shut.
 bool PulledAjar(const Spot& spot) {
     bool pulled = false;
     for (SDK::ADoor* leaf : {spot.door, Other(spot)}) {
@@ -182,42 +178,6 @@ neoai::door::Offering Read(const Spot& spot, SDK::APlayerCharacter* player, bool
     return o;
 }
 
-// How far round the panel is, degrees, the way the level turns.
-float Opened(SDK::ADoor* door) {
-    const SDK::FVector scale = door->GetActorScale3D();
-    const float open = static_cast<float>(door->DoorStatic->RelativeRotation.Yaw);
-    return scale.X * scale.Y < 0 ? -open : open;  // a mirrored door turns the other way
-}
-
-neoai::Vec3 Turned(const neoai::Vec3& at, const neoai::Vec3& hinge, float degrees) {
-    const float turn = degrees / 57.29578f;
-    const float x = at.x - hinge.x, y = at.y - hinge.y;
-    return {hinge.x + x * std::cos(turn) - y * std::sin(turn), hinge.y + x * std::sin(turn) + y * std::cos(turn),
-            hinge.z};
-}
-
-// The middle of the panel, where it is now: its mesh's, or the doorway's swung round with it
-// where the panel has no mesh of its own to ask.
-neoai::Vec3 PanelMiddle(SDK::ADoor* door) {
-    SDK::UStaticMeshComponent* panel = door->DoorStatic;
-    if (!game::IsAlive(panel)) return game::ToCore(door->GetDoorMidLocation());
-    if (game::IsAlive(panel->StaticMesh)) {
-        return game::ToCore(SDK::UKismetMathLibrary::TransformLocation(panel->K2_GetComponentToWorld(),
-                                                                       panel->StaticMesh->GetBounds().Origin));
-    }
-    return Turned(game::ToCore(door->GetDoorMidLocation()), game::ToCore(panel->K2_GetComponentLocation()),
-                  Opened(door));
-}
-
-// The leaf as it stands closed: hinged where the panel turns, and lying towards its middle
-// once turned back by how far it is open.
-neoai::door::Leaf LeafOf(SDK::ADoor* door, const neoai::Vec3& player) {
-    SDK::UStaticMeshComponent* panel = door->DoorStatic;
-    if (!game::IsAlive(panel)) return {};
-    const neoai::Vec3 hinge = game::ToCore(panel->K2_GetComponentLocation());
-    return neoai::door::MakeLeaf(hinge, Turned(PanelMiddle(door), hinge, -Opened(door)), player);
-}
-
 std::vector<neoai::door::Leaf> Leaves(const Spot& spot, const neoai::Vec3& player) {
     std::vector<neoai::door::Leaf> leaves{LeafOf(spot.door, player)};
     if (SDK::ADoor* other = Other(spot)) leaves.push_back(LeafOf(other, player));
@@ -226,12 +186,6 @@ std::vector<neoai::door::Leaf> Leaves(const Spot& spot, const neoai::Vec3& playe
 
 float Degrees(const Spot& spot) {
     return std::fabs(spot.peek ? spot.door->IncrementAngle : spot.door->MaxOpenClose);
-}
-
-float Room(const SDK::APlayerCharacter* player) {
-    const float radius = game::IsAlive(player->CapsuleComponent) ? player->CapsuleComponent->GetScaledCapsuleRadius()
-                                                                  : 34.0f;
-    return radius + kMargin;
 }
 
 // The game's own press, seen by the mod's hooks as any press is.
@@ -297,7 +251,7 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
     for (int i = 0; i < 2; ++i) {
         if (!leaves[i]) continue;
         const float after = Target(leaves[i]);
-        if (std::fabs(after - leaves[i]->GetTargetAngle()) > 0.01f) {
+        if (!doorleaf::TargetKnown(leaves[i])) {
             LogAlways("Doors: the door's target angle is not where it is expected; left as the game has it");
             return;
         }
@@ -312,10 +266,7 @@ void Pull(const Spot& spot, SDK::APlayerCharacter* player) {
             turned = std::copysign(std::min(std::fabs(turned), room), turned);
         }
         Target(leaves[i]) = turned;
-        if (spot.peek) {
-            std::erase_if(g_ajar, [&](const Ajar& a) { return a.door == leaves[i]; });
-            g_ajar.push_back({leaves[i], leaves[i]->Index, turned});
-        }
+        if (spot.peek) KeepAjar(leaves[i], turned);
         Log("Doors: %s pulled %s: target %.0f in place of %.0f", game::Name(leaves[i]).c_str(),
             spot.peek ? "for a peek" : "open", turned, after);
     }
@@ -509,6 +460,15 @@ void Show(SDK::APlayerCharacter* player, bool changing) {
 
 void Fill() {
     if (g_press.fill > 0 && g_press.on.Alive()) g_press.on.comp->CurrentProgress = g_press.fill;
+}
+
+void KeepAjar(SDK::ADoor* door, float angle) {
+    std::erase_if(g_ajar, [&](const Ajar& a) { return a.door == door; });
+    g_ajar.push_back({door, door->Index, angle});
+}
+
+bool PulledAjar(const SDK::ADoor* door) {
+    return std::any_of(g_ajar.begin(), g_ajar.end(), [door](const Ajar& a) { return a.door == door && StillAjar(a); });
 }
 
 bool OwnsLine(const void* prompt) {

@@ -409,6 +409,15 @@ on several maps. To look for yourself:
 What should happen is in [design-doors.md](design-doors.md). `scripts\tests\doorpull.ps1` checks most
 of it, posting your bound keys to the game's window only; to look for yourself:
 
+The AI at doors, by hand (`scripts\tests\doors-ai.ps1` checks the same):
+
+* Look at a shut door, open the menu: **Pull Door...** is the last line. An officer goes to the door and
+  it comes towards them, ajar or open; the others standing in its way step aside first.
+* **Open Door** still pushes it.
+* Stand against a door a suspect or officer is opening: after a moment it is pulled or kicked. Kicked,
+  you are stunned briefly and thrown back.
+* Kick a door with a suspect against it: they are stunned for a moment.
+
 1. Look at the handle of a shut door: under `Open` a second line, `Hold <key> to Pull Door Open`. Tap the
    key: it swings away from you as ever, when the key comes up. Close it. Hold the key: you step
    back if you have to, and it comes towards you.
@@ -433,7 +442,7 @@ handed the key back to the game: send the log.
 | **F8**..**F11** | the command menu for Alpha..Delta: change them in the game's controls settings (`[Orders]` sets what they start as) |
 | **F5**..**F7** | the game's team keys: now they open the menu too |
 | Settings | `<game>\ReadyOrNot\Binaries\Win64\NeoAI\NeoAI.ini` |
-| One feature | `[Features]`: `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `Brace`, `OwnTrigger`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
+| One feature | `[Features]`: `AiDoorPull`, `BlockedDoors`, `KickStun`, `Stress`, `ShareStress`, `SurpriseSurrender`, `FireDiscipline`, `AimModel`, `FireModes`, `Lean`, `Placement`, `Senses`, `Melee`, `Orders`, `ThreatChoice`, `Search`, `CoverFire`, `Tactics`, `Throwables`, `Movement`, `Yield`, `CrouchUnderFire`, `Civilians`, `Company`, `Defiance`, `Wounds`, `BattleRifleLimbs`, `IncapArrest`, `Ambush`, `Brace`, `OwnTrigger`, `DoorPull` = 0; `[Placement] BeforeContact=0` |
 | The game's own distances for lowering your weapon | `[Features] LowReadyByLength=0` |
 | Obey the G3A3's long low ready | `[Features] G3A3LowReady=1` (off) |
 | Stance, stress and wounds do not spoil your own aim | `[Features] PlayerPenalties=0` (on) |
@@ -504,6 +513,7 @@ the number of steps that failed:
 | `grenades.ps1` | not timed | with the chance forced, every listed soldier carries a grenade and nobody else |
 | `judgement.ps1` | 6 min | what the untrained believe about a shot against its true odds; more rounds from the badly stressed |
 | `doorpull.ps1` | about 7 min a map | (`-Map RoN_<Name>_BarricadedSuspects_Core` for another map, `?game=coop` after it where it loads with no AI) your bound use keys, posted to the game's window: a press on a door opens or peeks it away when the key comes up, a hold towards you, with the player stepping clear, a double tap checks the lock and moves nothing; no pull line on Close, a one-way door or with the mod off, where Check Lock is the game's hold again; an officer walks through a pulled door and closes it |
+| `doors-ai.ps1` | about 2 min | officers pull a door ajar and open when told to and push it when not; a suspect does either; a door held shut is pulled or kicked open; a kicked door stuns an officer, a suspect and you behind it (`-Map`) |
 | `gates.ps1` | 4 min | Greased Palms: the way across a shutter goes by a door; an officer ordered from outside to cuff a civilian behind it goes by the door beside it, opening it if closed, and the arrest completes; with the mod off the walking map is the game's |
 | `penalties.ps1` | not timed | `PlayerPenalties`: off, no round of the player's is touched; on, only a stressed or hurt one's |
 | `lean.ps1` | about 4 min with the loading; `-Map` picks the level | an officer and a suspect lean part of the way when told to, the further the further, to within 20 cm of where NeoAI expects them (an officer fully to the left can miss that on Hospital: see leaning.md); officers peeking at a suspect work out how far to; Elite suspects peeking at the player go as far as it takes and no further, and never show more than a full lean would; Untrained ones miss that by a good deal |

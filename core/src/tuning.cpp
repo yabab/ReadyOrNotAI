@@ -416,6 +416,14 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("tactics", "kick_drive", mv.kickDrive, -10, 10);
     one("tactics", "reckless_drive", mv.recklessDrive, -10, 10);
     one("tactics", "peek_age", mv.peekAge, 0, 600);
+    many("tactics", "pull_ajar", mv.pullAjar, 0, 1);
+    many("tactics", "pull_open", mv.pullOpen, 0, 1);
+    many("tactics", "pull_look", mv.pullLook, 0, 1);
+    many("tactics", "kick_blocked", mv.kickBlocked, 0, 1);
+    many("tactics", "blocked_seconds", mv.blockedSeconds, 0, 60);
+    one("tactics", "kick_stun_low", mv.kickStunLow, 0, 60);
+    one("tactics", "kick_stun_high", mv.kickStunHigh, 0, 60);
+    one("tactics", "kick_shove", mv.kickShove, 0, 2000);
     one("tactics", "throw_cooldown", mv.throwCooldown, 0, 600);
     many("tactics", "throw_age", mv.throwAge, 0, 600);
     many("tactics", "throw_chance", mv.throwChance, 0, 1);

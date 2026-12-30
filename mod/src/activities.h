@@ -27,6 +27,9 @@ void Mend(const Agent& agent);
 // officer's job by its name, so that says what they are doing (`doing`, a literal).
 Given MoveTo(SDK::UWorld* world, const Agent& agent, const neoai::Vec3& point, const wchar_t* doing = L"Moving");
 Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from);
+// The kick a protester has: the game's own, and empty-handed. For whom its kick activity plays
+// nothing (civilians) or would take the place of what they are doing. May be null.
+SDK::UAnimMontage* KickMontage();
 Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
                    SDK::UClass* itemClass);
 // Another of the game's ways through a door (`type`: shotgun, charge), with what it takes.

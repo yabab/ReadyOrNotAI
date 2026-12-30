@@ -70,6 +70,9 @@ add_library(NeoAI SHARED
     src/cover.cpp
     src/crouch.cpp
     src/director.cpp
+    src/doorforce.cpp
+    src/doorleaf.cpp
+    src/doorpull.cpp
     src/doors.cpp
     src/duel.cpp
     src/events.cpp

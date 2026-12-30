@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "math.h"
+#include "neoai/tuning.h"
 
 namespace neoai::door {
 namespace {
@@ -151,6 +152,49 @@ float RoomToSwing(const std::vector<Leaf>& leaves, const Vec3& at, float degrees
         (Clearance(leaves, at, middle) >= room ? low : high) = middle;
     }
     return low;
+}
+
+bool Beside(const Leaf& leaf, const Vec3& at, float room) {
+    if (!(leaf.width > 0)) return false;
+    const Flat p = Seen(leaf, at);
+    return p.v > 0 && p.Reach() < leaf.width + room;
+}
+
+Answer AnswerTo(const Blocked& b) {
+    if (!b.canPull && !b.canKick) return Answer::Push;
+    if (b.canPull != b.canKick) return b.canPull ? Answer::Pull : Answer::Kick;
+    // `seed` is the same for all the answers to one door, so that they take turns.
+    const bool kicksFirst = detail::Uniform(b.seed, 1) < GetTuning().maneuver.kickBlocked[detail::Index(b.skill)];
+    return kicksFirst == (b.tries % 2 == 0) ? Answer::Kick : Answer::Pull;
+}
+
+float AnswerSeconds(Skill skill, std::uint64_t seed) {
+    return GetTuning().maneuver.blockedSeconds[detail::Index(skill)] * (0.6f + 0.8f * detail::Uniform(seed, 2));
+}
+
+Blow Struck(const Leaf& leaf, const Vec3& at, float radius, float degrees, std::uint64_t seed) {
+    Blow blow;
+    if (!Beside(leaf, at, radius) || FromSweep(leaf, at, degrees) >= radius) return blow;
+    const auto& t = GetTuning().maneuver;
+    const float arm = detail::Clamp(Seen(leaf, at).Reach() / leaf.width, 0.0f, 1.0f);
+    const float force = 0.6f + 0.4f * arm;
+    blow.hit = true;
+    blow.seconds = (t.kickStunLow + (t.kickStunHigh - t.kickStunLow) * detail::Uniform(seed, 3)) * force;
+    blow.shove = t.kickShove * force * (0.8f + 0.4f * detail::Uniform(seed, 4));
+    return blow;
+}
+
+Leaf Reversed(Leaf leaf) {
+    leaf.toward = {-leaf.toward.x, -leaf.toward.y, 0};
+    return leaf;
+}
+
+bool Pulls(const Choice& c) {
+    if (c.oneWay) return false;
+    const auto& t = GetTuning().maneuver;
+    const std::size_t skill = detail::Index(c.skill);
+    if (c.crowded && detail::Uniform(c.seed, 1) < t.pullLook[skill]) return false;
+    return detail::Uniform(c.seed, 2) < (c.ajar ? t.pullAjar : t.pullOpen)[skill];
 }
 
 }  // namespace neoai::door

@@ -66,6 +66,16 @@ Given Kick(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai
     return Hand(agent, activity);
 }
 
+SDK::UAnimMontage* KickMontage() {
+    static constexpr const wchar_t* kPath =
+        L"/ReadyOrNotDLC4/Animation/TP/WorldActions/Protest/montages/tp_protester_kick_01_Montage."
+        L"tp_protester_kick_01_Montage";
+    const auto soft = SDK::UKismetSystemLibrary::MakeSoftObjectPath(SDK::FString(kPath));
+    SDK::UObject* asset = SDK::UKismetSystemLibrary::LoadAsset_Blocking(
+        SDK::UKismetSystemLibrary::Conv_SoftObjPathToSoftObjRef(soft));
+    return game::IsA(asset, SDK::UAnimMontage::StaticClass()) ? static_cast<SDK::UAnimMontage*>(asset) : nullptr;
+}
+
 Given ThrowThrough(SDK::UWorld* world, const Agent& agent, SDK::ADoor* door, const neoai::Vec3& from,
                    SDK::UClass* itemClass) {
     if (!ControllerOf(agent) || !game::IsAlive(door) || !itemClass) return {};

@@ -14,6 +14,8 @@
 #include "config.h"
 #include "crouch.h"
 #include "director.h"
+#include "doorforce.h"
+#include "doorpull.h"
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
@@ -786,6 +788,10 @@ bool __fastcall PoliceDetour(const void* character) {
 // void ACyberneticCharacter::StartStun(EStunType, AActor* causer, float duration)
 constexpr std::uintptr_t kStunRva = 0x4B2AAC0;
 constexpr const char* kStunBytes = "4C 8B DC 55 56 41 55 41 56 49 8D AB ?? ?? ?? ?? 48 81 EC E8 01 00 00";
+// void APlayerCharacter::StartStun(EStunType, AActor* causer, float duration)
+constexpr std::uintptr_t kPlayerStunRva = 0x4B7C990;
+constexpr const char* kPlayerStunBytes =
+    "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 48 81 EC B0 00 00 00 0F 29 70 E8 49 8B F8";
 // void ACyberneticCharacter::StartPepperSprayed(APepperspray*)
 constexpr std::uintptr_t kSprayRva = 0x4B2A8C0;
 constexpr const char* kSprayBytes =
@@ -1014,6 +1020,8 @@ void InstallNativeHooks() {
              "the damage of a round");
     }
 
+    doorpull::InstallHooks();
+    doorforce::InstallHooks();
     g_doorsHooked = Hook(kInteractRva, kInteractBytes, reinterpret_cast<void*>(&InteractDetour),
                          reinterpret_cast<void**>(&g_interact), "a door's use");
     if (g_doorsHooked && Code(kLineTextSlipRva[0], kLineTextSlip, "the prompt's fourth line") &&
@@ -1106,7 +1114,14 @@ bool UseKey(SDK::APlayerCharacter* player, int which, bool down) {
 }
 
 void Stun(SDK::UObject* character, std::uint8_t type, void* causer, float duration) {
-    if (g_stun) StunDetour(character, type, causer, duration);
+    if (!game::IsAlive(character)) return;
+    if (game::IsA(character, SDK::APlayerCharacter::StaticClass())) {
+        // The player's own version of the same: what they see of it, and how long.
+        static const auto player = reinterpret_cast<StunFn>(Code(kPlayerStunRva, kPlayerStunBytes, "the player's stun"));
+        if (player) player(character, type, causer, duration);
+    } else if (g_stun && game::IsA(character, SDK::ACyberneticCharacter::StaticClass())) {
+        StunDetour(character, type, causer, duration);
+    }
 }
 
 bool StunsHooked() {

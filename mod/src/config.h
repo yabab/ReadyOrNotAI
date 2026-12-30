@@ -44,6 +44,9 @@ struct Config {
     bool ambush = true;           // suspects who hear a fight go and lie in wait (needs senses)
     bool brace = true;            // suspects who hear running close by make ready for it (needs senses)
     bool doorPull = true;         // a hold of the use key opens or peeks a door towards you
+    bool aiDoorPull = true;       // the AI can too: officers on orders, suspects as they see fit
+    bool blockedDoors = true;     // an AI pulls or kicks a door somebody holds shut
+    bool kickStun = true;         // a door kicked open stuns whoever it hits
     bool officerAmmo = true;      // officers' reloads use up what they carry
     bool ammoTypes = true;        // AI go on loading the type of ammunition they have in the gun
     bool officerHealth = true;    // officers have a suspect's health

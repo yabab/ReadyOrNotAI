@@ -28,6 +28,8 @@
 
 #include "config.h"
 #include "director.h"
+#include "doorpull.h"
+#include "doors.h"
 #include "game.h"
 #include "hook.h"
 #include "log.h"
@@ -211,6 +213,7 @@ constexpr std::size_t kQueueMap = 0x50;  // TMap<ETeamType, FQueuedSwatCommand>
 static_assert(sizeof(SDK::USWATManager::QueuedSwatCommandMap) == kQueueMap);
 constexpr std::size_t kQueueElement = 0x158, kQueuedType = 0x38;
 constexpr int kExecute = 0x66, kCancel = 0x67;
+constexpr int kOpenDoor = 29, kCloseDoor = 30;
 struct alignas(8) Waiting {
     std::array<std::uint8_t, kQueueMap> map;
     Ref officer;
@@ -1301,6 +1304,41 @@ void NamePlaces(Array& list, Officer* about, const std::vector<Officer*>& squad)
     }
 }
 
+// The menu of a door gets one more line at its end, so that the game's keep their keys: the pull,
+// ajar or open. Both are the game's own Open Door in other words (doorpull.h), a team's too.
+void OfferPull(Widget* widget, Array& list) {
+    Step("menu page: the pull");
+    const SDK::UObject* looked = g_game.weakGet(reinterpret_cast<const std::uint8_t*>(widget) + kContextHit);
+    if (!doorpull::Orderable(looked)) return;
+    const bool ajar = looked && game::IsA(looked, SDK::ADoor::StaticClass()) &&
+                      doors::PulledAjar(static_cast<const SDK::ADoor*>(looked));
+    int from = -1;
+    for (int i = 0; i < list.num && from < 0; ++i) {
+        const int type = static_cast<int>(At(list, i)->CommandType);
+        // Pulled ajar the game may offer to close it, and it can still come the rest of the way.
+        if (Subs(At(list, i)).num == 0 && (type == kOpenDoor || (type == kCloseDoor && ajar))) from = i;
+    }
+    if (from < 0) return;
+    Command* menu = Append(list);
+    MakeMenu(menu, "Pull Door...");
+    for (const doorpull::Kind kind : {doorpull::Kind::Ajar, doorpull::Kind::Open}) {
+        if (kind == doorpull::Kind::Ajar && ajar) continue;
+        Command* line = Append(Subs(menu));
+        g_game.copy(line, At(list, from));
+        SetCommandText(line, doorpull::Words(kind));
+        line->CommandType = static_cast<SDK::ESwatCommand>(kOpenDoor);
+        line->bCommandTextAsIssuedText = true;
+    }
+    if (list.num <= core::kPageSize) return;
+    std::vector<const Command*> sources;
+    core::Entry more;
+    more.label = "More...";
+    const std::vector<core::Entry> entries = Convert(list, sources);
+    Array fresh;
+    Emit(core::Paginate(entries, more), sources, fresh);
+    Replace(list, fresh);
+}
+
 struct Page {
     Widget* widget;
     Array* list;
@@ -1363,6 +1401,7 @@ void Arrange(Page& page) {
     Officer* titled = member ? member : page.context == 2 ? looked : nullptr;
     g_menu.title = titled ? core::MemberTitle(Member(titled), LastName(titled)) : std::string();
 
+    if (page.context == 3) OfferPull(widget, *page.list);
     Officer* about = looked;
     if (member) {
         g_menu.individual = true;
@@ -1754,10 +1793,12 @@ void WeighCommand(Order& order) {
 std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::uint8_t fromQueue, std::uint8_t team,
                                          void* context) {
     Order order{static_cast<Widget*>(widget), command, nullptr, nullptr, false, false};
+    doorpull::Kind pull = doorpull::Kind::None;
     if (Active() && widget && command) {
         Guarded([&] {
             Step("order carried out: for whom");
             WeighCommand(order);
+            if (static_cast<int>(command->CommandType) == kOpenDoor) pull = doorpull::KindOf(ReadText(command->CommandText));
             // A queued order takes them when it is carried out, not when it is given.
             if (fromQueue && order.manager && !g_restricting) {
                 Officer* one = order.officer ? order.officer : const_cast<Officer*>(g_queueOwner);
@@ -1770,6 +1811,7 @@ std::uint64_t __fastcall DoCommandDetour(void* widget, Command* command, std::ui
             return 0;
         }
     }
+    const doorpull::Ordered ordered(pull);
     SDK::FHitResult beyond;  // a Move To through a doorway (officers.h)
     if (widget && command) context = officers::LookThrough(static_cast<int>(command->CommandType), context, beyond);
     std::uint64_t result = 0;

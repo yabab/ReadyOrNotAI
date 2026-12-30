@@ -1,5 +1,7 @@
 #include "harness.h"
 
+#include <algorithm>
+
 #include <neoai/door.h>
 
 using namespace neoai;
@@ -181,6 +183,114 @@ TEST(door, two_leaves_are_both_kept_clear_of) {
     const std::vector<Leaf> leaves{MakeLeaf({0, 0, 0}, {50, 0, 0}, at), MakeLeaf({200, 0, 0}, {150, 0, 0}, at)};
     const Vec3 step = StepClear(leaves, at, 90, kRoom, 200);
     CHECK(Clearance(leaves, Moved(at, step), 90) >= kRoom - 0.01f);
+}
+
+TEST(door, only_those_on_the_side_it_comes_to_are_in_the_leafs_way) {
+    const Leaf leaf = Single({50, 60, 0}).front();
+    CHECK(Beside(leaf, {50, 60, 0}, kRoom));
+    CHECK(Beside(leaf, {0, 130, 0}, kRoom));    // where it ends up
+    CHECK(!Beside(leaf, {50, -30, 0}, kRoom));  // in the room behind it
+    CHECK(!Beside(leaf, {50, 200, 0}, kRoom));  // too far off
+    CHECK(!Beside(Leaf{}, {50, 60, 0}, kRoom));
+}
+
+namespace {
+
+float ShareThatPull(Choice c) {
+    int pulls = 0;
+    for (int i = 0; i < 4000; ++i) {
+        c.seed = MixSeed(77, static_cast<std::uint64_t>(i));
+        pulls += Pulls(c);
+    }
+    return pulls / 4000.0f;
+}
+
+}  // namespace
+
+TEST(door, the_practised_pull_more_often_and_nobody_always) {
+    for (const bool ajar : {true, false}) {
+        float last = 0;
+        for (int i = 0; i < 5; ++i) {
+            Choice c;
+            c.skill = static_cast<Skill>(i);
+            c.ajar = ajar;
+            const float share = ShareThatPull(c);
+            CHECK(share > last);
+            CHECK(share < 0.75f);
+            last = share;
+        }
+    }
+}
+
+TEST(door, a_door_held_shut_is_pulled_or_kicked_and_the_other_tried_next) {
+    int kicks = 0;
+    for (int i = 0; i < 4000; ++i) {
+        Blocked b;
+        b.skill = Skill::Trained;
+        b.canPull = b.canKick = true;
+        b.seed = MixSeed(5, static_cast<std::uint64_t>(i));
+        const Answer first = AnswerTo(b);
+        CHECK(first != Answer::Push);
+        kicks += first == Answer::Kick;
+        b.tries = 1;
+        CHECK(AnswerTo(b) != first);
+        CHECK(AnswerTo(b) != Answer::Push);
+        b.tries = 2;
+        CHECK(AnswerTo(b) == first);
+        const float seconds = AnswerSeconds(b.skill, b.seed);
+        CHECK(seconds > 0.4f && seconds < 1.2f);
+    }
+    CHECK(kicks > 1200 && kicks < 2400);  // both are seen
+}
+
+TEST(door, who_can_only_pull_or_only_kick_does_that) {
+    Blocked b;
+    CHECK(AnswerTo(b) == Answer::Push);
+    b.canPull = true;
+    CHECK(AnswerTo(b) == Answer::Pull);
+    b.tries = 1;
+    CHECK(AnswerTo(b) == Answer::Pull);
+    b.canPull = false;
+    b.canKick = true;
+    CHECK(AnswerTo(b) == Answer::Kick);
+}
+
+TEST(door, a_kicked_door_strikes_whoever_is_behind_it) {
+    const float radius = 34;
+    const Leaf flies = Reversed(Single({50, 60, 0}).front());  // the kicker on +y, so towards -y
+    float least = 100, most = 0;
+    for (int i = 0; i < 2000; ++i) {
+        // Leaning on it, at its middle.
+        const Blow blow = Struck(flies, {50, -35, 0}, radius, 90, MixSeed(9, static_cast<std::uint64_t>(i)));
+        CHECK(blow.hit);
+        CHECK(blow.shove > 0);
+        least = std::min(least, blow.seconds);
+        most = std::max(most, blow.seconds);
+    }
+    CHECK(least >= 0.4f && most <= 2.2f);
+    CHECK(most > least * 1.5f);  // not the same every time
+    // Harder at the free edge than by the hinge.
+    CHECK(Struck(flies, {95, -30, 0}, radius, 90, 3).seconds > Struck(flies, {20, -20, 0}, radius, 90, 3).seconds);
+    CHECK(!Struck(flies, {50, 60, 0}, radius, 90, 3).hit);    // the kicker's side
+    CHECK(!Struck(flies, {50, -200, 0}, radius, 90, 3).hit);  // out of its reach
+    CHECK(!Struck(flies, {220, -20, 0}, radius, 90, 3).hit);  // beside the doorway
+}
+
+TEST(door, a_one_way_frame_is_never_pulled) {
+    Choice c;
+    c.skill = Skill::Elite;
+    c.ajar = c.oneWay = true;
+    CHECK(ShareThatPull(c) == 0);
+}
+
+TEST(door, the_practised_push_when_a_friend_is_in_the_leafs_way) {
+    Choice alone, crowded;
+    crowded.crowded = true;
+    alone.ajar = crowded.ajar = true;
+    alone.skill = crowded.skill = Skill::Elite;
+    CHECK(ShareThatPull(crowded) < 0.05f);
+    alone.skill = crowded.skill = Skill::Untrained;
+    CHECK(ShareThatPull(crowded) > ShareThatPull(alone) * 0.7f);
 }
 
 TEST(door, a_boxed_in_player_leaves_the_door_room_to_swing) {

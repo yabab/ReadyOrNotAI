@@ -376,18 +376,6 @@ int LockedExit(SDK::UWorld* world, const Agent& agent, int room) {
     return best < 0 ? -1 : ways[static_cast<std::size_t>(best)];
 }
 
-// The kick a protester has: the game's own, and empty-handed. Its kick activity, which the
-// suspects use, plays nothing for a civilian.
-SDK::UAnimMontage* KickMontage() {
-    static constexpr const wchar_t* kPath =
-        L"/ReadyOrNotDLC4/Animation/TP/WorldActions/Protest/montages/tp_protester_kick_01_Montage."
-        L"tp_protester_kick_01_Montage";
-    const auto soft = SDK::UKismetSystemLibrary::MakeSoftObjectPath(SDK::FString(kPath));
-    SDK::UObject* asset = SDK::UKismetSystemLibrary::LoadAsset_Blocking(
-        SDK::UKismetSystemLibrary::Conv_SoftObjPathToSoftObjRef(soft));
-    return game::IsA(asset, SDK::UAnimMontage::StaticClass()) ? static_cast<SDK::UAnimMontage*>(asset) : nullptr;
-}
-
 // Stops a kick half way, and nothing else the game may have put on them since.
 void StopKick(const Agent& agent) {
     SDK::UAnimMontage* playing = agent.actor->GetCurrentMontage();
@@ -496,7 +484,7 @@ void BreakOut(SDK::UWorld* world, Agent& agent, double now) {
     }
     if (now - s.exitAt < (s.kicks ? s.kickSeconds : kTurnSeconds)) return;
     if (s.kicks >= kKicks) return EndExit(agent);  // it will not give; they may try again later
-    SDK::UAnimMontage* kick = KickMontage();
+    SDK::UAnimMontage* kick = activities::KickMontage();
     s.kickSeconds = kick ? agent.actor->PlayAnimMontage(kick, 1.0f, SDK::FName{}) : 0.0;
     if (s.kickSeconds <= 0) {
         Log("civilian %s: the kick animation would not play", game::Name(agent.actor).c_str());

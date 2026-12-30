@@ -160,6 +160,9 @@ Regroup do share; they are left alone.
 | Professional+, contact older than 5 s | **Peek**, then open |
 | otherwise | **Open** (stock path following) |
 
+* A Peek or an Open is a push away from them or, by a chance that goes by skill, a pull towards
+  them. A door somebody holds shut is pulled or kicked. Both are in
+  [design-doors.md](design-doors.md), "AI".
 * A breaching tool or launcher, if carried (none in the game's data), ranks before Kick.
 * Entry follows the kick or the bang at once (within 0.3 s of detonation): the surprise is spent
   after a few seconds, for them as for the player.

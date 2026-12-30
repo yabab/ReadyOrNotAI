@@ -11,6 +11,9 @@
 #include "agents.h"
 #include "config.h"
 #include "cover.h"
+#include "doorforce.h"
+#include "doorpull.h"
+#include "doors.h"
 #include "fire.h"
 #include "game.h"
 #include "log.h"
@@ -763,6 +766,7 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
     s.task = Task::Door;
     s.stageAt = now;
     s.doorTries = 0;
+    s.pulled = false;
     s.banged = false;
     ++g_tally.doors;
     Note(agent, "at a door: %s", neoai::EntryName(entry));
@@ -775,7 +779,9 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             parts::At("peeking at a door");
             ++g_tally.peek;
             s.doorStage = DoorStage::Peek;
-            door->PeekDoor(agent.actor, 25.0f, true);
+            s.pulled = doorpull::Wanted(roster, agent, door, true, now) && doorpull::Begin(agent, door, doorpull::Kind::Ajar);
+            if (s.pulled) Note(agent, "pulls it ajar");
+            else door->PeekDoor(agent.actor, 25.0f, true);
             return;
         case neoai::Entry::Kick:
             parts::At("kicking a door");
@@ -823,7 +829,10 @@ void ChooseEntry(SDK::UWorld* world, Roster& roster, Agent& agent, SDK::ADoor* d
             parts::At("opening a door");
             ++g_tally.open;
             s.doorStage = DoorStage::Act;
-            door->OpenDoor(agent.actor, false, true, false);
+            s.pulled = attacking && doorpull::Wanted(roster, agent, door, false, now) &&
+                       doorpull::Begin(agent, door, doorpull::Kind::Open);
+            if (s.pulled) Note(agent, "pulls it open");
+            else door->OpenDoor(agent.actor, false, true, false);
             return;
     }
 }
@@ -848,6 +857,7 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
                 if (walked == Walked::Going) return;
                 StopWalk(agent);
             }
+            if (doorforce::Busy(door)) return;  // held shut, and they are seeing to it
             if (Passable(door)) return Onward(world, agent, now);
             if (Claimed(roster, agent, step.way)) {
                 // Someone is on it: stand back and go in behind them.
@@ -873,8 +883,13 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
             return;
         case DoorStage::Peek:
             parts::At("opening a peeked door");
-            if (now - s.stageAt < kPeekSeconds) return;
-            door->OpenDoor(agent.actor, false, true, false);
+            if (now - s.stageAt < kPeekSeconds || doorpull::Busy(door) || doorforce::Busy(door)) return;
+            // Standing ajar towards them it comes the rest of the way. Otherwise, a pull that did
+            // not come off among it, they open it as ever.
+            s.pulled = s.pulled && doors::PulledAjar(door) && doorpull::Begin(agent, door, doorpull::Kind::Open);
+            if (!s.pulled) {
+                door->OpenDoor(agent.actor, false, true, false);
+            }
             s.doorStage = DoorStage::Act;
             s.stageAt = now;
             return;
@@ -886,6 +901,16 @@ void DriveDoor(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         case DoorStage::Act: break;
     }
     parts::At("going through an opened door");
+    // Not into the leaf as it comes, nor while they are getting the better of who holds it shut.
+    if (doorpull::Busy(door) || doorforce::Busy(door)) return;
+    if (s.pulled && !Passable(door)) {
+        // It had no room to come, or not enough: pushed after all.
+        Note(agent, "cannot pull it; pushes");
+        s.pulled = false;
+        s.stageAt = now;
+        door->OpenDoor(agent.actor, false, true, false);
+        return;
+    }
 
     // In after the kick or the door swinging, at once.
     if (Passable(door)) return Onward(world, agent, now);

@@ -23,6 +23,7 @@
 #include "cover.h"
 #include "crouch.h"
 #include "director.h"
+#include "doorpull.h"
 #include "doors.h"
 #include "fire.h"
 #include "game.h"
@@ -1531,6 +1532,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     else if (*b->action == "netlock") b->door->Multicast_SetLocked(true);
                     else if (*b->action == "unlock") b->door->SetLocked(false);
                     else if (*b->action == "open") b->door->OpenDoor(b->by, true, false, false);
+                    else if (*b->action == "push") b->door->OpenDoor(b->by, false, true, false);  // as an AI does
                     else if (*b->action == "close") b->door->CloseDoor(b->by, true, false);
                     else if (*b->action == "kick") b->door->KickDoor(b->by, false, true);
                     else if (*b->action == "ram") b->door->RamDoor(b->by, true);
@@ -1717,6 +1719,27 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                   static_cast<int>(who->place.phase), aware,
                   game::IsAlive(held) ? game::ClassName(held).c_str() : "-", said.c_str(),
                   game::Time(world) - who->decisionAt, bodyOff, viewOff);
+        }
+    } else if (c.verb == "pull") {
+        // An AI pulls a door, ajar=1 or open. ask=N: only how often of N times they would choose to,
+        // for a peek and for going in, as they are.
+        Agent* who = Named(roster, c.Text("who", ""));
+        const int asks = static_cast<int>(std::clamp(c.Number("ask", 0), 0.0f, 5000.0f));
+        SDK::ADoor* door = nullptr;
+        for (SDK::ADoor* one : Doors(world)) {
+            if (one->Index == static_cast<int>(c.Number("id", -1))) door = one;
+        }
+        if (!who || !who->ai || !door) Reply(c, "fail", "no such door or AI");
+        else if (asks > 0) {
+            int ajar = 0, open = 0;
+            for (int i = 0; i < asks; ++i) {
+                ajar += doorpull::Wanted(roster, *who, door, true, i);
+                open += doorpull::Wanted(roster, *who, door, false, i);
+            }
+            Reply(c, "ok", "ajar=%d open=%d of=%d", ajar, open, asks);
+        } else {
+            const bool begun = doorpull::Begin(*who, door, c.Number("ajar", 0) > 0 ? doorpull::Kind::Ajar : doorpull::Kind::Open);
+            Reply(c, begun ? "ok" : "fail", "begun=%d", static_cast<int>(begun));
         }
     } else if (c.verb == "doorinfo" || c.verb == "lookat") {
         // The door pull (doors.h): what the prompt and the door are doing; or turns the player

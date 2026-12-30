@@ -69,8 +69,39 @@ about half are lockable.
 
 ## AI
 
-A pulled door is in the state a door is in when someone on the far side opened it, which the AI
-handle as they always have: nothing of theirs is changed. NeoAI's own door handling reads the
-doorway, not which way the leaf went. The check has seen a path found through a pulled door, an
-officer walking through it and closing it, and a door pulled into an officer springing shut as
-the game does.
+`[Features] AiDoorPull=0` turns the first two of these off, `BlockedDoors=0` the third and
+`KickStun=0` the fourth.
+
+**Officers, told to.** The menu of a door has one more line at its end, **Pull Door...**, with
+**Pull Door Ajar** and **Pull Door Open** behind it, for the team and for one officer alike. The
+game's own lines keep their keys. The order is the game's own Open Door in other words: who goes,
+how they get there, queueing and the refusals are the game's, and only as their hand reaches the
+door is it pulled and not pushed. Open Door pushes it, as before. A door they have pulled ajar can be
+pulled the rest of the way by them or by your hold of the use key.
+
+**Suspects, as they see fit.** Where a suspect pushes at an enemy through a door ("Doors and entry" in
+[design-tactics.md](design-tactics.md)), a peek is pulled ajar and an opening pulled open by a
+chance that goes by skill (`pull_ajar`, `pull_open` under `[tactics]`); otherwise they push it as
+before, and at no skill does either way go. The practised look first whether a friend stands where
+the leaf will come (`pull_look`). A door that will not come after all is pushed.
+
+**The way the leaf comes.** Those of the puller's side who stand in it step out of it first, facing
+as they were, for 1.2 s at most; you are never moved. It then opens as far as leaves everybody on
+that side clear, and with no room at all it stays shut.
+
+**Held shut.** The game shuts a door again that meets somebody as it opens, and lets whoever leans
+on one that is ajar push it back. An AI whose push is stopped so by somebody on the far side takes
+a moment (`blocked_seconds`) and then pulls it or kicks it (`kick_blocked`, by skill); if that does
+not do it, the other. They kick only if their kind may (`[Breach]`; officers always may) and never
+into one of their own. This goes for officers in the middle of the game's breach too. You have the
+same two at hand: the hold, and the game's kick.
+
+**Kicked open.** The game means a kicked door to hurt whoever it hits, but passes over your officers
+and anyone who was touching the door already, which is whoever holds it shut. With NeoAI it hits
+everybody its leaf reaches on the far side, suspects, civilians, officers and you: the game's stun for
+a door, for 0.5 to 2.2 s (`kick_stun_low`, `kick_stun_high`; less near the hinge), and a shove away
+from it (`kick_shove`). Your own kick does the same. With a ballistic shield in your hands you are
+only shoved: the game lets nothing but gas stun you behind one.
+
+A pulled door is otherwise in the state a door is in when someone on the far side opened it, which
+the AI handle as they always have.

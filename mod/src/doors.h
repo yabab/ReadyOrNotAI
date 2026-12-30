@@ -31,6 +31,11 @@ void Fill();
 // does the press when the key comes up, or the pull when it has been down long enough.
 bool Deferred(void* useable, SDK::AActor* who, SDK::UObject* component, bool changing);
 
+// A pull peek has left the leaf ajar at this angle, and whether one still stands so: the player's
+// hold there pulls it the rest of the way.
+void KeepAjar(SDK::ADoor* door, float angle);
+bool PulledAjar(const SDK::ADoor* door);
+
 // For the test stage: where a door's spot is, and what the prompt and the door are doing.
 bool SpotAt(SDK::ADoor* door, const std::string& part, neoai::Vec3& at);  // open, peek or both
 std::string Status(SDK::UWorld* world, SDK::ADoor* door, bool changing);

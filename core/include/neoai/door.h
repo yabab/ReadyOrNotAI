@@ -5,6 +5,7 @@
 // degrees and seconds; only the level plane counts.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "neoai/core.h"
@@ -77,5 +78,51 @@ Vec3 StepClear(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, f
 
 // The widest the leaves can open, up to `degrees`, and keep `room` cm from `at`.
 float RoomToSwing(const std::vector<Leaf>& leaves, const Vec3& at, float degrees, float room);
+
+// Whether `at` is on the side the leaf comes to, and near enough to be hit by it.
+bool Beside(const Leaf& leaf, const Vec3& at, float room);
+
+// ---- The AI --------------------------------------------------------------------------------
+
+// What one of them at a shut door goes by in choosing which way it goes. Pulled, the leaf does
+// not swing into the room ahead of them and they stay out of the doorway while it moves.
+struct Choice {
+    Skill skill = Skill::Amateur;
+    bool ajar = false;     // to look first, not to go in
+    bool oneWay = false;   // the frame lets it swing one way only
+    bool crowded = false;  // someone of theirs stands where the leaf would come
+    std::uint64_t seed = 0;
+};
+// Whether they pull it. The unpractised seldom think of it, and do not look who is in the way.
+bool Pulls(const Choice& choice);
+
+// ---- Somebody against the door --------------------------------------------------------------
+
+// A door pushed at somebody on the far side springs shut, or is pushed back. What whoever was
+// opening it does then.
+enum class Answer { Push, Pull, Kick };
+struct Blocked {
+    Skill skill = Skill::Amateur;
+    bool canPull = false;
+    bool canKick = false;
+    int tries = 0;  // answers already given that did not open it
+    std::uint64_t seed = 0;
+};
+// Pull or kick, a draw by skill; the other of the two when the last did not do it. Pushing again
+// is for who can do neither.
+Answer AnswerTo(const Blocked& blocked);
+// How long it takes them to set about it, s.
+float AnswerSeconds(Skill skill, std::uint64_t seed);
+
+// What a leaf kicked open does to somebody standing at `at` with this `radius`; `leaf.toward` is
+// the way it flies. Hardest at its free edge, and never twice the same.
+struct Blow {
+    bool hit = false;
+    float seconds = 0;  // they are stunned
+    float shove = 0;    // cm/s, the way it flies
+};
+Blow Struck(const Leaf& leaf, const Vec3& at, float radius, float degrees, std::uint64_t seed);
+// The leaf coming the other way.
+Leaf Reversed(Leaf leaf);
 
 }  // namespace neoai::door
