@@ -29,6 +29,10 @@ NEW IN 1.3.0
   Fixed: stuns did little to make anybody give up. Flashbangs, 9-bangs, stingers, CS gas, tasers
   and pepper spray now break most suspects and civilians, but never all of them. Beanbags and
   pepperballs help too, though less. Gas does nothing to somebody with a gas mask on.
+  Flash, stinger and CS gas rounds from a grenade launcher frighten people as the grenades do.
+  They only stunned before.
+  Civilians run out of CS gas, as suspects do. They used to stand in it.
+  9-bangs stun your officers too, unless they wear anti-flash goggles.
   Coming out of a stun they need a moment to find their feet before they aim, shoot or run, and
   so do your officers. That is your time to get a gun on them and yell.
   C2 on a door shakes whoever is near it, so that they give up more easily.
@@ -36,8 +40,8 @@ NEW IN 1.3.0
   but the scare that makes people give up went to the wrong place on the map.
   Fixed: firing put your free lean back upright.
   NeoAI.ini has new settings: VipHunt, EscortSpeed, the sections [hunt] and [stun], and more in
-  [factions], [resolve], [surrender], [stress] and [roe]. A file you kept from 1.2.5 still works,
-  but set escort_factor in it to 1, or the AI still slow down when they escort.
+  [factions], [resolve], [surrender], [stress], [civilians] and [roe]. A file you kept from 1.2.5
+  still works, but set escort_factor in it to 1, or the AI still slow down when they escort.
 
 NEW IN 1.2.5
   Fixed: officers never switched on their infrared lasers with yours, or lit up the visible one
