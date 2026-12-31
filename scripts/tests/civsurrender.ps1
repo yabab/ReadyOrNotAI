@@ -6,9 +6,8 @@
 #   yell   you yell: they come round to you first, within 3 s, and not one gives up at once;
 #          compliers all, so that most do in the end.
 # Whether they were facing you is measured from where their body points, not from what NeoAI thinks.
-# A case that cannot be staged says why. Exit 1 on any failure. Two minutes once the game is up (an
-# estimate).
-param([string]$Map = 'RoN_Valley_BarricadedSuspects_Core', [int]$Civilians = 8)
+# A case that cannot be staged says why. Exit 1 on any failure. About three minutes.
+param([string]$Map = 'RoN_Valley_BarricadedSuspects_Core', [int]$Civilians = 10)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')   # Stage, Fields, Point, Get-Lines and the like
@@ -32,27 +31,29 @@ function Get-Turned($Who) {
     if ($off -gt 180) { 360 - $off } else { $off }
 }
 function Get-Apart($Who) { Gap (Point (Fields "status who=$Who").pos) (Point (Fields 'status who=player').pos) }
-# Behind them, your gun on their back. Why not, or nothing when it is done.
+# Behind them, your gun on their back. 'unseen'; 'seen' when they know you are there and keep coming
+# round (they have just been turned away again, so that a yell can follow at once); or why not.
 function Set-Behind($Who, [int]$Seed) {
     [void](Stage 'release')
     $placed = Stage "place shooter=player target=$Who dist=400 covermin=0.95 seed=$Seed" 60
     if (-not $placed.Ok) { return "no room: $($placed.Message)" }
     [void](Stage 'release')
-    # Your gun off them meanwhile. They have seen you by now and will keep looking: what they know is
-    # wiped, and they are turned, until they stay turned.
+    # Your gun off them meanwhile, and what they know wiped until they stay turned.
     [void](Stage "face who=player at=$Who turn=180")
-    foreach ($try in 1..8) {
+    $stayed = $false
+    foreach ($try in 1..3) {
         [void](Stage "civ who=$Who temper=complier reset=1")
         [void](Stage "face who=$Who at=player turn=180")
         Start-Sleep -Milliseconds 700
-        if ((Get-Turned $Who) -gt 120) {
-            $apart = Get-Apart $Who
-            if ($apart -gt 700) { return ('they walked off, {0:0} cm' -f $apart) }
-            [void](Stage "face who=player at=$Who")
-            return $null
-        }
+        if ((Get-Turned $Who) -gt 120) { $stayed = $true; break }
     }
-    return ('they would not stay turned ({0:0} degrees off)' -f (Get-Turned $Who))
+    $apart = Get-Apart $Who
+    if ($apart -gt 700) { return ('they walked off, {0:0} cm' -f $apart) }
+    [void](Stage "face who=player at=$Who")
+    if ($stayed) { return 'unseen' }
+    [void](Stage "civ who=$Who temper=complier reset=1")
+    [void](Stage "face who=$Who at=player turn=180")
+    return 'seen'
 }
 
 $out = Join-Path $repo ('out\tests\civsurrender-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -81,28 +82,32 @@ try {
     else { Assert-That $false 'nerve: you could not be put out of their sight' }
 
     # ---- back and yell
-    $staged = 0; $gave = 0; $k = 0
+    $staged = 0; $heard = 0; $gave = 0; $k = 0
     foreach ($who in $people | Select-Object -First $Civilians) {
         $k++
         if (Test-GivenUp $who) { continue }
-        $why = Set-Behind $who (70 + $k)
-        if ($why) { Write-Host "skip civilian ${who}: $why"; continue }
-        $staged++
-        Write-Host ('     civilian {0}: you {1:0} cm behind them' -f $who, (Get-Apart $who))
-        $unseen = $false; $noticed = $false
-        $until = (Get-Date).AddSeconds(3)
-        while ((Get-Date) -lt $until) {
-            if ((Get-Turned $who) -lt 90) { $noticed = $true; break }
-            if (Test-GivenUp $who) { $unseen = $true; break }
+        $how = Set-Behind $who (70 + $k)
+        if ($how -notin 'seen', 'unseen') { Write-Host "skip civilian ${who}: $how"; continue }
+        if ($how -eq 'unseen') {
+            $staged++
+            Write-Host ('     civilian {0}: you {1:0} cm behind them' -f $who, (Get-Apart $who))
+            $unseen = $false; $noticed = $false
+            $until = (Get-Date).AddSeconds(3)
+            while ((Get-Date) -lt $until) {
+                if ((Get-Turned $who) -lt 90) { $noticed = $true; break }
+                if (Test-GivenUp $who) { $unseen = $true; break }
+            }
+            Assert-That (-not $unseen) "back: civilian $who does not give up to a gun they have not seen$(if ($noticed) { ' (they turned round)' })"
+            if ($unseen) { continue }
         }
-        Assert-That (-not $unseen) "back: civilian $who does not give up to a gun they have not seen$(if ($noticed) { ' (they turned round)' })"
-        if ($unseen) { continue }
+        else { Write-Host "     civilian ${who}: they know you are there; turned away, and yelled at straight away" }
 
         $name = Get-Name $who
         $from = Get-LogMark
         $least = Get-Turned $who; $began = $least; $done = $false
         $round = -1.0   # seconds of the game's from the first yell until they were round
         $start = [double](Fields 'clock').time
+        $carried = $false
         foreach ($yell in 1..3) {
             [void](Stage 'yell who=player')
             $until = (Get-Date).AddSeconds(4.5)
@@ -113,8 +118,12 @@ try {
                 if ($round -lt 0 -and $least -le 45) { $round = [double](Fields 'clock').time - $start }
                 if ($done) { break }
             }
-            if ($done) { break }
+            # The game takes a yell only to those it has a clear line to from the one yelling.
+            $carried = @(Get-Lines $from ('OnOfficerShouted on ' + [regex]::Escape($name) + '$')).Count -gt 0
+            if ($done -or -not $carried) { break }
         }
+        if (-not $carried -and -not $done) { Write-Host "skip civilian ${who}: the game did not take the yell to them"; continue }
+        $heard++
         # Theirs only: others near by hear the yell too.
         $draws = @(Get-Lines $from ('DRAW civilian ' + [regex]::Escape($name) + ' '))
         $draws | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
@@ -125,8 +134,9 @@ try {
         Assert-That ($soon -eq 0) "yell: civilian $who takes a moment over it"
         if ($done) { $gave++ }
     }
-    Assert-That ($staged -ge 2) "civilians staged ($staged)"
-    Assert-That ($gave * 2 -ge $staged) "yell: most compliers give up within three yells ($gave of $staged)"
+    Assert-That ($staged -ge 2) "back: civilians staged ($staged)"
+    Assert-That ($heard -ge 4) "yell: civilians it reached ($heard)"
+    Assert-That ($gave * 2 -ge $heard) "yell: most compliers give up within three yells ($gave of $heard)"
 }
 finally {
     try { [void](Save-SessionLog $out) } catch { Write-Host "no log saved: $_" }
