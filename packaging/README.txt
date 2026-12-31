@@ -4,6 +4,20 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.4
+  Civilians no longer give up the moment you turn up, or to somebody they never saw. Yelled at,
+  they turn to you, take a moment and make up their mind.
+  Those who will not give up hesitate, argue, back away or run for it. Tell them again.
+  Coming from behind, bringing more officers and using less-lethal help with suspects and
+  civilians alike. With civilians so do a gun on them and standing close. Nothing is certain.
+  A suspect who will not give up may go for a civilian nearby and take them hostage. An officer
+  within 5 m of a civilian keeps them safe from that.
+  Suspects who back off and lose you may lie in wait for whoever follows.
+  Suspects who pass for civilians have a gun out of sight, and may draw it on you. They used to
+  give up more easily than anybody.
+  NeoAI.ini has new settings, and some old names now mean something else: use the new file and
+  make your changes in it.
+
 NEW IN 1.2.3
   Fixed: your view sank and shook while you kept holding left or right at the end of a free
   lean. It is a bug of the game's own: PlayerLeanFix=0 puts it back.

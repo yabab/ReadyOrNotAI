@@ -292,7 +292,8 @@ From the game's code alone; none of it has been seen in play.
 
 ## 9. Civilians
 
-Built 2026-12-30, checked in game by `civsurrender.ps1`, not yet played. The rules are in `core/src/civilian.cpp` (`Answers`,
+Built 2026-12-30 and 31, checked in game by `civsurrender.ps1` and `refusals.ps1`, played 2026-12-31
+("feels a lot better"). The rules are in `core/src/civilian.cpp` (`Answers`,
 `GiveUpChance`), the game's side in `mod/src/civilian.cpp` (`MakeUpMind`), the numbers under
 `[surrender]`.
 
