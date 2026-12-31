@@ -1,7 +1,10 @@
 # Features
 
+1. Seeker gameplay loop when extracing VIP's (The Fifth Gate maps and any map including VIP's)
+2. 'On Call' game mode: a roguelike experience where levels and equipment are randomly generated.
+
+# Wishful Thinking
+
 1. The AI needs to be able to communicate with each other
-2. Picking up guns from the ground
-3. Seeker gameplay loop when extracing VIP's (The Fifth Gate maps and any map including VIP's)
-4. 'On Call' game mode: a roguelike experience where levels and equipment are randomly generated.
-5. Enemy squads: a squad that behaves like the SWAT squad, one leader and 4 members split across two teams.
+2. Enemy squads: a squad that behaves like the SWAT squad, one leader and 4 members split across two teams.
+3. Picking up guns from the ground
