@@ -82,7 +82,10 @@ once cover takes more than 10 % of the capacity. Thin walls and doors are lethal
 4. If **P7** shows no round is fired: call `TryFireWeapon(activity, nullptr, false)` once per round
    from `DueRounds` after step 1.
 
-Stock `AIAction_FireAtDoor` stays as it is.
+Stock `AIAction_FireAtDoor` stays as it is. Stock "Fire Randomly" does not: the game's active shooters
+fire at a random point within 5 m of them every few seconds while they know of nobody, which puts
+rounds into the floor and walls and wakes the whole house. `director::ActionWanted` refuses it
+(`[Features] AimlessFire=0`; 1 gives it back). They shoot at people as before.
 
 ### When it is weighed
 Every half second while the contact is fresh, wherever they are. Somebody who has just lost their

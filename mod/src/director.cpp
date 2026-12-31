@@ -93,6 +93,7 @@ double g_nextSurvey = 0, g_nextSummary = 0;
 ULONGLONG g_nextPoll = 0;
 size_t g_announced = 0;
 int g_shotsAllowed = 0, g_shotsHeld = 0;
+std::set<neoai::ActorId> g_aimless;  // kept from firing at nothing, this level
 
 void Keys() {
     static bool overlayDown = false, masterDown = false;
@@ -178,6 +179,7 @@ void EnterWorld(const SDK::UWorld* world) {
     targeting::Reset();  // nothing of the old level's to give back
     g_acting = false;
     g_breaches = g_screams = g_noises = 0;
+    g_aimless.clear();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -1012,6 +1014,25 @@ bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& act
     return self && !resolve::ActionWanted(*self, action, game::Time(world));
 }
 
+// "Fire Randomly" of the game's active shooters: until they are on their guard, a burst at a
+// random point within 5 m of them every few seconds, which is a wall or the floor. To whoever is
+// outside it looks as if they shot at the footsteps (docs/stock-ai/tactics.md).
+bool Aimless(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (!g_change || Cfg().aimlessFire || !controller || action.ActionType != SDK::EAIAction::Custom) return false;
+    const SDK::UClass* type = action.CustomActionClass;
+    if (!type || !neoai::names::Has(game::Name(type), "FireRandomly")) return false;
+    SDK::UWorld* world = Live();
+    if (!world) return false;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self) return false;
+    if (g_aimless.insert(self->id).second) {
+        Log("aimless: %s (%s) would fire at random round them, knowing of nobody: kept from it",
+            game::Name(self->actor).c_str(), self->archetype.c_str());
+    }
+    return true;
+}
+
 }  // namespace
 
 bool HoldsLean(const SDK::UObject* character) {
@@ -1043,7 +1064,7 @@ bool FoundOut(const SDK::UObject* character) {
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (Cfg().trace && controller) TraceAction(controller, action);
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
-    if (StandsAgainst(controller, action)) return false;
+    if (StandsAgainst(controller, action) || Aimless(controller, action)) return false;
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
     const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;

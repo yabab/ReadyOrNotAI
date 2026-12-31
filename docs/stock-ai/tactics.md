@@ -11,6 +11,7 @@ game. Marks: **(C)** read from code, **(D)** read from extracted assets or confi
 |---|---|---|
 | Kick a door to reach a target | `Suspect_Tactical` only | action "Kick Door" = `AIAction_KickDoorToTarget` |
 | Walk up to a door, open it, look (calm) | `Suspect_ActiveShooter`, `_RoamingShooter`, `_Disguised` (unalerted) | `AIAction_CheckDoors`, gate: random |
+| Fire at nothing, knowing of nobody (calm) | `Suspect_ActiveShooter` | `AIAction_FireRandomly` |
 | Fire at a door just kicked | Common, Tactical, Professional, Terrorist, Sentry, ActiveShooter, RoamingShooter, Irrational, Twitchy, Gerard | `AIAction_FireAtDoor` |
 | Breach and clear (with flashbang) | squad actions on `Suspect_Tactical`, `_Terrorist` (follower only) | needs squad rules `MLO_SquadRules` (**P1**) |
 | Carry grenades | rows `sp_m_mlo`, `sp_m_mlo_guard` (Tower) | 3 x `Grenade_Flashbang_V2` per loadout. No other suspect row. |
@@ -189,14 +190,29 @@ and whether its hits carry physical materials is **I** (**P2**). The mod's curre
 Visibility, which is not what stops bullets.
 
 ### How stock AI shoots at what it cannot see
+* `AIAction_FireRandomly` ("Fire Randomly"), in the **unalerted** list of `Suspect_ActiveShooter` only, with
+  the highest weight there (4) and a cooldown of 5 s: `ScriptedFireAtLocation(own location +
+  RandomUnitVector x (1, 1, 0) x 500, 1 to 2 s, penalty 5, infinite ammunition)`. That is a random point up to
+  5 m off at hip height, so walls, furniture and the floor. **C**
+  Its gates: `AG_TimeSinceGameStart` with no time set (always open, **I**) and `AG_CMB_ActiveShooter`
+  (`4F602E0`), which is open in every ordinary mission (mission builder byte `+0x231` is 0) and in a custom
+  one only when it forces an active shooter. **C**
+  It needs no noise and no enemy, and ends once they are alerted. So it is heard while the team is still
+  outside, and looks like an answer to their steps. **I**
+  Seen in a test log on Pier: the action begins at 71.02 s and the round hits a mesh 187 cm away at 71.64 s,
+  with nobody sensed. In play on Throttle the first rounds of three starts out of five came from such a suspect
+  with no contact at all, 19 to 36 s after loading; that it was this action is by elimination (**I**). Everyone
+  else then hears gunfire. The archetype is in the tables of Throttle, 4U Gas, Hospital, Campus, Fast Food
+  and Pier.
+  NeoAI refuses it in the gate hook (`[Features] AimlessFire=0`).
 * `AIAction_FireAtDoor` (D): after **hearing** a kick (`LastHeardDoorKick`), 1 to 2 s later
   (`TimeToFireAtDoorAfterKick`), if it can see a point 50 cm on its side of the door, it fires at
   the door for 1 to 10 s. This is the through-cover fire seen in the stock game.
 * `UBaseCombatActivity::ScriptedFireAtLocation(Location, Time, bOverride, AccuracyPenalty,
   bInfiniteAmmo)` `4793970` -> `4D1B930` (reflected) stores the point; `ComputeAimAndTrace` aims
   there; `ScriptedFireAtActor`, `StopScriptedFire`. NeoAI's `TryFireWeapon` hook leaves calls with
-  no target alone, so these are stock aim today. That it fires with no target in the combat tick
-  (`4CFB010`) for a location is **I** from the stock action using it (**P7**).
+  no target alone, so these are stock aim today. The combat activity's tick (`4D154D0`) does fire with no
+  target for a location (`4D02610(activity, null, infinite)`): **C**, and seen in the log above (**P7**).
 * `AP_SuppressingFire` fires only while the last-seen spot is visible.
 
 ## 6. Moving, advancing, grouping

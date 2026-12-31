@@ -167,6 +167,9 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   stop for it. Officers do it too (`[Officers] CoverFire`): standing still, at a suspect they had
   just seen and were allowed to shoot, with nobody near the line. The log's `through cover` line
   counts the strings, the rounds, and why any never fired.
+* **Firing at nothing** (`AimlessFire`). One kind of suspect, the game's active shooter (Throttle, 4U Gas,
+  Hospital, Campus, Fast Food, Pier), used to fire at the walls and floor round them before
+  they knew of anybody. Now they do not. The log gets an `aimless:` line for each one kept from it.
 * **A suspect who comes at you or an officer with a gun up** is a threat to the officers who see
   it, whether or not they have fired or the gun is on anyone yet. Not one who walks past, backs
   off, or has the gun down. To try: stand where a suspect must come round to you, officers beside

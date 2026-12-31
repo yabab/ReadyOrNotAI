@@ -79,6 +79,7 @@ struct Config {
     bool playerLeanFix = true;  // no shaking at the end of a free lean, and no casing cuts one short
     // Suspect tactics (docs/design-tactics.md); all three need Senses.
     bool coverFire = true;        // fire through cover at where they sensed someone
+    bool aimlessFire = false;     // active shooters fire at random round them, knowing of nobody (stock)
     bool tactics = true;          // push, hold, give ground, take doors, stay together
     bool throwables = true;       // grenades and launchers a suspect carries, used by choice
     // Wounds (docs/design.md, "Wounds"): these change your own rounds too.
