@@ -11,6 +11,7 @@ struct Subject {
     bool suspect = false;         // else a civilian
     bool givenUp = false;         // surrendered, or being arrested
     bool down = false;            // dead, unconscious or incapacitated
+    bool floored = false;         // playing dead, getting up from it, or found out and not yet asked
     bool stunned = false;         // still in a flashbang, gas, sting or taser
     bool armed = false;           // a gun or blade in hand
     bool gunOnSomeone = false;    // their gun is trained on an officer or a civilian
@@ -33,11 +34,16 @@ struct Ruling {
 // and at more than a shuffle. On the level: stairs between them do not matter.
 bool ComingAt(const Vec3& from, const Vec3& velocity, const Vec3& to);
 
-// Deadly force: at a suspect who is a threat now, and never where the score forbids it.
+// For one who got up from playing dead `sinceUp` s ago and last fired `sinceShot` s ago: what they did
+// before is over with. It takes something new, or they would be shot for standing up.
+void StartAfresh(Subject& subject, float sinceUp, float sinceShot);
+
+// Deadly force: at a suspect who is a threat now, and never where the score forbids it, nor at one on the
+// floor or getting up, who has not had the chance to give up.
 Ruling LethalForce(const Subject& subject);
 
 // Taser, beanbag, pepperball: at one who is a threat, at a suspect who has had time to comply
-// and has not, or at whom the player ordered.
+// and has not, or at whom the player ordered, on the floor or not.
 Ruling LessLethalForce(const Subject& subject, bool ordered);
 
 }  // namespace neoai

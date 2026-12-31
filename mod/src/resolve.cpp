@@ -58,6 +58,7 @@ constexpr float kHoldHostage = 30.0f;   // s they hold one before they let go, a
 constexpr double kLurkWithin = 20.0;    // s to get out of sight in, or they will not lie in wait
 constexpr double kLostFor = 1.0;        // s without an officer in view, and they are out of sight
 constexpr double kCaughtLook = 0.7;     // s, once up, for whoever found them out to have a gun on them
+constexpr double kCaughtFor = 10.0;     // s they are spared for being found out, should nothing come of it
 
 // bool UBaseCombatActivity::..(bool silent, bool force): has them play dead, unless something else about
 // them or the time since the last who did speaks against it. The game's own ways to it are as good as shut
@@ -972,6 +973,16 @@ bool Standing(const Agent& agent, double now) {
     return agent.stand.what != Defiance::Yield && now < agent.stand.until;
 }
 
+bool Floored(const Agent& agent, double now) {
+    return agent.feigning || agent.rising || (agent.stand.caughtAt >= 0 && now - agent.stand.caughtAt < kCaughtFor);
+}
+
+bool GivingUp(const Agent& agent, double now) {
+    const State& s = agent.stand;
+    return s.stoodUpAt >= 0 && s.gaveUpAt >= s.stoodUpAt && agent.surrenderLatched && !agent.compliant && !s.complied &&
+           now - s.gaveUpAt <= kInsistFor;
+}
+
 bool Shamming(const Agent& agent) {
     return agent.stand.shamming;
 }
@@ -1059,6 +1070,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             LetGo(*agent);
             if (agent->feigning != s.lying) {
                 s.lying = agent->feigning;
+                if (!s.lying) s.stoodUpAt = now;
                 Log("%s %s", game::Name(agent->actor).c_str(),
                     s.lying            ? "lies there, playing dead"
                     : agent->down      ? "was playing dead, and is down now"

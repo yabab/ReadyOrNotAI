@@ -463,7 +463,19 @@ they are free.
 
 Getting up is an animation, and during it they can neither act nor give up. The game holds its own AI
 back for that long; NeoAI now does as well (`Agent::rising`), whether they were found out or not, so nobody
-shoots from the floor. Officers take them for a threat from the moment they move.
+shoots from the floor. Officers take them for a threat from the moment they move, and watch them.
+
+**No executions.** Being found out used to be a surrender there and then. Now there is a while in which somebody
+has not had the chance to, and officers may use deadly force on anyone armed who has ever fired. So (`roe.h`):
+
+* no officer opens on them on the floor, while they get up, or before they have made up their mind;
+* nor on one of them who is giving up and whom the game has not got round to yet: it takes no surrender while
+  the get-up animation plays or from somebody stunned, and NeoAI asks again every half second. Only of them:
+  of anybody else an officer cannot tell what they mean to do;
+* once up, what they did before is over with. It takes something new: a gun on someone, coming at you, reaching
+  for a weapon, a shot, an attack, a hostage. One who just stands there with a gun is shouted at, or stunned.
+
+The player may do as they like, and an order to use less-lethal force holds, on the floor too.
 
 NeoAI's officers are fooled as well: somebody playing dead is no threat to them (`IsThreat`) until they get up.
 

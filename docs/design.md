@@ -424,6 +424,8 @@ and its scripted fire.
   says no. The score has nothing against a suspect with a gun up who is alert or fighting; it does
   protect one who hesitates, hides, plays dead for over 2 s, or has noticed nothing yet.
   Less-lethal: also at a suspect in view 1.5 s who has not complied, and at whom the player orders.
+  Neither, but for that order, at a suspect who plays dead, gets up from it or has been found out and not yet
+  made up their mind; once up, what they did before no longer counts ([design-surrender.md](design-surrender.md), 11).
   The game's officers have a rule of their own (RVA 4D38030), which is no longer asked.
 * A suspect shoots a bystander or hostage only when the game's AI pulls at them: hostage takers'
   executions are part of the mission's script and are still the game's.

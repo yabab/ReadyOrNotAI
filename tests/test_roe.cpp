@@ -84,6 +84,42 @@ TEST(roe, nobody_who_has_given_up_is_down_is_a_civilian_or_the_score_protects) {
     CHECK(!LethalForce(protectedByScore).shoot);
 }
 
+TEST(roe, nobody_is_shot_on_the_floor_or_getting_up_whatever_they_have_done) {
+    Subject s = Standing();
+    s.gunOnSomeone = s.advancing = s.reaching = s.hasFired = s.hurtUs = s.holdsHostage = true;
+    s.sinceForce = 0;
+    s.inView = 60;
+    CHECK(LethalForce(s).shoot);
+    CHECK(LessLethalForce(s, false).shoot);
+    s.floored = true;
+    CHECK(!LethalForce(s).shoot);
+    CHECK(!LessLethalForce(s, false).shoot);
+    CHECK(LessLethalForce(s, true).shoot);  // the player sees through it
+}
+
+TEST(roe, up_again_it_takes_something_new) {
+    Subject before = Standing();
+    before.hasFired = before.hurtUs = true;
+    before.sinceForce = 3;
+    CHECK(LethalForce(before).shoot);
+    Subject s = before;
+    StartAfresh(s, 0.0f, 8.0f);  // on their feet this moment, gun in hand
+    CHECK(!LethalForce(s).shoot);
+    s = before;
+    s.sinceForce = 8;
+    StartAfresh(s, 5.0f, 10.0f);  // and still doing nothing with it
+    CHECK(!LethalForce(s).shoot);
+    s.gunOnSomeone = true;
+    CHECK(LethalForce(s).shoot);
+    s = before;
+    StartAfresh(s, 5.0f, 1.0f);  // has fired again
+    CHECK(LethalForce(s).shoot);
+    s = before;
+    s.sinceForce = 1;
+    StartAfresh(s, 5.0f, 10.0f);  // has gone for somebody with a blade
+    CHECK(LethalForce(s).shoot);
+}
+
 TEST(roe, less_lethal_waits_for_the_shout_and_no_longer) {
     Subject s = Standing();
     s.inView = 0.5f;

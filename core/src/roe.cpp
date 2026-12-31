@@ -31,10 +31,16 @@ bool ComingAt(const Vec3& from, const Vec3& velocity, const Vec3& to) {
     return off <= roe.advanceDegrees;
 }
 
+void StartAfresh(Subject& s, float sinceUp, float sinceShot) {
+    if (sinceShot >= sinceUp) s.hasFired = s.hurtUs = false;
+    if (s.sinceForce >= sinceUp) s.sinceForce = 1e9f;
+}
+
 Ruling LethalForce(const Subject& s) {
     if (!s.suspect) return {false, "a civilian"};
     if (s.down) return {false, "down"};
     if (s.givenUp) return {false, "has given up"};
+    if (s.floored) return {false, "on the floor, or getting up"};
     if (s.unjustified) return {false, "the score would call it unjustified"};
     if (const char* threat = Threat(s)) return {true, threat};
     return {false, "no threat yet"};
@@ -45,6 +51,7 @@ Ruling LessLethalForce(const Subject& s, bool ordered) {
     if (s.givenUp) return {false, "has given up"};
     if (s.stunned) return {false, "already stunned"};
     if (ordered) return {true, "ordered"};
+    if (s.floored) return {false, "on the floor, or getting up"};
     if (!s.suspect) return {false, "a civilian, and no order"};
     if (const char* threat = Threat(s)) return {true, threat};
     if (s.inView < GetTuning().roe.shoutSeconds) return {false, "shouting first"};

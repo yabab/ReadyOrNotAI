@@ -509,6 +509,28 @@ parts::Part PartOf(const BlindString& blind) {
     return blind.launcher ? parts::Part::Throwing : parts::Part::CoverFire;
 }
 
+// Whether the officer's weapon is one that is not meant to kill.
+bool LessLethal(const SDK::ABaseMagazineWeapon* weapon) {
+    return game::IsAlive(weapon) && (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
+                                     weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal ||
+                                     weapons::KindOf(weapon) == WeaponKind::LessLethal);
+}
+
+// Whether the player has told this officer to use less-lethal force on somebody.
+bool OrderedLessLethal(const Agent& officer) {
+    auto* controller = static_cast<SDK::ACyberneticCharacter*>(officer.actor)->GetCyberneticsController();
+    if (!game::IsAlive(controller)) return false;
+    const SDK::UBaseActivity* activity = controller->CurrentActivity;
+    return game::IsAlive(activity) && game::IsA(activity, SDK::UEngageTargetLessLethalActivity::StaticClass());
+}
+
+// Whether an officer is to leave this one be: on the floor, or getting up from it. Not when the player has
+// told them to use less-lethal force.
+bool Spares(const Agent& agent, const Agent& target, double now) {
+    return agent.role == neoai::Role::Swat && resolve::Floored(target, now) &&
+           !(LessLethal(agent.actor->GetEquippedWeapon()) && OrderedLessLethal(agent));
+}
+
 }  // namespace
 
 bool StartBlind(Agent& agent, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
@@ -627,6 +649,11 @@ bool HoldTrigger(SDK::UWorld* world, Roster& roster, Agent& agent, Agent& target
     if (change && resolve::HandsOff(agent)) {
         if (volley.active) EndVolley(agent, "giving up, or as good as");
         agent.engage.held = "not fighting";
+        return true;
+    }
+    if (change && Spares(agent, target, now)) {
+        if (volley.active) EndVolley(agent, "they are on the floor, or getting up");
+        agent.engage.held = "on the floor, or getting up";
         return true;
     }
     // Nobody shoots while running, nor until the gun is back up: the player cannot.
@@ -882,13 +909,6 @@ constexpr float kPointBlank = 200.0f;  // cm within which where it points is not
 constexpr double kHung = 1.5;        // s after which a body turned to them is enough
 constexpr float kCornered = 300.0f;  // cm within which one running off shoots
 
-// Whether the officer's weapon is one that is not meant to kill.
-bool LessLethal(const SDK::ABaseMagazineWeapon* weapon) {
-    return game::IsAlive(weapon) && (weapon->WeaponType == SDK::EWeaponType::WT_PistolsNonLethal ||
-                                     weapon->WeaponType == SDK::EWeaponType::WT_PrimaryNonLethal ||
-                                     weapons::KindOf(weapon) == WeaponKind::LessLethal);
-}
-
 // Whether their gun is trained on an officer or a civilian.
 bool GunOnSomeone(const Roster& roster, const Agent& suspect) {
     const neoai::Vec3 eyes = game::Eyes(suspect.actor);
@@ -926,7 +946,9 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     neoai::Subject s;
     s.suspect = other.role == neoai::Role::Suspect;
     s.down = other.down;
-    s.givenUp = other.compliant || resolve::Shamming(other);  // for all anybody can tell
+    // For all anybody can tell; and one up from the floor is not shot before the game lets them give up.
+    s.givenUp = other.compliant || resolve::Shamming(other) || resolve::GivingUp(other, now);
+    s.floored = resolve::Floored(other, now);
     s.stunned = other.Impairment() > 0;
     const auto sight = officer.sights.find(other.id);
     s.inView = sight != officer.sights.end() ? static_cast<float>(now - sight->second.since) : 0.0f;
@@ -943,16 +965,11 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     s.hurtUs = them->bHasDamagedSWATTeam;
     s.holdsHostage = them->IsTakingHostage();
     s.sinceForce = them->TimeSinceLastAggressiveForce;
+    if (other.stand.stoodUpAt >= 0) {
+        neoai::StartAfresh(s, static_cast<float>(now - other.stand.stoodUpAt), static_cast<float>(now - other.lastShot));
+    }
     s.unjustified = them->IsUnjustifiedUseOfForce(officer.actor, officer.actor->GetEquippedWeapon(), nullptr);
     return s;
-}
-
-// Whether the player has told this officer to use less-lethal force on somebody.
-bool OrderedLessLethal(const Agent& officer) {
-    auto* controller = static_cast<SDK::ACyberneticCharacter*>(officer.actor)->GetCyberneticsController();
-    if (!game::IsAlive(controller)) return false;
-    const SDK::UBaseActivity* activity = controller->CurrentActivity;
-    return game::IsAlive(activity) && game::IsA(activity, SDK::UEngageTargetLessLethalActivity::StaticClass());
 }
 
 bool InView(const Agent& agent, neoai::ActorId id, double now) {
@@ -980,7 +997,8 @@ const Agent* OfficersTarget(const Roster& roster, Agent& agent, const Agent* ask
             return true;
         }
         // Once a threat, one for a little longer: a gun swinging past is not a gun put down.
-        return !lessLethal && other->id == e.target && subject.suspect && !subject.givenUp && !subject.unjustified &&
+        return !lessLethal && other->id == e.target && subject.suspect && !subject.givenUp && !subject.floored &&
+               !subject.unjustified &&
                now - e.lawfulAt < neoai::GetTuning().roe.threatLasts;
     };
     if (may(ordered)) return ordered;
@@ -1158,7 +1176,7 @@ bool MayFireThrough(const Roster& roster, const Agent& officer, neoai::ActorId t
         return false;
     }
     const neoai::Subject subject = SubjectOf(roster, officer, *other, now);
-    return subject.suspect && !subject.givenUp && !subject.unjustified;
+    return subject.suspect && !subject.givenUp && !subject.floored && !subject.unjustified;
 }
 
 void GameAsks(Agent& shooter, const Agent& target, double now) {
@@ -1272,7 +1290,8 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
             EndVolley(*agent, "NeoAI switched off");
         } else if (!agent->Active() || resolve::HandsOff(*agent)) {
             EndVolley(*agent, "shooter out of the fight");
-        } else if (!target || target->down || target->feigning || (target->compliant && hunt::Target(roster, *agent, now) != target)) {
+        } else if (!target || target->down || Spares(*agent, *target, now) ||
+                   (target->compliant && hunt::Target(roster, *agent, now) != target)) {
             EndVolley(*agent, "target down");
         } else if (!game::IsAlive(volley.activity, volley.activityIndex)) {
             EndVolley(*agent, "the game dropped the attack");

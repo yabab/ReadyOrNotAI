@@ -15,9 +15,12 @@ namespace {
 
 constexpr float kBelowTheMap = -5000.0f;  // parked actors (cinematic stand-ins) live down here
 
-// The body goes limp for it and is stood up by an animation, or has yet to find its feet.
+// The body goes limp for it and is stood up by an animation, or has yet to find its feet. The game takes no
+// surrender from them while that animation is the one playing, a little longer than it says it recovers.
 bool GettingUp(const SDK::AReadyOrNotCharacter* actor) {
-    return static_cast<const SDK::ACyberneticCharacter*>(actor)->bRecoveringFromRagdoll || actor->IsInRagdoll();
+    const auto* body = static_cast<const SDK::ACyberneticCharacter*>(actor);
+    if (body->bRecoveringFromRagdoll || actor->IsInRagdoll()) return true;
+    return game::IsAlive(body->LastGetUpMontage) && actor->GetCurrentMontage() == body->LastGetUpMontage;
 }
 
 void ReadState(Agent& agent) {

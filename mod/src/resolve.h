@@ -86,6 +86,7 @@ struct State {
     // Found out: once on their feet they make up their mind, told to if somebody yelled.
     double caughtAt = -1, riseAt = -1, upAt = -1;
     bool caughtTold = false;
+    double stoodUpAt = -1;     // got up from it: to the officers' rules what came before is over with
 
     // Looking for somewhere out of sight, a spot a frame.
     bool seeking = false;
@@ -101,6 +102,11 @@ neoai::Difficulty Level();
 const char* LevelName();
 
 bool Standing(const Agent& agent, double now);
+// Playing dead, getting up from it, or found out and yet to make up their mind: no officer opens on them.
+bool Floored(const Agent& agent, double now);
+// Got up from playing dead and is giving up, and the game has yet to have them at it. Of nobody else: an
+// officer cannot tell what somebody means to do.
+bool GivingUp(const Agent& agent, double now);
 // Going through the motions of giving up, and not meaning it.
 bool Shamming(const Agent& agent);
 // Going for a hostage or holding one, and NeoAI's doing: the game's own actions wait.
