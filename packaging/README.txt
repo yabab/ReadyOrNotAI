@@ -4,6 +4,13 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.5
+  Fixed: officers never switched on their infrared lasers with yours, or lit up the visible one
+  instead. It is a bug of the game's own. They now go by your infrared laser as they do by your
+  light and visible laser, within 5 seconds, if their gun has one. You need your night vision on
+  to see it.
+  NeoAI.ini has one new setting, OfficerLasers. A file you kept from 1.2.4 still works.
+
 NEW IN 1.2.4
   Civilians no longer give up the moment you turn up, or to somebody they never saw. Yelled at,
   they turn to you, take a moment and make up their mind.
