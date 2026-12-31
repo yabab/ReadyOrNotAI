@@ -20,7 +20,7 @@ provider.Initialize();
 int ok = 0, bad = 0;
 foreach (var file in provider.Files.Values)
 {
-    if (!file.Path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)) continue;
+    if (!file.Path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) && !file.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase)) continue;
     if (filters.Length > 0 && !filters.Any(f => file.Path.Contains(f, StringComparison.OrdinalIgnoreCase))) continue;
     try
     {
