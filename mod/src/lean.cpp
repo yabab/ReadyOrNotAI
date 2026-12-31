@@ -104,7 +104,7 @@ struct Rig {
 std::unordered_map<const SDK::UObject*, Rig> g_rigs;  // by skeletal mesh asset
 bool g_said = false;
 struct {
-    int bent, missed, swapped;
+    int bent, upright, unposed, swapped;
 } g_stats{};
 
 Bones* Editable(SDK::USkeletalMeshComponent* mesh) {
@@ -112,6 +112,14 @@ Bones* Editable(SDK::USkeletalMeshComponent* mesh) {
     const int index = *reinterpret_cast<const int*>(base + kEditable);
     if (index != 0 && index != 1) return nullptr;
     return reinterpret_cast<Bones*>(base + kBuffers + index * sizeof(Bones));
+}
+
+// The other one: the pose being shown while a new one is made.
+const Bones* Shown(SDK::USkeletalMeshComponent* mesh) {
+    auto* base = reinterpret_cast<std::uint8_t*>(mesh);
+    const int index = *reinterpret_cast<const int*>(base + kEditable);
+    if (index != 0 && index != 1) return nullptr;
+    return reinterpret_cast<const Bones*>(base + kBuffers + (1 - index) * sizeof(Bones));
 }
 
 V ToV(const SDK::FVector& v) { return {v.X, v.Y, v.Z}; }
@@ -322,6 +330,28 @@ void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mes
         bone.t[0] = p.x, bone.t[1] = p.y, bone.t[2] = p.z;
         bone.q[0] = r.x, bone.q[1] = r.y, bone.q[2] = r.z, bone.q[3] = r.w;
     }
+}
+
+// The chest in one of the mesh's poses.
+bool Chest(SDK::USkeletalMeshComponent* mesh, const Bones* bones, neoai::Vec3& out) {
+    const auto rig = g_rigs.find(mesh->GetSkinnedAsset());
+    if (!bones || !bones->data || rig == g_rigs.end() || !rig->second.good ||
+        bones->num != static_cast<int>(rig->second.segment.size())) {
+        return false;
+    }
+    const Bone& bone = bones->data[rig->second.joint[kSpine3]];
+    out = {static_cast<float>(bone.t[0]), static_cast<float>(bone.t[1]), static_cast<float>(bone.t[2])};
+    return true;
+}
+
+// For the log. Before they are bent again: whether what has been shown since the last time still had
+// that bend in it. Frames in between with no new pose are no harm, the last one stays.
+void Compare(SDK::USkeletalMeshComponent* mesh, const State& s, long long frame) {
+    const long long gap = frame - s.bentOn;
+    if (s.bentOn < 0 || gap < 1 || gap > 12) return;  // a long gap is a pause
+    g_stats.unposed += static_cast<int>(gap) - 1;
+    neoai::Vec3 shown;
+    if (s.taken > 3 && Chest(mesh, Shown(mesh), shown) && game::Distance(shown, s.chest) > s.taken / 2) ++g_stats.upright;
 }
 
 // What the player's animation does to a SWAT officer at a full lean, measured in the game
@@ -672,22 +702,23 @@ void OnPose(const SDK::UObject* animInstance, Roster& roster, double now) {
     Update(*agent, now);
     State& s = agent->lean;
     if (!s.held || GameAnimated(*agent)) return;
-    if (Cfg().log) {
-        // A frame between two of these was drawn without the bend. (A long gap is a pause.)
-        const long long frame = SDK::UKismetSystemLibrary::GetFrameCount(), gap = frame - s.bentOn;
-        if (s.bentOn >= 0 && gap > 1 && gap <= 12) g_stats.missed += static_cast<int>(gap) - 1;
-        s.bentOn = Now(*agent) != Amount{} || s.crouch > 0 ? frame : -1;
-        if (s.bentOn >= 0) ++g_stats.bent;
-    }
+    neoai::Vec3 from;
+    const bool noted = Cfg().log && Chest(mesh, Editable(mesh), from);
+    const long long frame = noted ? SDK::UKismetSystemLibrary::GetFrameCount() : -1;
+    if (noted) Compare(mesh, s, frame);
     if (s.pistol) Square(mesh, s.crouch);
     Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f, s.stepped);
+    s.bentOn = noted && Chest(mesh, Editable(mesh), s.chest) ? frame : -1;
+    s.taken = noted ? game::Distance(from, s.chest) : 0;
+    if (s.bentOn >= 0 && s.taken > 3) ++g_stats.bent;
 }
 
 std::string Report() {
     if (!g_stats.bent) return {};
-    char text[128];
-    std::snprintf(text, sizeof text, "leaning: bodies bent on %d frames, left upright on %d between; %d changes of foot",
-                  g_stats.bent, g_stats.missed, g_stats.swapped);
+    char text[160];
+    std::snprintf(text, sizeof text,
+                  "leaning: bodies bent %d times, shown without it %d; %d frames with no new pose, %d changes of foot",
+                  g_stats.bent, g_stats.upright, g_stats.unposed, g_stats.swapped);
     g_stats = {};
     return text;
 }

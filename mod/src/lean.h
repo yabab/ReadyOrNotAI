@@ -64,7 +64,9 @@ struct State {
     double takenAt = -100, wakeUntil = -100;  // see Wake
     double thereAt = -1;  // since when they have been leaning as far as asked, -1: on the way
     int stepped = -1;     // which leg is out to the side with it, for the bent (Solve)
-    long long bentOn = -1;  // the frame they were last bent on
+    long long bentOn = -1;  // for the log: the frame they were last bent on, where that left the
+    neoai::Vec3 chest;      // chest in the mesh's space, and how far it had taken it
+    float taken = 0;
 };
 
 // Where the body would be if the character leaned that far, worked out from its own
@@ -105,7 +107,7 @@ Amount Now(const Agent& agent);
 neoai::Lean Current(const Agent& agent);
 bool GameAnimated(const Agent& agent);
 const char* Name(neoai::Lean direction);
-// Since the last time asked: whether the bent stayed bent.
+// Since the last time asked, with [Debug] Log on: whether the bent stayed bent.
 std::string Report();
 
 }  // namespace mod::lean

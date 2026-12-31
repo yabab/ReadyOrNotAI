@@ -179,7 +179,11 @@ more through a sight. The frames between are worked out from the poses either si
 NeoAI's own frame, which is not every frame of the game's; but every character's tick (`4EB9140`), or the
 significance manager's (`4DDCAE0`), turns it on again on each frame. Now that function is told to have
 them posed always while NeoAI needs them so, body and face alike. The log's `leaning:` line every 30 s
-counts the frames that were missed: it should say 0 (`Log=1`).
+tells, with `Log=1`, how often a body was "shown without" its bend, which should be 0.
+
+In the playtest that confirmed the fix, an earlier form of that line had 16 to 19% of frames without a new
+pose for a leaning body. That does no harm where the last pose stays up, but it could not tell; the user saw
+nothing wrong. Why those frames had none is not known.
 
 **The foot that steps out with a bent lean** is the outer one. With both about level that could change
 with the least turn of the gun, 28 cm at once. It now stays until the other is 10 cm further out.
