@@ -968,6 +968,13 @@ bool MaySurrender(const SDK::UObject* character) {
     return who->role == neoai::Role::Civilian ? civilian::GameSurrenders(*who) : resolve::GameSurrenders(*who);
 }
 
+bool FoundOut(const SDK::UObject* character) {
+    SDK::UWorld* world = Live();
+    if (!g_change || !world) return false;
+    Agent* who = g_roster.Find(character);
+    return who && resolve::FoundOut(*who, game::Time(world));
+}
+
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     if (Cfg().trace && controller) TraceAction(controller, action);
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);

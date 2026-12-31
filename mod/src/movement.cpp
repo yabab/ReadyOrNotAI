@@ -127,7 +127,9 @@ float Half(const Agent& agent) {
 // gave up stays the player's to order: a step, a crouch or a speed of NeoAI's would take the
 // order off them.
 bool Free(const Agent& agent) {
-    if (!agent.ai || !agent.Active() || agent.gaveUp || resolve::Shamming(agent) || hiding::Owns(agent)) return false;
+    if (!agent.ai || !agent.Active() || agent.gaveUp || agent.rising || resolve::Shamming(agent) || hiding::Owns(agent)) {
+        return false;
+    }
     auto* actor = agent.actor;
     if (actor->IsBeingArrested() || actor->IsBeingCarried() || actor->IsEscorted()) return false;
     if (auto* cybernetic = Cybernetic(agent)) {

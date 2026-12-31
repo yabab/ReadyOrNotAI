@@ -447,11 +447,29 @@ of its people, x `[resolve] feign` (1, 0.8, 0.6 on CASUAL, STANDARD, HARD). The 
 
 What the game then does (C): they fall, and count as down to its own officers. After 10 s with no police
 looking at them, or 2.5 s after the last one looked away, they get up and fight. Aimed at by you from within
-5 m for 1.25 s, yelled at from in front (30%), hit or stunned, they have been found out and give up.
+5 m for 1.25 s, yelled at from in front (30%), hit or stunned, they have been found out. In the game that is
+the end of it: they have given up, for certain.
+
+**Found out, they decide like anybody else.** Asked whether being found out should go through NeoAI's odds:
+
+> Build it straight, we use everything NeoAI offers; even the double trick. We'll fine tune as I play test.
+
+So the game is told to stand them up and no more (`4D5ECE0`), and once on their feet it is the one draw of
+sections 1 to 4, at once and with nothing added or taken off for where they were. Yelled at in the 3 s before
+or while they got up, or stunned, they have been told to; else there is only the gun. They may give up,
+stall, back away, turn on you, go for a hostage, or make as if to give up: the double trick. If nobody has a
+gun on them by then, a yell counts as one from somebody who does not have them (section 5), and with no yell
+they are free.
+
+Getting up is an animation, and during it they can neither act nor give up. The game holds its own AI
+back for that long; NeoAI now does as well (`Agent::rising`), whether they were found out or not, so nobody
+shoots from the floor. Officers take them for a threat from the moment they move.
 
 NeoAI's officers are fooled as well: somebody playing dead is no threat to them (`IsThreat`) until they get up.
 
 **Not seen in the game.** To see it at once, put `feign = 50, 50, 50` in the ini and shoot somebody in the
-leg from over 7 m. With `Log=1` it says `plays dead`, `lies there, playing dead` and how it ended.
+leg from over 7 m. With `Log=1` it says `plays dead`, `lies there, playing dead`, how that ended, `is up,
+after .. s`, and for one found out a `DRAW .., found out, playing dead` line with the odds and what came of it.
 
-Open: once found out they *always* give up, which is the game's rule and not the one draw of this design.
+To judge in play: whether the odds should lean further to giving up for somebody caught on the floor, and
+whether the fake right after it is one trick too many.

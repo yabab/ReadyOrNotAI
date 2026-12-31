@@ -336,7 +336,7 @@ bool Approach(SDK::UWorld* world, Roster& roster, const Agent& self, double now,
 // Whether the character is in a state to place itself at all.
 bool Able(const Agent& agent, const Gun& gun, double now) {
     if (!agent.ai || !agent.Active() || agent.Impairment() > 0.5f) return false;
-    if (resolve::Shamming(agent) || hiding::Owns(agent)) return false;
+    if (agent.rising || resolve::Shamming(agent) || hiding::Owns(agent)) return false;
     if (!civilian::MayPlace(agent)) return false;  // their state says where they go
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
     if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || activities::TakingHostage(agent)) return false;

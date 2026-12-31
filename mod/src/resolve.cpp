@@ -57,6 +57,7 @@ constexpr double kGrabFor = 8.0;        // s they are left to get to a hostage, 
 constexpr float kHoldHostage = 30.0f;   // s they hold one before they let go, as the game has it
 constexpr double kLurkWithin = 20.0;    // s to get out of sight in, or they will not lie in wait
 constexpr double kLostFor = 1.0;        // s without an officer in view, and they are out of sight
+constexpr double kCaughtLook = 0.7;     // s, once up, for whoever found them out to have a gun on them
 
 // bool UBaseCombatActivity::..(bool silent, bool force): has them play dead, unless something else about
 // them or the time since the last who did speaks against it. The game's own ways to it are as good as shut
@@ -64,10 +65,15 @@ constexpr double kLostFor = 1.0;        // s without an officer in view, and the
 constexpr std::uintptr_t kPlayDeadRva = 0x4D23DF0;
 constexpr const char* kPlayDeadBytes = "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 41 0F B6 D8";
 
+// void UPlayDeadActivity::..(bool surrender): the end of it. True from an aim, a yell, a hit and a stun, and
+// they have then given up; false when nobody looks any more, and they are only stood up.
+constexpr std::uintptr_t kGetUpRva = 0x4D5ECE0;
+constexpr const char* kGetUpBytes = "48 89 5C 24 08 57 48 83 EC 70 48 8B 81 ?? ?? ?? ?? 48 8B F9 88 90";
+
 struct Counts {
     int draws = 0, gaveUp = 0, stalled = 0, backed = 0, turned = 0, faked = 0;
     int unseen = 0, hid = 0, left = 0, stayed = 0, covered = 0, refused = 0;
-    int grabbed = 0, drew = 0, lurked = 0, feigned = 0;
+    int grabbed = 0, drew = 0, lurked = 0, feigned = 0, caught = 0;
 } g_counts;
 
 enum class Kind { Other, Surrender, Hesitate, Argue };
@@ -749,6 +755,38 @@ void ShowHands(Agent& agent, double now) {
     else halfup::Off(agent);
 }
 
+// The last yell of an officer they heard, in game time.
+double LastYell(const Agent& agent, double now) {
+    const auto* body = BodyOf(agent);
+    return body->bHeardYellFromOfficer ? now - body->TimeSinceHeardOfficerYell : -100.0;
+}
+
+// Getting up from the floor. What is yelled meanwhile is said to them.
+void Rise(Agent& agent, double now) {
+    State& s = agent.stand;
+    if (s.riseAt < 0) s.riseAt = now;
+    if (s.caughtAt < 0) return;
+    const double yell = LastYell(agent, now);
+    s.caughtTold = s.caughtTold || yell > s.caughtAt - kYellLasts;
+    s.yell = std::max(s.yell, yell);
+}
+
+// Found out, and up again: the decision anybody has to make with a gun on them, and there and then. If the
+// gun is gone by now a yell is one from somebody who does not have them; with neither, they are free.
+void Judge(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    State& s = agent.stand;
+    if (s.upAt < 0) s.upAt = now;
+    if (!s.held.officers && now - s.upAt < kCaughtLook) return;
+    const bool hit = agent.stunnedAt > s.caughtAt - kOneHit;
+    const bool told = s.caughtTold || hit;
+    if (hit) s.hit = agent.stunnedAt;
+    s.caughtAt = s.upAt = -1;
+    s.caughtTold = s.paced = false;
+    s.mullSince = -1;
+    if (s.held.officers) Draw(world, roster, agent, told, "found out, playing dead", now);
+    else if (told) Overlooked(world, roster, agent, now);
+}
+
 void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.stand;
     auto* body = BodyOf(agent);
@@ -769,7 +807,7 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     Lurk(roster, agent, now);
     ShowHands(agent, now);
 
-    const double yell = body->bHeardYellFromOfficer ? now - body->TimeSinceHeardOfficerYell : -100.0;
+    const double yell = LastYell(agent, now);
     // Playing dead, or with a hostage or an officer's hands on them: not the time.
     if (body->IsPlayingDead() || body->IsTakingHostage() || body->bIsBeingArrested || hiding::Hidden(agent)) {
         s.yell = std::max(s.yell, yell);
@@ -793,6 +831,7 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
         s.asked = s.paced = false;
         s.mullSince = -1;
     }
+    if (s.caughtAt >= 0) return Judge(world, roster, agent, now);
     if (Standing(agent, now)) {
         s.yell = std::max(s.yell, yell);
         return;
@@ -863,6 +902,26 @@ void __fastcall SurrenderDetour(void* character) {
     if (asking.allowed) g_surrender(character);
 }
 
+using GetUpFn = void(__fastcall*)(SDK::UPlayDeadActivity* activity, bool surrender);
+GetUpFn g_getUp = nullptr;
+
+struct Caught {
+    const SDK::UPlayDeadActivity* activity;
+    bool ours = false;
+};
+
+bool AskCaught(void* context) {
+    auto* caught = static_cast<Caught*>(context);
+    caught->ours = director::FoundOut(caught->activity->OwningCharacter);
+    return true;
+}
+
+void __fastcall GetUpDetour(SDK::UPlayDeadActivity* activity, bool surrender) {
+    Caught caught{activity};
+    if (surrender && activity) Guard(&AskCaught, &caught);
+    g_getUp(activity, surrender && !caught.ours);
+}
+
 using DropFn = std::uint64_t(__fastcall*)(void* notify, void* mesh, void* animation, void* event);
 constexpr std::uintptr_t kDropRva = 0x4AF7A60;
 constexpr const char* kDropBytes =
@@ -922,7 +981,7 @@ bool Grabbing(const Agent& agent) {
 }
 
 bool HandsOff(const Agent& agent) {
-    return agent.surrenderLatched || agent.stand.shamming || agent.stand.drawing || hiding::Hidden(agent);
+    return agent.surrenderLatched || agent.rising || agent.stand.shamming || agent.stand.drawing || hiding::Hidden(agent);
 }
 
 bool Concerns(const SDK::FAIActionData& action) {
@@ -944,6 +1003,21 @@ bool GameSurrenders(const Agent& agent) {
     if (MaySurrender(agent)) return true;
     ++g_counts.refused;
     return false;
+}
+
+bool FoundOut(Agent& agent, double now) {
+    if (!Cfg().defiance || !parts::On(parts::Part::Defiance)) return false;
+    // The hit that found them out may have been the end of them.
+    if (!agent.ai || agent.role != neoai::Role::Suspect || agent.surrenderLatched || agent.actor->IsDeadOrUnconscious() ||
+        agent.actor->IsIncapacitated()) {
+        return false;
+    }
+    State& s = agent.stand;
+    s.caughtAt = now;
+    s.riseAt = s.upAt = -1;
+    s.caughtTold = false;  // seen to while they get up
+    ++g_counts.caught;
+    return true;
 }
 
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now) {
@@ -988,7 +1062,8 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
                 Log("%s %s", game::Name(agent->actor).c_str(),
                     s.lying            ? "lies there, playing dead"
                     : agent->down      ? "was playing dead, and is down now"
-                    : agent->compliant ? "was playing dead, and has been found out"
+                    : agent->compliant ? "was playing dead, and has given up"
+                    : s.caughtAt >= 0  ? "was playing dead, has been found out and gets up"
                                        : "gets up again: was playing dead");
             }
             if (!on) return drop("switched off");
@@ -996,6 +1071,15 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
                 drop("given up");
                 if (s.gaveUpAt > 0) Insist(*agent, now);
                 return;
+            }
+            if (agent->down || agent->compliant) s.caughtAt = s.riseAt = s.upAt = -1;
+            if (agent->rising) {
+                Rise(*agent, now);
+                return drop("getting up");
+            }
+            if (s.riseAt >= 0 && agent->Active()) {
+                Log("%s is up, after %.1f s", game::Name(agent->actor).c_str(), now - s.riseAt);
+                s.riseAt = -1;
             }
             if (agent->Active()) Feign(world, *agent, now);
             if (!agent->Active() || BodyOf(*agent)->bIsPlayingDead) return drop("out of the fight");
@@ -1012,6 +1096,9 @@ void InstallHooks() {
     // Without the first, giving up stays partly the game's; without the second, a faker loses the gun.
     Hook(kSurrenderRva, kSurrenderBytes, reinterpret_cast<void*>(&SurrenderDetour),
          reinterpret_cast<void**>(&g_surrender), "giving up");
+    // Without this one they give up whenever they are found out.
+    Hook(kGetUpRva, kGetUpBytes, reinterpret_cast<void*>(&GetUpDetour), reinterpret_cast<void**>(&g_getUp),
+         "getting up from playing dead");
     Hook(kDropRva, kDropBytes, reinterpret_cast<void*>(&DropDetour), reinterpret_cast<void**>(&g_drop),
          "letting go of the gun");
 }
@@ -1058,16 +1145,16 @@ std::string Status(SDK::UWorld* world, const Roster& roster, const Agent& agent,
 }
 
 std::string Report() {
-    if (!g_counts.draws && !g_counts.unseen && !g_counts.refused && !g_counts.feigned) return {};
-    char text[480];
+    if (!g_counts.draws && !g_counts.unseen && !g_counts.refused && !g_counts.feigned && !g_counts.caught) return {};
+    char text[520];
     snprintf(text, sizeof text,
              "surrender: %d draws: %d gave up, %d stalled, %d backed away, %d turned on them (%d drew for it), %d faked "
              "it, %d went for a hostage; %d lay in wait after; %d yelled at "
              "unseen: %d hid, %d got away, %d stayed, %d covered the way in; %d of the game's own refused; "
-             "%d played dead",
+             "%d played dead, %d found out",
              g_counts.draws, g_counts.gaveUp, g_counts.stalled, g_counts.backed, g_counts.turned, g_counts.drew,
              g_counts.faked, g_counts.grabbed, g_counts.lurked, g_counts.unseen, g_counts.hid, g_counts.left, g_counts.stayed, g_counts.covered, g_counts.refused,
-             g_counts.feigned);
+             g_counts.feigned, g_counts.caught);
     return text;
 }
 

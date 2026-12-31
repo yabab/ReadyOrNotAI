@@ -138,6 +138,7 @@ struct Agent {
     bool down = false;       // dead, unconscious or incapacitated
     bool compliant = false;  // surrendered or arrested
     bool feigning = false;   // a suspect playing dead: to the police one more body
+    bool rising = false;     // ...getting up from it: in plain view, and no use to themselves yet
     bool reportedDown = false;  // allies have already reacted to losing them
     bool reportedGivenUp = false;  // ...to their giving up
 

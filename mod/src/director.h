@@ -47,6 +47,8 @@ bool HoldsLean(const SDK::UObject* character);
 bool KeepsPosed(const SDK::UObject* character);
 // Whether the game may make this character give up now (resolve.h).
 bool MaySurrender(const SDK::UObject* character);
+// A character playing dead has been found out. True when what comes of it is NeoAI's to decide.
+bool FoundOut(const SDK::UObject* character);
 // An AI is about to pull the trigger. Returns true to keep its finger off it.
 bool HoldTrigger(fire::Pull& pull);
 // Whether NeoAI's trigger is the one that fires for this shooter, so that the game's pull only

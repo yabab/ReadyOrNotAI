@@ -83,6 +83,9 @@ struct State {
     std::optional<bool> feigns;
     bool feigned = false;
     bool lying = false;        // at it, by whoever's doing
+    // Found out: once on their feet they make up their mind, told to if somebody yelled.
+    double caughtAt = -1, riseAt = -1, upAt = -1;
+    bool caughtTold = false;
 
     // Looking for somewhere out of sight, a spot a frame.
     bool seeking = false;
@@ -102,7 +105,7 @@ bool Standing(const Agent& agent, double now);
 bool Shamming(const Agent& agent);
 // Going for a hostage or holding one, and NeoAI's doing: the game's own actions wait.
 bool Grabbing(const Agent& agent);
-// Given up, making as if to, or in a hiding spot: they shoot at nobody.
+// Given up, making as if to, getting up from playing dead or in a hiding spot: they shoot at nobody.
 bool HandsOff(const Agent& agent);
 
 // Whether this action of the game's is a surrender of some kind, a hesitation or an argument.
@@ -114,7 +117,10 @@ bool Hesitation(const SDK::FAIActionData& action);
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now);
 // Whether the game may make them give up now, by whatever way it got there.
 bool MaySurrender(const Agent& agent);
-// The same, asked by the hook on giving up: counts the refusals.
+// The game has found out one who plays dead, and would have them give up for certain. True when they get
+// up instead and decide by the one draw.
+bool FoundOut(Agent& agent, double now);
+// The same as MaySurrender, asked by the hook on giving up: counts the refusals.
 bool GameSurrenders(const Agent& agent);
 
 // Damage from somebody `distance` cm away has reached them.

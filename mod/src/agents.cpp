@@ -15,8 +15,14 @@ namespace {
 
 constexpr float kBelowTheMap = -5000.0f;  // parked actors (cinematic stand-ins) live down here
 
+// The body goes limp for it and is stood up by an animation, or has yet to find its feet.
+bool GettingUp(const SDK::AReadyOrNotCharacter* actor) {
+    return static_cast<const SDK::ACyberneticCharacter*>(actor)->bRecoveringFromRagdoll || actor->IsInRagdoll();
+}
+
 void ReadState(Agent& agent) {
     SDK::AReadyOrNotCharacter* actor = agent.actor;
+    const bool lay = agent.feigning || agent.rising;
     agent.location = game::Location(actor);
     agent.velocity = game::Velocity(actor);
     const float maximum = actor->GetMaxHealth();
@@ -26,6 +32,7 @@ void ReadState(Agent& agent) {
     agent.feigning = agent.ai && agent.role == neoai::Role::Suspect && !agent.down && !agent.compliant &&
                      game::IsA(actor, SDK::ACyberneticCharacter::StaticClass()) &&
                      static_cast<const SDK::ACyberneticCharacter*>(actor)->bIsPlayingDead;
+    agent.rising = lay && !agent.feigning && !agent.down && !agent.compliant && GettingUp(actor);
     if (agent.role == neoai::Role::Civilian) {
         agent.gaveUp = neoai::GivenUp(agent.gaveUp, actor->IsSurrendered(), actor->IsArrested(), agent.surrenderLatched);
     }

@@ -279,7 +279,8 @@ Playing dead (read 2026-12-31, C):
 | `4D103D0` | ...hit by a player | over 7 m off, health at 35% or less, 40%; incapacitated by then |
 | `4B5B960` | a door blown up | within 5 m, forced |
 | `4B265C0` / `4B2B6E0` | the character's fall / getting up | `bIsPlayingDead` (+0x22F8 bit 2) |
-| `4D5ECE0` | the activity's end `void (this, bool surrender)` | `4D4BF30` the same on damage or a stun, from 2 s on |
+| `4D5ECE0` | the activity's end `void (this, bool surrender)` | writes `surrender` straight into `bSurrendered` and `bSurrenderComplete` (+0x1218, +0x1219), not through `4B2B740`, and stands them up. True from the tick (`4D520E0`, aimed at), a yell (`4D4C870`), and damage or a stun (`4D4BF30`, from 2 s on). NeoAI's hook makes it false |
+| `4B14F20` / `4B189B0` | standing up out of the ragdoll | `bRecoveringFromRagdoll` (+0x22F8 bit 0) until the animation (`LastGetUpMontage`, +0x22F0) is over. Until then they can neither act (`4B195E0`) nor `Surrender` |
 
 Its flags, +0x275: 1 in the spot, 2 may leave, 4 the way out is playing, 8 gives up when out, 0x10 may
 leave at once.
@@ -287,6 +288,7 @@ leave at once.
 ```
 4B10200  48 89 5C 24 08 57 48 83 EC 50 48 83 B9 ?? ?? ?? ?? 00 0F B6 DA
 4AF7A60  40 53 48 83 EC 20 48 8B 9A ?? ?? ?? ?? 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30 48 63 40 38
+4D5ECE0  48 89 5C 24 08 57 48 83 EC 70 48 8B 81 ?? ?? ?? ?? 48 8B F9 88 90
 4B9CE80  48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 85 D2 74 ?? 48 8D BA ?? ?? ?? ??
 4D5D4F0  48 89 54 24 10 48 89 4C 24 08 55 53 57 41 55 41 56 48 8D 6C 24 C9 48 81 EC B0 00 00 00
 4D4CB90  48 89 5C 24 10 48 89 74 24 18 55 41 56 41 57 48 8D 6C 24 B9 48 81 EC A0 00 00 00

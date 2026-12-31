@@ -151,7 +151,7 @@ std::string Describe(const Agent& agent, double now) {
     char line[200];
     std::string text;
     snprintf(line, sizeof line, "%s %s  %s\n", RoleName(agent.role), neoai::SkillName(agent.skill),
-             agent.down ? "down" : agent.compliant ? "compliant" : agent.feigning ? "playing dead" : Awareness(agent, now));
+             agent.down ? "down" : agent.compliant ? "compliant" : agent.feigning ? "playing dead" : agent.rising ? "getting up" : Awareness(agent, now));
     text += line;
     const std::string who = identity::Describe(agent);
     if (!who.empty()) text += who + "\n";
