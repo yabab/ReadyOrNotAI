@@ -18,6 +18,11 @@ void* Code(std::uintptr_t rva, const char* bytes, const char* what);
 // Code(), detoured: false when it did not match or could not be hooked.
 bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, const char* what);
 
+// For the engine's own arrays, which only the engine can make longer or give back. `array` is an
+// SDK::TArray of pointers. False when it could not be made longer.
+bool AppendTo(void* array, void* pointer);
+void FreeArray(void* array);
+
 // Call once, after MinHook is initialised. A function whose bytes do not match is left alone.
 void InstallNativeHooks();
 

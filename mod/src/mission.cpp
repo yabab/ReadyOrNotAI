@@ -25,9 +25,6 @@ constexpr const char* kClearedBytes = "48 89 74 24 18 4C 89 74 24 20 41 57 48 83
 // asks (the results, the tablet) is to have the truth.
 constexpr std::uintptr_t kCheckRva = 0x4BFBE20;
 constexpr std::uintptr_t kCheckEnd = 0x4BFC160;
-constexpr std::uintptr_t kReallocRva = 0xB8B370;
-constexpr const char* kReallocBytes =
-    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D";
 // The co-op game state: 1 once leaving has been offered, 2 once it has been agreed to.
 constexpr std::ptrdiff_t kLeaving = 0xA60;
 
@@ -64,27 +61,6 @@ void __fastcall ClearedDetour(bool* cleared, bool* softCleared, bool* failed) {
 
 SDK::FText Text(const std::wstring& text) {
     return SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(text.c_str()));
-}
-
-// The engine's array, which only the engine can make longer.
-bool Append(SDK::TArray<SDK::AObjective*>& list, SDK::AObjective* objective) {
-    struct Raw {
-        void* data;
-        int num, max;
-    };
-    auto& raw = reinterpret_cast<Raw&>(list);
-    if (raw.num >= raw.max) {
-        using ReallocFn = void*(__fastcall*)(void*, std::size_t, std::uint32_t);
-        static const auto grow = reinterpret_cast<ReallocFn>(Code(kReallocRva, kReallocBytes, "FMemory::Realloc"));
-        if (!grow) return false;
-        const int room = raw.num + 4;
-        void* data = grow(raw.data, room * sizeof(void*), 0);
-        if (!data) return false;
-        raw.data = data;
-        raw.max = room;
-    }
-    static_cast<SDK::AObjective**>(raw.data)[raw.num++] = objective;
-    return true;
 }
 
 // Bringing out a VIP who is dead has failed. The game's own zone says so as well, where its
@@ -133,7 +109,7 @@ SDK::AObjective* AddObjective(SDK::UWorld* world, const std::wstring& name, cons
         objective->ScoringComponent->bAutoAddToScorePool = 0;
     }
     SDK::UGameplayStatics::FinishSpawningActor(actor, transform, SDK::ESpawnActorScaleMethod::MultiplyWithRoot);
-    if (!Append(state->MissionObjectives, objective)) return nullptr;
+    if (!AppendTo(&state->MissionObjectives, objective)) return nullptr;
     objective->Multicast_UnlockObjective();  // has the lists drawn again, and says it is there
     return objective;
 }

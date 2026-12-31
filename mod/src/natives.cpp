@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <utility>
+#include <vector>
 
 #include <neoai/core.h>
 
@@ -748,6 +749,19 @@ void __fastcall LineShownDetour(void* widget, char shown, int line) {
     g_lineShown(widget, shown, line);
 }
 // Leaning. `Lean` carries a lean on by a frame: the player's, and an officer's from the officers'
+
+// FMemory's, for the engine's arrays.
+constexpr std::uintptr_t kReallocRva = 0xB8B370;
+constexpr const char* kReallocBytes =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D";
+constexpr std::uintptr_t kFreeRva = 0xB7C9D0;
+constexpr const char* kFreeBytes = "48 85 C9 74 ?? 53 48 83 EC 20 48 8B D9 48 8B 0D";
+
+struct RawArray {
+    void* data;
+    int num, max;
+};
+
 // own tick. Leaning freely, it cuts the lean to the room there is, which GetLeanAmount sweeps for.
 constexpr std::uintptr_t kLeanRva = 0x4E9DC80;
 constexpr const char* kLeanBytes = "40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00";
@@ -756,11 +770,21 @@ constexpr const char* kLeanRoomBytes =
     "48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 0A 00 00";
 
 using LeanFn = void(__fastcall*)(SDK::AReadyOrNotCharacter* character, float way);
+// TArray<AActor*> AReadyOrNotCharacter::GetCollisionIgnoredActors(): what a sweep around somebody passes
+// through. Themselves and what they carry, and nothing else.
+constexpr std::uintptr_t kPassedRva = 0x4E8E750;
+constexpr const char* kPassedBytes =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B DA 48 C7 02 00 00 00 00";
+
 using LeanRoomFn = float(__fastcall*)(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean,
                                       float most);
 LeanFn g_lean = nullptr;
+using PassedFn = SDK::TArray<SDK::AActor*>*(__fastcall*)(SDK::AReadyOrNotCharacter* character,
+                                                         SDK::TArray<SDK::AActor*>* out);
 LeanRoomFn g_leanRoom = nullptr;
 
+PassedFn g_passed = nullptr;
+std::vector<SDK::AActor*> g_inTheAir;  // to be passed through as well, while a lean is measured again
 struct Leaner {
     const SDK::UObject* character;
     bool ours;
@@ -782,18 +806,64 @@ void __fastcall LeanDetour(SDK::AReadyOrNotCharacter* character, float way) {
 }
 
 // The player's sweep starts at the camera, and asking where that is moves its easing on by a frame.
+SDK::TArray<SDK::AActor*>* __fastcall PassedDetour(SDK::AReadyOrNotCharacter* character,
+                                                   SDK::TArray<SDK::AActor*>* out) {
+    SDK::TArray<SDK::AActor*>* list = g_passed(character, out);
+    for (SDK::AActor* actor : g_inTheAir) {
+        if (!list || !AppendTo(list, actor)) break;
+    }
+    return list;
+}
+
+// Casings and rounds near somebody.
+bool FindInTheAir(void* context) {
+    constexpr float kNear = 300.0f;
+    const auto* character = static_cast<const SDK::AReadyOrNotCharacter*>(context);
+    SDK::UWorld* world = game::World();
+    if (!world || !game::IsAlive(character)) return true;
+    const neoai::Vec3 at = game::Location(character);
+    for (SDK::UClass* kind : {SDK::ABaseShell::StaticClass(), SDK::ABulletProjectile::StaticClass()}) {
+        SDK::TArray<SDK::AActor*> found;
+        SDK::UGameplayStatics::GetAllActorsOfClass(world, kind, &found);
+        for (int i = 0; i < found.Num(); ++i) {
+            if (game::IsAlive(found[i]) && game::Distance(game::Location(found[i]), at) < kNear) {
+                g_inTheAir.push_back(found[i]);
+            }
+        }
+        FreeArray(&found);  // asked for many times a second
+    }
+    return true;
+}
+
+// The room there is to lean, with nothing in the way that is only flying past. The game's sweep stops
+// at an empty case as at a wall, and one leaving the gun beside the head put a free lean back to
+// nothing in the middle of a string of shots, where it stayed. An officer in one is measured the same.
+float Room(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean, float most) {
+    const float room = g_leanRoom(character, way, lean, most);
+    if (!g_passed || std::fabs(room) > std::fabs(lean) - 0.05f) return room;
+    g_inTheAir.clear();
+    Guard(&FindInTheAir, character);
+    if (g_inTheAir.empty()) return room;  // a wall
+    const float clear = g_leanRoom(character, way, lean, most);
+    if (std::fabs(clear) > std::fabs(room) + 1) {
+        Log("lean: %zu casings and rounds in the air, passed over: %.1f, not %.1f, of %.1f", g_inTheAir.size(), clear,
+            room, lean);
+    }
+    g_inTheAir.clear();
+    return clear;
+}
+
 // With the key to the side held in a free lean, the game has the whole lean down as a quick lean too
 // just then (LeanRight puts it there, Lean takes it out after this), and a quick lean lowers the
 // camera by half of itself. So it was drawn down by that and let up again within every frame, and at
 // a full lean, with nothing else moving, the view and the gun shook with the frame times.
 float __fastcall LeanRoomDetour(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean,
                                 float most) {
-    if (!character || !character->bFreeLeaning || character->QuickLeanAmount == 0 || !Cfg().playerLeanFix ||
-        !director::Changing()) {
+    if (!character || !character->bFreeLeaning || !Cfg().playerLeanFix || !director::Changing()) {
         return g_leanRoom(character, way, lean, most);
     }
     const float quick = std::exchange(character->QuickLeanAmount, 0.0f);
-    const float room = g_leanRoom(character, way, lean, most);
+    const float room = Room(character, way, lean, most);
     character->QuickLeanAmount = quick;
     return room;
 }
@@ -1087,6 +1157,8 @@ void InstallNativeHooks() {
     Hook(kLeanRoomRva, kLeanRoomBytes, reinterpret_cast<void*>(&LeanRoomDetour),
          reinterpret_cast<void**>(&g_leanRoom), "the room there is to lean");
     Hook(kPoseRateRva, kPoseRateBytes, reinterpret_cast<void*>(&PoseRateDetour),
+    Hook(kPassedRva, kPassedBytes, reinterpret_cast<void*>(&PassedDetour), reinterpret_cast<void**>(&g_passed),
+         "what a lean's sweep passes through");
          reinterpret_cast<void**>(&g_poseRate), "how often a body is posed");
 
     parity::Install();
@@ -1151,6 +1223,30 @@ void InstallNativeHooks() {
 
 void SetSuspectCoverCap(bool stock) {
     static std::uint8_t* at = nullptr;
+bool AppendTo(void* array, void* pointer) {
+    auto& raw = *static_cast<RawArray*>(array);
+    if (raw.num >= raw.max) {
+        using ReallocFn = void*(__fastcall*)(void*, std::size_t, std::uint32_t);
+        static const auto grow = reinterpret_cast<ReallocFn>(Code(kReallocRva, kReallocBytes, "FMemory::Realloc"));
+        if (!grow) return false;
+        const int room = raw.num + 4;
+        void* data = grow(raw.data, room * sizeof(void*), 0);
+        if (!data) return false;
+        raw.data = data;
+        raw.max = room;
+    }
+    static_cast<void**>(raw.data)[raw.num++] = pointer;
+    return true;
+}
+
+void FreeArray(void* array) {
+    using FreeFn = void(__fastcall*)(void*);
+    static const auto give = reinterpret_cast<FreeFn>(Code(kFreeRva, kFreeBytes, "FMemory::Free"));
+    auto& raw = *static_cast<RawArray*>(array);
+    if (give && raw.data) give(raw.data);
+    raw = {};
+}
+
     static bool looked = false;
     if (!looked) {
         looked = true;

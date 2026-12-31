@@ -163,6 +163,17 @@ key is held and moves with every difference in frame time: about 0.2 cm a frame 
 With the key let go there is no quick lean, and nothing moves. `PlayerLeanFix` hides the quick lean
 from the sweep.
 
+**Firing put the player's free lean back to nothing, on some shots.** The same sweep, a capsule from the
+camera out to the side, passes through whoever leans and what they carry (`4E8E750`), and through nothing
+else. An empty case flying out of the gun beside their head stops it as a wall would. The lean is cut to
+the room up to there, and as a free lean is what it was last set to, it stays cut. When the sweep comes
+back short, `PlayerLeanFix` now asks again with the casings and rounds within 3 m passed over; what stops
+it then is a wall. That casings stop it is worked out from the code and their collision profile (`Item`);
+it was not watched happening. With `Log=1` a line `lean: ... passed over` says when it was needed.
+
+*The AI:* a lean NeoAI holds never goes through that sweep, and NeoAI's own checks trace Visibility,
+which casings do not block. An officer in a free lean of the game's own does, and is covered by the same fix.
+
 **An officer's lean jumped near walls.** The officers' tick (`4B2CCA0`) calls `Lean` itself, on the
 frames its asynchronous trace has come back. With NeoAI's lean in the fields, that cuts it to the room
 beside the chest, which is out there already: within about a metre of a wall, 4 to 6 cm back and forth
