@@ -65,6 +65,15 @@ float Agent::Impairment() const {
     return 0.0f;
 }
 
+bool Agent::Stopped() const {
+    using SDK::EStunType;
+    for (const EStunType type : {EStunType::ST_Beanbag, EStunType::ST_Pepperball, EStunType::ST_Rubberball,
+                                 EStunType::ST_ToxicGas}) {
+        if (actor->IsStunnedWith(type)) return true;
+    }
+    return Impairment() > 0;
+}
+
 bool Agent::Blinded() const {
     return actor->IsStunnedWith(SDK::EStunType::ST_Flash) ||
            (actor->IsCurrentlyFlashed() && !parity::FlashProof(actor));

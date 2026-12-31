@@ -709,8 +709,14 @@ struct Tuning {
         float gunOnDegrees = 15.0f;   // a gun this near to someone is on them
         float advanceSpeed = 50.0f;   // cm/s towards an officer, gun up, is coming at them...
         float advanceDegrees = 45.0f;  // ...if they are headed this near to straight at them
-        float forceSeconds = 4.0f;    // an attack this recent makes a threat (the score's own)
+        float bladeCm = 700.0f;       // coming with a blade counts from no further than this
+        float forceSeconds = 4.0f;    // an attack with bare hands counts this long (the score's own)
         float threatLasts = 2.0f;     // once a threat, one for this long unless they give up
+        // The chance to give up: this long after a yell, or with only a gun on them.
+        std::array<float, 2> chanceSeconds{1.0f, 2.0f};
+        float breakOffSeconds = 3.0f;  // in view, gun on nobody and doing nothing: the fight is over
+        float quietSeconds = 10.0f;    // ...and out of view
+        float hostageChance = 0.9f;    // of hitting one who holds a hostage, as the officer sees it
         float shoutSeconds = 1.5f;    // in view and not complying before less-lethal is used
     } roe;
 };

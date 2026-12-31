@@ -249,6 +249,11 @@ its `SpawnedEmitters`: `ULightEmitterComponent`, or `ULaserEmitterComponent`, in
 4BD1D40  48 85 C9 0F 84 ?? ?? ?? ?? 4C 89 44 24 18 48 83 EC 58
 ```
 
+The game's officers yell by themselves (read 2026-12-31, C): `USwatCombatActivity`'s tick (`4D53400`, slot 89) calls
+`Server_Yell` (`4EB2630`) every 3 s (its own timer, +0x510; 0.35 s shared by the team) for as long as they have a
+tracked target, whether they shoot or not. `UTakeHostageActivity` has a handler for being yelled at
+(`4D4CFF0`), which adds to a value of the suspect's at +0x1D7C.
+
 Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelledAt(Seconds)`,
 `GetVisibleSWATPercentage()`, `ForceFireGun(float Chance)`;
 `UMoraleComponent::ApplyRadialMoraleDamage(...)`, `IncreaseMoraleOnCharacter`, `ResetMoraleOnCharacter`.
@@ -261,6 +266,11 @@ the end of a hiding (`4D45A30`) and of `UCommitSuicideActivity` (`4D01760`), a c
 controller's tick (`4B7D1E0`): any whose morale (`UMoraleComponent` +0xE0) is at 0.001 or less and
 who is not stunned, whoever is or is not there. C. It plays table row `tp_surrender`, in which the weapon is let go of
 0.1 to 0.5 s in (`UDropWeaponAnimNotify`).
+
+It refuses (C): the SWAT side; in ragdoll (`4E9B3F0`), `bRecoveringFromRagdoll` or while `LastGetUpMontage` plays; while
+`tp_surrender`, `tp_fake_surrender`, `tp_fake_surrender_knife`, `tp_surrender_exit`, `tp_surrender_exit_fake` or
+`tp_surrender_exit_fake_knife` plays; one who has surrendered; with +0x2748 set (not read what that is); and with
+`EscortedByCharacter` set. **It does not ask about stuns.**
 
 | RVA | Label | Note |
 |---|---|---|

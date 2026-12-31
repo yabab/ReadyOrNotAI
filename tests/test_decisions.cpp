@@ -61,6 +61,22 @@ TEST(decisions, a_marginal_shot_waits_when_waiting_pays) {
     CHECK(DecideFire(in) == FireDecision::Fire);
 }
 
+TEST(decisions, past_a_hostage_only_one_round_that_is_all_but_certain) {
+    FireInput in = Shot(0.85f, 5);
+    CHECK(DecideFire(in) == FireDecision::Fire);
+    in.sureOf = 0.9f;
+    CHECK(DecideFire(in) != FireDecision::Fire);
+    in.underFire = true;  // nor for being shot at, or frightened
+    in.shooter.stress = 1;
+    CHECK(DecideFire(in) != FireDecision::Fire);
+    in.perceivedChance = 0.93f;
+    in.shooter.stress = 0;
+    const Engagement sure = DecideEngagement(in);
+    CHECK(sure.decision == FireDecision::Fire);
+    CHECK(sure.plan.rounds == 1);
+    CHECK(sure.plan.mode == FireMode::Single);
+}
+
 TEST(decisions, scarce_ammunition_is_saved) {
     FireInput in = Shot(0.4f);
     CHECK(DecideFire(in) == FireDecision::Fire);

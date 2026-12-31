@@ -416,19 +416,51 @@ and its scripted fire.
 
 * **Everyone** opens on one newly seen after their own reaction delay (section 5), and nobody
   sooner: suspects lying in wait and officers alike.
-* **Officers** also follow NeoAI's rules of engagement (`core/include/neoai/roe.h`, `[roe]`), judged on
-  what they can see. Deadly force: at a suspect with a gun on someone, coming at an officer or the
-  player with a gun up (`advance_speed`, `advance_degrees`; at any distance from the officer who
-  looks, within 15 m of another), holding a hostage while armed, who has been shooting, is going for a weapon or has just attacked. Never at one who has
-  given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce` (`4B1B900`)
-  says no. The score has nothing against a suspect with a gun up who is alert or fighting; it does
-  protect one who hesitates, hides, plays dead for over 2 s, or has noticed nothing yet.
-  Less-lethal: also at a suspect in view 1.5 s who has not complied, and at whom the player orders.
-  Neither, but for that order, at a suspect who plays dead, gets up from it or has been found out and not yet
-  made up their mind; once up, what they did before no longer counts ([design-surrender.md](design-surrender.md), 11).
-  The game's officers have a rule of their own (RVA 4D38030), which is no longer asked.
+* **Officers** also follow NeoAI's rules of engagement, below.
 * A suspect shoots a bystander or hostage only when the game's AI pulls at them: hostage takers'
   executions are part of the mission's script and are still the game's.
+
+### The officers' rules of engagement (`core/include/neoai/roe.h`, `mod/src/roe.cpp`, `[roe]`)
+
+> Check if we can extend this to all of NeoAI. The only exception should be advancing toward an officer with
+> the weapon up.
+
+("This" is that nobody is executed before they had the chance to give up: [design-surrender.md](design-surrender.md), 11.)
+Judged on what the police can see, and one state for all of them: they tell each other. Deadly force at a suspect who
+
+| Does | When |
+|---|---|
+| comes at an officer or the player with a weapon up (`advance_speed`, `advance_degrees`; a gun at any distance from the officer who looks and within 15 m of another, a blade within `blade_cm`) | at once |
+| fights: has fired or attacked, and not broken it off since | at once |
+| holds a hostage, armed | at once, but only a shot with `hostage_chance` (90%, as the officer sees it) |
+| has a gun on an officer or a civilian: within `gun_on_degrees`, any distance, nothing solid in between | once they have had the chance to give up |
+| draws or picks up a weapon | once they have had the chance to give up |
+| is armed and no more | never |
+
+* **The chance to give up**: 1 s after somebody yelled at them, or 2 s with a gun on them (`chance_seconds`; a
+  suspect makes up their mind about a gun at 1.5 s, so their answer comes first). An officer sees that they were
+  yelled at and that they have not complied, not what they mean to do. It is forgotten after `quiet_seconds`
+  without a yell, a gun on them or anybody seeing them.
+* **A fight ends** when they are seen for `break_off_seconds` with the gun on nobody, not coming on and not
+  reloading, or have not been seen at it for `quiet_seconds`. Suspects can break off an engagement, and one who
+  has starts afresh: *"we should support that and reset hostility once an engagement is broken off."*
+* **Stunned**, by anything, or on the floor or getting up: nobody shoots, and it starts afresh as well. One who
+  fires all the same goes on being a threat for `threat_lasts_seconds`.
+* **A hostage taker** gets one round at a time. Neither stress nor being shot at lowers the bar, no burst goes on
+  into it, and nobody fires at them through cover. Meanwhile the officers talk: the game has each of them yell
+  every 3 s at whomever they have for a target, shooting or not ([hooks.md](stock-ai/hooks.md), 5). When the taker
+  kills the hostage, whoever has them in view fires as soon as they can react and without waiting for a better
+  shot, unless a friend is in the way. A hostage hit by the police in the half second before does not count as killed by them.
+* **Never** at one who has given up, at a civilian, or where the mission score's own `IsUnjustifiedUseOfForce`
+  (`4B1B900`) says no. The score has nothing against a suspect with a gun up who is alert or fighting; it does
+  protect one who hesitates, hides, plays dead for over 2 s, or has noticed nothing yet.
+* **Less-lethal** needs no chance first: at any of the threats above, at a suspect in view 1.5 s who has not
+  complied, and at whom the player orders, also on the floor.
+
+What it costs: one who aims and has not fired gets the first shot more often. *"That's the job of a SWAT
+officer. It's an acceptable cost."* The game's officers have a rule of their own (RVA 4D38030), which is no
+longer asked. With `Log=1`, `RULES` lines say when a suspect fights, has broken it off, is stopped or has had the
+chance, and why an officer may shoot. **Not seen in the game.**
 
 ## 7a. Fire discipline (`DecideEngagement`; `DecideFire` returns its decision)
 1. Empty magazine: Reload, or Hold without spares.
@@ -436,6 +468,8 @@ and its scripted fire.
    `tactical_reload_fraction` and not under fire.
 3. Friendly in line: Hold (untrained shooters do not check).
 4. Choose mode and length (§7b). Hold if even that is likelier than `max_risk` to hit a bystander.
+   Past a hostage (`sureOf`) the rest does not apply: one round with that perceived chance or more,
+   ImproveAim if waiting would get there, else Hold.
 5. Minimum perceived chance:
 
        ammo    = min(total rounds / (capacity × (1 + comfortable_spares)), 1)

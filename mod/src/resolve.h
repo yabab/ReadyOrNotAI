@@ -35,7 +35,8 @@ struct State {
     int refused = 0;           // times this encounter
     int stood = 0;             // ...and since the level began
     double yell = -100;        // game time of the last yell dealt with
-    double hit = -100;         // ...and of the last less-lethal hit
+    double hit = -100;         // ...and of the last less-lethal hit, or stun
+    double hitAskedAt = -100;  // when one last had them make up their mind
     bool asked = false;        // they have thought about it this encounter
     Held held;
     double heldAt = -100;      // last looked who has them
@@ -86,7 +87,7 @@ struct State {
     // Found out: once on their feet they make up their mind, told to if somebody yelled.
     double caughtAt = -1, riseAt = -1, upAt = -1;
     bool caughtTold = false;
-    double stoodUpAt = -1;     // got up from it: to the officers' rules what came before is over with
+    double stoodUpAt = -1;     // got up from it
 
     // Looking for somewhere out of sight, a spot a frame.
     bool seeking = false;

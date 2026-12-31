@@ -25,6 +25,7 @@
 #include "placement.h"
 #include "pose.h"
 #include "resolve.h"
+#include "roe.h"
 #include "sdk.h"
 #include "search.h"
 #include "tactics.h"
@@ -196,6 +197,9 @@ struct Agent {
     double stunnedAt = -100;
     double stunBegan = -100;   // the first of what counts as that one
     bool shrugged = false;
+    // Being stopped, by whatever it is (Stopped): since when, and the last of it (mind.cpp).
+    double stoppedAt = -100, stoppedLast = -100;
+    double hurtByPoliceAt = -100;
 
     // Melee (melee.cpp).
     float swingChance = -1, swingPerceived = -1;  // of the swing last weighed, for the readout
@@ -227,6 +231,7 @@ struct Agent {
     movement::State move;
     civilian::State civ;
     resolve::State stand;
+    roe::State rules;
     hiding::State hide;
     // Others of their side with them while the police are about (mind.cpp): how many count
     // now, and who has joined them so far.
@@ -253,6 +258,8 @@ struct Agent {
     float Surprise(double now) const;
     // 0..1: flashbang, gas, sting or taser still in effect.
     float Impairment() const;
+    // Any of that, or a beanbag, a pepperball or a rubber ball.
+    bool Stopped() const;
     // Whether stress is kept for them: every AI, and the player when [Features]
     // PlayerPenalties puts it on their aim.
     bool Feels() const;

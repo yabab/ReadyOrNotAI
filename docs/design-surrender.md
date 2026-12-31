@@ -110,12 +110,24 @@ of this has to hold for each to count; it is enough that they know of one of the
 ## 2. When they make up their mind
 
 * An officer yells and section 1 holds.
-* A less-lethal hit, and section 1 holds.
+* A less-lethal hit or a stun of any kind, and section 1 holds: see below.
 * A gun has been on them for 1.5 s without a yell: once an encounter, at worse odds *(proposed)*.
 
 One draw each time. What comes out holds for 3, 5 or 8 s (CASUAL, STANDARD, HARD, as now), and
 nothing talks them down meanwhile. After that a new yell asks again. An encounter is over when no
 officer has had a gun on them for 10 s *(proposed)*.
+
+**Stuns** (put right 2026-12-31). *"This is actually a bug I noticed, the stuns are way less effective at causing
+surrenders because of this. By the time the stun wears off, they often refuse to surrender anyway."* The game was
+not in the way: it takes a surrender from somebody stunned ([hooks.md](stock-ai/hooks.md), 5a). NeoAI was:
+
+* a flashbang, gas and a stinger did not count at all, neither as a reason to decide nor for the +0.8 below;
+* a hit counted for 3 s only, while a flash lasts 4 s on HARD and 8 s on STANDARD: whoever came in after it was late;
+* the +0.8 ran from the start of the stun;
+* a beanbag, a pepperball or a rubber ball on somebody who had just refused was lost.
+
+Now a stun of any kind counts from its start until 3 s after it wears off, the +0.8 until 10 s after, for civilians
+too, and it ends a refusal. Hits that follow each other have them think again every 3 s at most, like yells.
 
 ## 3. The draw
 
@@ -134,7 +146,7 @@ Then, in log odds (all *proposed*):
 | No gun, or none with rounds | +1.5 |
 | Each time they have refused this encounter | +1.2, +0.9, +0.6 on CASUAL, STANDARD, HARD |
 | An officer has the Negotiator trait (the game asks it of the squad) | +0.8 |
-| Hit by a less-lethal round in the last 10 s | +0.8 |
+| Hit by a less-lethal round, or in a stun of any kind, in the last 10 s | +0.8 |
 | Not yelled at | -1.0 |
 
 Never under 2% nor over 95%: nobody is certain.
@@ -336,7 +348,7 @@ runner 40%, defiant 12%. In log odds on top:
 | Health lost, morale lost | up to +2, up to +1 |
 | Each further officer they are looking at, 3 at most | +0.3 |
 | Each time they have refused this encounter | +0.9 |
-| Hit by a less-lethal round in the last 10 s | +0.8 |
+| Hit by a less-lethal round, or in a stun of any kind, in the last 10 s | +0.8 |
 | Not yelled at | -1.5 |
 
 | The officer who began it came from behind (more than 110° off) | +0.6 *(first value)* |
@@ -466,14 +478,16 @@ back for that long; NeoAI now does as well (`Agent::rising`), whether they were 
 shoots from the floor. Officers take them for a threat from the moment they move, and watch them.
 
 **No executions.** Being found out used to be a surrender there and then. Now there is a while in which somebody
-has not had the chance to, and officers may use deadly force on anyone armed who has ever fired. So (`roe.h`):
+has not had the chance to, and officers could then use deadly force on anyone armed who had ever fired. So
+(`roe.h`; since then the same goes for every suspect, [design.md](design.md), 7):
 
 * no officer opens on them on the floor, while they get up, or before they have made up their mind;
 * nor on one of them who is giving up and whom the game has not got round to yet: it takes no surrender while
-  the get-up animation plays or from somebody stunned, and NeoAI asks again every half second. Only of them:
+  the get-up animation plays, and NeoAI asks again every half second. Only of them:
   of anybody else an officer cannot tell what they mean to do;
-* once up, what they did before is over with. It takes something new: a gun on someone, coming at you, reaching
-  for a weapon, a shot, an attack, a hostage. One who just stands there with a gun is shouted at, or stunned.
+* once up, what they did before is over with. It takes something new: coming at you with a weapon up, a shot, an
+  attack, a hostage; or, after the chance to give up, a gun on someone or reaching for a weapon. One who just
+  stands there with a gun is shouted at, or stunned.
 
 The player may do as they like, and an order to use less-lethal force holds, on the floor too.
 

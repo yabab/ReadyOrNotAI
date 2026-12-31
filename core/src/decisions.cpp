@@ -117,6 +117,21 @@ Engagement DecideEngagement(const FireInput& input) {
     const float gain = TrueHitChance(Settled(shooter), input.target) -
                        TrueHitChance(shooter, input.target);
 
+    // Neither stress nor being shot at makes a poorer shot do past a hostage.
+    if (input.sureOf > 0) {
+        const float one = Clamp01(input.perceivedChance);
+        if (one < input.sureOf) {
+            const bool worthIt = gain >= f.minGain && one + gain >= input.sureOf;
+            return verdict(worthIt ? FireDecision::ImproveAim : FireDecision::Hold);
+        }
+        out.plan.mode = FireMode::Single;
+        out.plan.rounds = 1;
+        out.plan.hitChance = out.plan.expectedHits = TrueHitChance(shooter, input.target);
+        out.plan.perceivedChance = one;
+        out.plan.seconds = 0;
+        return verdict(FireDecision::Fire);
+    }
+
     if (perceived < minimum) {
         const bool worthIt = gain >= f.minGain && perceived + gain >= minimum;
         return verdict(worthIt ? FireDecision::ImproveAim : FireDecision::Hold);

@@ -281,6 +281,10 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
 }
 
 void OnDamaged(Agent& victim, void* params, double now) {
+    if (const auto* hit = static_cast<SDK::Params::ReadyOrNotCharacter_Multicast_TakeDamage*>(params)) {
+        const Agent* by = g_roster.Find(hit->InstigatorCharacter);
+        if (by && (by->role == neoai::Role::Swat || by->role == neoai::Role::Player)) victim.hurtByPoliceAt = now;
+    }
     if (now - victim.woundedAt < 0.5) return;
     victim.woundedAt = now;
     mind::Stress(victim, neoai::StressEvent::Wounded, 0);
@@ -749,6 +753,7 @@ void Frame() {
     duel::Update(world, g_roster, now, g_change && !testing);  // before the leans it may override
     hiding::Update(world, g_roster, now, g_change && !testing);  // before whoever would move them
     resolve::Update(world, g_roster, now, g_change && !testing);
+    parts::Run(parts::Part::Trigger, "what the suspects are at", [&] { roe::Update(world, g_roster, now); });
     ambush::Update(world, g_roster, now, g_change && !testing);  // before the tactics, which leave theirs be
     tactics::Update(world, g_roster, now, g_change && !testing);
     civilian::Update(world, g_roster, now, g_change && !testing);

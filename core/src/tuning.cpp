@@ -603,9 +603,14 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("roe", "gun_on_degrees", roe.gunOnDegrees, 1, 90);
     one("roe", "advance_speed", roe.advanceSpeed, 1, 1000);
     one("roe", "advance_degrees", roe.advanceDegrees, 1, 90);
+    one("roe", "blade_cm", roe.bladeCm, 0, 5000);
     one("roe", "force_seconds", roe.forceSeconds, 0, 60);
     one("roe", "threat_lasts_seconds", roe.threatLasts, 0, 60);
     one("roe", "shout_seconds", roe.shoutSeconds, 0, 60);
+    many("roe", "chance_seconds", roe.chanceSeconds, 0, 60);
+    one("roe", "break_off_seconds", roe.breakOffSeconds, 0, 600);
+    one("roe", "quiet_seconds", roe.quietSeconds, 0, 600);
+    one("roe", "hostage_chance", roe.hostageChance, 0, 1);
 }
 
 std::string_view Trim(std::string_view text) {

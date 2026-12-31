@@ -603,6 +603,9 @@ struct FireInput {
     bool underFire = false;             // justifies suppression at worse odds
     bool friendlyInLine = false;        // an ally or civilian is in the line of fire
     std::vector<Bystander> bystanders;  // allies and civilians near it
+    // Somebody is held right in front of them: one round, and only with this much of a chance as the
+    // shooter sees it. 0: as any other.
+    float sureOf = 0;
 };
 // ImproveAim means: stop, shoulder the weapon, keep tracking and let recoil settle.
 FireDecision DecideFire(const FireInput& input);

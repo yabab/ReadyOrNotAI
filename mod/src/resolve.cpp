@@ -44,6 +44,7 @@ constexpr double kNobodyYet = 0.7;      // s for whoever yelled to get a gun on 
 constexpr double kLookEvery = 0.1;
 constexpr double kOffFor = 0.5;         // a gun off them for less than this never left
 constexpr double kOneHit = 0.5;
+constexpr double kHitAgain = 3.0;       // s before another hit has them think again: about as often as a yell
 constexpr double kInsistEvery = 0.5, kInsistFor = 10.0;
 constexpr float kHurt = 0.05f;          // health lost that ends a stand
 constexpr float kDazed = 0.3f;          // as does this much flash, gas or taser
@@ -194,6 +195,11 @@ Facing Around(const Roster& roster, const Agent& self, double now) {
 
 // ---- What they have to go by ------------------------------------------------------------
 
+// The last hit or stun of whatever kind, a flash, gas and a stinger too: when it began, and how lately they
+// were still in it.
+double HitAt(const Agent& agent) { return std::max(agent.stunnedAt, agent.stoppedAt); }
+double Shaken(const Agent& agent) { return std::max(agent.stunnedAt, agent.stoppedLast); }
+
 // Whether an officer has the game's Negotiator trait: the game gives it a chance of its own to
 // talk a suspect down with a yell, which here is a push in the one draw.
 bool Negotiator(SDK::UWorld* world) {
@@ -304,7 +310,7 @@ neoai::DrawInput Facts(SDK::UWorld* world, const Roster& roster, const Agent& se
     input.armed = Armed(self, now);
     input.refused = self.stand.refused;
     input.negotiator = Negotiator(world);
-    input.lessLethal = now - self.stunnedAt < neoai::GetTuning().resolve.lessLethalSeconds;
+    input.lessLethal = now - Shaken(self) < neoai::GetTuning().resolve.lessLethalSeconds;
     const Arms tucked = Tucked(self);
     input.concealed = !input.armed && tucked.gun && !game::IsAlive(self.actor->GetEquippedWeapon());
     input.canGrab = held.officers && ToHold(self) && WithinReach(world, roster, self);
@@ -653,7 +659,8 @@ void Seek(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
 
 // ---- Every frame ----------------------------------------------------------------------------
 
-// The game's give-up can fall on deaf ears: stunned, or with another animation under way.
+// The game's give-up can fall on deaf ears: limp, getting up, or in another surrender's animation. A stun
+// does not keep them from it (docs/stock-ai/hooks.md, 5a).
 void Insist(Agent& agent, double now) {
     State& s = agent.stand;
     if (agent.compliant) s.complied = true;
@@ -778,9 +785,9 @@ void Judge(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.stand;
     if (s.upAt < 0) s.upAt = now;
     if (!s.held.officers && now - s.upAt < kCaughtLook) return;
-    const bool hit = agent.stunnedAt > s.caughtAt - kOneHit;
+    const bool hit = HitAt(agent) > s.caughtAt - kOneHit;
     const bool told = s.caughtTold || hit;
-    if (hit) s.hit = agent.stunnedAt;
+    if (hit) s.hit = HitAt(agent), s.hitAskedAt = now;
     s.caughtAt = s.upAt = -1;
     s.caughtTold = s.paced = false;
     s.mullSince = -1;
@@ -833,12 +840,15 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
         s.mullSince = -1;
     }
     if (s.caughtAt >= 0) return Judge(world, roster, agent, now);
+    // A hit, or a stun of any kind, for as long as they are in it and a moment after: whoever comes in on the
+    // flash has them. It ends whatever stand they were making.
+    const bool hit = HitAt(agent) > s.hit + kOneHit && now - Shaken(agent) < kYellLasts && now - s.hitAskedAt >= kHitAgain;
+    if (hit) End(agent, "stunned");
     if (Standing(agent, now)) {
         s.yell = std::max(s.yell, yell);
         return;
     }
     const bool told = yell > s.yell + kSameShout && now - yell < kYellLasts;
-    const bool hit = agent.stunnedAt > s.hit + kOneHit && now - agent.stunnedAt < kYellLasts;
     // A yell or a hit tells them of whoever has them, also one behind them they never saw.
     if (s.held.officers && (s.held.known || told || hit)) {
         s.seeking = false;
@@ -851,10 +861,11 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
             s.mullSince = -1;
         };
         if (hit) {
-            s.hit = agent.stunnedAt;
+            s.hit = HitAt(agent);
+            s.hitAskedAt = now;
             s.yell = std::max(s.yell, yell);
             thought();
-            Draw(world, roster, agent, true, "hit with less-lethal", now);
+            Draw(world, roster, agent, true, "stunned, or hit with less-lethal", now);
         } else if (told || mulling) {
             if (!TakenIn(agent, true, now)) return;
             s.yell = std::max(s.yell, yell);

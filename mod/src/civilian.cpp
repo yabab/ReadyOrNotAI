@@ -1014,7 +1014,7 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
     draw.officers = faced.officers;
     draw.gunOnThem = faced.gun;
     draw.told = told;
-    draw.lessLethal = now - agent.stunnedAt < t.lessLethalSeconds;
+    draw.lessLethal = now - std::max(agent.stunnedAt, agent.stoppedLast) < t.lessLethalSeconds;
     draw.refused = a.refused;
     draw.behind = a.behind;
     draw.distance = faced.distance;

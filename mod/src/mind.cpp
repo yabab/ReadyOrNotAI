@@ -17,6 +17,7 @@ namespace {
 constexpr float kScreamStress = 0.75f;
 constexpr double kScreamEverySeconds = 12.0;
 constexpr double kRealScreamSeconds = 4.0;
+constexpr double kOneStop = 0.5;          // s between two stuns that are one
 constexpr float kWatchedDegrees = 45.0f;  // the player sees a gun on them this far off the middle of the screen
 
 int g_surrenders = 0;
@@ -135,6 +136,10 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
 
     // Flashed or stunned, nobody gathers themselves: the muster time waits.
     if (agent.Impairment() > 0) agent.memory.Stun(now);
+    if (agent.Stopped()) {
+        if (now - agent.stoppedLast > kOneStop || now < agent.stoppedLast) agent.stoppedAt = now;
+        agent.stoppedLast = now;
+    }
     UpdateAim(agent, now, change);
 
     if (agent.Surprise(now) > 0.6f && now - agent.surprisedAt > 10.0) {
