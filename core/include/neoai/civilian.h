@@ -84,16 +84,35 @@ struct CivilianDraw {
     bool told = true;          // yelled at; else only the gun
     bool lessLethal = false;   // hit with something less than lethal a moment ago
     int refused = 0;           // times they already have, this encounter
+    bool behind = false;       // come up on from behind: they turned round, and there it was
+    float distance = 500;      // to the nearest of those officers
+    bool canLeave = true;      // there is somewhere to go
 };
 // The chance that they give up. Never certain, either way.
 float GiveUpChance(const CivilianDraw& draw);
 bool GivesUp(const CivilianDraw& draw, std::uint64_t seed);
+
+// What one who does not give up does instead, until told again. Hesitate: stands there with their
+// hands half up. Argue: gives the officer a piece of their mind. BackAway: hands half up, step by
+// step away from them. Bolt: runs for it, wherever that takes them.
+enum class Refusal { Hesitate, Argue, BackAway, Bolt };
+constexpr int kRefusals = 4;
+const char* RefusalName(Refusal refusal);
+// How many in a hundred like them do each. The better an officer has them, the more of those who
+// would argue or bolt hesitate instead, but never all.
+std::array<float, kRefusals> RefusalShares(const CivilianDraw& draw);
+Refusal Refuse(const CivilianDraw& draw, std::uint64_t seed);
+// Seconds a refusal of this kind goes on for.
+float RefusalSeconds(Refusal refusal, std::uint64_t seed);
+// Whether their hands come half up while they are taking it in. Says nothing about what comes next.
+bool HandsHalfUp(std::uint64_t seed);
 
 // Ages in seconds since this civilian last sensed it, negative for never; distances to
 // where they sensed it, never to where it is now.
 struct CivilianInputs {
     Temperament temperament = Temperament::Freezer;
     bool untouchable = false;  // surrendered, arrested, escorted, held, down, a role in a mission
+    bool bolting = false;      // told to give up, and running for it instead
     float stress = 0;
     float shoutAge = -1;       // the police shouted at them
     float policeAge = -1, policeDistance = 0;

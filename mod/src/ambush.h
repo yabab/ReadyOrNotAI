@@ -77,6 +77,10 @@ void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const neoa
 // open fire at it.
 void Banged(SDK::UWorld* world, Roster& roster, const neoai::Vec3& at, const Agent* maker, double now);
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
+// Sets one up against somebody they have just got away from, last known to be at `where`: they are
+// in no fight now, but they have been, which one who only hears of trouble has not. False when it
+// is not for them.
+bool LieInWait(Agent& agent, const neoai::Vec3& where, double now);
 
 // Making their way to their place: nothing else of NeoAI's orders them about.
 bool Going(const Agent& agent);

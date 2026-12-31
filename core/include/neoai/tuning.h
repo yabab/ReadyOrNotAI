@@ -303,25 +303,26 @@ struct Tuning {
         std::array<float, 3> friendFalls;       // loses heart, unmoved, rallies
         std::array<float, 3> refusing;          // stalls, backs away, turns on you
         float fakes;                            // percent of HARD's refusals that are a fake surrender
+        float grabs;                            // ...that are a grab for a civilian within reach
     };
     struct Factions {
         // Not in any of the lists: a mod's own level. Skill comes from the mod's [Skills] then.
-        FactionRow unlisted{{10, 25, 45, 17, 3}, 0, {10, 20, 40, 20, 10}, {50, 35, 15}, {30, 35, 35}, 5};
+        FactionRow unlisted{{10, 25, 45, 17, 3}, 0, {10, 20, 40, 20, 10}, {50, 35, 15}, {30, 35, 35}, 5, 10};
         // The two who belong to nobody: a wanted man and an oligarch.
-        FactionRow none{{100, 0, 0, 0, 0}, 0, {40, 40, 20, 0, 0}, {70, 25, 5}, {50, 45, 5}, 2};
-        FactionRow meth{{70, 20, 7, 2, 1}, 100, {30, 35, 20, 10, 5}, {50, 20, 30}, {34, 33, 33}, 2};
-        FactionRow young{{50, 50, 0, 0, 0}, 0, {60, 30, 10, 0, 0}, {85, 15, 0}, {35, 60, 5}, 2};
-        FactionRow cultists{{50, 32, 13, 4, 1}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {30, 5, 65}, 10};
-        FactionRow eco{{30, 45, 18, 6, 1}, 0, {10, 25, 40, 20, 5}, {60, 30, 10}, {60, 25, 15}, 5};
-        FactionRow thugs{{25, 45, 22, 6, 2}, 20, {25, 45, 22, 6, 2}, {70, 20, 10}, {30, 50, 20}, 10};
-        FactionRow bikers{{15, 45, 28, 10, 2}, 15, {5, 10, 25, 45, 15}, {20, 30, 50}, {20, 15, 65}, 10};
-        FactionRow mobsters{{10, 25, 45, 17, 3}, 0, {10, 20, 45, 20, 5}, {55, 35, 10}, {60, 25, 15}, 15};
-        FactionRow pirates{{8, 22, 45, 21, 4}, 0, {10, 25, 40, 20, 5}, {55, 30, 15}, {25, 50, 25}, 10};
-        FactionRow cartel{{5, 18, 45, 26, 6}, 0, {5, 10, 25, 45, 15}, {30, 50, 20}, {25, 20, 55}, 15};
-        FactionRow terrorists{{5, 10, 25, 45, 15}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {15, 10, 75}, 15};
-        FactionRow security{{0, 0, 30, 55, 15}, 0, {5, 25, 45, 20, 5}, {40, 55, 5}, {35, 50, 15}, 5};
-        FactionRow veterans{{0, 0, 15, 60, 25}, 0, {2, 8, 20, 50, 20}, {20, 70, 10}, {20, 55, 25}, 10};
-        FactionRow mlo{{0, 0, 10, 30, 60}, 0, {0, 0, 10, 30, 60}, {5, 70, 25}, {20, 15, 65}, 10};
+        FactionRow none{{100, 0, 0, 0, 0}, 0, {40, 40, 20, 0, 0}, {70, 25, 5}, {50, 45, 5}, 2, 2};
+        FactionRow meth{{70, 20, 7, 2, 1}, 100, {30, 35, 20, 10, 5}, {50, 20, 30}, {34, 33, 33}, 2, 10};
+        FactionRow young{{50, 50, 0, 0, 0}, 0, {60, 30, 10, 0, 0}, {85, 15, 0}, {35, 60, 5}, 2, 3};
+        FactionRow cultists{{50, 32, 13, 4, 1}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {30, 5, 65}, 10, 15};
+        FactionRow eco{{30, 45, 18, 6, 1}, 0, {10, 25, 40, 20, 5}, {60, 30, 10}, {60, 25, 15}, 5, 5};
+        FactionRow thugs{{25, 45, 22, 6, 2}, 20, {25, 45, 22, 6, 2}, {70, 20, 10}, {30, 50, 20}, 10, 15};
+        FactionRow bikers{{15, 45, 28, 10, 2}, 15, {5, 10, 25, 45, 15}, {20, 30, 50}, {20, 15, 65}, 10, 10};
+        FactionRow mobsters{{10, 25, 45, 17, 3}, 0, {10, 20, 45, 20, 5}, {55, 35, 10}, {60, 25, 15}, 15, 10};
+        FactionRow pirates{{8, 22, 45, 21, 4}, 0, {10, 25, 40, 20, 5}, {55, 30, 15}, {25, 50, 25}, 10, 15};
+        FactionRow cartel{{5, 18, 45, 26, 6}, 0, {5, 10, 25, 45, 15}, {30, 50, 20}, {25, 20, 55}, 15, 15};
+        FactionRow terrorists{{5, 10, 25, 45, 15}, 0, {2, 3, 10, 25, 60}, {10, 60, 30}, {15, 10, 75}, 15, 20};
+        FactionRow security{{0, 0, 30, 55, 15}, 0, {5, 25, 45, 20, 5}, {40, 55, 5}, {35, 50, 15}, 5, 3};
+        FactionRow veterans{{0, 0, 15, 60, 25}, 0, {2, 8, 20, 50, 20}, {20, 70, 10}, {20, 55, 25}, 10, 3};
+        FactionRow mlo{{0, 0, 10, 30, 60}, 0, {0, 0, 10, 30, 60}, {5, 70, 25}, {20, 15, 65}, 10, 5};
         PerSkill officers{0, 0, 30, 55, 15};    // SWAT AI outside Commander Mode
     } factions;
 
@@ -361,6 +362,21 @@ struct Tuning {
         std::array<float, 2> gunSeconds{3.0f, 7.0f};    // ...or a gun on them, with no yell
         std::array<float, 2> againSeconds{1.5f, 4.0f};  // having refused, deaf to more for this long
         float overSeconds = 10.0f;      // no officer and no yell for this long: the encounter is over
+        float behind = 0.6f;            // they had their back to the officer who began it
+        // What those do who will not, by temperament: hesitate, argue, back away, bolt.
+        std::array<std::array<float, 4>, 5> refusing{{{70, 5, 20, 5},       // complier
+                                                      {80, 3, 14, 3},       // freezer
+                                                      {35, 5, 40, 20},      // hider
+                                                      {20, 10, 25, 45},     // runner
+                                                      {15, 55, 15, 15}}};   // defiant
+        // Of arguing and bolting, how much is left: with a gun on them, for each officer after the
+        // first, just hit with something less than lethal, and with an officer this close.
+        float holdGun = 0.7f, holdOfficer = 0.7f, holdLessLethal = 0.5f, holdClose = 0.7f;
+        float closeCm = 300.0f;
+        float holdLeast = 0.15f;        // ...and never less than this
+        std::array<float, 2> boltSeconds{4.0f, 8.0f};   // running for it before they can be told again
+        std::array<float, 2> backSeconds{2.5f, 5.0f};   // backing away
+        float halfUp = 0.7f;            // how many put their hands half up while they take it in
     } surrender;
 
     // Whether a suspect an officer has gives up (neoai/resolve.h). Threes are CASUAL, STANDARD,
@@ -386,6 +402,9 @@ struct Tuning {
         float behindDegrees = 110.0f, sideDegrees = 60.0f;  // off the way they are looking
         std::array<float, 3> fight{0.25f, 0.5f, 1.0f};     // the share that turns on you, x this
         std::array<float, 3> fake{0.25f, 0.5f, 1.0f};      // the share that fakes it, x this
+        std::array<float, 3> grab{0.25f, 0.5f, 1.0f};      // ...that goes for a hostage, x this
+        float grabCm = 1000.0f;                            // a civilian this near is within reach
+        float lurk = 0.5f;                                 // of those who back away and are lost sight of, who lie in wait
         std::array<float, 3> holdSeconds{3.0f, 5.0f, 8.0f};  // for this long nothing talks them down
         float aimedRangeCm = 2500.0f;                      // a gun further off does not have them
         float gunSeconds = 1.5f;                           // a gun on them this long makes them think, unasked

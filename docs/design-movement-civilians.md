@@ -182,8 +182,8 @@ got somewhere, and once from any one place before the spot is given up.
 
 Tests (`tests/test_movement.cpp`, `tests/test_civilian.cpp`): the caps never exceed the player's table
 and never raise a speed; hysteresis does not flap on a noisy input; each geometry case at and beyond
-its edge; rule order (compliance beats everything, a police shout is never answered with flight by a
-Complier); same seed gives the same temperament; a refuge behind the danger or past it is refused; no
+its edge; rule order (compliance beats everything but one who has been told, will not, and bolts:
+[design-surrender.md](design-surrender.md), section 9); same seed gives the same temperament; a refuge behind the danger or past it is refused; no
 input of `DecideCivilian` carries a position that was not sensed.
 
 ## Files to change

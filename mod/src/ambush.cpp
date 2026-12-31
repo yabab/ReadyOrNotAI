@@ -1096,6 +1096,24 @@ void Banged(SDK::UWorld* world, Roster& roster, const Vec3& at, const Agent* mak
     });
 }
 
+bool LieInWait(Agent& agent, const Vec3& where, double now) {
+    State& s = agent.ambush;
+    if (!Cfg().ambush || !Cfg().senses || !SensesHooked() || !parts::On(Part::Ambush) || s.phase != Phase::Idle ||
+        !Suspect(agent) || !Free(agent) || !ReadGun(agent, now).weapon) {
+        return false;
+    }
+    neoai::NoteTrouble(s.trouble, where, now);
+    s.trouble.where = where;
+    s.noise = neoai::Commotion::Shout;
+    s.decided = s.trouble.episode;
+    ++g_tally.joined;
+    Enter(agent, Phase::Waiting, now);
+    s.joinedAt = s.goAt = now;
+    agent.memory.Alarm(now, true);
+    Note(agent, "got away, and means to lie in wait for whoever follows");
+    return true;
+}
+
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     const bool on =
         change && (Cfg().ambush || Cfg().brace) && Cfg().senses && SensesHooked() && parts::On(Part::Ambush);

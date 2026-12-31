@@ -7,6 +7,7 @@
 
 #include <neoai/tuning.h>
 
+#include "activities.h"
 #include "agents.h"
 #include "config.h"
 #include "game.h"
@@ -245,7 +246,7 @@ void Dodge(SDK::UWorld* world, Roster& roster, Agent& agent, const GunOn* on, do
     // Nothing to do with their hands or feet but what they are at.
     if (agent.volley.active || agent.blind.active || resolve::HandsOff(agent) || hiding::Owns(agent) ||
         agent.Impairment() > kDazed ||
-        body->bIsFleeing || body->IsTakingHostage() || body->IsPlayingDead() ||
+        body->bIsFleeing || activities::TakingHostage(agent) || body->IsPlayingDead() ||
         !game::IsAlive(agent.actor->GetEquippedWeapon()) || tactics::Charging(agent, now) ||
         (resolve::Standing(agent, now) && agent.stand.what != neoai::Defiance::Fight)) {
         return;

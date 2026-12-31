@@ -3,7 +3,8 @@
 // run; a refuge searched one path a frame; a walk of the game's own move activity) and by
 // movement.cpp (standing still, getting down, the pace). Giving up is NeoAI's too: to an
 // officer they have turned to look at, and none of the game's own ways (docs/design-surrender.md,
-// section 9). Argument stays the game's. [Features] Civilians; needs Senses. Game thread only.
+// section 9). So is what they do when they will not: hesitate, argue, back away or bolt, with the
+// game's own moves, montages and voices. [Features] Civilians; needs Senses. Game thread only.
 #pragma once
 
 #include <array>
@@ -40,6 +41,14 @@ struct Answer {
     bool paced = false;
     neoai::GiveUpPace pace;                   // how long they take this time
     float odds = -1;                          // of the last draw
+    bool begun = false, behind = false;       // this encounter; ...by an officer at their back
+    bool mulls = false;                       // hands half up while they take it in
+    // What they did about it instead, the last time they would not; refusedAt negative: nothing.
+    neoai::Refusal refusal = neoai::Refusal::Hesitate;
+    bool refusing = false;                    // still at it
+    double refusedAt = -1, refusesUntil = -1;
+    neoai::Vec3 boltFrom;                     // the officer they ran from
+    double spokeAt = -100, steppedAt = -100;
     double gameAt = -100;                     // last logged that the game would have had them give up
 };
 
@@ -94,6 +103,8 @@ struct State {
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // Whether the game may pick this action for a civilian now.
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action);
+// Test staging: this is what they do about the officer they know of, whatever the odds.
+bool Force(Agent& agent, neoai::Refusal what, double now, std::string& why);
 // Whether the game may make them give up now, by whatever way it got there. Asked by the hook on
 // giving up; notes the refusals.
 bool GameSurrenders(Agent& agent);

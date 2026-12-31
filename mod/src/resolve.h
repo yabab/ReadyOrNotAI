@@ -7,8 +7,10 @@
 
 #include <string>
 
+#include <neoai/civilian.h>
 #include <neoai/resolve.h>
 
+#include "activities.h"
 #include "sdk.h"
 
 namespace mod {
@@ -45,6 +47,22 @@ struct State {
 
     double settledUntil = -100;  // yelled at unseen, they are at what they chose to do about it
 
+    // A gun nobody has seen, on its way out: they turn it on this one.
+    bool reaching = false;
+    double reachedAt = -100, reachAsked = -100;
+    neoai::ActorId reachFor = 0;
+    // One who passes for a civilian takes as long over it as one, and shows as much.
+    bool paced = false, handsUp = false;
+    neoai::GiveUpPace pace;
+    double mullSince = -1;
+
+    activities::Given grab;    // for a hostage, until it is over
+
+    // Backed away, and will lie in wait for whoever follows once out of their sight.
+    bool lurks = false;
+    double lurkUntil = -100;
+    neoai::Vec3 lurkFrom;
+
     // Having given up: seen to until the game has them at it.
     double gaveUpAt = -100, askedAt = -100;
     bool complied = false;
@@ -71,11 +89,13 @@ const char* LevelName();
 bool Standing(const Agent& agent, double now);
 // Going through the motions of giving up, and not meaning it.
 bool Shamming(const Agent& agent);
+// Going for a hostage or holding one, and NeoAI's doing: the game's own actions wait.
+bool Grabbing(const Agent& agent);
 // Given up, making as if to, or in a hiding spot: they shoot at nobody.
 bool HandsOff(const Agent& agent);
 
-// Whether this action of the game's is a surrender of some kind or a hesitation. Cheap: asked
-// for every action the game weighs.
+// Whether this action of the game's is a surrender of some kind, a hesitation or an argument.
+// Cheap: asked for every action the game weighs.
 bool Concerns(const SDK::FAIActionData& action);
 // Whether it is one of the game's hesitations, standing or moving.
 bool Hesitation(const SDK::FAIActionData& action);

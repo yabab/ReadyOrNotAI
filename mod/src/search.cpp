@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <optional>
 
+#include "activities.h"
 #include "agents.h"
 #include "config.h"
 #include "game.h"
@@ -73,7 +74,7 @@ bool Able(const Agent& agent) {
     if (!agent.ai || !agent.Active() || agent.role != neoai::Role::Suspect || agent.Impairment() > 0.5f) return false;
     if (resolve::HandsOff(agent) || hiding::Owns(agent)) return false;
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
-    if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage()) return false;
+    if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || activities::TakingHostage(agent)) return false;
     return game::IsAlive(agent.actor->GetEquippedWeapon());
 }
 

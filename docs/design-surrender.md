@@ -1,6 +1,59 @@
 # Design: one decision to surrender
 
-Built 2026-12-30, not yet seen in game. The draw and the hiding rules are in `core/src/resolve.cpp`
+## The goals, in your words
+
+> 1. Randomization. Ready Or Not is a game that heavily relies on RNG and we want to honor that in
+>    this mechanic: every encounter with a suspect or civilian should be uncertain and go in
+>    different ways.
+> 2. Suspects are the antagonists of the game and the ultimate goal is to force them to surrender and
+>    arrest them cleanly. But every encounter with one or more suspects should end in a different way:
+>    surrendering, fake surrendering, opening fire, retreating, setting up an ambush, advancing to
+>    engage the player preemptively, taking a civilian hostage or any of the other behaviors they have
+>    in vanilla.
+> 3. Civilians are the goal: you're not a soldier in Ready Or Not, you're a police offer. Preserving
+>    life and saving innocents is the reason you're doing the job. However, civilians are not trained.
+>    They can and should act as complications sometimes. If bullets start flying, they may run or hide.
+>    Having a civilian running around an active firefight is extremely dangerous. Having them run and
+>    hide can lead them into the arms of suspects. They may hesitate, resist or retreat when you ask
+>    for compliance instead of surrendering; which could take your attention off of more dangerous
+>    threats like actual suspects.
+> 4. In some levels, suspects disguise as civilians and that puts a completely new spin on the
+>    gameplay. You may have trained yourself to ignore them, and now all of a sudden you're being shot
+>    by an apparent civilian.
+
+"The possibility of interesting outcomes should always be there. The player may mitigate the chance
+of something weird, dangerous or strange happening by employing tactics such as LTL weapons,
+flashbangs, stingers and gas, approaching from behind or surrounding someone; but it's never a
+certainty." And: "there's a right way to play to achieve compliance; but even then a chance for
+something interesting to happen is always there."
+
+## Who does what (2026-12-31)
+
+Most of this was there already, NeoAI's or the game's. What was missing or in the way is marked
+**new**. Built 2026-12-31; `refusals.ps1` checks the new parts in game.
+
+| Suspects | By whom |
+|---|---|
+| Give up, stall, back away, turn on you, fake it | the draw, sections 1 to 4. Its odds are as they were |
+| Argue | the game's own action. NeoAI took it for a surrender by its name and refused it; **new:** allowed, but for one who is faking or fighting |
+| Lie in wait | `ambush.cpp`, until now only for those who *heard* a fight. **New:** half of those who back away or get out of sight set one up once nobody has them in view |
+| Come at you first | the tactics (advance, flank, the drugged charge) and the game's own push |
+| Take a hostage | the game's own scene. It says somebody is taking a hostage only once they have hold of them, so on the walk there NeoAI's tactics could send them elsewhere. **New:** everything of NeoAI's leaves them to it from the first step, and going for a civilian within reach is a way to refuse |
+| Pass for a civilian | **new:** section 10 |
+| Play dead, shoot themselves, startle, melee | the game's own, not held back |
+
+| Civilians | By whom |
+|---|---|
+| Give up | section 9 |
+| Run, hide, cower, freeze, break out | [design-movement-civilians.md](design-movement-civilians.md) |
+| Attack an officer | the game's own, not held back |
+| Hesitate, argue, back away, bolt | **new:** what those do who will not, section 9. The game's own "hesitate and back away", its first choice for a frightened civilian, was refused by NeoAI because it moves them |
+
+The numbers marked *first value* are mine, to be settled by playing.
+
+## The one draw
+
+Built 2026-12-30, played, and it "feels great for suspects". The draw and the hiding rules are in `core/src/resolve.cpp`
 and `core/src/hiding.cpp`, the game's side in `mod/src/resolve.cpp` and `mod/src/hiding.cpp`, the
 numbers under `[resolve]`, `[hiding]` and `[factions]`. The factions' wills and what they do when
 they refuse are as agreed in `design-factions.md`, section 11.
@@ -124,7 +177,27 @@ STANDARD and a quarter on CASUAL, and once at most for each suspect.
 * With no gun in hand, or an empty one, and a sidearm or blade put away, it is the game's own.
 * With neither, they cannot.
 
-On HARD *(proposed)*:
+**A grab for a hostage** (2026-12-31) is another share of the refusals, when there is a civilian to be
+had: within 10 m and in view, standing or on their knees but not restrained, with no officer within
+5 m of them, and a sidearm or a blade to hold to them. Those are the game's own rules, and the scene
+from there on is the game's own. So an officer next to a civilian keeps them safe, and leaving the
+surrendered behind unrestrained does not. On HARD, half as often on STANDARD, a quarter on CASUAL
+*(first values)*:
+
+| Share | Factions |
+|---|---|
+| 20% | Foreign terrorists |
+| 15% | Cultists, thugs, pirates, cartel |
+| 10% | Meth addicts, bikers, mobsters |
+| 5% | Eco terrorists, MLO |
+| 2 to 3% | Untrained young adults, private security, military veterans, the two who belong to nobody |
+
+**Lying in wait** (2026-12-31): of those who back away, or are yelled at unseen and get out of sight,
+half (`lurk`, *first value*) mean to set up an ambush. They do it if within 20 s they have stopped
+and no officer has been in view for a second, and by the rules for any other ambush: a gun in hand,
+and somewhere to watch a way in from.
+
+**Fake surrenders**, on HARD *(proposed)*:
 
 | Share | Factions |
 |---|---|
@@ -264,11 +337,55 @@ runner 40%, defiant 12%. In log odds on top:
 | Hit by a less-lethal round in the last 10 s | +0.8 |
 | Not yelled at | -1.5 |
 
-Never under 2% nor over 95%. Having refused, more yells do nothing for 1.5 to 4 s, and they may
-argue meanwhile, as in the game. The encounter is over after 10 s with no officer and no yell.
+| The officer who began it came from behind (more than 110° off) | +0.6 *(first value)* |
+
+Never under 2% nor over 95%. The encounter is over after 10 s with no officer and no yell.
+
+**Those who will not do something about it** (2026-12-31), drawn each time, with the game's own moves
+and voices:
+
+* **Hesitate:** they stand there with their hands half up.
+* **Argue:** the game's montage and lines for it.
+* **Back away:** hands half up, eyes on you, to where the game would have them back off to, for 2.5 to 5 s.
+* **Bolt:** they run from you as from any danger, for 4 to 8 s, to a place chosen without a thought for
+  who else is there. A yell after them does nothing. Less-lethal stops them, and so does a suspect's
+  gun on them.
+
+After it, or after 1.5 to 4 s of the first two, a yell asks again. Percent by temperament *(first
+values)*:
+
+| | Hesitate | Argue | Back away | Bolt |
+|---|---|---|---|---|
+| Complier | 70 | 5 | 20 | 5 |
+| Freezer | 80 | 3 | 14 | 3 |
+| Hider | 35 | 5 | 40 | 20 |
+| Runner | 20 | 10 | 25 | 45 |
+| Defiant | 15 | 55 | 15 | 15 |
+
+**The right way to play it** takes from arguing and bolting and gives to hesitating: x 0.7 with a gun
+on them, x 0.7 for each officer after the first, x 0.7 within 3 m, x 0.5 just hit with something less
+than lethal. Never less than x 0.15 is left, so a surrounded and beanbagged one can still run. With
+nowhere to go they neither back away nor run.
+
+While they take in what they are told, 70% put their hands half up. It says that they have heard you,
+not what they will do.
 
 Prisoners and those in training missions keep the game's own, and so does everybody who has already
 given up.
 
 In the log: `DRAW civilian` for each, with how long ago the yell was and how long they had been
 looking at whom; `the game would have had them give up` for what was refused.
+
+## 10. Suspects who pass for civilians
+
+2026-12-31. The levels' disguised suspects carry a pistol out of sight and have nothing in hand.
+NeoAI took that for being unarmed: they gave up more readily than anybody else, and never turned on
+you. Now a gun nobody has seen is a gun:
+
+* No bonus to giving up, and turning on you is open to them: they draw it, and use it.
+* They take as long to answer as a civilian does, and put their hands half up as often. Answering
+  sooner would give them away.
+* When they stall they do what a civilian would: hands half up, or an argument.
+* Yelled at by somebody they cannot see, they do not draw to cover the way in.
+
+The same goes for any suspect with nothing in hand and a loaded gun put away.

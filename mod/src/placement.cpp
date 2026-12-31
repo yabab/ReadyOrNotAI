@@ -9,6 +9,7 @@
 
 #include <neoai/tuning.h>
 
+#include "activities.h"
 #include "agents.h"
 #include "body.h"
 #include "civilian.h"
@@ -337,7 +338,7 @@ bool Able(const Agent& agent, const Gun& gun, double now) {
     if (resolve::Shamming(agent) || hiding::Owns(agent)) return false;
     if (!civilian::MayPlace(agent)) return false;  // their state says where they go
     auto* cybernetic = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
-    if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || cybernetic->IsTakingHostage()) return false;
+    if (cybernetic->bIsFleeing || cybernetic->IsPlayingDead() || activities::TakingHostage(agent)) return false;
     switch (agent.role) {
         case neoai::Role::Suspect:
             return gun.weapon != nullptr;  // a knife or bare hands close in instead

@@ -249,6 +249,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
         many("factions", (prefix + "_friend_falls").c_str(), row.friendFalls, 0, 1000);
         many("factions", (prefix + "_refusing").c_str(), row.refusing, 0, 1000);
         one("factions", (prefix + "_fakes").c_str(), row.fakes, 0, 100);
+        one("factions", (prefix + "_grabs").c_str(), row.grabs, 0, 100);
     };
     auto& fa = t.factions;
     faction("unlisted", fa.unlisted);
@@ -300,6 +301,20 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("surrender", "gun_seconds", g.gunSeconds, 0, 600);
     many("surrender", "again_seconds", g.againSeconds, 0, 600);
     one("surrender", "over_seconds", g.overSeconds, 0, 600);
+    one("surrender", "behind", g.behind, -100, 100);
+    static constexpr const char* kTempers[] = {"complier", "freezer", "hider", "runner", "defiant"};
+    for (std::size_t i = 0; i < g.refusing.size(); ++i) {
+        many("surrender", (std::string(kTempers[i]) + "_refusing").c_str(), g.refusing[i], 0, 1000);
+    }
+    one("surrender", "hold_gun", g.holdGun, 0, 1);
+    one("surrender", "hold_officer", g.holdOfficer, 0, 1);
+    one("surrender", "hold_less_lethal", g.holdLessLethal, 0, 1);
+    one("surrender", "hold_close", g.holdClose, 0, 1);
+    one("surrender", "close_cm", g.closeCm, 0, 100000);
+    one("surrender", "hold_least", g.holdLeast, 0, 1);
+    many("surrender", "bolt_seconds", g.boltSeconds, 0, 600);
+    many("surrender", "back_seconds", g.backSeconds, 0, 600);
+    one("surrender", "half_up", g.halfUp, 0, 1);
 
     auto& rs = t.resolve;
     many("resolve", "firm_low", rs.firmLow, 0, 1);
@@ -323,6 +338,9 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("resolve", "side_degrees", rs.sideDegrees, 0, 180);
     many("resolve", "fight", rs.fight, 0, 10);
     many("resolve", "fake", rs.fake, 0, 10);
+    many("resolve", "grab", rs.grab, 0, 10);
+    one("resolve", "grab_cm", rs.grabCm, 0, 100000);
+    one("resolve", "lurk", rs.lurk, 0, 1);
     many("resolve", "hold_seconds", rs.holdSeconds, 0, 600);
     one("resolve", "aimed_range_cm", rs.aimedRangeCm, 0, 100000);
     one("resolve", "gun_seconds", rs.gunSeconds, 0, 600);

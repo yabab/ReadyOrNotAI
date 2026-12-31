@@ -974,6 +974,7 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     const Agent* self = ByBrain(controller, nullptr, &brain);
     if (!self) return true;
     if (self->role == neoai::Role::Civilian) return civilian::ActionWanted(*self, action);
+    if (resolve::Grabbing(*self) && !resolve::Concerns(action)) return false;
     // The stock kick is only for those who may (Suspect_Tactical has one of its own).
     if (move != tactics::Move::Other && action.ActionType == SDK::EAIAction::Custom &&
         !Listed(Cfg().kickers, self->archetype)) {

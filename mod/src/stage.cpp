@@ -1996,6 +1996,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             }
         } else if (c.verb == "civ") {
             // A civilian's state. temper= sets the temperament, reset=1 forgets what they are doing.
+            // as=hesitate, argue, back or bolt: that, whatever the odds, to the officer they know of.
             if (!who || who->role != neoai::Role::Civilian) Reply(c, "fail", "need a civilian who=");
             else {
                 const std::string temper = c.Text("temper");
@@ -2022,6 +2023,18 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                     who->sights.clear();
                     who->others.clear();
                 }
+                const std::string as = c.Text("as");
+                if (!as.empty()) {
+                    const neoai::Refusal what = as == "argue"  ? neoai::Refusal::Argue
+                                                : as == "back" ? neoai::Refusal::BackAway
+                                                : as == "bolt" ? neoai::Refusal::Bolt
+                                                               : neoai::Refusal::Hesitate;
+                    std::string why;
+                    if (!civilian::Force(*who, what, game::Time(world), why)) {
+                        Reply(c, "fail", "%s", why.c_str());
+                        return true;
+                    }
+                }
                 Reply(c, "ok", "%s", civilian::Status(*who).c_str());
             }
         } else if (c.verb == "pace") {
@@ -2044,16 +2057,21 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else Reply(c, "ok", "%s", resolve::Status(world, roster, *who, game::Time(world)).c_str());
         } else if (c.verb == "stand") {
-            // as=yield, stall, retreat, fight or fake: that, whatever the odds, to the nearest officer.
+            // as=yield, stall, retreat, fight, fake or grab: that, whatever the odds, to the nearest officer.
+            // lurk=1: and, having backed away, lie in wait.
             const std::string as = c.Text("as", "stall");
             neoai::Defiance what = neoai::Defiance::Stall;
-            for (const auto one : {neoai::Defiance::Yield, neoai::Defiance::Retreat, neoai::Defiance::Fight, neoai::Defiance::Fake}) {
+            for (const auto one : {neoai::Defiance::Yield, neoai::Defiance::Retreat, neoai::Defiance::Fight, neoai::Defiance::Fake,
+                                   neoai::Defiance::Grab}) {
                 if (as == neoai::DefianceName(one)) what = one;
             }
             std::string why;
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
             else if (!resolve::Force(world, roster, *who, what, game::Time(world), why)) Reply(c, "fail", "%s", why.c_str());
-            else Reply(c, "ok", "as=%s", neoai::DefianceName(what));
+            else {
+                if (!c.Text("lurk").empty()) who->stand.lurks = c.Number("lurk", 0) > 0;
+                Reply(c, "ok", "as=%s", neoai::DefianceName(what));
+            }
         } else if (c.verb == "hidespot") {
             // Into the nearest hiding spot, away from from= (else from the player).
             neoai::Vec3 from;

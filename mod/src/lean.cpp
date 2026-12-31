@@ -10,6 +10,7 @@
 #include "agents.h"
 #include "config.h"
 #include "crouch.h"
+#include "halfup.h"
 #include "game.h"
 #include "log.h"
 
@@ -601,6 +602,7 @@ void Reset() {
     g_rigs.clear();
     g_stats = {};
     crouch::Reset();
+    halfup::Reset();
 }
 
 bool GameAnimated(const Agent& agent) {

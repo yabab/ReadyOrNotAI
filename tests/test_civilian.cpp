@@ -429,3 +429,98 @@ TEST(civilian, deciding_takes_no_positions) {
     static_assert(sizeof(CivilianInputs) <= 48);
     CHECK(true);
 }
+
+// What those do who will not: every one of the ways, for every temperament, however it is played.
+TEST(civilian, a_refusal_is_drawn_and_never_all_one_thing) {
+    for (int i = 0; i < kTemperaments; ++i) {
+        for (const bool played : {false, true}) {
+            CivilianDraw draw;
+            draw.temperament = static_cast<Temperament>(i);
+            if (played) {
+                draw.officers = 4;
+                draw.gunOnThem = draw.lessLethal = true;
+                draw.distance = 150;
+            }
+            const auto shares = RefusalShares(draw);
+            std::array<int, kRefusals> seen{};
+            constexpr int kDraws = 20000;
+            for (int k = 0; k < kDraws; ++k) {
+                ++seen[static_cast<std::size_t>(Refuse(draw, MixSeed(static_cast<std::uint64_t>(k), 5)))];
+            }
+            float total = 0;
+            for (int r = 0; r < kRefusals; ++r) {
+                const auto at = static_cast<std::size_t>(r);
+                total += shares[at];
+                CHECK_OP(shares[at], >, 0.0f);
+                CHECK_OP(seen[at], >, 0);
+                CHECK_NEAR(100.0 * seen[at] / kDraws, shares[at], 1.5);
+            }
+            CHECK_NEAR(total, 100.0f, 0.01f);
+        }
+    }
+}
+
+TEST(civilian, the_better_you_have_them_the_fewer_argue_or_run) {
+    const auto wild = [](auto change) {
+        CivilianDraw draw;
+        draw.temperament = Temperament::Runner;
+        change(draw);
+        const auto shares = RefusalShares(draw);
+        return shares[static_cast<std::size_t>(Refusal::Argue)] + shares[static_cast<std::size_t>(Refusal::Bolt)];
+    };
+    const float plain = wild([](CivilianDraw&) {});
+    const float gun = wild([](CivilianDraw& d) { d.gunOnThem = true; });
+    CHECK_OP(gun, <, plain);
+    CHECK_OP(wild([](CivilianDraw& d) { d.gunOnThem = true; d.officers = 2; }), <, gun);
+    CHECK_OP(wild([](CivilianDraw& d) { d.gunOnThem = true; d.distance = 200; }), <, gun);
+    CHECK_OP(wild([](CivilianDraw& d) { d.lessLethal = true; }), <, plain);
+    CHECK_NEAR(wild([](CivilianDraw& d) { d.gunOnThem = d.lessLethal = true; d.officers = 9; d.distance = 100; }),
+               plain * GetTuning().surrender.holdLeast, 0.01);
+}
+
+TEST(civilian, cornered_they_neither_back_away_nor_run) {
+    CivilianDraw draw;
+    draw.temperament = Temperament::Runner;
+    draw.canLeave = false;
+    for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+        const Refusal what = Refuse(draw, seed);
+        CHECK(what == Refusal::Hesitate || what == Refusal::Argue);
+    }
+}
+
+TEST(civilian, come_up_on_from_behind_more_give_up) {
+    CivilianDraw front, behind;
+    behind.behind = true;
+    CHECK_OP(GiveUpChance(behind), >, GiveUpChance(front));
+}
+
+TEST(civilian, one_who_bolts_runs_whatever_is_shouted_after_them) {
+    CivilianInputs in;
+    in.temperament = Temperament::Complier;
+    in.bolting = true;
+    in.shoutAge = 0.1f;
+    in.policeAge = 0;
+    in.policeDistance = 300;
+    in.policeAiming = true;
+    CivilianDecision told;
+    told.state = CivilianState::Addressed;
+    told.rule = 2;
+    CHECK(DecideCivilian(in, told, 0.1f).state == CivilianState::Flee);
+    // Into a suspect's arms, though, is as far as it goes.
+    in.gunmanAge = 0;
+    in.gunmanDistance = 200;
+    in.gunmanAiming = true;
+    CHECK(DecideCivilian(in, {}, 0).state != CivilianState::Flee);
+    in.untouchable = true;
+    CHECK(DecideCivilian(in, {}, 0).state == CivilianState::Stock);
+}
+
+TEST(civilian, how_long_a_refusal_lasts_goes_by_its_kind) {
+    const auto& g = GetTuning().surrender;
+    for (std::uint64_t seed = 0; seed < 500; ++seed) {
+        const float bolt = RefusalSeconds(Refusal::Bolt, seed), back = RefusalSeconds(Refusal::BackAway, seed);
+        CHECK(bolt >= g.boltSeconds[0] && bolt <= g.boltSeconds[1]);
+        CHECK(back >= g.backSeconds[0] && back <= g.backSeconds[1]);
+        CHECK_OP(RefusalSeconds(Refusal::Argue, seed), ==, DeafSeconds(seed));
+    }
+}

@@ -41,6 +41,7 @@ const char* DefianceName(Defiance defiance) {
         case Defiance::Retreat: return "retreat";
         case Defiance::Fight: return "fight";
         case Defiance::Fake: return "fake";
+        case Defiance::Grab: return "grab";
     }
     return "yield";
 }
@@ -90,6 +91,7 @@ void SetCharacter(DrawInput& input, const Traits& traits) {
     input.standsFirm = traits.standsFirm;
     input.refusing = RowOf(traits.faction).refusing;
     input.fakes = RowOf(traits.faction).fakes;
+    input.grabs = RowOf(traits.faction).grabs;
     input.drugged = traits.drugged;
 }
 
@@ -108,7 +110,7 @@ float GiveUpChance(const DrawInput& input) {
     odds += r.lostMorale * (1.0f - Clamp01(input.morale));
     odds += r.perOfficer * static_cast<float>(std::clamp(input.officers - 1, 0, 3));
     odds -= r.perFriend * static_cast<float>(std::clamp(input.friends, 0, 3));
-    if (!input.armed) odds += r.unarmed;
+    if (!input.armed && !input.concealed) odds += r.unarmed;  // the gun up their shirt is one they know of
     odds += r.toldAgain[level] * static_cast<float>(std::clamp(input.refused, 0, 16));
     if (input.negotiator) odds += r.negotiator;
     if (input.lessLethal) odds += r.lessLethal;
@@ -129,6 +131,9 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
     if (input.canFake && detail::Uniform(seed, 13) * 100.0f < input.fakes * r.fake[level]) {
         return {Defiance::Fake, seconds};
     }
+    if (input.canGrab && detail::Uniform(seed, 14) * 100.0f < input.grabs * r.grab[level]) {
+        return {Defiance::Grab, seconds};
+    }
     std::array<float, 3> share = input.refusing;
     if (input.drugged) {
         // Too far gone to think of getting away.
@@ -141,7 +146,7 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
     share[0] += share[2] * (1.0f - fight);
     share[2] *= fight;
     if (!input.canRetreat || input.from == From::Behind) share[1] = 0;  // nowhere to go, or someone in the way
-    if (!input.armed) share[2] = 0;
+    if (!input.armed && !input.concealed) share[2] = 0;
     const float total = share[0] + share[1] + share[2];
     const float draw = detail::Uniform(seed, 12) * total;
     Defiance what = Defiance::Stall;
@@ -152,15 +157,18 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
     return {what, seconds};
 }
 
+bool LiesInWait(std::uint64_t seed) { return detail::Uniform(seed, 15) < GetTuning().resolve.lurk; }
+
 Unseen Overlooked(DrawInput input, std::uint64_t seed) {
-    // Nobody has them: there is no side to be taken from, and nobody to fool.
+    // Nobody has them: there is no side to be taken from, and nobody to fool or to bargain with.
     input.from = From::Front;
     input.officers = 1;
-    input.canFake = false;
+    input.canFake = input.canGrab = false;
     switch (Confront(input, seed).what) {
         case Defiance::Yield: return Unseen::Hide;
         case Defiance::Retreat: return Unseen::Retreat;
-        case Defiance::Fight: return Unseen::Cover;
+        // One who passes for a civilian goes on doing so: a gun out would give them away.
+        case Defiance::Fight: return input.armed ? Unseen::Cover : Unseen::Stay;
         default: return Unseen::Stay;
     }
 }

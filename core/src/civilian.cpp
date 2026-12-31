@@ -15,6 +15,7 @@ using State = CivilianState;
 int Rank(const CivilianDecision& decision) {
     switch (decision.rule) {
         case 1: return 9;
+        case 9: return 8;
         case 2: return 7;
         case 3:
         case 4: return 6;
@@ -48,6 +49,11 @@ float Quiet(const CivilianInputs& in) {
 CivilianDecision Wanted(const CivilianInputs& in, const CivilianDecision& current) {
     const auto& c = GetTuning().civilians;
     if (in.untouchable) return Make(State::Stock, 1, "not theirs to choose");
+
+    // Only a gunman with a gun on them stops one who is running from the police.
+    if (in.bolting && !(in.gunmanAiming && Within(in.gunmanAge, 1.0f))) {
+        return Make(State::Flee, 9, "will not give up: running for it");
+    }
 
     const bool shouted = Within(in.shoutAge, c.shoutSeconds);
     const bool covered = in.policeAiming && Within(in.policeAge, 1.0f) && in.policeDistance < c.policeAimCm;
@@ -214,11 +220,66 @@ float GiveUpChance(const CivilianDraw& draw) {
     odds += g.toldAgain * static_cast<float>(std::clamp(draw.refused, 0, 16));
     if (draw.gunOnThem) odds += g.gun;
     if (draw.lessLethal) odds += g.lessLethal;
+    if (draw.behind) odds += g.behind;
     if (!draw.told) odds -= g.notTold;
     return std::clamp(detail::Logistic(odds), g.leastChance, std::max(g.leastChance, g.mostChance));
 }
 
 bool GivesUp(const CivilianDraw& draw, std::uint64_t seed) { return detail::Uniform(seed, 25) < GiveUpChance(draw); }
+
+const char* RefusalName(Refusal refusal) {
+    static constexpr const char* kNames[] = {"hesitate", "argue", "back away", "bolt"};
+    const int index = static_cast<int>(refusal);
+    return index >= 0 && index < kRefusals ? kNames[index] : "?";
+}
+
+std::array<float, kRefusals> RefusalShares(const CivilianDraw& draw) {
+    const auto& g = GetTuning().surrender;
+    const int temper = std::clamp(static_cast<int>(draw.temperament), 0, kTemperaments - 1);
+    std::array<float, kRefusals> share = g.refusing[static_cast<std::size_t>(temper)];
+    float total = 0;
+    for (float& one : share) total += one = std::max(one, 0.0f);
+    if (!(total > 0)) return {100, 0, 0, 0};
+    for (float& one : share) one *= 100.0f / total;
+
+    // How much of a mind they still have to argue or run.
+    float loose = 1;
+    if (draw.gunOnThem) loose *= g.holdGun;
+    if (draw.lessLethal) loose *= g.holdLessLethal;
+    if (draw.distance < g.closeCm) loose *= g.holdClose;
+    loose *= std::pow(g.holdOfficer, static_cast<float>(std::clamp(draw.officers - 1, 0, 3)));
+    loose = std::clamp(loose, detail::Clamp01(g.holdLeast), 1.0f);
+
+    auto& hesitate = share[static_cast<std::size_t>(Refusal::Hesitate)];
+    const auto keep = [&](Refusal refusal, float part) {
+        float& one = share[static_cast<std::size_t>(refusal)];
+        hesitate += one * (1.0f - part);
+        one *= part;
+    };
+    keep(Refusal::Argue, loose);
+    keep(Refusal::Bolt, draw.canLeave ? loose : 0.0f);
+    if (!draw.canLeave) keep(Refusal::BackAway, 0.0f);
+    return share;
+}
+
+Refusal Refuse(const CivilianDraw& draw, std::uint64_t seed) {
+    const std::array<float, kRefusals> share = RefusalShares(draw);
+    float at = detail::Uniform(seed, 27) * 100.0f;
+    for (int i = kRefusals - 1; i > 0; --i) {
+        at -= share[static_cast<std::size_t>(i)];
+        if (at < 0) return static_cast<Refusal>(i);
+    }
+    return Refusal::Hesitate;
+}
+
+float RefusalSeconds(Refusal refusal, std::uint64_t seed) {
+    const auto& g = GetTuning().surrender;
+    if (refusal == Refusal::Bolt) return Between(g.boltSeconds, seed, 28);
+    if (refusal == Refusal::BackAway) return Between(g.backSeconds, seed, 28);
+    return DeafSeconds(seed);
+}
+
+bool HandsHalfUp(std::uint64_t seed) { return detail::Uniform(seed, 29) < GetTuning().surrender.halfUp; }
 
 RefugeLimits RefugeFor(const CivilianDecision& decision) {
     RefugeLimits limits;

@@ -1531,7 +1531,7 @@ bool Eligible(const Agent& agent) {
         return false;
     }
     const auto* character = CharacterOf(agent);
-    return !character->bIsFleeing && !character->IsPlayingDead() && !character->IsTakingHostage();
+    return !character->bIsFleeing && !character->IsPlayingDead() && !activities::TakingHostage(agent);
 }
 
 Move KindOf(const SDK::FAIActionData& action) {

@@ -18,8 +18,8 @@ DrawInput Told(Difficulty difficulty = Difficulty::Hard) {
 }
 
 struct Tally {
-    int yield = 0, stall = 0, retreat = 0, fight = 0, fake = 0;
-    int refused() const { return stall + retreat + fight + fake; }
+    int yield = 0, stall = 0, retreat = 0, fight = 0, fake = 0, grab = 0;
+    int refused() const { return stall + retreat + fight + fake + grab; }
 };
 
 Tally Over(const DrawInput& input, int suspects = 4000) {
@@ -31,6 +31,7 @@ Tally Over(const DrawInput& input, int suspects = 4000) {
             case Defiance::Retreat: ++t.retreat; break;
             case Defiance::Fight: ++t.fight; break;
             case Defiance::Fake: ++t.fake; break;
+            case Defiance::Grab: ++t.grab; break;
         }
     }
     return t;
@@ -206,6 +207,63 @@ TEST(resolve, nobody_is_given_a_way_they_do_not_have) {
     cornered.canRetreat = true;
     cornered.from = From::Behind;
     CHECK_OP(Over(cornered).retreat, ==, 0);
+}
+
+// A disguised one: no gun to be seen, and one up their shirt.
+TEST(resolve, a_gun_tucked_away_is_a_gun) {
+    DrawInput open = Told(), hidden = open, bare = open;
+    hidden.armed = bare.armed = false;
+    hidden.concealed = true;
+    CHECK_OP(GiveUpChance(hidden), ==, GiveUpChance(open));
+    CHECK_OP(GiveUpChance(bare), >, GiveUpChance(hidden));
+    CHECK_OP(Over(hidden).fight, ==, Over(open).fight);
+    CHECK_OP(Over(hidden).fight, >, 0);
+    // Yelled at by nobody they can see, they go on passing for a civilian.
+    for (std::uint64_t seed = 0; seed < 500; ++seed) CHECK(Overlooked(hidden, seed) != Unseen::Cover);
+}
+
+TEST(resolve, a_hostage_is_the_factions_share_of_the_refusals_with_one_in_reach) {
+    for (const Difficulty level : kLevels) {
+        DrawInput in = Told(level);
+        in.grabs = 20;
+        CHECK_OP(Over(in).grab, ==, 0);  // nobody to grab
+        in.canGrab = true;
+        const Tally t = Over(in, 20000);
+        const double part = level == Difficulty::Hard ? 0.20 : level == Difficulty::Standard ? 0.10 : 0.05;
+        CHECK_NEAR(static_cast<double>(t.grab) / t.refused(), part, 0.012);
+        // It takes from the ways of refusing, not from giving up.
+        DrawInput without = in;
+        without.canGrab = false;
+        CHECK_OP(t.yield, ==, Over(without, 20000).yield);
+        CHECK(Overlooked(in, 3) == Overlooked(without, 3));
+    }
+    DrawInput zealot = Told(), kid = Told();
+    SetCharacter(zealot, DrawTraits(Faction::Terrorists, Skill::Trained, 1));
+    SetCharacter(kid, DrawTraits(Faction::Young, Skill::Trained, 1));
+    CHECK_OP(zealot.grabs, >, kid.grabs);
+    CHECK_OP(kid.grabs, >, 0.0f);
+}
+
+// Whatever they are up against, and however well it is played, each way out is still there.
+TEST(resolve, every_way_out_stays_open) {
+    for (const Difficulty level : kLevels) {
+        DrawInput in = Told(level);
+        SetCharacter(in, DrawTraits(Faction::Cartel, Skill::Trained, 1));
+        in.canGrab = true;
+        in.officers = 4;
+        in.stress = 0.9f;
+        in.morale = 0.2f;
+        in.lessLethal = true;
+        const Tally t = Over(in, 40000);
+        for (const int n : {t.yield, t.stall, t.retreat, t.fight, t.fake, t.grab}) CHECK_OP(n, >, 0);
+        CHECK_OP(t.yield, >, t.refused());
+    }
+}
+
+TEST(resolve, some_who_get_away_lie_in_wait) {
+    int lurk = 0;
+    for (std::uint64_t i = 0; i < 4000; ++i) lurk += LiesInWait(MixSeed(i, 1));
+    CHECK_NEAR(lurk / 4000.0, GetTuning().resolve.lurk, 0.03);
 }
 
 TEST(resolve, yelled_at_unseen_the_scared_hide_and_nobody_gives_up) {

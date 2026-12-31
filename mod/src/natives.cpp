@@ -14,6 +14,7 @@
 #include "ammotypes.h"
 #include "config.h"
 #include "crouch.h"
+#include "halfup.h"
 #include "director.h"
 #include "doorforce.h"
 #include "doorpull.h"
@@ -931,6 +932,7 @@ OverrideFn g_override = nullptr;
 
 bool MakeWay(void* style) {
     crouch::StepAside(static_cast<SDK::UObject*>(style));
+    halfup::StepAside(static_cast<SDK::UObject*>(style));
     return true;
 }
 

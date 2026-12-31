@@ -106,6 +106,36 @@ Given Hide(SDK::UWorld* world, const Agent& agent, SDK::ACoverLandmark* spot) {
     return Hand(agent, activity);
 }
 
+Given TakeHostage(SDK::UWorld* world, const Agent& agent, const Agent& civilian, float seconds) {
+    if (!ControllerOf(agent) || !game::IsA(civilian.actor, SDK::ACyberneticCharacter::StaticClass())) return {};
+    SDK::UBaseActivity* activity = Create(world, SDK::UTakeHostageActivity::StaticClass(), L"Taking Hostage");
+    if (!activity) return {};
+    auto* taking = static_cast<SDK::UTakeHostageActivity*>(activity);
+    taking->Hostage = static_cast<SDK::ACyberneticCharacter*>(civilian.actor);
+    taking->TimeToSurrenderHostage = seconds;
+    Mend(agent);
+    // As the game's own action does: in place of all else they had to do.
+    if (!SDK::UActivityManager::GiveActivityTo(activity, static_cast<SDK::ACyberneticCharacter*>(agent.actor), true, true)) {
+        return {};
+    }
+    return {activity, activity->Index};
+}
+
+bool TakingHostage(const Agent& agent) {
+    const SDK::ACyberneticController* controller = ControllerOf(agent);
+    const SDK::UBaseActivity* current = controller ? controller->CurrentActivity : nullptr;
+    return game::IsAlive(current) && game::IsA(current, SDK::UTakeHostageActivity::StaticClass()) &&
+           current->ActivityStatus != SDK::EActivityStatus::Complete;
+}
+
+void DropHostage(const Agent& agent) {
+    if (!TakingHostage(agent) || static_cast<SDK::ACyberneticCharacter*>(agent.actor)->IsTakingHostage()) return;
+    Mend(agent);
+    SDK::ACyberneticController* controller = ControllerOf(agent);
+    controller->FinishActivity(controller->CurrentActivity, false, true);
+    controller->StopMovement();
+}
+
 void Mend(const Agent& agent) {
     SDK::ACyberneticController* controller = ControllerOf(agent);
     if (!controller) return;

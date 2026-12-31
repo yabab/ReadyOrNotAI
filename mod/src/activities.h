@@ -39,6 +39,15 @@ Given Breach(SDK::UWorld* world, const Agent& agent, SDK::UClass* type, SDK::ADo
 // Into one of the game's hiding spots, and out again: it stays with it until they are out.
 Given Hide(SDK::UWorld* world, const Agent& agent, SDK::ACoverLandmark* spot);
 
+// Goes for this civilian and holds them hostage, the game's own scene from the walk to them on:
+// for `seconds` at most before they let go. A pistol or a blade has to be theirs to hold to them.
+Given TakeHostage(SDK::UWorld* world, const Agent& agent, const Agent& civilian, float seconds);
+// At that, by whoever's doing. The game itself says so only once they have hold of somebody; on
+// the way there anything that walks them elsewhere would end it.
+bool TakingHostage(const Agent& agent);
+// Still on the way: calls it off.
+void DropHostage(const Agent& agent);
+
 // Still the agent's current activity or waiting in its queue.
 bool Ours(const Agent& agent, const Given& given);
 // Gone, or finished.

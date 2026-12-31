@@ -22,8 +22,9 @@ const char* DifficultyName(Difficulty difficulty);
 Difficulty DifficultyFromTag(std::string_view tag, bool* known = nullptr);
 
 // Stall: stays put and does not comply. Retreat: backs away from the officer. Fight: brings the
-// weapon to bear on them. Fake: makes as if to give up, and then fights.
-enum class Defiance { Yield, Stall, Retreat, Fight, Fake };
+// weapon to bear on them. Fake: makes as if to give up, and then fights. Grab: goes for a
+// civilian within reach, to hold them hostage.
+enum class Defiance { Yield, Stall, Retreat, Fight, Fake, Grab };
 const char* DefianceName(Defiance defiance);
 
 // Where an officer stands, by how far off the way the suspect is looking.
@@ -42,17 +43,20 @@ struct DrawInput {
     float stress = 0;
     float morale = 1;
     bool armed = true;           // a gun in hand with rounds for it
+    bool concealed = false;      // ...or none in hand and one tucked away: they pass for unarmed, and are not
     bool told = true;            // yelled at, or hit with something less than lethal; else only a gun on them
     int refused = 0;             // times they already have, this encounter
     bool negotiator = false;     // an officer has the trait
     bool lessLethal = false;     // hit with something less than lethal a moment ago
     bool canRetreat = true;      // there is somewhere to back away to
     bool canFake = true;         // they have something to do it with
+    bool canGrab = false;        // a civilian within reach, and something to hold to them
 
     // Who they are: SetCharacter fills these in.
     float standsFirm = 0.75f;    // HARD's chance that they ignore a first yell
     std::array<float, 3> refusing{30, 35, 35};  // stalls, backs away, turns on you
     float fakes = 0;             // percent of HARD's refusals that are a fake surrender
+    float grabs = 0;             // ...that are a grab for a hostage, when there is one to be had
     bool drugged = false;
 };
 void SetCharacter(DrawInput& input, const Traits& traits);
@@ -69,6 +73,9 @@ struct Stand {
 Stand Confront(const DrawInput& input, std::uint64_t seed);
 // The second half of that, for one who has refused: never Yield.
 Stand Respond(const DrawInput& input, std::uint64_t seed);
+
+// Whether one who has backed away and got out of sight lies in wait there for whoever follows.
+bool LiesInWait(std::uint64_t seed);
 
 // Yelled at by an officer who does not have them, nobody gives up. What they do instead goes by
 // the same draw. Hide: or, with nowhere to, Retreat. Cover: the way the yell came from.
