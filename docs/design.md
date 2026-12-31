@@ -1009,6 +1009,20 @@ Officers cannot report those props (the game has no search step for it): that st
 but the weapon remembered from `Equip...` was drawn in its place, which put the shield away. The
 remembered weapon is now not drawn while a shield is in their hands.
 
+**Your infrared laser** (`OfficerLasers=1`). This is the game's own fault. There is no order for lights
+and lasers: every 1 to 5 s an officer looks at the squad leader's gun and sets their own to match
+(`4B2CCA0`, from `4B2E498`). For the laser it asks each gun for one, the first (`49C89F0`), and never
+looks at which kind it is. The PEQ-15 and the MAWL have two, visible first and infrared second
+(`bRequireNVG`), so the leader's infrared one read as "off". The pistol's infrared pointer is a first
+laser, so it lit up the visible one on an officer's PEQ-15.
+
+NeoAI does the copying instead, as often as the game does, and holds the game's count so that the two
+do not take turns (`mod/src/lights.cpp`). Each kind goes by its own (`core/include/neoai/lights.h`):
+light by light, visible laser by visible, infrared by infrared. It only switches what the game has put
+on the officer's gun. An officer with a visible laser alone shows none while yours is in infrared, and
+a gun of yours without a light, or without any laser, leaves theirs as they are. The beam itself was
+never at fault: the game shows every infrared laser, anybody's, while your night vision is on.
+
 ## Movement and civilians
 
 The reasons and the evidence are in [design-movement-civilians.md](design-movement-civilians.md) and

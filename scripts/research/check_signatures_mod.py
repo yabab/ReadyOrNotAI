@@ -1,9 +1,9 @@
 """Check every hook address the mod has against the shipping exe, without launching it.
 
 Usage (tools/pyvenv python):  check_signatures_mod.py
-Reads the k<Name>Rva / k<Name>Bytes pairs out of mod/src/natives.cpp and parity.cpp, and the
-places in the officers' class table that parity.cpp goes by. Exits 1 if one does not match or if
-none are found.
+Reads the k<Name>Rva / k<Name>Bytes pairs out of mod/src/natives.cpp, parity.cpp and lights.cpp,
+and the places in the officers' class table that parity.cpp goes by. Exits 1 if one does not match
+or if none are found.
 """
 import os
 import re
@@ -19,7 +19,7 @@ def read(name):
 
 def main():
     parity = read("parity.cpp")
-    source = read("natives.cpp") + parity
+    source = read("natives.cpp") + parity + read("lights.cpp")
     rvas = dict(re.findall(r"uintptr_t k(\w+)Rva = (0x[0-9A-Fa-f]+);", source))
     texts = re.findall(r'char\* k(\w+)Bytes =\s*((?:"[^"]*"\s*)+);', source)
     img = pe.Image()

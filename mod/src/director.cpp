@@ -28,6 +28,7 @@
 #include "hiding.h"
 #include "kit.h"
 #include "lean.h"
+#include "lights.h"
 #include "placement.h"
 #include "resolve.h"
 #include "routes.h"
@@ -648,6 +649,7 @@ void Frame() {
     orders::Frame(world, true);
     officers::Frame(world);
     ammotypes::Frame(g_roster, now, g_change);
+    parts::Run(parts::Part::Lights, "officers' lights and lasers", [&] { lights::Frame(world, g_roster, now, g_change); });
     parts::Run(parts::Part::Doors, "the door prompt and press", [&] { doors::Frame(world, g_change); });
     parts::Run(parts::Part::Doors, "the suspects' own traps", [&] { traps::Frame(world, now, g_change); });
     parts::Run(parts::Part::Doors, "the AI's pulls", [&] { doorpull::Frame(world, g_roster, now, g_change); });

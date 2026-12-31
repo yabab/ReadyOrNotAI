@@ -77,6 +77,10 @@ Over the nearest AI (up to 8 within 40 m; **the labels show through walls**, so 
   loadout, change yours in a quiet moment, and within a few seconds two at a time change their
   magazines. Press Home: the `ammo` line ends in the type in the gun. The log's `ammo:` lines say who
   follows and who carries none of it. `scripts\tests\ammo-types.ps1` checks it.
+* **Officers follow your infrared laser** (`OfficerLasers`): give yourself and an officer a PEQ-15 or a
+  MAWL, put your night vision on, pick the infrared laser and switch it on. Within 5 s theirs comes
+  on, and goes off with yours. An officer with no infrared laser on their gun shows none. With `Log=1`
+  the `lights:` lines say who switches what.
 * **Your own low ready** (`LowReadyByLength`): the mod sets each weapon you carry to be lowered
   within its own length of a wall: the muzzle and the game's 5 cm, further by whatever a silencer
   or barrel sticks out (a short barrel takes some off), a pistol by its length and 20 cm for the

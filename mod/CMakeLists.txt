@@ -84,6 +84,7 @@ add_library(NeoAI SHARED
     src/identity.cpp
     src/kit.cpp
     src/lean.cpp
+    src/lights.cpp
     src/lowready.cpp
     src/log.cpp
     src/main.cpp

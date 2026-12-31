@@ -198,6 +198,25 @@ anim class to the player TP blueprint, or rotate spine bones yourself).
 4AF22F0  40 55 53 57 41 54 41 55 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 10 04 00 00   PlayerTP_V3 anim update
 ```
 
+## 4a. Lights and lasers (read 2026-12-31)
+
+Units on a gun are `UEmitterAttachment`s in the underbarrel, overbarrel or illuminator place, each with
+its `SpawnedEmitters`: `ULightEmitterComponent`, or `ULaserEmitterComponent`, infrared when
+`Spec.bRequireNVG` (+0x2C8). On or off is `bRepOn` (+0x2A1).
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B2E498` | in the officers' tick `4B2CCA0`: counts +0x2968 (float, seconds) down to the next copying of the squad leader's light and laser | drawn again as 1 to 5 s; officers have no order for it. C |
+| `49C9670` / `49C89F0` | a weapon's first light / first laser `UEmitterComponent* (ABaseWeapon*)` | the first alone, whichever kind it is: the infrared laser of a PEQ-15 is its second. C |
+| `4BDBCF0` | `UEmitterComponent::Toggle` `void (this, bool)` | reflected. C |
+| `4BE1270` | a laser's tick | an infrared one is hidden unless the local player's `bNVGOn`. C |
+| `4D154D0` | combat activity: light and first laser on | suspects only, not the SWAT teams. C |
+| `4D615A0` `4D62240` `4D3C6E0` `4D3D190` | searching a hiding place: light and first laser on, then off | C |
+
+```
+4B2E498  F3 0F 10 86 68 29 00 00 F3 41 0F 5C C6 0F 2F C7 F3 0F 11 86 68 29 00 00
+```
+
 ## 5. Yell, surrender, morale
 
 **The whole yell chain** (C): yell -> noise tag `SWATYellForCompliance` -> AI *hearing* -> controller heard-noise

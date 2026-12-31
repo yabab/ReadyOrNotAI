@@ -238,6 +238,7 @@ struct Agent {
     Engagement engage;
     std::map<neoai::ActorId, Seen> others;  // friends and civilians seen (senses.cpp)
     double nextAround = 0;                   // ...looked for again then
+    double nextLights = 0;                   // an officer: looks to your light and lasers (lights.h)
 
     std::string decision = "-";
     double decisionAt = -100;

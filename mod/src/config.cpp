@@ -340,6 +340,7 @@ void Load() {
     Read(L"Features", L"AmmoTypes", c.ammoTypes);
     Read(L"Features", L"OfficerHealth", c.officerHealth);
     Read(L"Features", L"OfficerStuns", c.officerStuns);
+    Read(L"Features", L"OfficerLasers", c.officerLasers);
     ReadRows(L"Breach", c.kickers, L"Kick");
     ReadRows(L"Breach", c.shooters, L"Shotgun");
     ReadRows(L"Breach", c.civilianKickers, L"Civilians");

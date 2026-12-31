@@ -52,6 +52,7 @@ struct Config {
     bool ammoTypes = true;        // AI go on loading the type of ammunition they have in the gun
     bool officerHealth = true;    // officers have a suspect's health
     bool officerStuns = true;     // what stops a suspect without killing stops officers too
+    bool officerLasers = true;    // officers follow your infrared laser as they do your visible one
 
     // [Doors] (docs/design-doors.md)
     float doorHoldSeconds = 0.45f;   // how long a hold is; the game's own for Check Lock
