@@ -677,6 +677,23 @@ struct Tuning {
         float spareDegrees = 25.0f;     // ...the line, and this far round from it
     } randomFire;
 
+    // Where officers' grenades go when thrown through a door before going in (neoai/throwing.h),
+    // under [throwing].
+    struct Throwing {
+        float nearestCm = 200.0f;       // from the doorway: nearer than this is the game's own throw
+        float farthestCm = 1000.0f;
+        float friendCm = 700.0f;        // not this near an officer or you, once beyond the door
+        float doubtCm = 1500.0f;        // a suspect who may be this far off is still aimed at
+        float togetherCm = 400.0f;      // suspects this near one another are aimed at as one
+        float besideCm = 500.0f;        // from the suspects at most, or it goes for the middle
+        float tries = 12.0f;            // places it is tried at, the nearest to the best one first
+        // Flash and 9-bang: deeper only if nobody is known to hold the door.
+        float freshSeconds = 12.0f;     // what was seen this long ago still holds
+        float sweptShare = 0.85f;       // of what is by the door inside, seen by somebody
+        float holdingCm = 400.0f;       // a suspect this near the doorway is holding it
+        float watchingDegrees = 30.0f;  // ...and so is one further off, facing this near to it
+    } throwing;
+
     // What civilians do (neoai/civilian.h), under [civilians]. Weights in the order
     // complier, freezer, hider, runner, defiant.
     struct Civilians {

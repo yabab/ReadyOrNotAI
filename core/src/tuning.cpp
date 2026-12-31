@@ -558,6 +558,19 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("random_fire", "spare_cm", rf.spareCm, 0, 5000);
     one("random_fire", "spare_degrees", rf.spareDegrees, 0, 180);
 
+    auto& th = t.throwing;
+    one("throwing", "nearest_cm", th.nearestCm, 100, 5000);
+    one("throwing", "farthest_cm", th.farthestCm, 100, 5000);
+    one("throwing", "friend_cm", th.friendCm, 0, 5000);
+    one("throwing", "doubt_cm", th.doubtCm, 0, 5000);
+    one("throwing", "together_cm", th.togetherCm, 0, 5000);
+    one("throwing", "beside_cm", th.besideCm, 0, 5000);
+    one("throwing", "tries", th.tries, 1, 40);
+    one("throwing", "fresh_seconds", th.freshSeconds, 0, 120);
+    one("throwing", "swept_share", th.sweptShare, 0.1f, 1);
+    one("throwing", "holding_cm", th.holdingCm, 0, 5000);
+    one("throwing", "watching_degrees", th.watchingDegrees, 0, 180);
+
     auto& hu = t.hunt;
     one("hunt", "threshold_least", hu.thresholdLeast, 0, 1);
     one("hunt", "threshold_most", hu.thresholdMost, 0, 1);
