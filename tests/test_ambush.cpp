@@ -42,6 +42,19 @@ TEST(ambush, noise_carries_by_what_it_is_and_less_through_walls) {
     CHECK_OP(CommotionRange(Commotion::Gunshot), >, CommotionRange(Commotion::Suppressed));
 }
 
+TEST(ambush, noise_is_heard_the_same_along_a_path) {
+    SoundPath path;
+    path.distance = 3900;
+    path.clear = false;
+    CHECK(HearsCommotion(Commotion::Gunshot, path));
+    path.distance = 4500;
+    CHECK(!HearsCommotion(Commotion::Gunshot, path));
+    path.clear = true;
+    CHECK(HearsCommotion(Commotion::Gunshot, path));
+    path.background = 2;
+    CHECK(!HearsCommotion(Commotion::Gunshot, path));
+}
+
 TEST(ambush, one_episode_until_it_has_been_quiet) {
     Trouble t;
     CHECK(NoteTrouble(t, {1, 0, 0}, 10));

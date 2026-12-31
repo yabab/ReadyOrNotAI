@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include <neoai/tuning.h>
 
@@ -9,24 +10,29 @@
 #include "game.h"
 #include "log.h"
 #include "resolve.h"
+#include "rooms.h"
 
 namespace mod::senses {
 namespace {
 
 constexpr double kForgetSightSeconds = 5.0;
-constexpr float kFootstepRange = 800.0f;
-constexpr float kQuietFootstepRange = 300.0f;
 constexpr float kWalkingSpeed = 150.0f;
 constexpr double kSamePlaceSeconds = 3.0;
-constexpr float kAlarmRange = 2000.0f;  // a noise further off than this is somebody else's
+constexpr double kSayAgain = 10.0;      // s before the same pair's noises are logged again
 constexpr float kAroundRange = 2500.0f;  // friends and civilians further off are not looked for
 constexpr double kOutOfView = 0.6;      // s unseen after which they come into view anew
 constexpr double kLookEvery = 0.2;      // about how long there is between two looks
 constexpr float kReadyDegrees = 15.0f;  // a raised gun this near where they appear was waiting for them
 
-float FootstepRange(const Agent& walker) {
-    return Crouched(walker) ? kQuietFootstepRange : kFootstepRange;
-}
+// What became of the noises the stock AI was about to act on, for the log.
+struct Tally {
+    int plain = 0, faint = 0, kept = 0;
+} g_tally;
+struct Said {
+    neoai::Hearing how;
+    double at;
+};
+std::map<std::uint64_t, Said> g_said;
 
 neoai::Sighting SightingBy(const Agent& self, float surprise) {
     neoai::Sighting s;
@@ -72,10 +78,36 @@ Field FieldOf(const Agent& self) {
 
 }  // namespace
 
-bool Footfall(SDK::UWorld* world, const Agent& self, const Agent& source, float& distance) {
-    if (game::ClearLine(world, game::Eyes(self.actor), game::Eyes(source.actor), self.actor, source.actor)) return true;
-    distance *= 2;  // as a shout is muffled
-    return distance < FootstepRange(source);
+neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at) {
+    neoai::SoundPath path;
+    path.distance = game::Distance(self.location, at);
+    return path;
+}
+
+neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const neoai::Vec3& at, const neoai::Vec3& from,
+                        SDK::AActor* maker, SDK::AActor* thing) {
+    neoai::SoundPath path = OpenPath(self, at);
+    path.clear = game::ClearLine(world, game::Eyes(self.actor), from, self.actor, maker, thing);
+    if (path.clear) return path;
+    path.otherFloor = rooms::OtherFloor(self.location, at);
+    const auto here = rooms::Outside(world, self.location), there = rooms::Outside(world, at);
+    path.outside = here && there && *here != *there;
+    return path;
+}
+
+neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const neoai::Vec3& at,
+                   const neoai::Vec3& from, SDK::AActor* maker, SDK::AActor* thing) {
+    const neoai::Heard open = neoai::HowHeard(kind, OpenPath(self, at));
+    // A bang carries by distance alone.
+    if (kind == neoai::SoundKind::Bang || open.how == neoai::Hearing::Nothing) return open;
+    return neoai::HowHeard(kind, PathOf(world, self, at, from, maker, thing));
+}
+
+neoai::SoundKind StepOf(const Agent& walker) {
+    if (Crouched(walker)) return neoai::SoundKind::Creep;
+    return std::hypot(walker.velocity.x, walker.velocity.y) > neoai::GetTuning().brace.runSpeed
+               ? neoai::SoundKind::Run
+               : neoai::SoundKind::Step;
 }
 
 neoai::Vec3 Placed(const Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance,
@@ -90,16 +122,17 @@ neoai::Vec3 Placed(const Agent& self, const Agent& source, neoai::Noise noise, c
     return neoai::HeardLocation(stimulus, neoai::MixSeed(neoai::MixSeed(self.id, source.id), window));
 }
 
-void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance, double now,
-          bool hostile) {
+void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, const neoai::Heard& heard,
+          double now, bool hostile) {
+    if (!heard.known) return;
     neoai::Stimulus stimulus;
     stimulus.source = source.id;
     stimulus.sourceRole = source.role;
     stimulus.sense = neoai::Sense::Hearing;
     stimulus.noise = noise;
-    stimulus.location = Placed(self, source, noise, at, distance, now);
+    stimulus.location = Placed(self, source, noise, at, heard.distance, now);
     stimulus.time = now;
-    stimulus.distance = distance;
+    stimulus.distance = heard.distance;
     stimulus.hostile = hostile;
     self.memory.Observe(stimulus);
     if (noise == neoai::Noise::Gunshot || noise == neoai::Noise::Explosion) {
@@ -107,13 +140,46 @@ void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec
         self.bangPlace = stimulus.location;
     }
 
-    // The other side making itself heard. Footsteps only as far as they are heard at all; a
-    // bang or a shout leaves no doubt who it is, a step or a door does.
-    const float reach = noise == neoai::Noise::Footstep ? kFootstepRange : kAlarmRange;
-    if (IsThreat(self, source) && distance <= reach) {
+    // The other side making itself heard. A bang or a shout leaves no doubt who it is, a step or
+    // a door does.
+    if (IsThreat(self, source) && heard.how == neoai::Hearing::Plain) {
         self.memory.Alarm(now, noise == neoai::Noise::Gunshot || noise == neoai::Noise::Explosion ||
                                    noise == neoai::Noise::Shout);
     }
+}
+
+void Note(const Agent& self, const Agent* source, neoai::SoundKind kind, float distance, const neoai::Heard& heard,
+          double now) {
+    ++(heard.how == neoai::Hearing::Plain ? g_tally.plain
+       : heard.how == neoai::Hearing::Faint ? g_tally.faint
+                                            : g_tally.kept);
+    // One's own side about the place is not worth a line, nor is each step of a walk.
+    if (!Cfg().log || !source || !IsThreat(self, *source)) return;
+    const std::uint64_t pair = neoai::MixSeed(self.id, source->id);
+    const auto said = g_said.find(pair);
+    if (said != g_said.end() && said->second.how == heard.how && now >= said->second.at &&
+        now - said->second.at < kSayAgain) {
+        return;
+    }
+    g_said[pair] = {heard.how, now};
+    Log("hearing: %s, %s of %s %.0f cm off, sounding %.0f: %s", game::Name(self.actor).c_str(), neoai::SoundName(kind),
+        game::Name(source->actor).c_str(), distance, heard.distance,
+        heard.how == neoai::Hearing::Plain   ? (heard.placed ? "plain" : "plain, beyond a floor or an outer wall")
+        : heard.how == neoai::Hearing::Faint ? "faint, only wary"
+                                             : "not heard");
+}
+
+std::string Report() {
+    if (g_tally.plain + g_tally.faint + g_tally.kept == 0) return {};
+    char text[160];
+    snprintf(text, sizeof text, "hearing: steps and doors heard plainly %d, faintly %d, too far off or too well shut away %d",
+             g_tally.plain, g_tally.faint, g_tally.kept);
+    return text;
+}
+
+void Reset() {
+    g_tally = {};
+    g_said.clear();
 }
 
 bool IsFresh(const Agent& self, const Agent& other, double now) {
@@ -251,10 +317,11 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                     held ? field.keep : field.find, game::BearingDegrees(view, self.location, other->location),
                     field.halfAngle, game::VisibleFraction(world, eyes, self.actor, other->actor));
             }
-            const float speed = std::hypot(other->velocity.x, other->velocity.y);
-            float heard = distance;
-            if (speed > kWalkingSpeed && distance < FootstepRange(*other) && Footfall(world, self, *other, heard)) {
-                Hear(self, *other, neoai::Noise::Footstep, other->location, heard, now);
+            const neoai::SoundKind step = StepOf(*other);
+            if (std::hypot(other->velocity.x, other->velocity.y) > kWalkingSpeed &&
+                neoai::HowHeard(step, OpenPath(self, other->location)).known) {
+                Hear(self, *other, neoai::Noise::Footstep, other->location,
+                     Hears(world, self, step, other->location, game::Eyes(other->actor), other->actor), now);
             }
         }
     }

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "neoai/core.h"
+#include "neoai/hearing.h"
 #include "neoai/resolve.h"
 
 namespace neoai {
@@ -21,6 +22,8 @@ const char* CommotionName(Commotion what);
 float CommotionRange(Commotion what);
 // ...and whether someone `distance` off hears it. With a wall between it carries less far.
 bool HearsCommotion(Commotion what, float distance, bool clear);
+// The same along `path`, with the noise round the listener taken off.
+bool HearsCommotion(Commotion what, const SoundPath& path);
 
 // What one suspect has heard of the trouble. A commotion after a long quiet starts a new
 // episode, and each suspect makes up their mind once an episode.

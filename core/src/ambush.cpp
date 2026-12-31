@@ -46,6 +46,10 @@ bool HearsCommotion(Commotion what, float distance, bool clear) {
     return distance <= (clear ? range : range / std::max(GetTuning().ambush.wallDivisor, 1.0f));
 }
 
+bool HearsCommotion(Commotion what, const SoundPath& path) {
+    return HearsCommotion(what, path.distance * std::max(path.background, 1.0f), path.clear);
+}
+
 bool NoteTrouble(Trouble& trouble, const Vec3& where, double now) {
     return NoteTrouble(trouble, where, now, GetTuning().ambush.quietSeconds);
 }

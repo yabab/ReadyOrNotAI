@@ -1,7 +1,10 @@
 // What each character sees and hears, fed into its core Memory. Game thread only.
 #pragma once
 
+#include <string>
+
 #include <neoai/core.h>
+#include <neoai/hearing.h>
 
 #include "agents.h"
 
@@ -32,18 +35,35 @@ void LookAround(SDK::UWorld* world, Roster& roster, Agent& self, double now);
 // Hearing them coming does not count: that is what the muster time is for.
 bool IsFresh(const Agent& self, const Agent& other, double now);
 
-// How far off a step of `source` sounds to `self`, from `distance` cm: a wall or a floor in
-// between doubles it, and past the range of a footstep it is then not heard (false).
-bool Footfall(SDK::UWorld* world, const Agent& self, const Agent& source, float& distance);
+// What a sound made at `at` has to come through to `self`: the one place where that is worked
+// out, for the core to judge (neoai::HowHeard). OpenPath goes by the distance alone. PathOf
+// also looks for what is in between, by a trace to `from`, where on `maker` or `thing` (a door)
+// it comes from; neither is in its own way.
+neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at);
+neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const neoai::Vec3& at, const neoai::Vec3& from,
+                        SDK::AActor* maker, SDK::AActor* thing = nullptr);
+// ...and how it is heard. No trace when it would not be heard in the open either.
+neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const neoai::Vec3& at,
+                   const neoai::Vec3& from, SDK::AActor* maker, SDK::AActor* thing = nullptr);
 
-// Where `self` places `source` from a noise made at `at`, `distance` cm off.
+// What `walker`'s steps sound like, by how they go.
+neoai::SoundKind StepOf(const Agent& walker);
+
+// Where `self` places `source` from a noise made at `at` that sounds `distance` cm off.
 neoai::Vec3 Placed(const Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance,
                    double now);
 
-// `self` hears `source` make a noise at `at`, `distance` cm off. With Senses on it is placed
-// somewhere within what that noise can tell (core HeardLocation), the same place for the
-// noises of the next few seconds, so that a burst or a walk is one impression.
-void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance, double now,
-          bool hostile = false);
+// `self` hears `source` make a noise at `at`, as `heard` says. One that does not tell them who
+// is there (Heard::known) is not remembered. With Senses on it is placed somewhere within what
+// that noise can tell (core HeardLocation), the same place for the noises of the next few
+// seconds, so that a burst or a walk is one impression.
+void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, const neoai::Heard& heard,
+          double now, bool hostile = false);
+
+// For the log: a noise the stock AI was about to act on, and whether it was handed on.
+void Note(const Agent& self, const Agent* source, neoai::SoundKind kind, float distance, const neoai::Heard& heard,
+          double now);
+std::string Report();  // "" when nothing was heard
+void Reset();
 
 }  // namespace mod::senses

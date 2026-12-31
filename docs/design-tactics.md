@@ -363,7 +363,7 @@ hearing carries to them (about 20 m), leans there if a spot is within 4 m, and f
 
 **What sets it off.** Gunfire (less far if suppressed), explosions, a door kicked or blown,
 officers shouting, screams. Each carries its own distance, and 1.5 times less far with something
-in the way. Where it came from is placed only as well as hearing places it. The first such noise
+in the way (the way is measured as for any other sound: `design.md`, Hearing). Where it came from is placed only as well as hearing places it. The first such noise
 starts an episode; two quiet minutes end it.
 
 **Who goes.** Once an episode, a suspect who heard it rolls a chance by skill (0.3 for the
@@ -400,7 +400,8 @@ With `OwnTrigger=0` the pull is asked of the game instead, which may still refus
 
 **Running close by** (`[Features] Brace`, numbers under `[brace]`). A suspect who hears the other
 side running (faster than 295 cm/s: your walk is 240, 288 with the gun lowered, a sprint starts at
-320) within 12 m in the open, or 6 m through a wall, may stop where they are and make ready: the gun
+320) plainly, within 12 m in the open, 6 m through a wall or 4 m from outside or another storey
+(`design.md`, Hearing), may stop where they are and make ready: the gun
 up, turned to the doorway those steps would come in by (or to the sound, in the same room), for 8 s
 after the last step. It is decided once each time the running starts, by difficulty: 15% on CASUAL,
 50% on STANDARD, 95% on HARD. Not by those who have seen an enemy or been shot at in the last 5 s,

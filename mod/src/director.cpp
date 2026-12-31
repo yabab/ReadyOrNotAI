@@ -70,11 +70,12 @@ constexpr double kOneHitSeconds = 0.5;
 constexpr double kEnduresSeconds = 1.5;  // of one spray that a drugged one can shrug off
 constexpr float kArmsReach = 200.0f;
 constexpr float kAtTheDoor = 300.0f;  // whoever is breaking one in is this near it
-constexpr float kWallMuffle = 2.0f;  // a wall in the way counts as this much extra distance
+constexpr float kWallMuffle = 2.0f;  // a blast with a wall in the way: as from this many times as far
 // One bang is one fright, and one cry one scream, however many times the game reports it.
 constexpr double kOneBangSeconds = 2.0;
 constexpr double kOneScreamSeconds = 4.0;
 constexpr float kDoorHeight = 90.0f;  // a door's noise comes from its floor; a body is this much up
+constexpr float kAboveMiddle = 30.0f;  // what people do is heard from the chest: this puts it at the head
 constexpr double kSenseEverySeconds = 0.2;
 constexpr double kLookAroundSeconds = 1.0;
 constexpr double kThinkEverySeconds = 0.1;
@@ -87,6 +88,14 @@ bool g_change = true;   // master switch (Insert)
 bool g_overlay = true;  // Home
 bool g_acting = false;  // the senses are steering the stock AI
 int g_breaches = 0, g_screams = 0, g_noises = 0;
+// How the noise the stock AI is being told of was heard, for Heard, which is told of it next.
+struct Judged {
+    const SDK::UObject* controller = nullptr;
+    double at = -1;
+    neoai::SoundKind kind = neoai::SoundKind::Bang;
+    neoai::Vec3 where;
+    neoai::Heard heard;
+} g_judged;
 bool g_started = false;
 double g_lastThink = -1;
 double g_nextSurvey = 0, g_nextSummary = 0;
@@ -167,6 +176,7 @@ void EnterWorld(const SDK::UWorld* world) {
     hiding::Reset();
     routes::Reset();
     ambush::Reset();
+    senses::Reset();
     movement::Reset();
     duel::Reset();
     civilian::Reset();
@@ -179,6 +189,7 @@ void EnterWorld(const SDK::UWorld* world) {
     targeting::Reset();  // nothing of the old level's to give back
     g_acting = false;
     g_breaches = g_screams = g_noises = 0;
+    g_judged = {};
     g_aimless.clear();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
@@ -186,8 +197,8 @@ void EnterWorld(const SDK::UWorld* world) {
     g_shotsAllowed = g_shotsHeld = 0;
 }
 
-// Distance from `point` to the agent, stretched when something is in the way: used to
-// muffle shouts and blasts.
+// Distance from `point` to the agent, stretched when something is in the way: what is left of a
+// blast. What is heard goes by senses::Hears.
 float Muffled(SDK::UWorld* world, const neoai::Vec3& point, const Agent& agent, SDK::AActor* source) {
     const float distance = game::Distance(point, agent.location);
     return game::ClearLine(world, point, game::Eyes(agent.actor), source, agent.actor) ? distance
@@ -237,12 +248,13 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
         const float distance = game::Distance(source.location, agent->location);
         if (distance > kShoutRange) continue;
         const bool fresh = agent->ai && senses::IsFresh(*agent, source, now);
-        if (agent->ai) senses::Hear(*agent, source, neoai::Noise::Shout, source.location, distance, now);
+        const neoai::Heard heard =
+            senses::Hears(world, *agent, neoai::SoundKind::Voice, source.location, mouth, source.actor);
+        if (agent->ai) senses::Hear(*agent, source, neoai::Noise::Shout, source.location, heard, now);
 
         if (!IsThreat(*agent, source)) continue;
-        const float heard = Muffled(world, mouth, *agent, source.actor);
-        mind::Stress(*agent, neoai::StressEvent::ShoutedAt, heard);
-        if (agent->ai && heard <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
+        mind::Stress(*agent, neoai::StressEvent::ShoutedAt, heard.distance);
+        if (agent->ai && heard.distance <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
     }
 }
 
@@ -382,8 +394,10 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
         if (distance > kAllyDownRange) continue;
         // Within a few metres you hear it happen (a wall halves that); further off you have
         // to be looking, with nothing in the way.
-        const bool clear = game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor);
-        const bool heard = distance * (clear ? 1.0f : kWallMuffle) <= 500.0f;
+        neoai::SoundPath path = senses::OpenPath(*agent, at);
+        const bool clear = path.clear =
+            game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor);
+        const bool heard = neoai::SoundDistance(neoai::SoundKind::Voice, path) <= 500.0f;
         if (!heard && !(clear && senses::Faces(*agent, at))) continue;
         // The player is one of the officers, whose role is not the player's.
         const bool police = victim.role == neoai::Role::Swat || victim.role == neoai::Role::Player;
@@ -574,6 +588,51 @@ void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, co
     if (self && self != other) targeting::AfterHearing(*self, *other, brain, made, game::Time(world));
 }
 
+bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FName& tag, const SDK::FVector& made) {
+    g_judged = {};
+    if (!g_change || !Cfg().senses || !controller || !game::IsAlive(source)) return true;
+    // Only what is slight enough for a wall to matter: nobody is deaf to a shot, a shout or a
+    // door broken in.
+    const std::string name = tag.ToString();
+    const bool step = neoai::names::Is(name, "Footstep"), landed = neoai::names::Is(name, "Falling");
+    const bool door = neoai::names::Is(name, "MoveDoor") || neoai::names::Is(name, "DoorUse");
+    if (!step && !landed && !door) return true;
+    SDK::UWorld* world = Live();
+    if (!world) return true;
+    const perf::Scope timed;
+    SDK::ACyberneticController* brain = nullptr;
+    const Agent* self = ByBrain(controller, nullptr, &brain);
+    if (!self) return true;
+
+    neoai::Vec3 at = game::ToCore(made);
+    neoai::Vec3 from = at;
+    const Agent* maker = nullptr;
+    neoai::SoundKind kind = neoai::SoundKind::Run;  // as somebody landing sounds
+    if (door) {
+        kind = neoai::SoundKind::Door;
+        at.z += kDoorHeight;
+        from = at;
+        if (game::IsA(source, SDK::ADoor::StaticClass())) {
+            // The game makes some of a door's noises at its floor and some at its handle.
+            auto* leaf = static_cast<SDK::ADoor*>(source);
+            const SDK::FVector middle = leaf->GetDoorMidLocation();
+            at.z = game::Location(leaf).z + kDoorHeight;
+            from = {static_cast<float>(middle.X), static_cast<float>(middle.Y), at.z};
+            maker = g_roster.Find(leaf->LastDoorUser);
+        }
+    } else {
+        // By now they may be well away from where the step was.
+        maker = g_roster.Find(source);
+        if (!maker || maker == self) return true;
+        from.z += kAboveMiddle;
+        if (step) kind = senses::StepOf(*maker);
+    }
+    const neoai::Heard heard = senses::Hears(world, *self, kind, at, from, source);
+    g_judged = {controller, game::Time(world), kind, at, heard};
+    senses::Note(*self, maker, kind, game::Distance(self->location, at), heard, game::Time(world));
+    return heard.how != neoai::Hearing::Nothing;
+}
+
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator) {
     if ((!Cfg().senses && !Cfg().stress) || !controller) return;
@@ -617,10 +676,18 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
     if (Cfg().senses && placed != std::end(kPlaced)) {
         if (placed->second == neoai::Noise::Door) at.z += kDoorHeight;
         const bool hostile = IsThreat(*self, *source) && placed->second == neoai::Noise::Gunshot;
-        // The game's hearing goes through walls and floors; steps should not carry so.
-        float distance = game::Distance(self->location, at);
-        if (placed->second == neoai::Noise::Footstep && !senses::Footfall(world, *self, *source, distance)) return;
-        senses::Hear(*self, *source, placed->second, at, distance, now, hostile);
+        const neoai::SoundKind kind = is("Falling")                                   ? neoai::SoundKind::Run
+                                      : placed->second == neoai::Noise::Footstep      ? senses::StepOf(*source)
+                                      : is("MoveDoor") || is("DoorUse")               ? neoai::SoundKind::Door
+                                      : placed->second == neoai::Noise::Shout ||
+                                              placed->second == neoai::Noise::Voice   ? neoai::SoundKind::Voice
+                                                                                      : neoai::SoundKind::Bang;
+        const bool judged = g_judged.controller == controller && g_judged.at == now && g_judged.kind == kind;
+        if (judged) at = g_judged.where;
+        neoai::Vec3 from = at;
+        if (kind != neoai::SoundKind::Door) from.z += kAboveMiddle;
+        senses::Hear(*self, *source, placed->second, at,
+                     judged ? g_judged.heard : senses::Hears(world, *self, kind, at, from, source->actor), now, hostile);
     }
 }
 
@@ -871,6 +938,8 @@ void Frame() {
         if (!people.empty()) Log("%s", people.c_str());
         const std::string senses = targeting::Report();
         if (!senses.empty()) Log("%s", senses.c_str());
+        const std::string hearing = senses::Report();
+        if (!hearing.empty()) Log("%s", hearing.c_str());
         if (g_noises || g_breaches || g_screams) {
             Log("So far this level: %d noises the AI heard, %d frights from doors and blasts, %d screams", g_noises,
                 g_breaches, g_screams);

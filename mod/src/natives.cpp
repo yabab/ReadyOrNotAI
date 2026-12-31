@@ -536,6 +536,19 @@ bool Reporting(void* context) {
     return true;
 }
 
+struct Offered {
+    const SDK::UObject* controller;
+    SDK::AActor* source;
+    const SDK::FName* tag;
+    const SDK::FVector* made;
+};
+
+// True to keep it from them.
+bool TooFaint(void* context) {
+    const auto* offered = static_cast<const Offered*>(context);
+    return !director::Carries(offered->controller, offered->source, *offered->tag, *offered->made);
+}
+
 bool Heeded(void* context) {
     const auto* handed = static_cast<const Handed*>(context);
     director::AfterHearing(static_cast<const SDK::UObject*>(handed->controller),
@@ -546,6 +559,10 @@ bool Heeded(void* context) {
 void __fastcall HearingDetour(void* controller, SDK::AActor* source, const SDK::FName* tag,
                               const SDK::FAIStimulus* stimulus, float expiry) {
     if (!controller || !source || !stimulus) return g_hearing(controller, source, tag, stimulus, expiry);
+    // The game's hearing knows distance and nothing else. What does not carry through what lies
+    // between is taken out here, before it can put them on their guard.
+    Offered offered{static_cast<const SDK::UObject*>(controller), source, tag, &stimulus->StimulusLocation};
+    if (tag && Guard(&TooFaint, &offered)) return;
     Handed handed{controller, source, stimulus->StimulusLocation, nullptr};
     Handed* const outer = g_handed;
     g_handed = &handed;

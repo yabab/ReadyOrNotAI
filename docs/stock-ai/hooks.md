@@ -407,7 +407,7 @@ return address), and only while a VIP is lost and nobody has asked to leave. `hu
 |---|---|---|
 | `4B601E0` | `ACyberneticController::OnPerceptionUpdated` `void (this, const TArray<AActor*>&)` | every sight/hearing/damage stimulus arrives here. Good place to feed your own memory. C |
 | `4B3C440` | `ACyberneticController::AddExposedToStimulusTag` native | records heard noise tags (`ExposedToStimulusTags +0x8C0`). Reflected. C |
-| `4B5C4C0` | controller heard-noise base (vtable +0x9C0) | then calls +0x958. ASuspectController overrides +0x9C0 (`4B1FB70`). C |
+| `4B5C4C0` | controller heard-noise base (vtable +0x9C0) | then calls +0x958. ASuspectController overrides +0x9C0 (`4B1FB70`). NeoAI does not call it for a step or a door that does not carry to them. C |
 | `4BFAEF0` | `UTargetingComponent::CanCharacterBeSeen` `bool (this, AReadyOrNotCharacter*)` | applies reaction time. Reflected. C |
 | `4F2C740` | `UReadyOrNotAISense_Sight` query update worker | C |
 | `4E837F0` | `AReadyOrNotCharacter::CanBeSeenFrom` (sight-target interface, `this` = char+0x688) | **head bone only**. Used when the target is a suspect or civilian. C |

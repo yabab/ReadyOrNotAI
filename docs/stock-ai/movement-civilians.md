@@ -109,7 +109,8 @@ A noise reaches an AI through the interface on the actor the noise names as its 
 reaction time plus `GunShotReactionTime`), and there are others on grenades, doors and traps.
 A staged noise naming a suspect as its maker reached no AI listener (one naming the player does).
 NeoAI's hearing hook therefore sees the weapon as the source of a shot until the game names the
-character.
+character. For a door it sees the door; `LastDoorUser` says who. Walls and floors do not matter to the
+game's hearing; NeoAI takes them into account in the same hook (`docs/design.md`, Hearing).
 
 ### Turning and weapon
 

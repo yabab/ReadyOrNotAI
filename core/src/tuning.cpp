@@ -606,6 +606,16 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("ambush", "sprung_seconds", trap.sprungSeconds, 0, 600);
     one("ambush", "move_unseen", trap.moveUnseen, 0, 1);
 
+    auto& ear = t.hearing;
+    one("hearing", "step_cm", ear.stepCm, 0, 10000);
+    one("hearing", "creep_cm", ear.creepCm, 0, 10000);
+    one("hearing", "door_cm", ear.doorCm, 0, 10000);
+    one("hearing", "loud_cm", ear.loudCm, 0, 100000);
+    one("hearing", "faint", ear.faint, 1, 10);
+    one("hearing", "wall", ear.wall, 1, 20);
+    one("hearing", "floor", ear.floor, 1, 20);
+    one("hearing", "outside", ear.outside, 1, 20);
+
     auto& br = t.brace;
     many("brace", "chance", br.chance, 0, 1);
     one("brace", "run_speed_cm", br.runSpeed, 100, 2000);

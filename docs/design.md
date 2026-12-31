@@ -247,10 +247,44 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 | | |
 | --- | --- |
 | Sight | NeoAI's own look, five times a second: the game's sight range and angle for that AI, and at least one body sample in view |
-| Gunfire, shouts, footsteps | as they happen; a footstep through a wall or floor counts as twice as far, and is then lost beyond its range |
+| Gunfire, shouts, footsteps, doors | as they happen, when they are heard plainly (Hearing, below) |
 | Grenades | only alarm and stress: where one burst says nothing of where the thrower is |
 | Being hit | from past arm's reach, placed only as well as the shot's noise would place it |
 | Everything the stock AI is told it heard | `AddExposedToStimulusTag`: gunshots, doors, explosions, traps. Effect noises (bullet impacts, explosions) raise stress or alarm but name no place for anyone. The game can hand a noise over seconds late and then report where its maker is by then: NeoAI puts that back to where the noise was made, for itself and for the stock AI |
+
+### Hearing
+How a sound carries is decided in one place, `HowHeard` in `core/src/hearing.cpp` (tests `test_hearing.cpp`,
+numbers under `[hearing]`), for suspects, civilians and officers alike. The mod only measures the way
+there: `senses::OpenPath` (distance) and `senses::PathOf` (one trace, and then the storey and whether one end
+is indoors and the other out).
+
+*It sounds* `distance × background × (nothing between ? 1 : wall × floor × outside)` *cm off*, with wall 2, floor 1.5
+if it comes from another storey (more than 2 m up or down) and outside 1.5 if only one end is indoors, by
+the level's own marking of the nearest place. A shout takes the wall alone, and a shot, a blast or a door
+broken in nothing but the distance.
+
+| | heard plainly to | through a wall | from outside, or another storey |
+| --- | --- | --- | --- |
+| crouched steps | 3 m | 1.5 m | 1 m |
+| steps | 8 m | 4 m | 2.7 m |
+| running, landing | 12 m (`[brace] hear_cm`) | 6 m | 4 m |
+| a door opened or shut | 10 m | 5 m | 3.3 m |
+| a shout, a scream | 20 m | 10 m | 10 m |
+
+* **Plain**: a contact, and the alarm of hearing the other side. Bracing, a position on the way in, a search,
+  cover fire and the rest all start from that.
+* **Faint**, up to 1.5 times as far: no contact. The stock AI is still told, and its own suspicion is what they
+  do about it: they turn, or go and look.
+* **Nothing**, beyond that: `HearingDetour` does not hand the noise to the stock AI either
+  (`director::Carries`). Its hearing knows distance alone, and steps reached suspects at 13 m through
+  anything. Only steps, landings and doors opened or shut are ever kept from it.
+* **Placed** is plain, and not from beyond a floor or an outer wall. Shooting at a sound takes that.
+
+Shots and blasts are known of at any distance the game carries them, as before.
+
+`SoundPath::background` is for noise round the listener (2: everything sounds twice as far off). It is 1
+everywhere now. Filled in by `OpenPath`, it reaches every one of these, and an ambush's own ranges
+(`HearsCommotion`).
 
 ### 4b. What the stock AI is allowed to know (`[Features] Senses`)
 The stock AI still chooses targets and drives movement; NeoAI narrows what it chooses from

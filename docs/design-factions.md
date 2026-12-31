@@ -114,7 +114,7 @@ On top of the suspect's skill level: unpredictable, not simply worse.
 | Numb to pain | A single beanbag, taser or pepper hit may not stop them. Lethal rounds kill them the same |
 | Bad judgement | Shouting works less reliably; more likely to turn on you than back away |
 | Rushing (rare) | Charges with whatever they hold instead of taking cover |
-| Paranoia | Hearing running close by, may fire at the way in instead of waiting with the gun up |
+| Paranoia | Hearing running close by, may fire at the way in instead of waiting with the gun up. Not at steps from outside or another storey |
 
 **Reckless fire** builds on what stress does today: it lowers the chance they insist on before
 firing (at full stress an Untrained's drops from 20% to 5%, an Elite's only from 43% to 34%),

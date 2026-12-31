@@ -1273,7 +1273,9 @@ bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, do
                      listener.role == shooter.role ? distance * 2 : distance);
     }
     if (!listener.ai) return false;  // the player hears for themselves
-    senses::Hear(listener, shooter, neoai::Noise::Gunshot, from, distance, now, IsThreat(listener, shooter));
+    senses::Hear(listener, shooter, neoai::Noise::Gunshot, from,
+                 neoai::HowHeard(neoai::SoundKind::Bang, senses::OpenPath(listener, from)), now,
+                 IsThreat(listener, shooter));
     return true;
 }
 

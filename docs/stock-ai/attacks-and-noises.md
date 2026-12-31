@@ -179,6 +179,11 @@ without any of the RPCs.
    passes the character's location **at hand-over**, not the stimulus's: seen 5-12 s after the noise. The suspect
    override of the next slot then reports the stimulus location, but also writes the current location to
    `LastKnownTargetPosition`. NeoAI detours the handler and puts both back to the stimulus location. **C**
+   The handler knows distance only, not what is in between. It raises awareness to suspicious and records the
+   noise, and the actions that ask for one (`AG_ExposedToNoise`, 1500 cm) follow. **C** In test logs steps reached
+   suspects at up to 1284 cm (mean 723, 242 steps), doors at 1246, whatever stood between. So NeoAI does not
+   run it for steps, landings and `MoveDoor` that would not carry (`director::Carries`; `design.md`, Hearing).
+   `MoveDoor` is made at the door's floor or at its handle (92 cm below or 24 above the user's middle in the logs).
 2. **World level: `FAINoiseEvent::Compile` `4759D10`** `void(FAINoiseEvent*)`, the one function every noise
    passes (native `ReportNoiseEvent`, Blueprint, both MakeNoise paths). Call the original, then read
    location `+0x08` (3 doubles), loudness `+0x20`, max range `+0x24`, instigator `+0x28`, tag `+0x30`. **C**

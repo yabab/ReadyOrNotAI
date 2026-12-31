@@ -223,6 +223,11 @@ leaves rooms and doors alone.
   with more officers on them, flashed, wounded, or told again it gets easier. The log gets a `DRAW`
   line each time. `DefianceLevel` under `[Mod]` picks a level other than the game's, for reaction
   times, dodging and hearing you run as well.
+* **Hearing** (`[hearing]`). Walk, run and open doors outside a house, on the floor above and in the
+  next room. Outside or a floor away they should at most turn or come and look, or not notice; running in
+  the next room should still have them ready for you. `hearing:` lines say who heard what, how far off it
+  was, how far off it sounded, and whether that was `plain`, `faint, only wary` or `not heard` (a line for
+  each pair every 10 s, or when it changes), and one every 30 s counts them.
 * **Yelled at with nobody on them** (`UNSEEN` in the log) they never give up: they hide, get out of
   sight, stay or cover the way in.
 * **Hiding** (`Hiding`). Suspects and civilians come out of a closet or from under a bed when found, or

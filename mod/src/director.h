@@ -98,6 +98,9 @@ void HandedOver(const SDK::AActor* maker, const SDK::FVector& made, SDK::FVector
 // Its hearing handler has run for a noise of `source`'s: their present place is not to stay
 // behind as the last known position of someone `controller` has not seen.
 void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, const SDK::FVector& made);
+// The stock AI `controller` is about to be told of a noise made at `made` by `source`, the
+// character or the door it came from. False when it does not carry to them: they are not told.
+bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FName& tag, const SDK::FVector& made);
 // The stock AI `controller` heard a noise.
 void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVector& location,
            const SDK::UObject* instigator);

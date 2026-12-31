@@ -46,9 +46,11 @@ void Gather(SDK::UWorld* world) {
         const auto [entry, added] = numbers.try_emplace(name, static_cast<int>(g_building.points.size()));
         if (added) {
             g_building.points.emplace_back();
+            g_building.outside.emplace_back();
             g_building.names.push_back(name);
         }
         g_building.points[static_cast<std::size_t>(entry->second)].push_back(game::Location(actor));
+        g_building.outside[static_cast<std::size_t>(entry->second)].push_back(point->bIsOutside);
         roomOfPoint[actor] = entry->second;
     }
     auto room = [&](const SDK::AActor* point) {
@@ -104,8 +106,33 @@ void Gather(SDK::UWorld* world) {
             add(way, a, b);
         }
     }
-    Log("Rooms: %zu from %zu places, %d doors and %zu openings between them", g_building.points.size(), points.size(),
-        doors, g_building.ways.size() - static_cast<std::size_t>(doors));
+    std::ptrdiff_t open = 0;
+    for (const std::vector<bool>& room : g_building.outside) open += std::count(room.begin(), room.end(), true);
+    Log("Rooms: %zu from %zu places (%td outdoors), %d doors and %zu openings between them", g_building.points.size(),
+        points.size(), open, doors, g_building.ways.size() - static_cast<std::size_t>(doors));
+}
+
+struct Place {
+    int room = -1;
+    std::size_t index = 0;
+};
+
+// The nearest place on the same floor.
+Place NearestPlace(const Building& building, const Vec3& at) {
+    Place best;
+    float nearest = kFarthest;
+    for (std::size_t room = 0; room < building.points.size(); ++room) {
+        for (std::size_t i = 0; i < building.points[room].size(); ++i) {
+            const Vec3& point = building.points[room][i];
+            if (OtherFloor(point, at)) continue;
+            const float distance = std::hypot(point.x - at.x, point.y - at.y);
+            if (distance < nearest) {
+                nearest = distance;
+                best = {static_cast<int>(room), i};
+            }
+        }
+    }
+    return best;
 }
 
 }  // namespace
@@ -121,21 +148,17 @@ const Building& Get(SDK::UWorld* world) {
 }
 
 int RoomOf(SDK::UWorld* world, const Vec3& at) {
-    const Building& building = Get(world);
-    int best = -1;
-    float nearest = kFarthest;
-    for (std::size_t room = 0; room < building.points.size(); ++room) {
-        for (const Vec3& point : building.points[room]) {
-            if (std::fabs(point.z - at.z) > kFloorApart) continue;
-            const float distance = std::hypot(point.x - at.x, point.y - at.y);
-            if (distance < nearest) {
-                nearest = distance;
-                best = static_cast<int>(room);
-            }
-        }
-    }
-    return best;
+    return NearestPlace(Get(world), at).room;
 }
+
+std::optional<bool> Outside(SDK::UWorld* world, const Vec3& at) {
+    const Building& building = Get(world);
+    const Place place = NearestPlace(building, at);
+    if (place.room < 0) return std::nullopt;
+    return building.outside[static_cast<std::size_t>(place.room)][place.index];
+}
+
+bool OtherFloor(const Vec3& a, const Vec3& b) { return std::fabs(a.z - b.z) > kFloorApart; }
 
 Vec3 SideOf(const Building& building, int way, int room, float off) {
     const Way& w = building.ways[static_cast<std::size_t>(way)];
