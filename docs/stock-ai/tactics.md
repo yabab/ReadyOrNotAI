@@ -11,7 +11,7 @@ game. Marks: **(C)** read from code, **(D)** read from extracted assets or confi
 |---|---|---|
 | Kick a door to reach a target | `Suspect_Tactical` only | action "Kick Door" = `AIAction_KickDoorToTarget` |
 | Walk up to a door, open it, look (calm) | `Suspect_ActiveShooter`, `_RoamingShooter`, `_Disguised` (unalerted) | `AIAction_CheckDoors`, gate: random |
-| Fire at nothing, knowing of nobody (calm) | `Suspect_ActiveShooter` | `AIAction_FireRandomly` |
+| Fire at nothing, knowing of nobody (calm) | `Suspect_ActiveShooter`, sent out on Elephant (Campus), No Good Deed (Pier) and Overdrive (Throttle) only | `AIAction_FireRandomly` (section 5) |
 | Fire at a door just kicked | Common, Tactical, Professional, Terrorist, Sentry, ActiveShooter, RoamingShooter, Irrational, Twitchy, Gerard | `AIAction_FireAtDoor` |
 | Breach and clear (with flashbang) | squad actions on `Suspect_Tactical`, `_Terrorist` (follower only) | needs squad rules `MLO_SquadRules` (**P1**) |
 | Carry grenades | rows `sp_m_mlo`, `sp_m_mlo_guard` (Tower) | 3 x `Grenade_Flashbang_V2` per loadout. No other suspect row. |
@@ -202,9 +202,27 @@ Visibility, which is not what stops bullets.
   Seen in a test log on Pier: the action begins at 71.02 s and the round hits a mesh 187 cm away at 71.64 s,
   with nobody sensed. In play on Throttle the first rounds of three starts out of five came from such a suspect
   with no contact at all, 19 to 36 s after loading; that it was this action is by elimination (**I**). Everyone
-  else then hears gunfire. The archetype is in the tables of Throttle, 4U Gas, Hospital, Campus, Fast Food
-  and Pier.
-  NeoAI refuses it in the gate hook (`[Features] AimlessFire=0`).
+  else then hears gunfire.
+  **Who has it.** No other archetype, preset or map holds the action: the name tables of all 179,344 packages were
+  searched. **C** The archetype is in three levels' tables, checked by `scripts/research/random_fire.py`: **D**
+  Campus (`sp_m_shooter_a`, `_b`; `_c` is `Suspect_RoamingShooter`, which lacks the action), Pier (all three rows) and
+  Throttle (`sp_throttle_president`, `_gunman`). This page and `TESTING.md` once named 4U Gas, Hospital and Fast Food
+  as well, wrongly: Gas has a *row* called `Suspect_ActiveShooter` whose archetype is `Suspect_Common`, Hospital has
+  `Default_Suspect_ActiveShooter` for two of the custom game modes, without the action, and Fast Food has nothing of
+  the kind. The mission builder can put the archetype on any map (`DefaultGame.ini`, `SuspectArchetypes`).
+  **How long.** 1 to 2 s on Casual and Standard and 1 s on Hard, turning to the point included. **D** At its end, or
+  when another action takes over, `StopScriptedFire`. **C**
+  **Whom it hits.** It asks nothing about who is there. The rounds are real but for the magazine, which stays as it
+  is. What holds one back is the check every AI round goes through (`4D02610`): a friend in the line of the gun
+  (character `+0x2620`, bit 0x80). **C** Nobody else in the way does.
+  **What it does to the others.** A shot is two `Gunshot` noises, one at the gun and one where it strikes (2000 cm;
+  1500 suppressed), and `4B5C4C0` puts *any* listener who is not alerted on their guard for it, a friend of the shooter
+  too. **C** The shooter does not hear their own. Down again takes 180 s without an aggressive noise (`4B7D1E0`). **C**
+  Until then they do not fire at random themselves and may go and look (`Investigate`). So on Elephant one shooter
+  puts whoever is within 20 m on their guard. **I** (put together from the code)
+  **Afterwards** `bHasEverShot` is set, which closes some of the game's actions to them (`AG_HasEverShot`): starting
+  at somebody, taking cover, fleeing or pretending to give up before a fight, going back to where they came from. **D**
+  NeoAI decides by level (`design-tactics.md`, 14).
 * `AIAction_FireAtDoor` (D): after **hearing** a kick (`LastHeardDoorKick`), if it can see a point 50 cm on
   its side of the door, it fires at the door's middle (about 111 cm up) for 1 to 2 s
   (`TimeToFireAtDoorAfterKick`, which is how long and not how long after), penalty 5, infinite

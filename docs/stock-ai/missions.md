@@ -44,6 +44,31 @@ The spawner (`4A34A40`) asks an object (`4E8CBD0`) for them: vtable `+0x2B8`,
   notice back. C.
 - A failed objective ends the mission only with `bFailureEndsMission`. No VIP objective has it. C.
 
+## Events of a level
+
+`UMissionEventSubsystem` keeps the events (gameplay tags) that have been fired: `FireEvent(Tag, bAllowRefire)`,
+`HasEventFired(Tag)` (`4DC5260`, walks the list at `+0x30`, count `+0x38`), all reflected. C. Nothing was found that
+takes one off the list. It is a world subsystem, so a level begun again has a new, empty one: five starts in a row of
+Overdrive in one saved log each came with another world. C the class, I that no restart keeps the world.
+
+`Events.ActiveShooter` opens the killing of civilians: the preset "Target Next Civilian" (`AP_TargetNextCiv`)
+asks for it, and for the character tag `ActiveShooterOverride`. D. Elephant and No Good Deed fire it from their own
+scripts.
+
+**Mirage at Sea: the Sheik's order.** The script of `RoN_Boat_BarricadedSuspects` asks every frame, and fires
+`Events.ActiveShooter` once, when all of this holds: D
+
+- the Sheik (`sp_m_oligarch`, tag `IsOligarch`) is up and free (`IsActive`);
+- `Events.OligarchTriggered` has been fired (the level's own conditions: the Sheik overstressed and not in custody, and
+  a count of characters), or they have been there for `ASTimeBeforeTargetingFirstCivilian`, 120 s;
+- by their own targeting component no friend was stunned or killed for 60 s, and no enemy seen for 30 s.
+
+From then on the guards with that tag (`sp_m_securityheavy`) go for the civilians. So this event is the order, and not
+`Events.OligarchTriggered`, which is only one of its causes and can come without it. `Events.OligarchCommand` belongs to a
+world action that is switched off. With the Sheik arrested or dead first, the order never comes. `aimless.cpp` asks
+`HasEventFired` four times a second, and once more before each burst. What the player sees or hears of the order was
+not looked for.
+
 ## The end
 
 `ACoopGM`'s check (`4BFBE20`) asks the scoring (`4DC50C0`) for *cleared*, *soft cleared* and *failed*:
