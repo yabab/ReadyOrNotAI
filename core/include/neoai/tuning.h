@@ -356,6 +356,7 @@ struct Tuning {
         float leastChance = 0.02f, mostChance = 0.95f;
         float lookDegrees = 45.0f;      // their body this near to facing an officer is looking at them
         float turnSeconds = 3.0f;       // one who cannot turn round is let off after this
+        std::array<float, 2> turnSpeed{150, 300};       // degrees a second they come round to an officer
         std::array<float, 2> toldSeconds{0.8f, 2.5f};   // of looking, before they answer a yell
         std::array<float, 2> gunSeconds{3.0f, 7.0f};    // ...or a gun on them, with no yell
         std::array<float, 2> againSeconds{1.5f, 4.0f};  // having refused, deaf to more for this long

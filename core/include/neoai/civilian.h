@@ -61,6 +61,8 @@ struct GiveUpPace {
 GiveUpPace DrawGiveUpPace(std::uint64_t seed);
 // Having refused, for this long they are deaf to more of it.
 float DeafSeconds(std::uint64_t seed);
+// Degrees a second they come round to whoever addresses them.
+float TurnSpeed(std::uint64_t seed);
 
 // What a civilian has before them. Seconds; negative: it is not so.
 struct Confronted {

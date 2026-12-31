@@ -295,6 +295,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("surrender", "most_chance", g.mostChance, 0, 1);
     one("surrender", "look_degrees", g.lookDegrees, 0, 180);
     one("surrender", "turn_seconds", g.turnSeconds, 0, 600);
+    many("surrender", "turn_speed", g.turnSpeed, 10, 2000);
     many("surrender", "told_seconds", g.toldSeconds, 0, 600);
     many("surrender", "gun_seconds", g.gunSeconds, 0, 600);
     many("surrender", "again_seconds", g.againSeconds, 0, 600);

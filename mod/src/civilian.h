@@ -31,6 +31,10 @@ struct Answer {
     double lookingSince = -1, lookedAt = -1;  // at an officer
     double gunSince = -1, gunAt = -1;         // ...who has a gun on them
     double deafUntil = -1;                    // having refused
+    bool turning = false;                     // coming round to them, or held on them
+    double turnedAt = 0;
+    float turnSpeed = 0;                      // degrees a second, this time
+    neoai::Vec3 lookAt;                       // what the game was asked to hold their eyes on
     bool thought = false;                     // made up their mind once, this encounter
     int refused = 0;                          // times told and would not, this encounter
     bool paced = false;

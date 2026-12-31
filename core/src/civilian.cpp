@@ -194,6 +194,8 @@ GiveUpPace DrawGiveUpPace(std::uint64_t seed) {
 
 float DeafSeconds(std::uint64_t seed) { return Between(GetTuning().surrender.againSeconds, seed, 24); }
 
+float TurnSpeed(std::uint64_t seed) { return Between(GetTuning().surrender.turnSpeed, seed, 26); }
+
 Prompt Answers(const Confronted& c) {
     if (c.looking < 0) return Prompt::None;
     if (c.yelled >= 0) return std::min(c.yelled, c.looking) >= c.pace.told ? Prompt::Yell : Prompt::None;

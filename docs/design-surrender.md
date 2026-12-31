@@ -241,7 +241,11 @@ look at who's coming."
 | Game: Hesitate (hands half up) | a target | only once they look at an officer |
 
 **They look first.** Yelled at, or with a gun on them in the corner of their eye, they stop and turn
-to the officer. Nothing comes of it until their *body* is within 45 degrees of one they can see. One
+to the officer, eyes and body, at 150 to 300 degrees a second. A focal point alone does not do it:
+the game keeps its own look for somebody standing about, and one in the first test stood with their
+back to a yelling officer for 12 s. So NeoAI holds the game's scripted look on the officer and brings
+the body round itself, but for those in one of the game's poses (`UWorldBuildingActivity`: sitting,
+leaning), who turn their eyes only. Nothing comes of it until their *body* is within 45 degrees of one they can see. One
 who cannot turn, on a chair say, is let off that after 3 s.
 
 **Then they take it in.** After a yell 0.8 to 2.5 s of looking; with only a gun on them, 3 to 7 s,

@@ -160,6 +160,8 @@ TEST(civilian, how_long_they_take_is_drawn_and_a_gun_alone_takes_longer) {
         CHECK(pace.told >= g.toldSeconds[0] && pace.told <= g.toldSeconds[1]);
         CHECK(pace.gun >= g.gunSeconds[0] && pace.gun <= g.gunSeconds[1]);
         CHECK_OP(pace.gun, >, pace.told);
+        const float turn = TurnSpeed(MixSeed(seed, 3));
+        CHECK(turn >= g.turnSpeed[0] && turn <= g.turnSpeed[1]);
         const float deaf = DeafSeconds(MixSeed(seed, 3));
         CHECK(deaf >= g.againSeconds[0] && deaf <= g.againSeconds[1]);
         least = std::min(least, pace.told);

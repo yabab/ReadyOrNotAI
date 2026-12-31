@@ -3,12 +3,12 @@
 #   nerve  you out of their sight, and the game's own morale at nothing, which has the game kneel
 #          them wherever they are: they do not;
 #   back   a gun on their back and not a word: not while their back is turned;
-#   yell   you yell: they come round to you first, and not one gives up at once; compliers all, so
-#          that most do in the end.
+#   yell   you yell: they come round to you first, within 3 s, and not one gives up at once;
+#          compliers all, so that most do in the end.
 # Whether they were facing you is measured from where their body points, not from what NeoAI thinks.
 # A case that cannot be staged says why. Exit 1 on any failure. Two minutes once the game is up (an
 # estimate).
-param([string]$Map = 'RoN_Valley_BarricadedSuspects_Core', [int]$Civilians = 5)
+param([string]$Map = 'RoN_Valley_BarricadedSuspects_Core', [int]$Civilians = 8)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
 . (Join-Path $PSScriptRoot 'lib\Cast.ps1')   # Stage, Fields, Point, Get-Lines and the like
@@ -31,15 +31,28 @@ function Get-Turned($Who) {
     $off = [math]::Abs(($to - [double]$them.yaw) % 360)
     if ($off -gt 180) { 360 - $off } else { $off }
 }
-# Behind them, your gun on their back. $false when there is no room for it.
+function Get-Apart($Who) { Gap (Point (Fields "status who=$Who").pos) (Point (Fields 'status who=player').pos) }
+# Behind them, your gun on their back. Why not, or nothing when it is done.
 function Set-Behind($Who, [int]$Seed) {
     [void](Stage 'release')
-    if (-not (Stage "place shooter=player target=$Who dist=400 covermin=0.95 seed=$Seed" 60).Ok) { return $false }
+    $placed = Stage "place shooter=player target=$Who dist=400 covermin=0.95 seed=$Seed" 60
+    if (-not $placed.Ok) { return "no room: $($placed.Message)" }
     [void](Stage 'release')
-    [void](Stage "face who=$Who at=player turn=180")
-    [void](Stage "civ who=$Who temper=complier reset=1")
-    [void](Stage "face who=player at=$Who")
-    return (Get-Turned $Who) -gt 120
+    # Your gun off them meanwhile. They have seen you by now and will keep looking: what they know is
+    # wiped, and they are turned, until they stay turned.
+    [void](Stage "face who=player at=$Who turn=180")
+    foreach ($try in 1..8) {
+        [void](Stage "civ who=$Who temper=complier reset=1")
+        [void](Stage "face who=$Who at=player turn=180")
+        Start-Sleep -Milliseconds 700
+        if ((Get-Turned $Who) -gt 120) {
+            $apart = Get-Apart $Who
+            if ($apart -gt 700) { return ('they walked off, {0:0} cm' -f $apart) }
+            [void](Stage "face who=player at=$Who")
+            return $null
+        }
+    }
+    return ('they would not stay turned ({0:0} degrees off)' -f (Get-Turned $Who))
 }
 
 $out = Join-Path $repo ('out\tests\civsurrender-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -72,8 +85,10 @@ try {
     foreach ($who in $people | Select-Object -First $Civilians) {
         $k++
         if (Test-GivenUp $who) { continue }
-        if (-not (Set-Behind $who (70 + $k))) { Write-Host "skip civilian ${who}: no room behind them"; continue }
+        $why = Set-Behind $who (70 + $k)
+        if ($why) { Write-Host "skip civilian ${who}: $why"; continue }
         $staged++
+        Write-Host ('     civilian {0}: you {1:0} cm behind them' -f $who, (Get-Apart $who))
         $unseen = $false; $noticed = $false
         $until = (Get-Date).AddSeconds(3)
         while ((Get-Date) -lt $until) {
@@ -83,8 +98,11 @@ try {
         Assert-That (-not $unseen) "back: civilian $who does not give up to a gun they have not seen$(if ($noticed) { ' (they turned round)' })"
         if ($unseen) { continue }
 
+        $name = Get-Name $who
         $from = Get-LogMark
         $least = Get-Turned $who; $began = $least; $done = $false
+        $round = -1.0   # seconds of the game's from the first yell until they were round
+        $start = [double](Fields 'clock').time
         foreach ($yell in 1..3) {
             [void](Stage 'yell who=player')
             $until = (Get-Date).AddSeconds(4.5)
@@ -92,13 +110,16 @@ try {
                 # Whether first, then where they face: the other way round it could be old news.
                 $done = Test-GivenUp $who
                 $least = [math]::Min($least, (Get-Turned $who))
+                if ($round -lt 0 -and $least -le 45) { $round = [double](Fields 'clock').time - $start }
                 if ($done) { break }
             }
             if ($done) { break }
         }
-        $draws = @(Get-Lines $from 'DRAW civilian')
+        # Theirs only: others near by hear the yell too.
+        $draws = @(Get-Lines $from ('DRAW civilian ' + [regex]::Escape($name) + ' '))
         $draws | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
-        Assert-That ($least -le 60) ('yell: civilian {0} comes round to you (from {1:0} to {2:0} degrees off)' -f $who, $began, $least)
+        Assert-That ($round -ge 0 -and $round -le 3) ('yell: civilian {0} comes round to you (from {1:0} to {2:0} degrees off, in {3:0.0} s)' -f $who, $began, $least, $round)
+        if ($round -lt 0 -or $round -gt 3) { Write-Host "     $((Stage "civ who=$who").Message)" }
         Assert-That ($draws.Count -ge 1) "yell: civilian $who makes up their mind ($($draws.Count) times)"
         $soon = @($draws | Where-Object { $_ -match 'yelled at ([\d.]+) s ago' -and [double]$Matches[1] -lt 0.8 }).Count
         Assert-That ($soon -eq 0) "yell: civilian $who takes a moment over it"

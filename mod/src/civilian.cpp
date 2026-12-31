@@ -35,6 +35,9 @@ using neoai::Urgency;
 using neoai::Vec3;
 
 constexpr double kLookLasts = 0.6;        // s between two looks at the same officer
+constexpr float kLookFor = 1.0f;          // s the game holds a look it is asked for, unless renewed
+constexpr float kLookMoved = 30.0f;       // cm an officer goes before it is asked for anew
+constexpr float kTurnSlack = 10.0f;       // degrees off that will do
 constexpr double kRefusedEvery = 10.0;    // s between log lines on the game's own surrenders
 constexpr float kGunmanDegrees = 10.0f;   // of a suspect's
 constexpr float kArrived = 60.0f;
@@ -201,12 +204,65 @@ void StopMoving(const Agent& agent) {
     if (auto* controller = ControllerOf(agent)) controller->StopMovement();
 }
 
+// Takes back the look asked of the game, if it is still ours.
+void EndLook(Agent& agent) {
+    Answer& a = agent.civ.answer;
+    if (!a.turning) return;
+    a.turning = false;
+    auto* controller = ControllerOf(agent);
+    SDK::UBaseCombatActivity* combat = controller ? controller->CombatActivity : nullptr;
+    if (!game::IsAlive(combat)) return;
+    const auto& look = combat->CurrentScriptedLookAt;
+    if (look.TimeRemaining > 0 && game::Distance(game::ToCore(look.LookAtLocation), a.lookAt) < 1) combat->StopScriptedLook();
+}
+
 void Unfocus(Agent& agent) {
     State& s = agent.civ;
+    EndLook(agent);
     if (!s.focused) return;
     s.focused = false;
     auto* controller = ControllerOf(agent);
     if (controller && game::Distance(game::ToCore(controller->GetFocalPoint()), s.focus) < 1) controller->K2_ClearFocus();
+}
+
+// Sitting, leaning, at work on something: a pose of the game's that must not be spun about.
+bool Posed(const SDK::ACyberneticController* controller) {
+    const SDK::UObject* activity = controller->CurrentActivity;
+    return game::IsAlive(activity) && game::IsA(activity, SDK::UWorldBuildingActivity::StaticClass());
+}
+
+// Every frame: round to the officer, eyes and body. A focal point does neither for one the game
+// has standing about: it goes on looking where it likes, and never moves their feet.
+void TurnRound(Agent& agent, double now) {
+    State& s = agent.civ;
+    Answer& a = s.answer;
+    auto* controller = ControllerOf(agent);
+    if (!controller || s.inputs.untouchable) return;
+    if (s.decision.mayRun && Speed2d(agent.velocity) > 20) {
+        EndLook(agent);
+        return;
+    }
+    if (!a.turning) {
+        a.turning = true;
+        a.turnedAt = now;
+        a.turnSpeed = neoai::TurnSpeed(agent.Seed());
+    }
+    if (SDK::UBaseCombatActivity* combat = controller->CombatActivity; game::IsAlive(combat)) {
+        const auto& look = combat->CurrentScriptedLookAt;
+        if (look.TimeRemaining < kLookFor / 2 || game::Distance(game::ToCore(look.LookAtLocation), s.police) > kLookMoved) {
+            a.lookAt = s.police;
+            combat->ScriptedLookAtLocation(game::ToGame(a.lookAt), kLookFor);
+        }
+    }
+    const float passed = static_cast<float>(std::clamp(now - a.turnedAt, 0.0, 0.1));
+    a.turnedAt = now;
+    if (Posed(controller)) return;
+    SDK::FRotator facing = agent.actor->K2_GetActorRotation();
+    const float want = std::atan2(s.police.y - agent.location.y, s.police.x - agent.location.x) * 57.29578f;
+    const float off = std::remainder(want - static_cast<float>(facing.Yaw), 360.0f);
+    if (std::fabs(off) <= kTurnSlack) return;
+    facing.Yaw += std::clamp(off, -a.turnSpeed * passed, a.turnSpeed * passed);
+    agent.actor->K2_SetActorRotation(facing, false);
 }
 
 // `insist`: again, should the game have had them look elsewhere meanwhile.
@@ -637,7 +693,7 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
         return;
     }
     if (state == CivilianState::Addressed) {
-        // Round to whoever it is, before anything comes of it.
+        // Round to whoever it is, before anything comes of it: TurnRound, every frame.
         if (s.decision.mayRun && Speed2d(agent.velocity) > 20) Unfocus(agent);
         else Focus(agent, s.police, true);
         return;
@@ -975,6 +1031,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             continue;
         }
         if (s.refuge == Refuge::Searching) seeking.push_back(agent);
+        if (s.decision.state == CivilianState::Addressed && s.exit < 0) TurnRound(*agent, now);
         if (now < s.nextThink && now >= s.nextThink - 2 * every - 1) continue;
         // Spread the thinking over the frames.
         s.nextThink = now + every + (s.nextThink <= 0 ? (order % 8) * 0.025 : 0);
@@ -1078,11 +1135,13 @@ std::vector<std::string> Survey(SDK::UWorld* world, const Roster& roster, const 
 std::string Status(const Agent& agent) {
     const State& s = agent.civ;
     static constexpr const char* kRefuges[] = {"none", "searching", "going", "there", "nowhere"};
-    char line[600];
+    const auto* controller = ControllerOf(agent);
+    char line[650];
     std::snprintf(line, sizeof line,
                   "temperament=%s state=%s rule=%d looking=%d thinking=%d odds=%.3f refused=%d mayrun=%d stress=%.2f shout=%.1f police=%.1f@%.0f "
                   "aiming=%d gunman=%.1f@%.0f gunaimed=%d gunfire=%.1f@%.0f refuge=%s spot=%.0f,%.0f,%.0f "
-                  "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d exit=%d kicking=%d",
+                  "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d exit=%d kicking=%d "
+                  "turning=%d eyesoff=%.0f posed=%d",
                   neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state), s.decision.rule,
                   static_cast<int>(s.answer.lookingSince >= 0), static_cast<int>(s.answer.yellFirst >= 0), s.answer.odds,
                   s.answer.refused, static_cast<int>(s.decision.mayRun), agent.stress,
@@ -1091,7 +1150,11 @@ std::string Status(const Agent& agent) {
                   static_cast<int>(s.inputs.gunmanAiming), s.inputs.gunfireAge, s.inputs.gunfireDistance,
                   kRefuges[static_cast<int>(s.refuge)], s.spot.x, s.spot.y, s.spot.z, s.danger.x, s.danger.y,
                   s.danger.z, static_cast<int>(s.still), static_cast<int>(s.crouch), static_cast<int>(s.walking),
-                  static_cast<int>(s.inputs.untouchable), s.exit, static_cast<int>(s.kicking));
+                  static_cast<int>(s.inputs.untouchable), s.exit, static_cast<int>(s.kicking),
+                  static_cast<int>(s.answer.turning),
+                  s.inputs.policeAge >= 0 ? game::BearingDegrees(game::ViewDirection(agent.actor), agent.location, s.police)
+                                          : -1.0f,
+                  static_cast<int>(controller && Posed(controller)));
     return line;
 }
 
