@@ -35,6 +35,15 @@ From FromOf(float degreesOffView);
 // back is never overlooked for one in front.
 From Worse(From a, From b);
 
+// ---- What a stun leaves behind ---------------------------------------------------------------
+
+// Seconds it takes one to find their feet once it has worn off, each time another.
+float RecoverSeconds(Skill skill, std::uint64_t seed);
+// 1 while they are in it, down to 0 over those seconds.
+float Daze(float sinceOver, float recoverSeconds);
+// 0..1: how hard a charge on a door hits somebody this far off, walls counted in.
+float BlastFelt(float cm);
+
 struct DrawInput {
     Difficulty difficulty = Difficulty::Standard;
     From from = From::Front;     // the worst of the officers on them
@@ -47,7 +56,9 @@ struct DrawInput {
     bool told = true;            // yelled at, or hit with something less than lethal; else only a gun on them
     int refused = 0;             // times they already have, this encounter
     bool negotiator = false;     // an officer has the trait
-    bool lessLethal = false;     // hit with something less than lethal a moment ago
+    bool lessLethal = false;     // hit with a beanbag, a pepperball or the like a moment ago
+    float stunned = 0;           // 0..1: in a flash, gas, a sting, a taser or pepper spray, or only just out of it
+    float blast = 0;             // 0..1: how near they were to a door that has just been blown in
     bool canRetreat = true;      // there is somewhere to back away to
     bool canFake = true;         // they have something to do it with
     bool canGrab = false;        // a civilian within reach, and something to hold to them

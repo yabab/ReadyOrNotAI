@@ -190,6 +190,9 @@ TEST(civilian, the_odds_go_by_temperament_and_move_the_right_way) {
         CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.officers = 3; }), >, base);
         CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.gunOnThem = true; }), >, base);
         CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.lessLethal = true; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.stunned = 1; }), >,
+                 chance(temperament, [](CivilianDraw& d) { d.lessLethal = true; }));
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.blast = 1; }), >, base);
         CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.refused = 1; }), >, base);
         // A gun and not a word: less likely than told to.
         CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.gunOnThem = true; d.told = false; }), <, base);

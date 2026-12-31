@@ -114,10 +114,29 @@ float GiveUpChance(const DrawInput& input) {
     if (!input.armed && !input.concealed) odds += r.unarmed;  // the gun up their shirt is one they know of
     odds += r.toldAgain[level] * static_cast<float>(std::clamp(input.refused, 0, 16));
     if (input.negotiator) odds += r.negotiator;
-    if (input.lessLethal) odds += r.lessLethal;
+    // The strongest of them: a beanbag on top of a flash adds nothing.
+    odds += std::max({input.lessLethal ? r.lessLethal : 0.0f, r.stunned * Clamp01(input.stunned),
+                      r.blast * Clamp01(input.blast)});
     if (!input.told) odds -= r.notTold;
     const float chance = 1.0f / (1.0f + std::exp(-odds));
     return Clamp(chance, r.leastChance, std::max(r.leastChance, r.mostChance));
+}
+
+float RecoverSeconds(Skill skill, std::uint64_t seed) {
+    const auto& s = GetTuning().stun;
+    const float jitter = Clamp01(s.recoverJitter) * (2.0f * detail::Uniform(seed, 17) - 1.0f);
+    return std::max(s.recoverSeconds[detail::Index(skill)], 0.0f) * (1.0f + jitter);
+}
+
+float Daze(float sinceOver, float recoverSeconds) {
+    if (sinceOver <= 0) return 1;
+    return recoverSeconds > 0 ? Clamp01(1.0f - sinceOver / recoverSeconds) : 0.0f;
+}
+
+float BlastFelt(float cm) {
+    const auto& s = GetTuning().stun;
+    if (cm <= s.blastNearCm) return 1;
+    return s.blastFarCm > s.blastNearCm ? Clamp01((s.blastFarCm - cm) / (s.blastFarCm - s.blastNearCm)) : 0.0f;
 }
 
 Stand Confront(const DrawInput& input, std::uint64_t seed) {
@@ -129,10 +148,12 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
     const auto& r = GetTuning().resolve;
     const std::size_t level = Level(input.difficulty);
     const float seconds = r.holdSeconds[level];
-    if (input.canFake && detail::Uniform(seed, 13) * 100.0f < input.fakes * r.fake[level]) {
+    // Blind and deaf, few have it in them to turn on anybody, or to think of a trick.
+    const float wits = 1.0f - (1.0f - Clamp01(r.stunnedFight)) * Clamp01(std::max(input.stunned, input.blast));
+    if (input.canFake && detail::Uniform(seed, 13) * 100.0f < input.fakes * r.fake[level] * wits) {
         return {Defiance::Fake, seconds};
     }
-    if (input.canGrab && detail::Uniform(seed, 14) * 100.0f < input.grabs * r.grab[level]) {
+    if (input.canGrab && detail::Uniform(seed, 14) * 100.0f < input.grabs * r.grab[level] * wits) {
         return {Defiance::Grab, seconds};
     }
     std::array<float, 3> share = input.refusing;
@@ -143,7 +164,7 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
         share[1] *= kept;
     }
     // On the softer difficulties fewer of them turn on you: those freeze instead.
-    const float fight = Clamp01(r.fight[level]);
+    const float fight = Clamp01(r.fight[level]) * wits;
     share[0] += share[2] * (1.0f - fight);
     share[2] *= fight;
     if (!input.canRetreat || input.from == From::Behind) share[1] = 0;  // nowhere to go, or someone in the way

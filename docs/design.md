@@ -444,7 +444,8 @@ Judged on what the police can see, and one state for all of them: they tell each
 * **A fight ends** when they are seen for `break_off_seconds` with the gun on nobody, not coming on and not
   reloading, or have not been seen at it for `quiet_seconds`. Suspects can break off an engagement, and one who
   has starts afresh: *"we should support that and reset hostility once an engagement is broken off."*
-* **Stunned**, by anything, or on the floor or getting up: nobody shoots, and it starts afresh as well. One who
+* **Stunned**, by anything, or not on their feet yet after it ([design-surrender.md](design-surrender.md), 2), or on the
+  floor or getting up: nobody shoots, and it starts afresh as well. One who
   fires all the same goes on being a threat for `threat_lasts_seconds`.
 * **A hostage taker** gets one round at a time. Neither stress nor being shot at lowers the bar, no burst goes on
   into it, and nobody fires at them through cover. Meanwhile the officers talk: the game has each of them yell

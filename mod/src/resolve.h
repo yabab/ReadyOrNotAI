@@ -37,6 +37,10 @@ struct State {
     double yell = -100;        // game time of the last yell dealt with
     double hit = -100;         // ...and of the last less-lethal hit, or stun
     double hitAskedAt = -100;  // when one last had them make up their mind
+    double begunAt = -100;     // the stand they are making
+    bool stunLogged = false;   // for the log: in a stun, or finding their feet after it
+    double stunFrom = -100, stunLogAt = -100;
+    double missedAt = -100;    // ...and last there to be asked, with nobody on them after all
     bool asked = false;        // they have thought about it this encounter
     Held held;
     double heldAt = -100;      // last looked who has them

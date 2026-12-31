@@ -134,6 +134,13 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
         agent.stress = neoai::AimedAtStress(agent.stress, seconds, agent.skill);
     }
 
+    if (agent.Shocked()) {
+        if (now - agent.shockedLast > kOneStop || now < agent.shockedLast) {
+            agent.recoverSeconds = neoai::RecoverSeconds(agent.skill, agent.Seed());
+        }
+        agent.shockedLast = now;
+    }
+    agent.daze = change ? neoai::Daze(static_cast<float>(now - agent.shockedLast), agent.recoverSeconds) : 0.0f;
     // Flashed or stunned, nobody gathers themselves: the muster time waits.
     if (agent.Impairment() > 0) agent.memory.Stun(now);
     if (agent.Stopped()) {

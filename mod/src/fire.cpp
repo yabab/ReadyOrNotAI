@@ -1055,6 +1055,7 @@ bool Wanted(SDK::UWorld* world, const Roster& roster, Agent& agent, double now, 
         return false;
     };
     if (!target) return stop("no one in view to shoot at");
+    if (agent.Dazed()) return stop("still stunned, or only just out of it");
 
     if (e.target != target->id || now - e.seen > neoai::GetTuning().reaction.forgetSeconds || now < e.seen) {
         e.target = target->id;
@@ -1189,7 +1190,9 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
                 agent->aimUntil = std::max(agent->aimUntil, now + 0.6);
                 auto* weapon = agent->actor->GetEquippedWeapon();
                 if (!change) EndBlind(*agent, "NeoAI switched off");
-                else if (!agent->Active() || resolve::HandsOff(*agent)) EndBlind(*agent, "shooter out of the fight");
+                else if (!agent->Active() || agent->Dazed() || resolve::HandsOff(*agent)) {
+                    EndBlind(*agent, "shooter out of the fight");
+                }
                 else if (!game::IsAlive(blind.activity, blind.activityIndex) || !ScriptedAt(blind.activity, blind.aim)) {
                     EndBlind(*agent, "the game dropped the attack");
                 }
@@ -1233,7 +1236,7 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
         auto* weapon = agent->actor->GetEquippedWeapon();
         if (!change) {
             EndVolley(*agent, "NeoAI switched off");
-        } else if (!agent->Active() || resolve::HandsOff(*agent)) {
+        } else if (!agent->Active() || agent->Dazed() || resolve::HandsOff(*agent)) {
             EndVolley(*agent, "shooter out of the fight");
         } else if (!target || target->down || Spares(*agent, *target, now) ||
                    (target->compliant && hunt::Target(roster, *agent, now) != target)) {

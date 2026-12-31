@@ -143,7 +143,7 @@ void Watch(SDK::UWorld* world, const Roster& roster, Agent& suspect, double now)
     g.aiming = s.aiming;
     g.advancing = Advancing(roster, nullptr, suspect);
     g.reloading = game::IsAlive(weapon) && weapon->bReloading;
-    g.stopped = suspect.Stopped();
+    g.stopped = suspect.Stopped() || suspect.Dazed();
     g.floored = resolve::Floored(suspect, now);
     if (body->bHeardYellFromOfficer) g.sinceYell = body->TimeSinceHeardOfficerYell;
     if (suspect.stand.gunSince >= 0) g.underGun = static_cast<float>(now - suspect.stand.gunSince);
@@ -171,8 +171,8 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     // For all anybody can tell; and one up from the floor is not shot before the game lets them give up.
     s.givenUp = other.compliant || resolve::Shamming(other) || resolve::GivingUp(other, now);
     s.floored = resolve::Floored(other, now);
-    s.stunned = other.Impairment() > 0;
-    s.stopped = other.Stopped();
+    s.stunned = other.Shocked();
+    s.stopped = other.Stopped() || other.Dazed();
     const auto sight = officer.sights.find(other.id);
     s.inView = sight != officer.sights.end() ? static_cast<float>(now - sight->second.since) : 0.0f;
     if (!game::IsA(other.actor, SDK::ACyberneticCharacter::StaticClass())) return s;

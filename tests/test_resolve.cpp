@@ -348,6 +348,79 @@ TEST(resolve, yelled_at_unseen_the_scared_hide_and_nobody_gives_up) {
     for (std::uint64_t seed = 0; seed < 200; ++seed) CHECK(Overlooked(many, seed) == Overlooked(in, seed));
 }
 
+TEST(resolve, a_stun_breaks_most_but_not_everybody) {
+    // The suspects of a played mission, shaken and flashed on HARD: high will gave up in 39 to 73%.
+    const auto chance = [](float firm, float stress, float morale, float stunned) {
+        DrawInput in = Told();
+        in.standsFirm = firm;
+        in.stress = stress;
+        in.morale = morale;
+        in.stunned = stunned;
+        return GiveUpChance(in);
+    };
+    CHECK_OP(chance(0.85f, 0.6f, 0.75f, 1), >, 0.8f);
+    CHECK_OP(chance(0.85f, 0.6f, 0.75f, 0), <, 0.45f);
+    CHECK_OP(chance(0.5f, 0.6f, 0.75f, 1), >, 0.93f);
+    const float fanatic = chance(0.95f, 0.6f, 0.75f, 1);  // some never will
+    CHECK_OP(fanatic, >, 0.5f);
+    CHECK_OP(fanatic, <, 0.8f);
+    CHECK_OP(chance(0.0f, 1, 0, 1), <=, GetTuning().resolve.mostChance);
+}
+
+TEST(resolve, a_beanbag_does_less_than_a_flash_and_they_do_not_add_up) {
+    DrawInput plain = Told(), bean = plain, flash = plain, both = plain, door = plain, far = plain;
+    bean.lessLethal = both.lessLethal = true;
+    flash.stunned = both.stunned = 1;
+    door.blast = 1;
+    far.blast = 0.3f;
+    CHECK_OP(GiveUpChance(bean), >, GiveUpChance(plain));
+    CHECK_OP(GiveUpChance(door), >, GiveUpChance(bean));
+    CHECK_OP(GiveUpChance(flash), >, GiveUpChance(door));
+    CHECK_NEAR(GiveUpChance(both), GiveUpChance(flash), 1e-5f);
+    CHECK_OP(GiveUpChance(far), >, GiveUpChance(plain));
+    CHECK_OP(GiveUpChance(far), <, GiveUpChance(door));
+}
+
+TEST(resolve, stunned_few_of_those_who_refuse_turn_on_anybody) {
+    DrawInput in = Told();
+    in.standsFirm = 0.97f;
+    in.fakes = 20;
+    in.canGrab = true;
+    in.grabs = 20;
+    const Tally before = Over(in);
+    in.stunned = 1;
+    const Tally after = Over(in);
+    const auto share = [](int some, const Tally& t) { return static_cast<float>(some) / static_cast<float>(t.refused()); };
+    CHECK_OP(share(after.fight, after), <, 0.6f * share(before.fight, before));
+    CHECK_OP(share(after.fake, after), <, 0.6f * share(before.fake, before));
+    CHECK_OP(share(after.grab, after), <, 0.6f * share(before.grab, before));
+    CHECK_OP(after.fight, >, 0);
+    CHECK_OP(share(after.stall, after), >, share(before.stall, before));
+}
+
+TEST(resolve, finding_their_feet_takes_a_while_and_the_practised_less) {
+    CHECK_NEAR(Daze(0, 2.5f), 1.0f, 1e-5f);
+    CHECK_NEAR(Daze(1.25f, 2.5f), 0.5f, 1e-5f);
+    CHECK_NEAR(Daze(2.5f, 2.5f), 0.0f, 1e-5f);
+    CHECK_NEAR(Daze(0.1f, 0), 0.0f, 1e-5f);
+    float least = 100, most = 0, untrained = 0, elite = 0;
+    for (std::uint64_t i = 0; i < 500; ++i) {
+        const float one = RecoverSeconds(Skill::Trained, MixSeed(i, 3));
+        least = std::min(least, one);
+        most = std::max(most, one);
+        untrained += RecoverSeconds(Skill::Untrained, MixSeed(i, 3)) / 500;
+        elite += RecoverSeconds(Skill::Elite, MixSeed(i, 3)) / 500;
+    }
+    CHECK_OP(most - least, >, 1.0f);  // never the same
+    CHECK_OP(untrained, >, elite + 1);
+}
+
+TEST(resolve, a_charge_on_a_door_is_felt_close_by) {
+    CHECK_NEAR(BlastFelt(100), 1.0f, 1e-5f);
+    CHECK_NEAR(BlastFelt(750), 0.5f, 1e-3f);
+    CHECK_NEAR(BlastFelt(5000), 0.0f, 1e-5f);
+}
+
 TEST(resolve, the_numbers_are_settings) {
     const harness::DefaultTuningAfter restore;
     Tuning t;

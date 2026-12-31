@@ -352,8 +352,10 @@ struct Tuning {
         float lostMorale = 1.0f;        // no morale left
         float eachOfficer = 0.3f;       // each they are looking at after the first, 3 at most
         float toldAgain = 0.9f;         // each time they have refused in this encounter
-        float lessLethal = 0.8f;        // hit with something less than lethal...
-        float lessLethalSeconds = 10.0f;  // ...this lately
+        float lessLethal = 0.8f;        // hit with a beanbag, a pepperball or a rubber ball...
+        float stunned = 2.5f;           // in a flash, gas, a sting, a taser or pepper spray...
+        float blast = 1.5f;             // next to a door blown in...
+        float lessLethalSeconds = 10.0f;  // ...or it is this lately over
         float notTold = 1.5f;           // taken off with only a gun on them, and no yell
         float leastChance = 0.02f, mostChance = 0.95f;
         float lookDegrees = 45.0f;      // their body this near to facing an officer is looking at them
@@ -396,8 +398,11 @@ struct Tuning {
         float unarmed = 1.5f;                              // no gun, or none with rounds
         std::array<float, 3> toldAgain{1.2f, 0.9f, 0.6f};  // each time they have refused, this encounter
         float negotiator = 0.8f;
-        float lessLethal = 0.8f;                           // hit with something of the kind...
-        float lessLethalSeconds = 10.0f;                   // ...this lately
+        float lessLethal = 0.8f;                           // hit with a beanbag, a pepperball or a rubber ball...
+        float stunned = 2.5f;                              // in a flash, gas, a sting, a taser or pepper spray...
+        float blast = 1.5f;                                // next to a door blown in...
+        float lessLethalSeconds = 10.0f;                   // ...or it is this lately over
+        float stunnedFight = 0.35f;                        // of those who would turn on you, fake or grab, by then
         float notTold = 1.0f;                              // off, with only a gun on them and nobody yelling
         float leastChance = 0.02f, mostChance = 0.95f;
         float behindDegrees = 110.0f, sideDegrees = 60.0f;  // off the way they are looking
@@ -415,6 +420,13 @@ struct Tuning {
         std::array<float, 2> fakeSeconds{0.8f, 1.6f};      // of giving up, before the gun comes up
         float rally = 0.25f;                               // morale a friend's fall gives one who rallies
     } resolve;
+
+    // What a stun leaves behind (neoai/resolve.h), for every AI.
+    struct Stun {
+        PerSkill recoverSeconds{3.5f, 3.0f, 2.5f, 2.0f, 1.5f};  // to find their feet once it is over
+        float recoverJitter = 0.3f;                        // x (1 -+ this), each time another
+        float blastNearCm = 300.0f, blastFarCm = 1200.0f;  // a charge on a door is felt in full, and no more
+    } stun;
 
     // Hiding spots (neoai/hiding.h). Twos are from and to; each time they hide draws its own.
     struct Hiding {

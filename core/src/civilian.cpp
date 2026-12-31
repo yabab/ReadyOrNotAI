@@ -219,7 +219,8 @@ float GiveUpChance(const CivilianDraw& draw) {
     odds += g.eachOfficer * static_cast<float>(std::clamp(draw.officers - 1, 0, 3));
     odds += g.toldAgain * static_cast<float>(std::clamp(draw.refused, 0, 16));
     if (draw.gunOnThem) odds += g.gun;
-    if (draw.lessLethal) odds += g.lessLethal;
+    odds += std::max({draw.lessLethal ? g.lessLethal : 0.0f, g.stunned * detail::Clamp01(draw.stunned),
+                      g.blast * detail::Clamp01(draw.blast)});
     if (draw.behind) odds += g.behind;
     if (!draw.told) odds -= g.notTold;
     return std::clamp(detail::Logistic(odds), g.leastChance, std::max(g.leastChance, g.mostChance));
@@ -245,7 +246,7 @@ std::array<float, kRefusals> RefusalShares(const CivilianDraw& draw) {
     // How much of a mind they still have to argue or run.
     float loose = 1;
     if (draw.gunOnThem) loose *= g.holdGun;
-    if (draw.lessLethal) loose *= g.holdLessLethal;
+    if (draw.lessLethal || draw.stunned > 0 || draw.blast > 0.5f) loose *= g.holdLessLethal;
     if (draw.distance < g.closeCm) loose *= g.holdClose;
     loose *= std::pow(g.holdOfficer, static_cast<float>(std::clamp(draw.officers - 1, 0, 3)));
     loose = std::clamp(loose, detail::Clamp01(g.holdLeast), 1.0f);

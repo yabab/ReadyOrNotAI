@@ -82,7 +82,8 @@ struct CivilianDraw {
     int officers = 1;          // they are looking at
     bool gunOnThem = false;
     bool told = true;          // yelled at; else only the gun
-    bool lessLethal = false;   // hit with something less than lethal a moment ago
+    bool lessLethal = false;   // hit with a beanbag, a pepperball or the like a moment ago
+    float stunned = 0, blast = 0;  // 0..1, as a suspect's (neoai/resolve.h)
     int refused = 0;           // times they already have, this encounter
     bool behind = false;       // come up on from behind: they turned round, and there it was
     float distance = 500;      // to the nearest of those officers

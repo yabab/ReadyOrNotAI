@@ -197,8 +197,10 @@ Facing Around(const Roster& roster, const Agent& self, double now) {
 
 // The last hit or stun of whatever kind, a flash, gas and a stinger too: when it began, and how lately they
 // were still in it.
-double HitAt(const Agent& agent) { return std::max(agent.stunnedAt, agent.stoppedAt); }
-double Shaken(const Agent& agent) { return std::max(agent.stunnedAt, agent.stoppedLast); }
+// A charge on a door that went off close by is one too.
+double BlownAt(const Agent& agent) { return agent.blast >= 0.5f ? agent.blastAt : -100; }
+double HitAt(const Agent& agent) { return std::max({agent.stunnedAt, agent.stoppedAt, BlownAt(agent)}); }
+double Shaken(const Agent& agent) { return std::max({agent.stunnedAt, agent.stoppedLast, BlownAt(agent)}); }
 
 // Whether an officer has the game's Negotiator trait: the game gives it a chance of its own to
 // talk a suspect down with a yell, which here is a push in the one draw.
@@ -310,11 +312,14 @@ neoai::DrawInput Facts(SDK::UWorld* world, const Roster& roster, const Agent& se
     input.armed = Armed(self, now);
     input.refused = self.stand.refused;
     input.negotiator = Negotiator(world);
-    input.lessLethal = now - Shaken(self) < neoai::GetTuning().resolve.lessLethalSeconds;
+    const float lately = neoai::GetTuning().resolve.lessLethalSeconds;
+    input.lessLethal = now - std::max(self.stunnedAt, self.stoppedLast) < lately;
+    input.stunned = self.ShockedWithin(now, lately) ? 1.0f : 0.0f;
+    input.blast = self.BlastWithin(now, lately);
     const Arms tucked = Tucked(self);
     input.concealed = !input.armed && tucked.gun && !game::IsAlive(self.actor->GetEquippedWeapon());
-    input.canGrab = held.officers && ToHold(self) && WithinReach(world, roster, self);
-    input.canFake = !self.stand.faked && !BodyOf(self)->bHasEverFakeSurrendered &&
+    input.canGrab = !self.Dazed() && held.officers && ToHold(self) && WithinReach(world, roster, self);
+    input.canFake = !self.Dazed() && !self.stand.faked && !BodyOf(self)->bHasEverFakeSurrendered &&
                     (input.armed || tucked.gun || tucked.blade);
     neoai::SetCharacter(input, self.traits);
     return input;
@@ -506,6 +511,7 @@ Defiance Begin(SDK::UWorld* world, const Roster& roster, Agent& agent, const Hel
     State& s = agent.stand;
     const Agent* who = roster.ById(held.who);
     s.what = stand.what;
+    s.begunAt = now;
     s.until = now + stand.seconds;
     s.health = agent.health;
     s.covering = s.reaching = s.lurks = false;
@@ -556,15 +562,21 @@ void Note(const Agent& agent, const char* why, const neoai::DrawInput& input, fl
         chance * 100, outcome, neoai::DifficultyName(input.difficulty), who.c_str(), input.stress, input.morale,
         input.friends, input.refused, input.armed ? "" : input.concealed ? ", a gun up their shirt" : ", unarmed",
         input.negotiator ? ", negotiator" : "",
-        input.lessLethal ? ", less-lethal" : "");
+        input.stunned > 0 ? ", stunned" : input.blast > 0 ? ", by a blown door" : input.lessLethal ? ", less-lethal" : "");
 }
 
-// The one decision, with an officer on them.
-void Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, const char* why, double now) {
+// The one decision, with an officer on them. False when there was none to make: nobody has them after all.
+bool Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, const char* why, double now) {
     State& s = agent.stand;
     std::string who;
     const Held held = WhoHas(world, roster, agent, now, &who);
-    if (!held.officers) return;  // gone since the last look
+    if (!held.officers) {  // gone since the last look
+        if (Cfg().log && now - s.missedAt > 1) {
+            s.missedAt = now;
+            Log("DRAW %s, %s: nobody had them after all", game::Name(agent.actor).c_str(), why);
+        }
+        return false;
+    }
     neoai::DrawInput input = Facts(world, roster, agent, held, now);
     input.told = told;
     const float chance = neoai::GiveUpChance(input);
@@ -574,7 +586,7 @@ void Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, con
     const neoai::Stand stand = neoai::Confront(input, agent.Seed());
     if (stand.what != Defiance::Yield) {
         Note(agent, why, input, chance, who, neoai::DefianceName(Begin(world, roster, agent, held, stand, now)));
-        return;
+        return true;
     }
     Note(agent, why, input, chance, who, "gives up");
     ++g_counts.gaveUp;
@@ -583,6 +595,7 @@ void Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, con
     activities::DropHostage(agent);
     halfup::Off(agent);
     mind::GiveUp(agent, now, why);
+    return true;
 }
 
 // Yelled at by somebody who does not have them.
@@ -615,6 +628,7 @@ void Overlooked(SDK::UWorld* world, const Roster& roster, Agent& agent, double n
             Vec3 way = facing.at;
             tactics::WayIn(world, agent, facing.at, way);
             s.what = Defiance::Fight;
+            s.begunAt = now;
             s.until = now + hold;
             s.health = agent.health;
             s.covering = true;
@@ -657,6 +671,69 @@ void Seek(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     Log("%s %s", game::Name(agent.actor).c_str(), away ? "gets out of sight" : "has nowhere to go, stays");
 }
 
+// ---- For the log ------------------------------------------------------------------------------
+
+const char* StunName(const Agent& agent) {
+    static constexpr const char* kNames[] = {"none", "taser", "gas", "flash", "sting", "beanbag", "pepperball",
+                                             "rubber ball", "pepper spray", "toxic gas"};
+    for (int type = 1; type < static_cast<int>(std::size(kNames)); ++type) {
+        if (agent.actor->IsStunnedWith(static_cast<SDK::EStunType>(type))) return kNames[type];
+    }
+    return kNames[0];
+}
+
+// How a stun goes by, twice a second until they are over it: who is there, and what keeps them from
+// having the one who is stunned.
+void NoteStun(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    constexpr double kNoteEvery = 0.5;
+    State& s = agent.stand;
+    const bool stunned = agent.Stopped();
+    if (!s.stunLogged) {
+        if (!stunned || !agent.Active()) return;
+        s.stunLogged = true;
+        s.stunFrom = s.stunLogAt = now;
+        Log("STUN %s: %s", game::Name(agent.actor).c_str(), StunName(agent));
+        return;
+    }
+    const float so = static_cast<float>(now - s.stunFrom);
+    const char* over = agent.down ? "is down" : agent.compliant ? "has given up" : !agent.Active() ? "plays dead"
+                       : !stunned && agent.daze <= 0 ? "is over it" : nullptr;
+    if (over) {
+        s.stunLogged = false;
+        Log("STUN %s %s after %.1f s, stunned for %.1f of them", game::Name(agent.actor).c_str(), over, so,
+            std::max(agent.stoppedLast - s.stunFrom, 0.0));
+        return;
+    }
+    if (now - s.stunLogAt < kNoteEvery) return;
+    s.stunLogAt = now;
+    std::string about;
+    for (const bool ai : {false, true}) {  // you, and the nearest officer
+        const Agent* closest = nullptr;
+        for (const Agent* other : roster.All()) {
+            if (!Police(*other) || other->ai != ai || !other->Active() || !game::IsAlive(other->actor, other->index)) continue;
+            if (!closest || game::Distance(agent.location, other->location) < game::Distance(agent.location, closest->location)) {
+                closest = other;
+            }
+        }
+        if (!closest) continue;
+        const Vec3 eyes = game::Eyes(closest->actor);
+        const Vec3 along = closest->ai ? game::WeaponDirection(closest->actor) : game::ViewDirection(closest->actor);
+        const Vec3& at = agent.location;
+        const bool clear = game::ClearLine(world, eyes, game::Eyes(agent.actor), closest->actor, agent.actor) ||
+                           game::ClearLine(world, eyes, {at.x, at.y, at.z + 20}, closest->actor, agent.actor);
+        char line[160];
+        std::snprintf(line, sizeof line, "; %s %.0f cm, gun %.0f deg off%s%s%s%s", ai ? game::Name(closest->actor).c_str() : "you",
+                      game::Distance(agent.location, closest->location),
+                      game::AngleDegrees(along, {at.x - eyes.x, at.y - eyes.y, at.z + 30 - eyes.z}),
+                      closest->actor->bLowReadyPointUp || closest->actor->bLowReadyPointDown ? ", low ready" : "",
+                      game::IsAlive(closest->actor->GetEquippedWeapon()) ? "" : ", no gun in hand",
+                      clear ? "" : ", something in between", duel::GunOnThem(*closest, agent) && clear ? ": HAS THEM" : "");
+        about += line;
+    }
+    Log("STUN %s +%.1f s, %s%s%s", game::Name(agent.actor).c_str(), so, stunned ? StunName(agent) : "finding their feet",
+        GunUp(agent) ? ", gun up" : "", about.c_str());
+}
+
 // ---- Every frame ----------------------------------------------------------------------------
 
 // The game's give-up can fall on deaf ears: limp, getting up, or in another surrender's animation. A stun
@@ -674,7 +751,8 @@ void Keep(const Roster& roster, Agent& agent, double now) {
     State& s = agent.stand;
     if (s.what == Defiance::Yield) return;
     if (agent.health < s.health - kHurt) return End(agent, "hurt");
-    if (agent.Impairment() > kDazed) return End(agent, "dazed");
+    // One they took up in the middle of it stands.
+    if (agent.Impairment() > kDazed && s.begunAt < agent.stoppedAt) return End(agent, "dazed");
     if (now >= s.until) return End(agent, "time");
     if (s.what != Defiance::Fight) return;
     // Followed only while they can tell where the officer is; the way in, until one is there.
@@ -787,12 +865,17 @@ void Judge(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     if (!s.held.officers && now - s.upAt < kCaughtLook) return;
     const bool hit = HitAt(agent) > s.caughtAt - kOneHit;
     const bool told = s.caughtTold || hit;
-    if (hit) s.hit = HitAt(agent), s.hitAskedAt = now;
     s.caughtAt = s.upAt = -1;
     s.caughtTold = s.paced = false;
     s.mullSince = -1;
-    if (s.held.officers) Draw(world, roster, agent, told, "found out, playing dead", now);
-    else if (told) Overlooked(world, roster, agent, now);
+    if (s.held.officers) {
+        if (Draw(world, roster, agent, told, "found out, playing dead", now) && hit) {
+            s.hit = HitAt(agent);
+            s.hitAskedAt = now;
+        }
+    } else if (told) {
+        Overlooked(world, roster, agent, now);
+    }
 }
 
 void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
@@ -844,7 +927,8 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     // flash has them. It ends whatever stand they were making.
     const bool hit = HitAt(agent) > s.hit + kOneHit && now - Shaken(agent) < kYellLasts && now - s.hitAskedAt >= kHitAgain;
     if (hit) End(agent, "stunned");
-    if (Standing(agent, now)) {
+    // Stunned they can be asked again, about as often as an officer yells.
+    if (Standing(agent, now) && !(agent.Dazed() && now - s.begunAt >= kHitAgain)) {
         s.yell = std::max(s.yell, yell);
         return;
     }
@@ -860,20 +944,20 @@ void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
             s.paced = false;
             s.mullSince = -1;
         };
+        // What they were asked with counts as answered only once they have been: a gun can swing off them
+        // between two looks, and a stun in front of four officers was once lost to that.
         if (hit) {
+            if (!Draw(world, roster, agent, true, "stunned, or hit with less-lethal", now)) return;
             s.hit = HitAt(agent);
             s.hitAskedAt = now;
             s.yell = std::max(s.yell, yell);
             thought();
-            Draw(world, roster, agent, true, "stunned, or hit with less-lethal", now);
         } else if (told || mulling) {
-            if (!TakenIn(agent, true, now)) return;
+            if (!TakenIn(agent, true, now) || !Draw(world, roster, agent, true, "yelled at", now)) return;
             s.yell = std::max(s.yell, yell);
             thought();
-            Draw(world, roster, agent, true, "yelled at", now);
         } else if (!s.asked && TakenIn(agent, false, now)) {
-            thought();
-            Draw(world, roster, agent, false, "a gun on them", now);
+            if (Draw(world, roster, agent, false, "a gun on them", now)) thought();
         }
         return;
     }
@@ -1068,6 +1152,9 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     Level(world);  // read, and said in the log, as the level starts
     const bool on = change && Cfg().defiance;
     for (Agent* agent : roster.All()) {
+        if (Cfg().log && agent->ai && !Police(*agent) && game::IsAlive(agent->actor, agent->index)) {
+            parts::Run(parts::Part::Defiance, "noting a stun", [&] { NoteStun(world, roster, *agent, now); });
+        }
         if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
         State& s = agent->stand;
         const auto drop = [&](const char* why) {

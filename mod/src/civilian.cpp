@@ -1015,6 +1015,8 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
     draw.gunOnThem = faced.gun;
     draw.told = told;
     draw.lessLethal = now - std::max(agent.stunnedAt, agent.stoppedLast) < t.lessLethalSeconds;
+    draw.stunned = agent.ShockedWithin(now, t.lessLethalSeconds) ? 1.0f : 0.0f;
+    draw.blast = agent.BlastWithin(now, t.lessLethalSeconds);
     draw.refused = a.refused;
     draw.behind = a.behind;
     draw.distance = faced.distance;
@@ -1026,13 +1028,13 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
     char after[40] = "";
     if (told) std::snprintf(after, sizeof after, " %.1f s ago", before.yelled);
     Log("DRAW civilian %s (%s, %s), %s%s: %.0f%% -> %s%s; has looked at %s for %.1f s, %.0f cm off%s; officers %d, "
-        "stress %.2f, morale %.2f, refused %d%s%s",
+        "stress %.2f, morale %.2f, refused %d%s%s%s",
         game::Name(agent.actor).c_str(), agent.archetype.c_str(), neoai::TemperamentName(s.temperament),
         told ? "yelled at" : "a gun on them", after, a.odds * 100, gives ? "gives up" : "will not: ",
         gives ? "" : neoai::RefusalName(instead),
         game::Name(faced.who->actor).c_str(), before.looking, faced.distance, faced.gun ? ", gun on them" : "",
         faced.officers, agent.stress, agent.morale, a.refused, draw.behind ? ", come up on from behind" : "",
-        draw.lessLethal ? ", less-lethal" : "");
+        draw.stunned > 0 ? ", stunned" : draw.lessLethal ? ", less-lethal" : "", draw.blast > 0 ? ", by a blown door" : "");
     a.thought = true;
     Forget(a);
     if (gives) {

@@ -291,6 +291,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("surrender", "each_officer", g.eachOfficer, -100, 100);
     one("surrender", "told_again", g.toldAgain, -100, 100);
     one("surrender", "less_lethal", g.lessLethal, -100, 100);
+    one("surrender", "stunned", g.stunned, -100, 100);
+    one("surrender", "blast", g.blast, -100, 100);
     one("surrender", "less_lethal_seconds", g.lessLethalSeconds, 0, 600);
     one("surrender", "not_told", g.notTold, -100, 100);
     one("surrender", "least_chance", g.leastChance, 0, 1);
@@ -331,6 +333,9 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("resolve", "told_again", rs.toldAgain, -100, 100);
     one("resolve", "negotiator", rs.negotiator, -100, 100);
     one("resolve", "less_lethal", rs.lessLethal, -100, 100);
+    one("resolve", "stunned", rs.stunned, -100, 100);
+    one("resolve", "blast", rs.blast, -100, 100);
+    one("resolve", "stunned_fight", rs.stunnedFight, 0, 1);
     one("resolve", "less_lethal_seconds", rs.lessLethalSeconds, 0, 600);
     one("resolve", "not_told", rs.notTold, -100, 100);
     one("resolve", "least_chance", rs.leastChance, 0, 1);
@@ -350,6 +355,12 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("resolve", "over_seconds", rs.overSeconds, 0, 600);
     many("resolve", "fake_seconds", rs.fakeSeconds, 0, 10);
     one("resolve", "rally", rs.rally, 0, 1);
+
+    auto& stun = t.stun;
+    many("stun", "recover_seconds", stun.recoverSeconds, 0, 60);
+    one("stun", "recover_jitter", stun.recoverJitter, 0, 1);
+    one("stun", "blast_near_cm", stun.blastNearCm, 0, 100000);
+    one("stun", "blast_far_cm", stun.blastFarCm, 0, 100000);
 
     auto& hd = t.hiding;
     one("hiding", "radius_cm", hd.radiusCm, 0, 100000);

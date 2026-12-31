@@ -199,6 +199,11 @@ struct Agent {
     bool shrugged = false;
     // Being stopped, by whatever it is (Stopped): since when, and the last of it (mind.cpp).
     double stoppedAt = -100, stoppedLast = -100;
+    double shockedLast = -100;    // ...by a flash, gas, a sting, a taser or pepper spray
+    float recoverSeconds = 0;     // to find their feet after it, drawn each time
+    float daze = 0;               // 1 while in it, down to 0 over those
+    float blast = 0;              // how hard the last charge on a door hit them, 0..1, and when
+    double blastAt = -100;
     double hurtByPoliceAt = -100;
 
     // Melee (melee.cpp).
@@ -256,10 +261,17 @@ struct Agent {
     bool Active() const { return !down && !compliant && !feigning; }  // sees, thinks and acts
     // The first-contact surprise, held for a few seconds after it happened.
     float Surprise(double now) const;
-    // 0..1: flashbang, gas, sting or taser still in effect.
+    // Flashbang, gas, sting, taser or pepper spray still in effect.
+    bool Shocked() const;
+    // 0..1: the same, and what is left of it while they find their feet.
     float Impairment() const;
-    // Any of that, or a beanbag, a pepperball or a rubber ball.
+    // Too far gone to use a weapon or make a move.
+    bool Dazed() const { return Impairment() > 0.3f; }
+    // Shocked, or hit by a beanbag, a pepperball or a rubber ball.
     bool Stopped() const;
+    // Whether such a shock, or how much of a charge on a door, is this lately over or still on.
+    bool ShockedWithin(double now, float seconds) const { return now - shockedLast < seconds; }
+    float BlastWithin(double now, float seconds) const { return now - blastAt < seconds ? blast : 0.0f; }
     // Whether stress is kept for them: every AI, and the player when [Features]
     // PlayerPenalties puts it on their aim.
     bool Feels() const;

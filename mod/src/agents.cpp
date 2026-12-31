@@ -56,14 +56,16 @@ float Agent::Surprise(double now) const {
     return age < 7.0 ? surprise * static_cast<float>((7.0 - age) / 3.0) : 0.0f;
 }
 
-float Agent::Impairment() const {
+bool Agent::Shocked() const {
     using SDK::EStunType;
     for (const EStunType type : {EStunType::ST_Flash, EStunType::ST_Gassed, EStunType::ST_Stung,
                                  EStunType::ST_Tased, EStunType::ST_Pepperspray}) {
-        if (actor->IsStunnedWith(type)) return 1.0f;
+        if (actor->IsStunnedWith(type)) return true;
     }
-    return 0.0f;
+    return false;
 }
+
+float Agent::Impairment() const { return Shocked() ? 1.0f : daze; }
 
 bool Agent::Stopped() const {
     using SDK::EStunType;
@@ -71,7 +73,7 @@ bool Agent::Stopped() const {
                                  EStunType::ST_ToxicGas}) {
         if (actor->IsStunnedWith(type)) return true;
     }
-    return Impairment() > 0;
+    return Shocked();
 }
 
 bool Agent::Blinded() const {
@@ -79,9 +81,27 @@ bool Agent::Blinded() const {
            (actor->IsCurrentlyFlashed() && !parity::FlashProof(actor));
 }
 
+// The gun down, the way it is brought up (fire.cpp, Raise).
+void LowerGun(SDK::ACyberneticCharacter* character) {
+    character->bAiming = character->bAimingAtTarget = false;
+    if (!character->bIsStrafing) return;
+    character->bIsStrafing = false;
+    if (SDK::URoNMoveStyleComponent* style = character->MoveStyle; game::IsAlive(style)) {
+        style->bIsStrafing = false;
+        style->OnRep_IsStrafing();
+    }
+}
+
 void UpdateAim(Agent& agent, double now, bool change) {
     if (!agent.ai) return;
     auto* character = static_cast<SDK::ACyberneticCharacter*>(agent.actor);
+    // Out of a stun and not on their feet yet. In it, the body is the game's.
+    if (change && agent.Active() && agent.Dazed() && !agent.Shocked() && game::IsAlive(character->GetEquippedWeapon())) {
+        LowerGun(character);
+        agent.aimSet = agent.aimAtSet = false;
+        agent.aimSince = -1;
+        return;
+    }
     // bAiming is the character's aim state, as on a player; bAimingAtTarget is what the AI's
     // animation reads. Only what NeoAI raised is lowered again.
     if (change && agent.Active() && now < agent.aimUntil) {

@@ -1155,6 +1155,19 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
                 const bool theirs = charge ? agent->role == neoai::Role::Swat
                                            : maker && (agent == maker || SameSide(*agent, *maker));
                 if (agent->ai && !agent->down && !theirs) agent->memory.Alarm(now, true);
+                if (charge && agent->ai && !agent->down && !theirs) {
+                    const float felt = neoai::BlastFelt(Muffled(world, at, *agent, static_cast<SDK::AActor*>(
+                                                                    const_cast<SDK::UObject*>(object))));
+                    // One bang may be reported more than once.
+                    if (felt > 0 && felt > agent->BlastWithin(now, static_cast<float>(kOneBangSeconds))) {
+                        Log("BLAST %s, %.0f cm from the door: %.2f", game::Name(agent->actor).c_str(), distance, felt);
+                        if (now - agent->blastAt > kOneBangSeconds && felt > 0.5f) {
+                            mind::Morale(*agent, neoai::MoraleEvent::Flashed);
+                        }
+                        agent->blast = felt;
+                        agent->blastAt = now;
+                    }
+                }
                 if (Cfg().stress) Breach(*agent, distance, now);
             }
             break;

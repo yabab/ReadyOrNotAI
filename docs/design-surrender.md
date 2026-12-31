@@ -129,6 +129,32 @@ not in the way: it takes a surrender from somebody stunned ([hooks.md](stock-ai/
 Now a stun of any kind counts from its start until 3 s after it wears off, the +0.8 until 10 s after, for civilians
 too, and it ends a refusal. Hits that follow each other have them think again every 3 s at most, like yells.
 
+**That was not enough** (played 2026-12-31, on HARD, from the log):
+
+> Suspects are coming out of flash stuns and still pointing guns at me, forcing me to put them down. Flashbangs,
+> 9-Bang Flashes, Stingers and CS Gas are tools designed for forcing suspects and civilians to comply. Same for
+> tasers and pepper spray. C2 already has a physical effect on suspect standing near a blown door, but a
+> psychological effect on them also wouldn't go amiss.
+
+Four suspects were stunned and one gave up. The president, stunned for 4 s in front of four officers, was never asked
+until it was over (39%); two gunmen you flashed were asked 0.5 and 0.8 s after it (51% and 73%) and fought. So:
+
+* **By tool.** A flashbang, a 9-bang, a stinger, gas, a taser and pepper spray give +2.5 (`stunned`), a beanbag, a
+  pepperball and a rubber ball the +0.8 they had, C2 on a door up to +1.5 (`blast`): in full within 3 m, nothing from
+  12 m, a wall in between counting as distance. The strongest counts, they do not add up. Those three would have been
+  asked at 78, 85 and 94%. A fanatic still refuses about every third time or more: nobody is certain.
+* **They find their feet first** (`[stun]`). For 1.5 to 3.5 s after it wears off, by skill, x 0.7 to 1.3, less and less
+  of it is left. For the first 70% of that the gun stays down, they fire nothing and make no move, and officers do not
+  take them for a threat. It is the same for officers who are stunned.
+* **Refusing in that state** few turn on you, fake it or go for a hostage: 35% of those who would (`stunned_fight`);
+  the rest stall. And a yell every 3 s gets through to them although they have refused.
+* **A stun counts as answered only once they have been asked.** The gun on them was looked for twice, and one that swung
+  off in between lost them the question. That is the likely cause of the president's silence; the log did not say.
+* C2 close by also has them make up their mind, as a stun does.
+
+With `Log=1`, `STUN` lines tell twice a second who is near somebody stunned, how far off the gun is and whether
+anything is in between, and `BLAST` lines how hard a charge hit whom. **Not seen in the game.**
+
 ## 3. The draw
 
 It starts from what was agreed: the chance to give in to the first yell by will, on HARD about
@@ -146,7 +172,9 @@ Then, in log odds (all *proposed*):
 | No gun, or none with rounds | +1.5 |
 | Each time they have refused this encounter | +1.2, +0.9, +0.6 on CASUAL, STANDARD, HARD |
 | An officer has the Negotiator trait (the game asks it of the squad) | +0.8 |
-| Hit by a less-lethal round, or in a stun of any kind, in the last 10 s | +0.8 |
+| In a flash, a sting, gas, a taser or pepper spray in the last 10 s | +2.5 |
+| ...or near a door blown in with C2 | up to +1.5 |
+| ...or hit by a beanbag, a pepperball or a rubber ball | +0.8 |
 | Not yelled at | -1.0 |
 
 Never under 2% nor over 95%: nobody is certain.
@@ -348,7 +376,9 @@ runner 40%, defiant 12%. In log odds on top:
 | Health lost, morale lost | up to +2, up to +1 |
 | Each further officer they are looking at, 3 at most | +0.3 |
 | Each time they have refused this encounter | +0.9 |
-| Hit by a less-lethal round, or in a stun of any kind, in the last 10 s | +0.8 |
+| In a flash, a sting, gas, a taser or pepper spray in the last 10 s | +2.5 |
+| ...or near a door blown in with C2 | up to +1.5 |
+| ...or hit by a beanbag, a pepperball or a rubber ball | +0.8 |
 | Not yelled at | -1.5 |
 
 | The officer who began it came from behind (more than 110° off) | +0.6 *(first value)* |
