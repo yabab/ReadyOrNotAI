@@ -4,6 +4,8 @@
 #     their face to you; one who bolts runs; an argument is over by itself. Each can be talked down
 #     after, and has nothing left on them of what they were at.
 #   -Part suspects: a grab for a hostage gets there; one who backs off out of sight lies in wait.
+#   -Part hidden: a yell that brings a civilian out of a hiding spot is the one they answer; no
+#     second one is needed.
 #   -Part disguised: a suspect with a pistol out of sight counts as armed, draws it, and fires.
 #     Only on levels that have them: Hospital unless -Map says otherwise.
 # A case that cannot be staged says why, and is no failure unless nothing could be. Exit 1 on any
@@ -11,7 +13,7 @@
 param([string]$Part = 'civilians', [string]$Map = '')
 $ErrorActionPreference = 'Stop'
 $parts = @($Part -split ',')
-$unknown = @($parts | Where-Object { $_ -notin 'civilians', 'suspects', 'disguised' })
+$unknown = @($parts | Where-Object { $_ -notin 'civilians', 'suspects', 'hidden', 'disguised' })
 if ($unknown.Count) { throw "no such part: $unknown" }
 if (-not $Map) { $Map = if ($parts -contains 'disguised') { 'RoN_Hospital_BarricadedSuspects_Core' } else { 'RoN_Valley_BarricadedSuspects_Core' } }
 Import-Module (Join-Path $PSScriptRoot 'lib\GameTest.psm1') -Force
@@ -171,6 +173,34 @@ function Test-Suspects {
     if ($went) { Assert-That ($lay -ge 1) "lie in wait: one who backed off sets it up ($lay of $went)" }
 }
 
+function Test-Hidden {
+    $people = @(Get-Characters | Where-Object { $_.role -eq 'civilian' -and $_.down -eq '0' } | ForEach-Object { [int]$_.id })
+    [void](Stage "park keep=$($people -join ',')")
+    [void](Stage 'navsample count=600 radius=7000' 120)
+    $came = 0
+    foreach ($who in $people) {
+        if ($came -ge 2) { break }
+        if (Test-GivenUp $who) { continue }
+        [void](Stage 'release')
+        [void](Stage "civ who=$who temper=complier reset=1")
+        if (-not (Stage "hidespot who=$who").Ok) { continue }
+        if (-not (Wait-For 12 { (Fields "odds who=$who").hiding -eq '1' })) { continue }
+        Start-Sleep -Seconds 3   # on their way in, or in
+        if (-not (Stage "place shooter=player target=$who dist=400 tol=0.5 covermin=0.1 stay=1 seed=$(++$script:seed)" 60).Ok) { continue }
+        [void](Stage 'release')
+        [void](Stage "face who=player at=$who")
+        if ((Fields "odds who=$who").hiding -ne '1') { continue }
+        $name = Get-Name $who
+        $from = Get-LogMark
+        [void](Stage 'yell who=player')
+        if (-not (Wait-For 5 { (Fields "odds who=$who").hiding -eq '0' })) { Write-Host "     civilian ${who}: stays where they are hidden"; continue }
+        $came++
+        $drew = Wait-For 8 { @(Get-Lines $from ('DRAW civilian ' + [regex]::Escape($name) + ' .*yelled at')).Count -gt 0 }
+        Assert-That $drew "hidden: civilian $who comes out for a yell, and makes up their mind with no second one"
+    }
+    Assert-That ($came -ge 1) "hidden: somebody who came out for a yell ($came)"
+}
+
 function Test-Disguised {
     $all = @(Get-Characters | Where-Object { $_.down -eq '0' -and $_.role -eq 'suspect' } | ForEach-Object { [int]$_.id })
     $hidden = @($all | Where-Object { (Fields "odds who=$_").concealed -eq '1' })
@@ -193,7 +223,11 @@ function Test-Disguised {
             $drew++
             Write-Host ('     suspect {0}: gun out in {1:0.0} s' -f $who, ([double](Fields 'clock').time - $began))
         }
-        if (Wait-For 5 { [int](Fields "state who=$who").fired -gt $fired }) { $shot++ }
+        if (Wait-For 5 { [int](Fields "state who=$who").fired -gt $fired }) {
+            $shot++
+            $after = [double](Fields 'clock').time - $began
+            Assert-That ($after -gt 0.6) ('  first shot {0:0.0} s after going for it: time to see it coming' -f $after)
+        }
         $hidden = @($hidden | Where-Object { $_ -ne $who })
         [void](Stage "park keep=$(($hidden + -1) -join ',')")
     }

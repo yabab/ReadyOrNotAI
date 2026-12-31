@@ -29,6 +29,7 @@ enum class Refuge { None, Searching, Going, There, Nowhere };
 // What the police want of them, and how far they are with it. Times negative: it is not so.
 struct Answer {
     double yellFirst = -1, yellLast = -1;     // yells they have not answered yet
+    double calledAt = -1;                     // yelled at in a hiding spot, and not out of it yet
     double lookingSince = -1, lookedAt = -1;  // at an officer
     double gunSince = -1, gunAt = -1;         // ...who has a gun on them
     double deafUntil = -1;                    // having refused

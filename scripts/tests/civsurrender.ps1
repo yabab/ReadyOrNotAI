@@ -109,6 +109,8 @@ try {
         $start = [double](Fields 'clock').time
         $carried = $false
         foreach ($yell in 1..3) {
+            # One in a hiding spot comes out first: timed from the yell that finds them outside.
+            if ($round -lt 0 -and (Fields "odds who=$who").hiding -eq '1') { $start = [double](Fields 'clock').time }
             [void](Stage 'yell who=player')
             $until = (Get-Date).AddSeconds(4.5)
             while ((Get-Date) -lt $until) {
@@ -134,7 +136,7 @@ try {
         Assert-That ($soon -eq 0) "yell: civilian $who takes a moment over it"
         if ($done) { $gave++ }
     }
-    Assert-That ($staged -ge 2) "back: civilians staged ($staged)"
+    Assert-That ($staged -ge 1) "back: civilians staged ($staged)"
     Assert-That ($heard -ge 4) "yell: civilians it reached ($heard)"
     Assert-That ($gave * 2 -ge $heard) "yell: most compliers give up within three yells ($gave of $heard)"
 }

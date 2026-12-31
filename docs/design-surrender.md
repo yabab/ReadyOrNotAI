@@ -389,7 +389,9 @@ looking at whom; `the game would have had them give up` for what was refused.
 NeoAI took that for being unarmed: they gave up more readily than anybody else, and never turned on
 you. Now a gun nobody has seen is a gun:
 
-* No bonus to giving up, and turning on you is open to them: they draw it, and use it.
+* No bonus to giving up, and turning on you is open to them: they draw it, and use it. It is the
+  game's own draw for the kind of gun, and as in the game they can do nothing else for the first half
+  of it, so there is something to see and a moment to act on it.
 * They take as long to answer as a civilian does, and put their hands half up as often. Answering
   sooner would give them away.
 * When they stall they do what a civilian would: hands half up, or an argument.

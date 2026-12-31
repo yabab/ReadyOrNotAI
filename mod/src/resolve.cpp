@@ -50,6 +50,8 @@ constexpr double kOpenFire = 2.5;       // s that one who has fooled somebody go
 constexpr double kStockFake = 4.0;      // s the game's own fake takes
 constexpr double kReachAgain = 0.6;     // s between asking for the gun they are reaching for
 constexpr double kReachForce = 1.2;     // ...and after this long it is put in their hands
+constexpr double kDrawAtMost = 1.0;     // s of the draw before they can use it...
+constexpr double kDrawBlind = 0.5;      // ...and for a body that has no such animation
 constexpr double kGrabFor = 8.0;        // s they are left to get to a hostage, at least
 constexpr float kHoldHostage = 30.0f;   // s they hold one before they let go, as the game has it
 constexpr double kLurkWithin = 20.0;    // s to get out of sight in, or they will not lie in wait
@@ -329,17 +331,42 @@ void End(Agent& agent, const char* why) {
     Unfocus(agent);
 }
 
-// The gun nobody has seen, out of wherever they had it. Asked for as the game's own do, and after
-// a while put there; once it is up, they use it.
+// The draw, with the gun in hand: the one this body has of its own (few do), else the game's
+// default for the kind of gun. Null when there is none.
+SDK::UAnimMontage* PlayDraw(const Agent& agent) {
+    static const SDK::FName row = game::MakeName(L"tp_draw_pistol");
+    if (SDK::UAnimMontage* own = agent.actor->PlayMontageFromTableByName(row); game::IsAlive(own)) return own;
+    SDK::UDataSingleton* data = SDK::UBpGameplayHelperLib::GetRoNData();
+    if (!game::IsAlive(data)) return nullptr;
+    const bool small = agent.actor->GetEquippedItem() ==
+                       agent.actor->InventoryComp->GetInventoryItemOfType(SDK::EItemCategory::IC_Secondary);
+    SDK::UAnimMontage* draw = small ? data->DefaultPistolDrawMontage : data->DefaultRifleDrawMontage;
+    if (!game::IsAlive(draw) || agent.actor->PlayAnimMontage(draw, 1.0f, SDK::FName{}) <= 0) return nullptr;
+    return draw;
+}
+
+// The gun nobody has seen, out of wherever they had it. Asked for, and after a while put there. Then
+// as the game's own do it: the draw is played with the gun in hand already, and for half of it they
+// can do nothing else, so that you get to see it. After that they use it.
 void Reach(Agent& agent, double now) {
     State& s = agent.stand;
-    if (!s.reaching) return;
-    if (Armed(agent, now)) {
-        s.reaching = false;
-        ++g_counts.drew;
-        Log("%s has the gun out, %.1f s after going for it", game::Name(agent.actor).c_str(), now - s.reachedAt);
+    if (s.drawing) {
+        if (now < s.drawnAt) return;
+        s.drawing = false;
         agent.urge.target = s.reachFor;
         agent.urge.until = now + kOpenFire;
+        return;
+    }
+    if (!s.reaching) return;
+    if (Armed(agent, now)) {
+        SDK::UAnimMontage* draw = PlayDraw(agent);
+        const double takes = draw ? std::clamp(draw->GetPlayLength() * 0.5, 0.2, kDrawAtMost) : kDrawBlind;
+        s.reaching = false;
+        s.drawing = true;
+        s.drawnAt = now + takes;
+        ++g_counts.drew;
+        Log("%s has the gun out, %.1f s after going for it, and up in %.2f s (%s)", game::Name(agent.actor).c_str(),
+            now - s.reachedAt, takes, draw ? game::Name(draw).c_str() : "no draw to play");
         return;
     }
     SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
@@ -851,7 +878,7 @@ bool Grabbing(const Agent& agent) {
 }
 
 bool HandsOff(const Agent& agent) {
-    return agent.surrenderLatched || agent.stand.shamming || hiding::Hidden(agent);
+    return agent.surrenderLatched || agent.stand.shamming || agent.stand.drawing || hiding::Hidden(agent);
 }
 
 bool Concerns(const SDK::FAIActionData& action) {
@@ -900,7 +927,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         const auto drop = [&](const char* why) {
             EndSham(*agent, why, false, now);
             End(*agent, why);
-            s.seeking = s.lurks = false;
+            s.seeking = s.lurks = s.drawing = false;
             s.mullSince = -1;
             halfup::Off(*agent);
         };

@@ -949,6 +949,8 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
     const auto& t = neoai::GetTuning().surrender;
     if (s.inputs.untouchable) {
         Forget(a);
+        // One in a hiding spot has heard it all the same: it counts from when they are out.
+        if (s.shoutedAt == now && hiding::Owns(agent)) a.calledAt = now;
         a.lookingSince = a.gunSince = -1;
         return false;
     }
@@ -960,6 +962,10 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
             since = -1;
         }
     };
+    if (a.calledAt >= 0) {
+        if (now - a.calledAt < neoai::GetTuning().civilians.shoutSeconds) a.yellFirst = a.yellLast = now;
+        a.calledAt = -1;
+    }
     const Faced faced = LookingAt(roster, agent, now);
     keep(faced.officers > 0, a.lookingSince, a.lookedAt);
     keep(faced.gun, a.gunSince, a.gunAt);

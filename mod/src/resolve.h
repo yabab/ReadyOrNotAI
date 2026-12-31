@@ -51,6 +51,8 @@ struct State {
     bool reaching = false;
     double reachedAt = -100, reachAsked = -100;
     neoai::ActorId reachFor = 0;
+    bool drawing = false;      // in hand, and coming up: no use to them yet
+    double drawnAt = -100;
     // One who passes for a civilian takes as long over it as one, and shows as much.
     bool paced = false, handsUp = false;
     neoai::GiveUpPace pace;
