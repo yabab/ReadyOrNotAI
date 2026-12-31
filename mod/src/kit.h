@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include <neoai/core.h>
+
 #include "sdk.h"
 
 namespace mod {
@@ -13,6 +15,10 @@ struct Agent;
 }
 
 namespace mod::kit {
+
+// Where a grenade is, thrown or out of a launcher: the mesh of it, from where the game has it go off.
+// The actor itself is not to be asked.
+neoai::Vec3 PlaceOf(const SDK::AActor* grenade);
 
 // An item of the game's by its asset name, spawned on someone; null and `why` otherwise.
 SDK::AActor* SpawnItem(SDK::UWorld* world, SDK::AReadyOrNotCharacter* who, const std::string& folder,

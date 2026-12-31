@@ -244,16 +244,7 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
     }
 }
 
-// Where a grenade is: its mesh, where the game has it go off (498AEE0). The actor itself is not to be
-// asked. It goes along with one that you or a suspect throw, but an officer's flies as an object of its
-// own (49A9350) and leaves the actor at the map's origin.
-neoai::Vec3 PlaceOf(const SDK::ABaseGrenade* grenade) {
-    if (const auto* mesh = grenade->ItemMesh; game::IsAlive(mesh)) return game::ToCore(mesh->K2_GetComponentLocation());
-    if (game::IsAlive(grenade->Thrown)) return game::Location(grenade->Thrown);
-    return game::Location(grenade);
-}
-
-// Nor does an officer's say who threw it: the object that flies does.
+// An officer's grenade does not say who threw it: the object that flies does.
 Agent* ThrowerOf(const SDK::ABaseGrenade* grenade) {
     if (Agent* known = g_roster.Find(grenade->ThrownBy)) return known;
     if (game::IsAlive(grenade->Thrown)) {
@@ -263,12 +254,43 @@ Agent* ThrowerOf(const SDK::ABaseGrenade* grenade) {
     return g_roster.Find(grenade->Owner);
 }
 
-void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
+// Who fired a launcher's round. The game notes it in one place for you and in others for the AI.
+Agent* ShooterOf(const SDK::AGrenadeProjectile* round) {
+    if (Agent* known = g_roster.Find(round->FiredFromPlayer)) return known;
+    if (game::IsAlive(round->FiredFromWeapon)) {
+        if (Agent* known = g_roster.Find(round->FiredFromWeapon->Owner)) return known;
+    }
+    if (Agent* known = g_roster.Find(round->Instigator)) return known;
+    return g_roster.Find(round->Owner);
+}
+
+// What a launcher's round is. It has no type of its own, unlike a grenade: what it does to those it
+// reaches says it, and its name where that does not.
+SDK::EGrenadeType TypeOf(const SDK::AGrenadeProjectile* round) {
+    using Grenade = SDK::EGrenadeType;
+    for (int i = 0; i < std::min(round->GrenadeDamage.Num(), 16); ++i) {
+        const SDK::UClass* kind = round->GrenadeDamage[i].DamageType;
+        const SDK::UObject* damage = game::IsAlive(kind) ? kind->ClassDefaultObject : nullptr;
+        if (!game::IsAlive(damage) || !game::IsA(damage, SDK::UStunDamage::StaticClass())) continue;
+        switch (static_cast<const SDK::UStunDamage*>(damage)->StunType) {
+            case SDK::EStunType::ST_Flash: return Grenade::Flashbang;
+            case SDK::EStunType::ST_Stung: return Grenade::Stinger;
+            case SDK::EStunType::ST_Gassed: return Grenade::Gas;
+            default: break;
+        }
+    }
+    const std::string name = game::Name(round->Class);
+    if (neoai::names::Has(name, "Flash")) return Grenade::Flashbang;
+    if (neoai::names::Has(name, "Stinger")) return Grenade::Stinger;
+    if (neoai::names::Has(name, "Gas")) return Grenade::Gas;
+    return Grenade::None;
+}
+
+// One bang of a grenade, thrown or out of a launcher, felt by everyone who is near enough.
+void WentOff(SDK::UWorld* world, SDK::AActor* grenade, SDK::EGrenadeType type, Agent* thrower, bool first, double now) {
     neoai::StressEvent event;
-    // A 9-bang comes here for each of its bangs. The game notes the first as played only after it.
-    const bool nine = grenade->Type == SDK::EGrenadeType::NineBang, gas = grenade->Type == SDK::EGrenadeType::Gas;
-    const bool first = !grenade->bDetonationEffectsPlayed;
-    switch (grenade->Type) {
+    const bool nine = type == SDK::EGrenadeType::NineBang, gas = type == SDK::EGrenadeType::Gas;
+    switch (type) {
         case SDK::EGrenadeType::NineBang: event = neoai::StressEvent::NineBang; break;
         case SDK::EGrenadeType::Flashbang:
         case SDK::EGrenadeType::Frag: event = neoai::StressEvent::FlashbangNearby; break;
@@ -276,12 +298,12 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         case SDK::EGrenadeType::Gas: event = neoai::StressEvent::StingerOrGas; break;
         default: return;
     }
-    neoai::Vec3 at = PlaceOf(grenade);
+    neoai::Vec3 at = kit::PlaceOf(grenade);
     at.z += 30.0f;  // it lies on the floor
-    Agent* thrower = ThrowerOf(grenade);
     if (first) {
-        Log("Grenade type %d went off at %.0f %.0f %.0f (thrown by %s)", static_cast<int>(grenade->Type), at.x, at.y,
-            at.z, thrower ? game::Name(thrower->actor).c_str() : "unknown");
+        Log("Grenade type %d went off at %.0f %.0f %.0f (%s by %s)", static_cast<int>(type), at.x, at.y, at.z,
+            game::IsA(grenade, SDK::ABaseGrenade::StaticClass()) ? "thrown" : "launched",
+            thrower ? game::Name(thrower->actor).c_str() : "unknown");
         ambush::Heard(world, g_roster, neoai::Commotion::Explosion, at, thrower, now);
     }
     for (Agent* agent : g_roster.All()) {
@@ -304,6 +326,18 @@ void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
         }
     }
     if (thrower) tactics::OnDetonation(*thrower, now);
+}
+
+void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
+    // A 9-bang comes here for each of its bangs. The game notes the first as played only after it.
+    WentOff(world, grenade, grenade->Type, ThrowerOf(grenade), !grenade->bDetonationEffectsPlayed, now);
+}
+
+void OnRound(SDK::UWorld* world, SDK::AGrenadeProjectile* round, double now) {
+    // Already counted. A gas round goes off anew for as long as it gives off gas, five times a second:
+    // it is the first that startles, as with a gas grenade.
+    if (round->DetonationCount > 1) return;
+    WentOff(world, round, TypeOf(round), ShooterOf(round), true, now);
 }
 
 void OnDamaged(Agent& victim, void* params, double now) {
@@ -1123,6 +1157,11 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
         case Event::GrenadeDetonated:
             if (game::IsA(object, SDK::ABaseGrenade::StaticClass())) {
                 OnGrenade(world, static_cast<SDK::ABaseGrenade*>(const_cast<SDK::UObject*>(object)), now);
+            }
+            break;
+        case Event::RoundDetonated:
+            if (game::IsA(object, SDK::AGrenadeProjectile::StaticClass())) {
+                OnRound(world, static_cast<SDK::AGrenadeProjectile*>(const_cast<SDK::UObject*>(object)), now);
             }
             break;
         case Event::Damaged:

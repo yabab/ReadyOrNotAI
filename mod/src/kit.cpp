@@ -91,6 +91,20 @@ bool GiveLauncher(SDK::UWorld* world, Agent& agent, SDK::UInventoryComponent* in
 
 }  // namespace
 
+// A thrown one's actor goes along with it when you or a suspect throw it, but an officer's flies as an
+// object of its own (49A9350) and leaves the actor at the map's origin (498AEE0 has it go off).
+neoai::Vec3 PlaceOf(const SDK::AActor* grenade) {
+    if (game::IsA(grenade, SDK::ABaseGrenade::StaticClass())) {
+        const auto* thrown = static_cast<const SDK::ABaseGrenade*>(grenade);
+        if (const auto* mesh = thrown->ItemMesh; game::IsAlive(mesh)) return game::ToCore(mesh->K2_GetComponentLocation());
+        if (game::IsAlive(thrown->Thrown)) return game::Location(thrown->Thrown);
+    } else if (game::IsA(grenade, SDK::ABulletProjectile::StaticClass())) {
+        const auto* round = static_cast<const SDK::ABulletProjectile*>(grenade);
+        if (const auto* mesh = round->BulletMesh; game::IsAlive(mesh)) return game::ToCore(mesh->K2_GetComponentLocation());
+    }
+    return game::Location(grenade);
+}
+
 int Refill(SDK::ABaseMagazineWeapon* weapon) {
     int magazines = 0;
     const int count = std::clamp(weapon->Magazines.Num(), 0, 32);

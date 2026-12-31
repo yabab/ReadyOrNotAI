@@ -14,6 +14,7 @@ namespace mod::director {
 
 enum class Event {
     GrenadeDetonated,  // object: ABaseGrenade
+    RoundDetonated,    // object: AGrenadeProjectile, out of a launcher
     Shout,             // object: the character shouting
     Scream,            // object: the character screaming
     WeaponFired,       // object: ABaseMagazineWeapon, params: the RPC's direction and origin

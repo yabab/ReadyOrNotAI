@@ -126,6 +126,14 @@ has the kick montage is **P4**.
 shares the rest, so `TryFireWeapon` should fire it (**I**, **P8**). Projectiles:
 `LauncherProjectile_Flash_V2`, `Gas_V2`, `Stinger_V2`. Ammo `40MM_Flash`, `40MM_Gas`.
 
+A round (`AGrenadeProjectile`) is no `ABaseGrenade`: it has no `Type` and sends no `Multicast_DetonationEffects`. C:
+
+* It goes off (`OnDetonate`, `4A7C490`) when it hits something or 3 s after it was fired; a gas round then every 0.2 s for
+  about 15 s. Each time it counts (`DetonationCount`, first of all), does its damage from where its `BulletMesh` is, and
+  calls the Blueprint event `OnDetonate_Blueprint` through `ProcessEvent`. NeoAI listens to that.
+* What it is, its damage types say (`GrenadeDamage`): the stun type (+0x770) of a flash is 3, of a stinger 4, of gas 2.
+* Who fired it: `FiredFromPlayer` for you, else the owner of `FiredFromWeapon`.
+
 ## 5. Shooting through cover
 
 AI bullets go through the same code as the player's: `SpawnProjectile` `49A7F20` calls the hitscan

@@ -359,7 +359,8 @@ breach, two flashbangs, five shouts and four screams ends near 0.9 without a sho
 [tactics.md](stock-ai/tactics.md), 4): until 1.3.0 an officer's grenade frightened whoever was near the map's
 origin, and nobody near the grenade. A 9-bang counts at each of its bangs (`nine_bang`), within 5 m only: worse
 than a flashbang close by, nothing further off. It costs morale once. Gas does nothing to those the game
-says it does nothing to: a mask on, or immune.
+says it does nothing to: a mask on, or immune. A launcher's flash, stinger and gas rounds frighten as the grenades of
+the same kind do; until 1.3.0 they only stunned.
 
 One bang is one fright: the game reports a kick, ram or blast both as a noise to each listener and
 as a door event, and within 2 s only the first counts. One cry is one scream: death,

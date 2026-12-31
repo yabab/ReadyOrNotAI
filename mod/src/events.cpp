@@ -14,7 +14,7 @@
 namespace mod {
 namespace {
 
-enum class Kind { Ignore, Tick, Pose, Grenade, Shout, Scream, Fire, Echo, Damaged, Downed, Breach, DoorDamaged,
+enum class Kind { Ignore, Tick, Pose, Grenade, Round, Shout, Scream, Fire, Echo, Damaged, Downed, Breach, DoorDamaged,
                   PointDamage, Blocked, Hitscan, Swept, Meleed, ControlsScreen };
 
 struct Seen {
@@ -44,6 +44,8 @@ Kind Classify(const std::string& name) {
     // Sent for every animated mesh after its pose is worked out and before it is used.
     if (is("BlueprintPostEvaluateAnimation")) return Kind::Pose;
     if (is("Multicast_DetonationEffects")) return Kind::Grenade;
+    // A launcher's round has no such RPC. This it is told each time it goes off (4A7C490).
+    if (is("OnDetonate_Blueprint")) return Kind::Round;
     if (is("Server_Yell")) return Kind::Shout;
     if (is("Multicast_PlayInjuredScream")) return Kind::Scream;
     if (is("Server_OnFire")) return Kind::Fire;
@@ -116,6 +118,8 @@ bool OnProcessEvent(const SDK::UObject* object, SDK::UFunction* function, void* 
             return director::OnEvent(director::Event::Posed, object, params);
         case Kind::Grenade:
             return director::OnEvent(director::Event::GrenadeDetonated, object, params);
+        case Kind::Round:
+            return director::OnEvent(director::Event::RoundDetonated, object, params);
         case Kind::Shout:
             return director::OnEvent(director::Event::Shout, object, params);
         case Kind::Scream:
