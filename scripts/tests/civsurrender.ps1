@@ -2,7 +2,8 @@
 # section 9). One civilian after another, you 4 m behind their back with nothing in between:
 #   nerve  you out of their sight, and the game's own morale at nothing, which has the game kneel
 #          them wherever they are: they do not;
-#   back   a gun on their back and not a word: not while their back is turned;
+#   back   a gun on their back and not a word, from somebody they have never seen: not while their
+#          back is turned, and they do not know of you either;
 #   yell   you yell: they come round to you first, within 3 s, and not one gives up at once;
 #          compliers all, so that most do in the end.
 # Whether they were facing you is measured from where their body points, not from what NeoAI thinks.
@@ -35,6 +36,25 @@ function Get-Apart($Who) { Gap (Point (Fields "status who=$Who").pos) (Point (Fi
 # round (they have just been turned away again, so that a yell can follow at once); or why not.
 function Set-Behind($Who, [int]$Seed) {
     [void](Stage 'release')
+    # Straight to behind somebody who has never seen you: put face to face first, the game's own
+    # memory of you turns them back round, and that cannot be wiped.
+    if (-not $script:met.Contains($Who)) {
+        [void](Stage "civ who=$Who temper=complier reset=1")
+        $them = Fields "status who=$Who"
+        $at = Point $them.pos
+        foreach ($off in 180, 160, 200, 140, 220) {
+            $way = ([double]$them.yaw + $off) * [math]::PI / 180
+            $to = @(($at[0] + 400 * [math]::Cos($way)), ($at[1] + 400 * [math]::Sin($way)), $at[2])
+            if (-not (Stage "teleport who=player pos=$(Join-Point $to) nav=1").Ok) { continue }
+            [void](Stage "face who=player at=$Who")
+            Start-Sleep -Milliseconds 200
+            # A wall between would prove nothing, and what they do then is their own business.
+            $clear = Fields "civ who=$Who"
+            $view = Fields "odds who=$Who"
+            if ((Get-Turned $Who) -gt 100 -and (Get-Apart $Who) -lt 700 -and [int]$view.officers -ge 1) { return 'unseen' }
+            if ($clear.state -ne 'stock') { break }
+        }
+    }
     $placed = Stage "place shooter=player target=$Who dist=400 covermin=0.95 seed=$Seed" 60
     if (-not $placed.Ok) { return "no room: $($placed.Message)" }
     [void](Stage 'release')
@@ -42,8 +62,9 @@ function Set-Behind($Who, [int]$Seed) {
     [void](Stage "face who=player at=$Who turn=180")
     $stayed = $false
     foreach ($try in 1..3) {
-        [void](Stage "civ who=$Who temper=complier reset=1")
+        # Turned first: wiped while still facing you, they would see you again before they are round.
         [void](Stage "face who=$Who at=player turn=180")
+        [void](Stage "civ who=$Who temper=complier reset=1")
         Start-Sleep -Milliseconds 700
         if ((Get-Turned $Who) -gt 120) { $stayed = $true; break }
     }
@@ -82,22 +103,28 @@ try {
     else { Assert-That $false 'nerve: you could not be put out of their sight' }
 
     # ---- back and yell
+    $script:met = [System.Collections.Generic.HashSet[int]]::new()   # who has seen you by now
     $staged = 0; $heard = 0; $gave = 0; $k = 0
     foreach ($who in $people | Select-Object -First $Civilians) {
         $k++
         if (Test-GivenUp $who) { continue }
         $how = Set-Behind $who (70 + $k)
+        foreach ($one in $people) { if ((Fields "civ who=$one").state -in 'watch', 'addressed') { [void]$script:met.Add($one) } }
         if ($how -notin 'seen', 'unseen') { Write-Host "skip civilian ${who}: $how"; continue }
         if ($how -eq 'unseen') {
-            $staged++
+            $staged++; $psychic = $false
             Write-Host ('     civilian {0}: you {1:0} cm behind them' -f $who, (Get-Apart $who))
             $unseen = $false; $noticed = $false
             $until = (Get-Date).AddSeconds(3)
             while ((Get-Date) -lt $until) {
-                if ((Get-Turned $who) -lt 90) { $noticed = $true; break }
+                if ((Get-Turned $who) -lt 100) { $noticed = $true; break }
+                # Their back to you still, and never having seen you: nothing tells them.
+                $knows = (Fields "civ who=$who").state
+                if ($knows -in 'watch', 'addressed' -and (Get-Turned $who) -gt 100) { $psychic = $true }
                 if (Test-GivenUp $who) { $unseen = $true; break }
             }
             Assert-That (-not $unseen) "back: civilian $who does not give up to a gun they have not seen$(if ($noticed) { ' (they turned round)' })"
+            Assert-That (-not $psychic) "back: civilian $who does not know of you with their back to you"
             if ($unseen) { continue }
         }
         else { Write-Host "     civilian ${who}: they know you are there; turned away, and yelled at straight away" }
@@ -136,7 +163,7 @@ try {
         Assert-That ($soon -eq 0) "yell: civilian $who takes a moment over it"
         if ($done) { $gave++ }
     }
-    Assert-That ($staged -ge 1) "back: civilians staged ($staged)"
+    Assert-That ($staged -ge 2) "back: civilians staged ($staged)"
     Assert-That ($heard -ge 4) "yell: civilians it reached ($heard)"
     Assert-That ($gave * 2 -ge $heard) "yell: most compliers give up within three yells ($gave of $heard)"
 }
