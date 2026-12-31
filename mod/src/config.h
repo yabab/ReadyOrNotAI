@@ -72,6 +72,7 @@ struct Config {
     // Your own aim. The game puts nothing on the player's for stress, injury or posture; on,
     // yours suffers what theirs does.
     bool playerPenalties = false;
+    bool playerLeanFix = true;  // no shaking with the key held at the end of a free lean
     // Suspect tactics (docs/design-tactics.md); all three need Senses.
     bool coverFire = true;        // fire through cover at where they sensed someone
     bool tactics = true;          // push, hold, give ground, take doors, stay together

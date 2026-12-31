@@ -361,6 +361,7 @@ void Load() {
     CheckKeys(c);
     ReadKit(c);
     Read(L"Features", L"PlayerPenalties", c.playerPenalties);
+    Read(L"Features", L"PlayerLeanFix", c.playerLeanFix);
     Read(L"Features", L"ThreatChoice", c.threatChoice);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 #include <neoai/core.h>
 
@@ -745,6 +746,57 @@ void __fastcall LineShownDetour(void* widget, char shown, int line) {
     if (line == 3 && (!shown || Ours(widget))) line = 4;
     g_lineShown(widget, shown, line);
 }
+// Leaning. `Lean` carries a lean on by a frame: the player's, and an officer's from the officers'
+// own tick. Leaning freely, it cuts the lean to the room there is, which GetLeanAmount sweeps for.
+constexpr std::uintptr_t kLeanRva = 0x4E9DC80;
+constexpr const char* kLeanBytes = "40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00";
+constexpr std::uintptr_t kLeanRoomRva = 0x4E92A10;
+constexpr const char* kLeanRoomBytes =
+    "48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 0A 00 00";
+
+using LeanFn = void(__fastcall*)(SDK::AReadyOrNotCharacter* character, float way);
+using LeanRoomFn = float(__fastcall*)(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean,
+                                      float most);
+LeanFn g_lean = nullptr;
+LeanRoomFn g_leanRoom = nullptr;
+
+struct Leaner {
+    const SDK::UObject* character;
+    bool ours;
+};
+
+bool Leaning(void* context) {
+    auto* leaner = static_cast<Leaner*>(context);
+    leaner->ours = director::HoldsLean(leaner->character);
+    return true;
+}
+
+// The officers' tick leans them for a sight line of its own, or tells them to stand up again and in
+// doing so cuts the lean they are in to the room beside the chest, which is out there already. It
+// does so on some frames and not on others, so a lean of NeoAI's jumped back and forth near walls.
+void __fastcall LeanDetour(SDK::AReadyOrNotCharacter* character, float way) {
+    Leaner leaner{character, false};
+    if (character) Guard(&Leaning, &leaner);
+    if (!leaner.ours) g_lean(character, way);
+}
+
+// The player's sweep starts at the camera, and asking where that is moves its easing on by a frame.
+// With the key to the side held in a free lean, the game has the whole lean down as a quick lean too
+// just then (LeanRight puts it there, Lean takes it out after this), and a quick lean lowers the
+// camera by half of itself. So it was drawn down by that and let up again within every frame, and at
+// a full lean, with nothing else moving, the view and the gun shook with the frame times.
+float __fastcall LeanRoomDetour(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean,
+                                float most) {
+    if (!character || !character->bFreeLeaning || character->QuickLeanAmount == 0 || !Cfg().playerLeanFix ||
+        !director::Changing()) {
+        return g_leanRoom(character, way, lean, most);
+    }
+    const float quick = std::exchange(character->QuickLeanAmount, 0.0f);
+    const float room = g_leanRoom(character, way, lean, most);
+    character->QuickLeanAmount = quick;
+    return room;
+}
+
 // Officers' reloads (OfficerAmmo). To put in a magazine, a shotgun shell or a pepperball hopper
 // the game first asks whether the owner is police and, if so, fills the gun and takes nothing
 // from what they carry. Answering no to that one question sends them the way everyone else goes.
@@ -997,6 +1049,10 @@ void InstallNativeHooks() {
          "StartPepperSprayed");
     Hook(kTaserRva, kTaserBytes, reinterpret_cast<void*>(&TaserDetour), reinterpret_cast<void**>(&g_taser),
          "StartBeingTasered");
+
+    Hook(kLeanRva, kLeanBytes, reinterpret_cast<void*>(&LeanDetour), reinterpret_cast<void**>(&g_lean), "Lean");
+    Hook(kLeanRoomRva, kLeanRoomBytes, reinterpret_cast<void*>(&LeanRoomDetour),
+         reinterpret_cast<void**>(&g_leanRoom), "the room there is to lean");
 
     parity::Install();
     resolve::InstallHooks();

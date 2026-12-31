@@ -935,6 +935,12 @@ bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& act
 
 }  // namespace
 
+bool HoldsLean(const SDK::UObject* character) {
+    if (!Live()) return false;
+    const Agent* who = g_roster.Find(character);
+    return who && who->ai && who->lean.held;
+}
+
 bool MaySurrender(const SDK::UObject* character) {
     if (!g_change || !Live()) return true;
     const Agent* who = g_roster.Find(character);

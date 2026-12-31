@@ -147,11 +147,40 @@ One adjustment is made a frame, about 25 traces (39 at most), out of `TraceBudge
 | `look_enough` | 0.3 | share of the threat that satisfies a look |
 | `look_exposure` | 2 | × exposure cost for someone only looking |
 
+## The game's own lean
+
+Read from its code; the sizes are worked out by `scripts/research/lean_model.py`. Neither has been
+watched in game with the fix in.
+
+**The player's view shook at a full free lean with the key to the side still held.** Every frame of a
+free lean the game sweeps for the room there is (`GetLeanAmount`, `4E92A10`), from the camera. It gets
+the camera by running the player's whole camera function (`4B40800`), which moves the camera's easing
+(8/s) on by a frame each time. While left or right is held, `LeanRight` also writes the lean into
+`QuickLeanAmount`; `Lean` takes it out again, but sweeps first. A quick lean lowers the camera by half
+of itself, so in that one sweep the camera eases towards 20 cm lower, and in the others back up. The
+first-person animation copies the eased values in between. What is drawn sits 7 to 9 cm low while the
+key is held and moves with every difference in frame time: about 0.2 cm a frame at 60 fps, up to 0.7.
+With the key let go there is no quick lean, and nothing moves. `PlayerLeanFix` hides the quick lean
+from the sweep.
+
+**An officer's lean jumped near walls.** The officers' tick (`4B2CCA0`) calls `Lean` itself, on the
+frames its asynchronous trace has come back. With NeoAI's lean in the fields, that cuts it to the room
+beside the chest, which is out there already: within about a metre of a wall, 4 to 6 cm back and forth
+a frame. The game's `Lean` now does nothing for an officer whose lean NeoAI has in hand, which it has
+for as long as they hold a spot. A lean of the game's own that they were in is carried on from, where
+it used to snap upright, and is no longer taken for how they stand upright (`Look`).
+
+**Any AI** gave a lean up at 45 degrees off the threat or 40 cm/s and took it up again at the same.
+Now they give it up at 65 degrees or 80 cm/s.
+
+What was ruled out: the lean animations running into their end and wrapping round (they are 4.6 to
+5.5 s long, and a full lean is 1.1 to 1.5 s in).
+
 ## Limits
 
 * Host only: in co-op, clients are not sent the bend of suspects and civilians.
 * The lean is checked for room at head and chest; hips and a stepped-out foot can clip furniture.
-* A lean set before the character turns away is dropped once they face more than 45 degrees off.
+* A lean set before the character turns away is dropped once they face more than 65 degrees off.
 * Which way to lean, and from where, is still chosen by what full leans show. Someone very frightened
   may stay down where a small lean would have been worth it to them.
 * Officers do not always lean straight to the side of the way they face: the line has been up to 40

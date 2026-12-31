@@ -51,6 +51,10 @@ constexpr double kStayPut = 8.0;
 constexpr float kThreatShift = 200.0f;
 constexpr int kLogLines = 60;    // decisions logged per level without [Debug] Trace
 constexpr double kFollowed = 0.2;  // s after a lean stops, the body is there too
+// Leaning is begun facing about the right way and all but standing, and given up only when well
+// out of that: at one limit for both they went back and forth.
+constexpr float kFacing = 45.0f, kFacingStill = 65.0f;    // degrees off the threat
+constexpr float kStanding = 40.0f, kStandingStill = 80.0f;  // cm/s
 constexpr float kElsewhere = 40.0f;  // cm: further off than this they are doing something else
 constexpr float kSteady = 3.0f;    // cm of the head's way: not worth moving for
 constexpr int kAdjustTraces = 39;  // the most one adjustment is likely to cost
@@ -1114,10 +1118,13 @@ void Drive(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
         s.switchAt = now + Span(agent, now, 0.8, 1.8);
     }
     if (!s.judged || s.judgedPeeking != s.peeking) Judge(agent, now);
+    // NeoAI has an officer's lean in hand all along, or the game leans them its own way in between.
+    if (agent.role == neoai::Role::Swat) lean::Wake(agent, now + 0.5);
     // A lean is meant relative to the threat: hold it only while facing that way, standing.
-    const bool facing = game::BearingDegrees(game::Forward(agent.actor), agent.location, s.threatAt) < 45;
+    const bool out = lean::Now(agent) != lean::Amount{};
+    const float off = game::BearingDegrees(game::Forward(agent.actor), agent.location, s.threatAt);
     lean::Amount wanted;
-    if (facing && speed < 40) {
+    if (off < (out ? kFacingStill : kFacing) && speed < (out ? kStandingStill : kStanding)) {
         if (s.peeking) Adjust(world, roster, agent, now);
         // Until it is known how far out to go they stay as they are.
         wanted = !s.peeking ? s.hideAt : s.fitted ? s.peekAt : lean::Now(agent);

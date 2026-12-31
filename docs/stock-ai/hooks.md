@@ -168,7 +168,7 @@ anim class to the player TP blueprint, or rotate spine bones yourself).
 
 | Field | Offset | Range / note |
 |---|---|---|
-| `QuickLeanAmount` | +0x10BC | -1..1 (left/right) |
+| `QuickLeanAmount` | +0x10BC | -15..15 (left/right); the whole free lean for part of a frame while the player holds the key |
 | `FreeLeanX` | +0x10C8 | -40..40 |
 | `FreeLeanZ` | +0x10CC | -40 (down) .. 30 (up) |
 | `bFreeLeaning` | +0x10D0 | while true, `Lean()` moves FreeLean instead of QuickLean |
@@ -179,11 +179,14 @@ anim class to the player TP blueprint, or rotate spine bones yourself).
   `LeanRight`/`LeanUp`. **C** for static callers; confirm in game.
 - `Lean(float)` (`4E9DC80`) interpolates one frame step per call: call every tick to hold a quick lean.
 - `ASWATCharacter` tick `4B2CCA0` calls `Lean()` itself (line traces for a sight line, or a value from its
-  controller). Detour it to stop it fighting your lean, or call your writes after it.
+  controller). NeoAI detours it: it does nothing for an officer whose lean NeoAI has in hand.
+- `GetLeanAmount` (`4E92A10`: character, direction, lean, most) sweeps a capsule for the room there is, from
+  `spine_3`, or for the player from the camera, whose easing that moves on by a frame ([leaning.md](../leaning.md)).
 - The muzzle follows the animated mesh and the AI shot starts at the muzzle component, so lean moves the shot.
 
 ```
 4E9DC80  40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00                    Lean
+4E92A10  48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 0A 00 00   GetLeanAmount
 4E9E000  4C 8B DC 53 48 81 EC C0 00 00 00 80 B9 ?? ?? ?? ?? 00              LeanRight
 4E9E1D0  48 8B C4 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00 48 8B D9 0F 29 70 E8   LeanUp
 4B2CCA0  40 55 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 98 0E 00 00              ASWATCharacter tick

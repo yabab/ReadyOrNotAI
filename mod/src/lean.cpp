@@ -380,11 +380,17 @@ void WriteFields(SDK::AReadyOrNotCharacter* c, float x, float z) {
     c->bLeaningDown = z < 0;
 }
 
+// How far to the side the game itself has a character leaning that is not NeoAI's to lean.
+float StockLean(const Agent& agent) { return agent.actor->FreeLeanX + agent.actor->QuickLeanAmount; }
+
 // A leaning one has to stay posed for the lean to move its eyes, gun and hitboxes (pose.h).
 void Take(Agent& agent) {
     agent.lean.held = true;
+    // An officer the game has leaning goes on from there.
+    if (GameAnimated(agent)) agent.lean.x = std::clamp(StockLean(agent), -kSide, kSide);
     // While free leaning, the stock quick lean leaves the body alone.
     agent.actor->bFreeLeaning = true;
+    agent.actor->bIsLeaning = false;
     agent.actor->QuickLeanAmount = 0;
     pose::Keep(agent.actor, agent.pose, pose::Leaning);
 }
@@ -458,6 +464,8 @@ void Look(Agent& agent, double now, bool fresh) {
     State& state = agent.lean;
     const bool between = state.crouch > 0.01f && !(state.animated && state.crouch >= 1.0f);
     if (state.held && (std::abs(state.x) > 0.5f || std::abs(state.z) > 0.5f || between)) return;  // not straight now
+    // Nor is an officer in a lean of the game's own (the first quarter of one does not show).
+    if (!state.held && GameAnimated(agent) && std::abs(StockLean(agent)) > kSide / 4) return;
     auto* mesh = agent.actor->Mesh;
     if (!game::IsAlive(mesh)) return;
     Upright& upright = state.upright[Kneeling(agent) ? 1 : 0];
