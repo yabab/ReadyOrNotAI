@@ -503,6 +503,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     auto& cv = t.cover;
     many("penetration", "window", cv.window, 0, 60);
     one("penetration", "heard_uncertainty_cm", cv.heardUncertaintyCm, 0, 10000);
+    one("penetration", "follow_uncertainty_cm", cv.followUncertaintyCm, 0, 10000);
     one("penetration", "spray_stress", cv.sprayStress, 0, 1);
     one("penetration", "spray_rounds", cv.sprayRounds, 0, 60);
     one("penetration", "kill_rounds", cv.killRounds, 0, 60);

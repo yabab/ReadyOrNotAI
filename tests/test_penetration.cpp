@@ -218,6 +218,36 @@ TEST(penetration, the_practised_trust_their_ears_when_sure_of_the_place) {
     CHECK(DecideCoverFire(in).kind == CoverFire::None);
 }
 
+TEST(penetration, a_sound_since_they_were_seen_has_to_be_a_near_one) {
+    CoverFireInput in = BehindDrywall();
+    in.lastHeard = in.now;
+    in.uncertaintyRadius = 200;
+    CHECK(CoverFireDue(in));  // still where they were seen
+    in.byEar = true;
+    CHECK(CoverFireDue(in));  // followed by ear in the next room
+    in.uncertaintyRadius = 300;
+    CHECK(!CoverFireDue(in));
+    in.officer = true;
+    CHECK(!CoverFireDue(in));
+}
+
+TEST(penetration, nobody_shoots_through_a_floor_at_a_sound) {
+    for (int s = 0; s < 5; ++s) {
+        CoverFireInput in = BehindDrywall();
+        in.shooter.skill = static_cast<Skill>(s);
+        in.shooter.stress = 1;
+        in.lastHeard = in.now;
+        in.uncertaintyRadius = 50;
+        in.byEar = in.otherFloor = true;
+        CHECK(!CoverFireDue(in));
+        in.lastSeen = -1;
+        CHECK(!CoverFireDue(in));
+        in.lastSeen = in.now - 0.5;
+        in.byEar = false;  // seen up there a moment ago
+        CHECK(CoverFireDue(in));
+    }
+}
+
 TEST(penetration, suppresses_when_a_hit_is_unlikely) {
     harness::DefaultTuningAfter restore;
     Tuning tuning;

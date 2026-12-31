@@ -93,10 +93,12 @@ void Memory::Merge(std::size_t index, const Observation& observation) {
             Distance(observation.location, latest.location) <= current + observation.radius) {
             next.location = latest.location;
             next.radius = current;
+            next.byEar = latest.byEar;
         }
     }
 
     contact.believedLocation = next.location;
+    contact.byEar = next.byEar;
     if (!history.empty() && SameSlot(next.learned, history.back().learned))
         history.back() = next;
     else
@@ -131,7 +133,8 @@ void Memory::Observe(const Stimulus& stimulus) {
         contact.lastHeard = std::max(contact.lastHeard, stimulus.time);
     contact.hostile = contact.hostile || stimulus.hostile || stimulus.sense == Sense::Damage;
 
-    Merge(index, {stimulus.time, stimulus.time, stimulus.location, BaseRadius(stimulus)});
+    Merge(index, {stimulus.time, stimulus.time, stimulus.location, BaseRadius(stimulus),
+                  stimulus.sense == Sense::Hearing});
 
     if (stimulus.sense == Sense::Hearing && IsAlarming(stimulus.noise)) KeepAlarm(stimulus.time);
 }
@@ -189,7 +192,7 @@ void Memory::Receive(const Contact& report, double now) {
     }
     contacts_[index].lastReported = informed;
     contacts_[index].hostile = contacts_[index].hostile || report.hostile;
-    Merge(index, {now, informed, report.believedLocation, report.uncertaintyRadius + m.reportRadius});
+    Merge(index, {now, informed, report.believedLocation, report.uncertaintyRadius + m.reportRadius, report.byEar});
 }
 
 std::optional<Contact> Memory::Recall(ActorId id, double now) const {

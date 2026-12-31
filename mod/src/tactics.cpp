@@ -1075,6 +1075,8 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     input.lastSeen = known.contact.lastSeen;
     input.lastHeard = known.contact.lastHeard;
     input.uncertaintyRadius = known.contact.uncertaintyRadius;
+    input.byEar = known.contact.byEar;
+    input.otherFloor = rooms::OtherFloor(agent.location, known.contact.believedLocation);
     input.lastString = s.lastString;
     input.ammoPenetrationDistance = ammo.distance;
     input.ammoLevel = ammo.level;
@@ -1116,8 +1118,10 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now)) {
         s.lastString = now;
         ++g_tally.cover;
-        Note(agent, "%s through cover, %d rounds (%s)", neoai::CoverFireName(decision.kind), decision.rounds,
-             decision.reason);
+        Note(agent, "%s through cover, %d rounds (%s), at where they %s %.1f s ago, give or take %.0f cm",
+             neoai::CoverFireName(decision.kind), decision.rounds, decision.reason,
+             input.byEar ? "heard them" : "saw them",
+             now - (input.byEar || input.lastSeen < 0 ? input.lastHeard : input.lastSeen), input.uncertaintyRadius);
     }
 }
 

@@ -51,6 +51,10 @@ A suspect with a loaded firearm, a hostile contact, **not** visible now, and:
 * seen within the table's window (all skills); or
 * (Trained+) heard within it, with `uncertaintyRadius <= 150 cm`.
 
+A sound may since have moved the believed place from where they were seen (`Contact::byEar`). Then a
+sighting within the window counts only if the sound was near enough to place them within 225 cm
+(`follow_uncertainty_cm`), about the next room. Nobody fires at a place known by ear on another storey.
+
 The aim point is the believed location (chest height), moved by a seeded offset inside the
 uncertainty disc, one per string. The mod measures the cover from muzzle to that point.
 

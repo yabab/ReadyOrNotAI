@@ -253,6 +253,21 @@ TEST(memory, a_footstep_does_not_blur_a_sighting) {
     CHECK_OP(c->believedLocation.x, ==, kBehind.x);
 }
 
+TEST(memory, a_place_is_known_to_come_from_a_sound) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    CHECK(!m.Recall(kThreat, 10)->byEar);
+    m.Observe(Heard({850, 40, 0}, 10.2));  // agrees: still where they were seen
+    CHECK(!m.Recall(kThreat, 10.2)->byEar);
+    m.Observe(Heard(kBehind, 10.4));  // moved
+    CHECK(m.Recall(kThreat, 10.4)->byEar);
+    Memory friendly;
+    friendly.Receive(*m.Recall(kThreat, 10.4), 11);
+    CHECK(friendly.Recall(kThreat, 11)->byEar);
+    m.Observe(Seen(kBehind, 10.6));
+    CHECK(!m.Recall(kThreat, 10.6)->byEar);
+}
+
 TEST(memory, out_of_order_stimuli_do_not_rewind) {
     Memory m;
     m.Observe(Seen(kAhead, 10));

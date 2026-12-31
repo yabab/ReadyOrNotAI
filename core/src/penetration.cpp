@@ -100,11 +100,15 @@ bool CoverFireDue(const CoverFireInput& input) {
     if (input.visibleNow || input.shooter.roundsInMagazine <= 0) return false;
     if (input.now - input.lastString < c.gapSeconds) return false;
     const float window = c.window[detail::Index(skill)];
-    const bool seen = input.lastSeen >= 0 && input.now - input.lastSeen <= window;
+    // Seen a moment ago is reason enough to shoot at where that was. Once a sound has moved them
+    // from there it has to be a near one: anywhere else it is a floor, a ceiling or a far wall
+    // that gets the rounds.
+    const bool followed = !input.byEar || (!input.otherFloor && input.uncertaintyRadius <= c.followUncertaintyCm);
+    const bool seen = followed && input.lastSeen >= 0 && input.now - input.lastSeen <= window;
     // It takes judgement, and an officer answers for every round.
     if (input.officer) return seen && Practised(skill);
     const bool heard = Practised(skill) && input.lastHeard >= 0 && input.now - input.lastHeard <= window &&
-                       input.uncertaintyRadius <= c.heardUncertaintyCm;
+                       input.uncertaintyRadius <= c.heardUncertaintyCm && !(input.byEar && input.otherFloor);
     if (!seen && !heard) return false;
     // The untrained only do this when they have lost their head.
     return skill != Skill::Untrained || FiringStress(input.shooter) > c.sprayStress;

@@ -457,6 +457,7 @@ struct Contact {
     double lastHeard = -1;
     bool hostile = false;
     double lastReported = -1;           // when the newest thing an ally told us was observed
+    bool byEar = false;                 // believedLocation is where a sound came from, not where they were seen
 };
 
 class Memory {
@@ -499,6 +500,7 @@ private:
         double informed = 0;            // when it was true
         Vec3 location;
         float radius = 0;               // cm, at `learned`
+        bool byEar = false;
     };
     struct Track {
         std::vector<Observation> history;   // oldest first, never empty

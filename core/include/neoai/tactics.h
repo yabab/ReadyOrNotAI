@@ -55,6 +55,8 @@ struct CoverFireInput {
     // The contact, from the shooter's own memory.
     double lastSeen = -1, lastHeard = -1;
     float uncertaintyRadius = 0;    // cm
+    bool byEar = false;             // where they are thought to be is where a sound came from
+    bool otherFloor = false;        // ...which is on another storey than the shooter
     bool visibleNow = false;        // ordinary fire's business
     // The line from the muzzle to the aim point, and what is on it.
     Vec3 muzzle, aim;

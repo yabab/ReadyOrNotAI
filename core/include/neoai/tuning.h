@@ -593,6 +593,7 @@ struct Tuning {
     struct Cover {
         PerSkill window{1, 1.5f, 3, 4, 4};      // s after losing them (untrained: only panicking)
         float heardUncertaintyCm = 150.0f;      // practised: heard, and this sure of where
+        float followUncertaintyCm = 225.0f;     // seen within the window and heard since: this sure
         float sprayStress = 0.6f;               // the untrained fire through walls above this
         float sprayRounds = 8.0f;
         float killRounds = 3.0f;
