@@ -250,6 +250,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
         many("factions", (prefix + "_refusing").c_str(), row.refusing, 0, 1000);
         one("factions", (prefix + "_fakes").c_str(), row.fakes, 0, 100);
         one("factions", (prefix + "_grabs").c_str(), row.grabs, 0, 100);
+        one("factions", (prefix + "_plays_dead").c_str(), row.playsDead, 0, 100);
     };
     auto& fa = t.factions;
     faction("unlisted", fa.unlisted);

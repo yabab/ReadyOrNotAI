@@ -417,10 +417,33 @@ there (C, `stock-ai/hooks.md` 5a):
 
 **So NeoAI starts it, and the game does the rest.** A suspect hit by you or an officer who is still on
 their feet may go down with it. It is drawn once for each, at the first hit that allows it, and done once.
-The chance is the faction's `fakes` x `[resolve] feign`
-(1, 2, 3 on CASUAL, STANDARD, HARD): street thugs, whose `fakes` is 10, 10, 20 and 30%. The drugged half as
-often. Never with whoever shot them within `feign_cm` (7 m, the game's own number), nor while hiding, holding
-somebody hostage, stunned or faking a surrender. The numbers are mine.
+Never with whoever shot them within `feign_cm` (7 m, the game's own number), nor while hiding, holding
+somebody hostage, stunned or faking a surrender.
+
+The first odds, the faction's `fakes` x 1, 2, 3, ran up to 45% and highest for the cartel and the like:
+
+> That's too high. Let's renormalize this entire table between 3% and 10% across the board. Also invert
+> the odds: hardened factions should get the lower end of the spectrum and more amateur factions get the
+> higher odds.
+
+> Also invert the HARD and CASUAL odds, it should happen more often in CASUAL than in HARD.
+
+So each faction has a number of its own (`[factions] .._plays_dead`, for CASUAL), 10 to 5 by the average skill
+of its people, x `[resolve] feign` (1, 0.8, 0.6 on CASUAL, STANDARD, HARD). The drugged do as the rest of theirs.
+
+| Hit and still up, percent who play dead | CASUAL | STANDARD | HARD |
+|---|---|---|---|
+| No faction | 10.0 | 8.0 | 6.0 |
+| Meth addicts, Young adults | 9.5 | 7.6 | 5.7 |
+| Cultists | 9.0 | 7.2 | 5.4 |
+| Eco terrorists, Street thugs | 8.5 | 6.8 | 5.1 |
+| Biker gang | 8.0 | 6.4 | 4.8 |
+| Mobsters, A level NeoAI does not know, Pirates | 7.5 | 6.0 | 4.5 |
+| Cartel | 7.0 | 5.6 | 4.2 |
+| Foreign terrorists | 6.5 | 5.2 | 3.9 |
+| Private security | 6.0 | 4.8 | 3.6 |
+| Military veterans | 5.5 | 4.4 | 3.3 |
+| MLO | 5.0 | 4.0 | 3.0 |
 
 What the game then does (C): they fall, and count as down to its own officers. After 10 s with no police
 looking at them, or 2.5 s after the last one looked away, they get up and fight. Aimed at by you from within

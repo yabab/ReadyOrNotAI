@@ -263,14 +263,14 @@ TEST(resolve, every_way_out_stays_open) {
 TEST(resolve, some_play_dead_when_hit_from_far_enough_off) {
     const auto& r = GetTuning().resolve;
     DrawInput in = Told();
-    in.fakes = 10;
-    // The faction's share, more of them the harder it is.
+    in.playsDead = 10;
+    // The faction's share, fewer of them the harder it is.
     CHECK_NEAR(PlayDeadChance(in, 2000), 0.10f * r.feign[2], 0.001);
-    float last = 0;
+    float last = 1;
     for (const Difficulty level : kLevels) {
         in.difficulty = level;
         const float chance = PlayDeadChance(in, 2000);
-        CHECK(chance > last && chance < 1);
+        CHECK(chance < last && chance > 0);
         last = chance;
         int did = 0;
         for (std::uint64_t i = 0; i < 4000; ++i) did += PlaysDead(in, 2000, MixSeed(i, 3));
@@ -279,13 +279,40 @@ TEST(resolve, some_play_dead_when_hit_from_far_enough_off) {
     // Close by it fools nobody.
     CHECK(PlayDeadChance(in, r.feignCm - 1) == 0);
     CHECK(PlayDeadChance(in, r.feignCm) > 0);
-    // The drugged think of it less, and those who never fake anything not at all.
-    const float sober = PlayDeadChance(in, 2000);
-    in.drugged = true;
-    CHECK(PlayDeadChance(in, 2000) < sober);
-    in.fakes = 0;
+    // It has nothing to do with faking a surrender.
+    in.fakes = 100;
+    CHECK_NEAR(PlayDeadChance(in, 2000), 0.10f * r.feign[2], 0.001);
+    in.playsDead = 0;
     CHECK(PlayDeadChance(in, 2000) == 0);
     for (std::uint64_t i = 0; i < 200; ++i) CHECK(!PlaysDead(in, 2000, i));
+}
+
+TEST(resolve, amateurs_play_dead_more_than_the_hardened_and_all_between_3_and_10_percent) {
+    auto chance = [](Faction faction, Difficulty level, bool drugged = false) {
+        Traits traits;
+        traits.faction = faction;
+        traits.drugged = drugged;
+        DrawInput in = Told();
+        in.difficulty = level;
+        SetCharacter(in, traits);
+        return PlayDeadChance(in, 2000);
+    };
+    float least = 1, most = 0;
+    for (const Difficulty level : kLevels) {
+        for (int i = 0; i < kFactions; ++i) {
+            const float one = chance(static_cast<Faction>(i), level);
+            CHECK(one > 0.0299f && one < 0.1001f);
+            CHECK(chance(static_cast<Faction>(i), level, true) == one);
+            least = std::min(least, one);
+            most = std::max(most, one);
+        }
+        // From the least hardened to the most.
+        const Faction order[] = {Faction::Meth, Faction::Cultists, Faction::Thugs, Faction::Bikers, Faction::Cartel,
+                                 Faction::Terrorists, Faction::Security, Faction::Veterans, Faction::Mlo};
+        for (std::size_t i = 1; i < std::size(order); ++i) CHECK(chance(order[i], level) < chance(order[i - 1], level));
+    }
+    CHECK_NEAR(least, 0.03, 0.0001);
+    CHECK_NEAR(most, 0.10, 0.0001);
 }
 
 TEST(resolve, some_who_get_away_lie_in_wait) {

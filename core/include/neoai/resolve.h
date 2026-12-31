@@ -57,6 +57,7 @@ struct DrawInput {
     std::array<float, 3> refusing{30, 35, 35};  // stalls, backs away, turns on you
     float fakes = 0;             // percent of HARD's refusals that are a fake surrender
     float grabs = 0;             // ...that are a grab for a hostage, when there is one to be had
+    float playsDead = 0;         // percent who play dead when hit, on CASUAL
     bool drugged = false;
 };
 void SetCharacter(DrawInput& input, const Traits& traits);

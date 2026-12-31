@@ -92,6 +92,7 @@ void SetCharacter(DrawInput& input, const Traits& traits) {
     input.refusing = RowOf(traits.faction).refusing;
     input.fakes = RowOf(traits.faction).fakes;
     input.grabs = RowOf(traits.faction).grabs;
+    input.playsDead = RowOf(traits.faction).playsDead;
     input.drugged = traits.drugged;
 }
 
@@ -160,9 +161,7 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
 float PlayDeadChance(const DrawInput& input, float cmOff) {
     const auto& r = GetTuning().resolve;
     if (cmOff < r.feignCm) return 0;
-    float chance = input.fakes / 100.0f * r.feign[Level(input.difficulty)];
-    if (input.drugged) chance *= Clamp01(GetTuning().drugged.backsAway);  // half of them do not think of it
-    return Clamp01(chance);
+    return Clamp01(input.playsDead / 100.0f * r.feign[Level(input.difficulty)]);
 }
 
 bool PlaysDead(const DrawInput& input, float cmOff, std::uint64_t seed) {
