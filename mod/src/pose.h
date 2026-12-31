@@ -1,7 +1,8 @@
 // The game freezes the skeletons of characters that are far off or not being drawn, partly or
 // wholly. What needs the body to move then never happens: a lean, a throw's release (an event
 // in its animation), a gun brought round. A character is kept posed while anything of ours
-// needs it.
+// needs it. The game decides how often on every frame, more than once: that it leaves these be is
+// seen to where it does (natives.cpp, PoseRateDetour).
 #pragma once
 
 #include <cstdint>

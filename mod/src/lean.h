@@ -11,6 +11,8 @@
 // made the same way as a lean: hips down, knees bent, feet where the animation has them.
 #pragma once
 
+#include <string>
+
 #include <neoai/core.h>
 
 #include "sdk.h"
@@ -61,6 +63,8 @@ struct State {
     bool held = false;   // the game's fields are ours, and the mesh is kept posed
     double takenAt = -100, wakeUntil = -100;  // see Wake
     double thereAt = -1;  // since when they have been leaning as far as asked, -1: on the way
+    int stepped = -1;     // which leg is out to the side with it, for the bent (Solve)
+    long long bentOn = -1;  // the frame they were last bent on
 };
 
 // Where the body would be if the character leaned that far, worked out from its own
@@ -101,5 +105,7 @@ Amount Now(const Agent& agent);
 neoai::Lean Current(const Agent& agent);
 bool GameAnimated(const Agent& agent);
 const char* Name(neoai::Lean direction);
+// Since the last time asked: whether the bent stayed bent.
+std::string Report();
 
 }  // namespace mod::lean

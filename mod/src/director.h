@@ -43,6 +43,8 @@ bool OwnsLine(const void* prompt);
 bool OnEvent(Event event, const SDK::UObject* object, void* params);
 // Whether NeoAI has this character's lean in hand, so that the game's own is to leave it alone.
 bool HoldsLean(const SDK::UObject* character);
+// Whether something of NeoAI's needs this character's body posed on every frame (pose.h).
+bool KeepsPosed(const SDK::UObject* character);
 // Whether the game may make this character give up now (resolve.h).
 bool MaySurrender(const SDK::UObject* character);
 // An AI is about to pull the trigger. Returns true to keep its finger off it.

@@ -149,8 +149,8 @@ One adjustment is made a frame, about 25 traces (39 at most), out of `TraceBudge
 
 ## The game's own lean
 
-Read from its code; the sizes are worked out by `scripts/research/lean_model.py`. Neither has been
-watched in game with the fix in.
+Read from its code; the sizes are worked out by `scripts/research/lean_model.py`. The first is gone in
+game (the user's playtest, 2026-12-30). The other fixes have not been confirmed there.
 
 **The player's view shook at a full free lean with the key to the side still held.** Every frame of a
 free lean the game sweeps for the room there is (`GetLeanAmount`, `4E92A10`), from the camera. It gets
@@ -169,6 +169,20 @@ beside the chest, which is out there already: within about a metre of a wall, 4 
 a frame. The game's `Lean` now does nothing for an officer whose lean NeoAI has in hand, which it has
 for as long as they hold a spot. A lean of the game's own that they were in is carried on from, where
 it used to snap upright, and is no longer taken for how they stand upright (`Look`).
+
+**A suspect or civilian further off stood upright again on every other frame.** The game has the engine
+pose bodies less often the smaller they are on screen (`4EC0FB0`, thresholds 0.0035 and 0.0005): every
+frame to about 17 m at 90 degrees of view, every second to about 45 m, then every third; twice that and
+more through a sight. The frames between are worked out from the poses either side
+(`PostAnimEvaluation`, `2E06750`). That starts from the bones as the animation left them, and raises no
+`BlueprintPostEvaluateAnimation`, so there is no bend in it. `pose::Keep` turned this off, from
+NeoAI's own frame, which is not every frame of the game's; but every character's tick (`4EB9140`), or the
+significance manager's (`4DDCAE0`), turns it on again on each frame. Now that function is told to have
+them posed always while NeoAI needs them so, body and face alike. The log's `leaning:` line every 30 s
+counts the frames that were missed: it should say 0.
+
+**The foot that steps out with a bent lean** is the outer one. With both about level that could change
+with the least turn of the gun, 28 cm at once. It now stays until the other is 10 cm further out.
 
 **Any AI** gave a lean up at 45 degrees off the threat or 40 cm/s and took it up again at the same.
 Now they give it up at 65 degrees or 80 cm/s.

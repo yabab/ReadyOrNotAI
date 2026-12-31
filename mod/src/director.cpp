@@ -772,6 +772,8 @@ void Frame() {
         if (!strings.empty()) Log("%s", strings.c_str());
         const std::string placing = placement::Report();
         if (!placing.empty()) Log("%s", placing.c_str());
+        const std::string leaning = lean::Report();
+        if (!leaning.empty()) Log("%s", leaning.c_str());
         const std::string searching = search::Report();
         if (!searching.empty()) Log("%s", searching.c_str());
         const std::string giving = resolve::Report();
@@ -939,6 +941,12 @@ bool HoldsLean(const SDK::UObject* character) {
     if (!Live()) return false;
     const Agent* who = g_roster.Find(character);
     return who && who->ai && who->lean.held;
+}
+
+bool KeepsPosed(const SDK::UObject* character) {
+    if (!Live()) return false;
+    const Agent* who = g_roster.Find(character);
+    return who && who->ai && who->pose.holders != 0;
 }
 
 bool MaySurrender(const SDK::UObject* character) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -17,6 +18,7 @@ namespace {
 
 constexpr float kSide = 40.0f, kUp = 30.0f, kDown = 40.0f;  // the player's free-lean limits
 constexpr double kRadians = 3.14159265358979 / 180.0;
+constexpr double kOtherFoot = 10.0;  // cm the other foot has to be further out before it is that one's step
 
 // ---- Small maths, in the engine's own handedness ------------------------------
 
@@ -101,6 +103,9 @@ struct Rig {
 };
 std::unordered_map<const SDK::UObject*, Rig> g_rigs;  // by skeletal mesh asset
 bool g_said = false;
+struct {
+    int bent, missed, swapped;
+} g_stats{};
 
 Bones* Editable(SDK::USkeletalMeshComponent* mesh) {
     auto* base = reinterpret_cast<std::uint8_t*>(mesh);
@@ -170,8 +175,9 @@ const Rig* RigFor(SDK::USkeletalMeshComponent* mesh, const Bones& bones) {
 
 // How each joint moves in a lean of x, z and a crouch of 0..1, for a skeleton whose joints are
 // at `joint`, standing on a floor with `up` above it and aiming along `aim` (unit vectors).
-// `kneeling` (0..1) is a crouch the joints are already in.
-void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float crouch, float kneeling,
+// `kneeling` (0..1) is a crouch the joints are already in. `stepped` is the leg that was out to the
+// side last time, -1 none, and is left as the one that now is.
+void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float crouch, float kneeling, int& stepped,
            Move (&moves)[kSegments]) {
     const V forward = Unit(aim - up * Dot(aim, up), {0, 1, 0});
     const V right = Unit(Cross(up, forward), {-1, 0, 0});
@@ -204,8 +210,16 @@ void Solve(const V (&joint)[kSegments], V up, V aim, float x, float z, float cro
 
     // The legs follow the hips. As in the player's animation the foot on the side leaned to
     // steps out; otherwise the feet stay where they were.
-    const double leftFoot = Dot(joint[kFootL], right), rightFoot = Dot(joint[kFootR], right);
-    const int leading = side == 0 ? -1 : (leftFoot * side > rightFoot * side ? kThighL : kThighR);
+    // Feet about level go from one to the other as the outer with the least turn of the gun, and
+    // the step with them: the one that is out stays out until the other is well past it.
+    int leading = -1;
+    if (side != 0) {
+        const double left = Dot(joint[kFootL] - joint[kFootR], right) * (side < 0 ? -1 : 1);
+        leading = left > 0 ? kThighL : kThighR;
+        if (aside > 0.1 && stepped >= 0 && std::abs(left) < kOtherFoot) leading = stepped;
+        if (aside > 0.1 && stepped >= 0 && leading != stepped) ++g_stats.swapped;
+    }
+    stepped = leading;
     for (const int thigh : {kThighL, kThighR}) {
         const V hip = joint[thigh], knee = joint[thigh + 1], foot = joint[thigh + 2];
         const V target = thigh == leading ? foot + right * (side * cfg.leanSideStep) : foot;
@@ -279,7 +293,7 @@ V LeanLine(SDK::AReadyOrNotCharacter* character) {
 
 // Bends the freshly evaluated pose in `mesh`.
 void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mesh, float x, float z, float crouch,
-          float kneeling) {
+          float kneeling, int& stepped) {
     if (std::abs(x) < 0.2f && std::abs(z) < 0.2f && crouch < 0.01f) return;
     Bones* bones = Editable(mesh);
     if (!bones) return;
@@ -296,7 +310,8 @@ void Bend(SDK::AReadyOrNotCharacter* character, SDK::USkeletalMeshComponent* mes
         joint[k] = {b.t[0], b.t[1], b.t[2]};
     }
     Move moves[kSegments];
-    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, aimWorld)), x, z, crouch, kneeling, moves);
+    Solve(joint, Unit(Turn(inverse, {0, 0, 1})), Unit(Turn(inverse, aimWorld)), x, z, crouch, kneeling, stepped,
+          moves);
 
     for (int i = 0; i < bones->num; ++i) {
         const int k = rig->segment[i];
@@ -386,6 +401,8 @@ float StockLean(const Agent& agent) { return agent.actor->FreeLeanX + agent.acto
 // A leaning one has to stay posed for the lean to move its eyes, gun and hitboxes (pose.h).
 void Take(Agent& agent) {
     agent.lean.held = true;
+    agent.lean.stepped = -1;
+    agent.lean.bentOn = -1;
     // An officer the game has leaning goes on from there.
     if (GameAnimated(agent)) agent.lean.x = std::clamp(StockLean(agent), -kSide, kSide);
     // While free leaning, the stock quick lean leaves the body alone.
@@ -532,7 +549,8 @@ bool Leaned(const Agent& agent, const Amount& amount, Points& out) {
     V joint[kSegments];
     for (int k = 0; k < kSegments; ++k) joint[k] = {upright.joint[k].x, upright.joint[k].y, upright.joint[k].z};
     Move moves[kSegments];
-    Solve(joint, {0, 0, 1}, {1, 0, 0}, amount.x, amount.z, crouch, crouched ? 1.0f : 0.0f, moves);
+    int stepped = -1;
+    Solve(joint, {0, 0, 1}, {1, 0, 0}, amount.x, amount.z, crouch, crouched ? 1.0f : 0.0f, stepped, moves);
     const auto move = [&](neoai::Vec3& p, int k) {
         const V q = moves[k]({p.x, p.y, p.z});
         p = {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z)};
@@ -551,6 +569,7 @@ bool Leaned(const Agent& agent, const Amount& amount, Points& out) {
 
 void Reset() {
     g_rigs.clear();
+    g_stats = {};
     crouch::Reset();
 }
 
@@ -651,10 +670,24 @@ void OnPose(const SDK::UObject* animInstance, Roster& roster, double now) {
     auto* mesh = agent->actor->Mesh;
     if (mesh != component || mesh->AnimScriptInstance != animInstance) return;
     Update(*agent, now);
-    const State& s = agent->lean;
+    State& s = agent->lean;
     if (!s.held || GameAnimated(*agent)) return;
+    // A frame between two of these was drawn without the bend. (A long gap is a pause.)
+    const long long frame = SDK::UKismetSystemLibrary::GetFrameCount(), gap = frame - s.bentOn;
+    if (s.bentOn >= 0 && gap > 1 && gap <= 12) g_stats.missed += static_cast<int>(gap) - 1;
+    s.bentOn = Now(*agent) != Amount{} || s.crouch > 0 ? frame : -1;
+    if (s.bentOn >= 0) ++g_stats.bent;
     if (s.pistol) Square(mesh, s.crouch);
-    Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f);
+    Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f, s.stepped);
+}
+
+std::string Report() {
+    if (!g_stats.bent) return {};
+    char text[128];
+    std::snprintf(text, sizeof text, "leaning: bodies bent on %d frames, left upright on %d between; %d changes of foot",
+                  g_stats.bent, g_stats.missed, g_stats.swapped);
+    g_stats = {};
+    return text;
 }
 
 Amount Now(const Agent& agent) { return {agent.lean.x, agent.lean.z}; }

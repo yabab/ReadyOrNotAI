@@ -3,7 +3,9 @@ Usage: python -I lean_model.py     Exits 1 if the fixes do not come out as they 
 
 The player: the camera's easing (4B40800) runs once for every sweep for room and once for the frame's
 view; the first-person animation copies it in between, which is what is drawn. An officer: the stock
-tick cuts the lean to the room beside the chest on every second frame."""
+tick cuts the lean to the room beside the chest on every second frame. A suspect: bent only on the
+frames the engine evaluates the animation, which further off is not every one."""
+import math
 import random
 import sys
 
@@ -43,6 +45,38 @@ def officer(wall, stock, fps=60, seconds=5):
     return sum(abs(p - q) for p, q in zip(out, out[1:])) / (len(out) - 1)
 
 
+
+THRESHOLDS = (0.0035, 0.0005)  # set by 4EC0FB0: how large on screen for a pose every frame, every second
+
+
+def rate(metres, fov=90, radius=120):
+    """Every how many frames the engine evaluates a body that far off (2DE6FE0), 16:9."""
+    size = (0.5 * 16 / 9 / math.tan(math.radians(fov / 2)) * radius / (metres * 100)) ** 2
+    return next((i + 1 for i, least in enumerate(THRESHOLDS) if size > least), len(THRESHOLDS) + 1)
+
+
+def suspect(metres, fixed, fps, seconds=20):
+    """NeoAI holding a suspect in a full lean: the share of frames they are drawn upright on."""
+    random.seed(4)
+    throttled, last, upright, frames = False, -1.0, 0, int(fps * seconds)
+    for f in range(frames):
+        clock = int(f / fps / 0.015625) * 0.015625  # GetTickCount64
+        ours = clock - last >= 0.016                # NeoAI's own frame, which has the throttle off
+        early = random.random() < 0.5               # ...before the character's tick or after it
+        if ours and early:
+            throttled = False
+        throttled = not fixed                       # the character's tick: 4EC0FB0
+        if ours and not early:
+            throttled = False
+        if ours:
+            last = clock
+        if throttled and f % rate(metres):
+            upright += 1                            # worked out between two poses: no bend
+        else:
+            throttled = False                       # evaluated: bent, and the throttle off again
+    return upright / frames
+
+
 def main():
     ok = True
     for fps in (35, 60, 100):
@@ -54,6 +88,11 @@ def main():
         was, now = officer(wall, True), officer(wall, False)
         print(f"officer {wall:3} cm from a wall: chest moves {was:.1f} cm a frame, left alone {now:.1f}")
         ok &= now < 0.01 and was > now
+    for metres in (10, 25, 60):
+        for fps in (60, 100):
+            was, now = suspect(metres, False, fps), suspect(metres, True, fps)
+            print(f"suspect {metres:3} m off, {fps:3} fps: posed every {rate(metres)}, drawn upright on {was:.0%} of frames, fixed {now:.0%}")
+            ok &= now == 0 and (was > 0.1 if rate(metres) > 1 else was == 0)
     print("as expected" if ok else "NOT as expected")
     return 0 if ok else 1
 

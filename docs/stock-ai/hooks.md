@@ -182,11 +182,16 @@ anim class to the player TP blueprint, or rotate spine bones yourself).
   controller). NeoAI detours it: it does nothing for an officer whose lean NeoAI has in hand.
 - `GetLeanAmount` (`4E92A10`: character, direction, lean, most) sweeps a capsule for the room there is, from
   `spine_3`, or for the player from the camera, whose easing that moves on by a frame ([leaning.md](../leaning.md)).
+- `4EC0FB0` (character, always) settles how often a body is posed: update rate optimisation on or off for
+  `Mesh` and `FaceMesh`, thresholds 0.0035 / 0.0005 of the screen, `VisibilityBasedAnimTickOption`. Called for
+  everyone on every frame, from `AReadyOrNotCharacter`'s tick `4EB9140` or the significance manager
+  (`4DDCAE0`). NeoAI detours it: `always` for whoever it keeps posed ([leaning.md](../leaning.md)).
 - The muzzle follows the animated mesh and the AI shot starts at the muzzle component, so lean moves the shot.
 
 ```
 4E9DC80  40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00                    Lean
 4E92A10  48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 0A 00 00   GetLeanAmount
+4EC0FB0  40 56 57 48 83 EC 28 48 8B B1 ?? ?? ?? ?? 48 8B F9 84 D2 74 31 80 A6 ?? ?? ?? ?? FD   how often a body is posed
 4E9E000  4C 8B DC 53 48 81 EC C0 00 00 00 80 B9 ?? ?? ?? ?? 00              LeanRight
 4E9E1D0  48 8B C4 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00 48 8B D9 0F 29 70 E8   LeanUp
 4B2CCA0  40 55 56 48 8D AC 24 ?? ?? ?? ?? 48 81 EC 98 0E 00 00              ASWATCharacter tick

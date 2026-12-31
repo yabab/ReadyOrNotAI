@@ -797,6 +797,37 @@ float __fastcall LeanRoomDetour(SDK::AReadyOrNotCharacter* character, const SDK:
     return room;
 }
 
+// How often a character's body is posed. The game settles it for everyone on every frame, from the
+// character's tick or the significance manager's: further off than about 17 m, every second frame or
+// third, with the ones between worked out from the poses either side. Those are made from the bones as
+// the animation left them, without the bend of a lean and without the event it is made in: a suspect
+// leaning over there stood upright again on every other frame. pose::Keep had it off, but the game's
+// next tick put it back. Asked for `always`, the game's own function has them posed on every frame,
+// the face's mesh with the body's.
+constexpr std::uintptr_t kPoseRateRva = 0x4EC0FB0;
+constexpr const char* kPoseRateBytes =
+    "40 56 57 48 83 EC 28 48 8B B1 ?? ?? ?? ?? 48 8B F9 84 D2 74 31 80 A6 ?? ?? ?? ?? FD";
+
+using PoseRateFn = void(__fastcall*)(SDK::AReadyOrNotCharacter* character, bool always);
+PoseRateFn g_poseRate = nullptr;
+
+struct Posing {
+    const SDK::UObject* character;
+    bool ours;
+};
+
+bool KeepingPosed(void* context) {
+    auto* posing = static_cast<Posing*>(context);
+    posing->ours = director::KeepsPosed(posing->character);
+    return true;
+}
+
+void __fastcall PoseRateDetour(SDK::AReadyOrNotCharacter* character, bool always) {
+    Posing posing{character, false};
+    if (character && !always) Guard(&KeepingPosed, &posing);
+    g_poseRate(character, always || posing.ours);
+}
+
 // Officers' reloads (OfficerAmmo). To put in a magazine, a shotgun shell or a pepperball hopper
 // the game first asks whether the owner is police and, if so, fills the gun and takes nothing
 // from what they carry. Answering no to that one question sends them the way everyone else goes.
@@ -1053,6 +1084,8 @@ void InstallNativeHooks() {
     Hook(kLeanRva, kLeanBytes, reinterpret_cast<void*>(&LeanDetour), reinterpret_cast<void**>(&g_lean), "Lean");
     Hook(kLeanRoomRva, kLeanRoomBytes, reinterpret_cast<void*>(&LeanRoomDetour),
          reinterpret_cast<void**>(&g_leanRoom), "the room there is to lean");
+    Hook(kPoseRateRva, kPoseRateBytes, reinterpret_cast<void*>(&PoseRateDetour),
+         reinterpret_cast<void**>(&g_poseRate), "how often a body is posed");
 
     parity::Install();
     resolve::InstallHooks();
