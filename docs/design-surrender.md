@@ -367,6 +367,13 @@ on them, x 0.7 for each officer after the first, x 0.7 within 3 m, x 0.5 just hi
 than lethal. Never less than x 0.15 is left, so a surrounded and beanbagged one can still run. With
 nowhere to go they neither back away nor run.
 
+Found in game: your yell sets the game's own hesitation (`AIAction_HesitateStationary`) off before
+they have made up their mind, and it holds their speed at nothing until it ends (it puts a reason in
+`ReasonsToStandStill`). One who then bolted stood on the spot. So a refusal ends it first, for
+suspects as well, and it may not start again on a suspect who is backing away. And the game's
+`FindPositionAwayFromSwat` looks at the place alone: one told to back away walked at the officer to
+get to it. A place is only taken if the way there comes no more than 40 cm nearer to them.
+
 While they take in what they are told, 70% put their hands half up. It says that they have heard you,
 not what they will do.
 

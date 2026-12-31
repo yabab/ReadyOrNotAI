@@ -48,6 +48,10 @@ bool TakingHostage(const Agent& agent);
 // Still on the way: calls it off.
 void DropHostage(const Agent& agent);
 
+// The game's hands-half-up hesitation, if it has hold of them, is told to let go. For as long as
+// it lasts it keeps their speed at nothing (or a walk), whatever else they are told to do.
+bool EndHesitation(const Agent& agent);
+
 // Still the agent's current activity or waiting in its queue.
 bool Ours(const Agent& agent, const Given& given);
 // Gone, or finished.

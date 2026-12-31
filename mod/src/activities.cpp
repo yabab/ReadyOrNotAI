@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <map>
+#include <string>
+
+#include <neoai/names.h>
 
 #include "agents.h"
 #include "game.h"
@@ -134,6 +137,29 @@ void DropHostage(const Agent& agent) {
     SDK::ACyberneticController* controller = ControllerOf(agent);
     controller->FinishActivity(controller->CurrentActivity, false, true);
     controller->StopMovement();
+}
+
+bool EndHesitation(const Agent& agent) {
+    SDK::ACyberneticController* controller = ControllerOf(agent);
+    if (!controller) return false;
+    // Each gives its reason while it runs, and takes it back when it ends.
+    if (!game::IsA(agent.actor, SDK::ACyberneticCharacter::StaticClass())) return false;
+    const auto* body = static_cast<const SDK::ACyberneticCharacter*>(agent.actor);
+    const bool stands = body->ReasonsToStandStill.Num() > 0;
+    const bool walks = body->ReasonsToWalk.Num() > 0;
+    bool ended = false;
+    for (int i = 0; (stands || walks) && i < std::min(controller->CustomActions.Num(), 64); ++i) {
+        SDK::UAIAction* action = controller->CustomActions[i];
+        if (!game::IsAlive(action)) continue;
+        const std::string name = game::ClassName(action);
+        if (!(stands && neoai::names::Has(name, "HesitateStationary")) &&
+            !(walks && neoai::names::Has(name, "HesitateMove"))) {
+            continue;
+        }
+        action->AbortAction();
+        ended = true;
+    }
+    return ended;
 }
 
 void Mend(const Agent& agent) {

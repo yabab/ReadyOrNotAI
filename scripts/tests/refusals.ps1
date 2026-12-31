@@ -122,7 +122,9 @@ function Test-Suspects {
     # ---- a hostage
     $all = @(Get-Characters | Where-Object { $_.down -eq '0' })
     $civilians = @($all | Where-Object { $_.role -eq 'civilian' } | ForEach-Object { [int]$_.id })
-    $armed = @($all | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' } | ForEach-Object { [int]$_.id })
+    # Those with a sidearm out first: it takes one, or a blade, to hold anybody.
+    $armed = @($all | Where-Object { $_.role -eq 'suspect' -and $_.armed -eq '1' } |
+        Sort-Object { $_.weapon -notlike 'Secondary_*' } | ForEach-Object { [int]$_.id })
     [void](Stage "park keep=$(($civilians + $armed) -join ',')")
     [void](Stage 'navsample count=600 radius=7000' 120)
     $took = 0; $went = 0
@@ -132,7 +134,7 @@ function Test-Suspects {
         # The suspect 4 m from the civilian, you with a view of the suspect from further off.
         if (-not (Stage "place shooter=$who target=$civilian dist=400 covermin=0.95 seed=$(++$script:seed)" 60).Ok) { continue }
         [void](Stage 'release')
-        if (-not (Stage "place shooter=player target=$who dist=900 covermin=0.8 seed=$(++$script:seed)" 60).Ok) { continue }
+        if (-not (Stage "place shooter=player target=$who dist=900 tol=0.3 covermin=0.8 stay=1 seed=$(++$script:seed)" 60).Ok) { continue }
         [void](Stage 'release')
         [void](Stage "face who=player at=$who")
         Start-Sleep -Milliseconds 400

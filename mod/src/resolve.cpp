@@ -462,6 +462,8 @@ Defiance Begin(SDK::UWorld* world, const Roster& roster, Agent& agent, const Hel
     s.until = now + stand.seconds;
     s.health = agent.health;
     s.covering = s.reaching = s.lurks = false;
+    // The game's hesitation would keep one who has somewhere to be standing where they are.
+    if (s.what != Defiance::Stall) activities::EndHesitation(agent);
     ++s.refused;
     ++s.stood;
     // On their way to a hostage already, they go on.
@@ -881,7 +883,7 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double n
     switch (kind) {
         case Kind::Surrender: return false;
         case Kind::Hesitate:
-            return !agent.stand.shamming && !(standing && (agent.stand.what == Defiance::Fight || agent.stand.what == Defiance::Grab));
+            return !agent.stand.shamming && (!standing || agent.stand.what == Defiance::Stall);
         // A piece of their mind, from one who has nothing better to do about it.
         case Kind::Argue: return !agent.stand.shamming && (!standing || agent.stand.what == Defiance::Stall);
         default: return true;

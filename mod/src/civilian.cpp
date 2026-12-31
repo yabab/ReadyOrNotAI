@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <neoai/tactics.h>
 #include <neoai/tuning.h>
 
 #include "agents.h"
@@ -59,6 +60,8 @@ constexpr int kKicks = 3;                 // tries before giving it up
 constexpr double kExitAgain = 10.0;       // before looking for a way out again
 constexpr double kSpeakAgain = 4.0;       // s between what one who hesitates says, as the game has it
 constexpr double kStepAgain = 0.6;        // ...and between steps back asked for
+constexpr int kAwayTries = 4;            // places the game is asked for before there is none
+constexpr float kNearerBy = 40.0f;        // cm: how much nearer to the officer the way there may bring them
 constexpr float kBackRadius = 800.0f;     // cm: how far off to look for somewhere to back away to
 constexpr float kDazed = 0.3f;            // this much flash, gas or taser, and they are at nothing else
 
@@ -691,16 +694,34 @@ void Say(Agent& agent, const wchar_t* line, double now) {
 }
 
 // Somewhere away from the officers, as the game finds it for one who hesitates.
+// The game's own pick, but not one whose way there leads towards the officer: it looks at the place
+// alone, and somebody told to back away came at you.
 bool FindAway(const Agent& agent, Vec3& spot) {
     auto* cybernetic = Cybernetic(agent);
     if (!cybernetic) return false;
-    SDK::FVector out{};
-    if (!SDK::UBpGameplayHelperLib::FindPositionAwayFromSwat(cybernetic, agent.actor->K2_GetActorLocation(), &out,
-                                                             kBackRadius, nullptr, false)) {
-        return false;
+    const Vec3 officer = agent.civ.police;
+    const Vec3 start{agent.location.x, agent.location.y, agent.location.z - Half(agent)};
+    const float gap = Flat(start, officer);
+    for (int i = 0; i < kAwayTries; ++i) {
+        SDK::FVector out{};
+        if (!SDK::UBpGameplayHelperLib::FindPositionAwayFromSwat(cybernetic, agent.actor->K2_GetActorLocation(), &out,
+                                                                 kBackRadius, nullptr, false)) {
+            return false;
+        }
+        spot = game::ToCore(out);
+        if (Flat(spot, agent.location) <= kArrived) continue;
+        SDK::UNavigationPath* path = SDK::UNavigationSystemV1::FindPathToLocationSynchronously(
+            game::World(), game::ToGame(start), out, agent.actor, {});
+        if (!game::IsAlive(path) || path->IsPartial() || path->PathPoints.Num() < 2 || path->PathPoints.Num() > 64) continue;
+        bool nearer = false;
+        for (int p = 1; p < path->PathPoints.Num() && !nearer; ++p) {
+            Vec3 a = game::ToCore(path->PathPoints[p - 1]), b = game::ToCore(path->PathPoints[p]);
+            a.z = b.z = officer.z;
+            nearer = neoai::DistanceToLine(a, b, 0, officer) < gap - kNearerBy;
+        }
+        if (!nearer) return true;
     }
-    spot = game::ToCore(out);
-    return Flat(spot, agent.location) > kArrived;
+    return false;
 }
 
 // Eyes on the officer, feet the other way.
@@ -723,6 +744,8 @@ void BeginRefusal(Agent& agent, neoai::Refusal what, bool told, double now) {
     State& s = agent.civ;
     Answer& a = s.answer;
     EndRefusal(agent);
+    // Your yell may have set the game's own hesitation off already, and that would pin them there.
+    activities::EndHesitation(agent);
     Vec3 away;
     if (what == neoai::Refusal::BackAway && !FindAway(agent, away)) what = neoai::Refusal::Hesitate;
     a.refusal = what;
