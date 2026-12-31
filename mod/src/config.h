@@ -80,7 +80,6 @@ struct Config {
     bool playerLeanFix = true;  // no shaking at the end of a free lean, and no casing cuts one short
     // Suspect tactics (docs/design-tactics.md); all three need Senses.
     bool coverFire = true;        // fire through cover at where they sensed someone
-    bool aimlessFire = false;     // active shooters fire at random round them, knowing of nobody (stock)
     bool tactics = true;          // push, hold, give ground, take doors, stay together
     bool throwables = true;       // grenades and launchers a suspect carries, used by choice
     // Wounds (docs/design.md, "Wounds"): these change your own rounds too.
@@ -101,6 +100,10 @@ struct Config {
     bool kickActivity = true;      // the game's kick-door activity; false: just open
     bool launchers = true;         // fire a launcher a suspect carries
     bool roomMoves = true;         // plan by rooms and doors; false: straight at the spot
+
+    // [RandomFire]: the levels where suspects who know of nobody fire at random round them (aimless.h).
+    std::vector<std::string> randomFireLevels{"Elephant", "No Good Deed", "Neon Tomb",
+                                              "Relapse",  "No Reservations", "Mirage at Sea"};
 
     // [Officers] (docs/design.md, "SWAT officers").
     bool fallInSecures = false;    // falling in, they restrain and collect as in the game

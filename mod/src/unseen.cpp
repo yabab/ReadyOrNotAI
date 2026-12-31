@@ -7,6 +7,7 @@
 #include <neoai/names.h>
 #include <neoai/tactics.h>
 
+#include "aimless.h"
 #include "config.h"
 #include "game.h"
 #include "log.h"
@@ -72,6 +73,13 @@ Scripted ScriptedOf(const SDK::UBaseCombatActivity* combat) {
 // Whose doing the game's scripted fire is, by what it is aimed at.
 std::string Whose(const Agent& shooter, const SDK::ACyberneticController* brain, const Scripted& fire, double now) {
     char text[200];
+    switch (aimless::At(shooter, now)) {
+        case neoai::aimless::Source::Added:
+            return "RANDOM FIRE, added by NeoAI: at nobody, and nothing set it off";
+        case neoai::aimless::Source::Game:
+            return "RANDOM FIRE, the game's own (\"Fire Randomly\"): at nobody, and nothing set it off";
+        case neoai::aimless::Source::Nobody: break;
+    }
     const auto* door = brain->LastHeardDoorKick;
     if (game::IsAlive(door) && game::Distance(game::ToCore(door->GetDoorMidLocation()), fire.at) < 1) {
         std::snprintf(text, sizeof text, "the game's \"Fire At Kicked Door\": heard that door kicked %.1f s ago, "
@@ -84,9 +92,8 @@ std::string Whose(const Agent& shooter, const SDK::ACyberneticController* brain,
         game::Distance(game::ToCore(targeting->LastKnownTargetPositionInLOS), fire.at) < 1) {
         return "the game's \"Suppressing Fire\": where their enemy was last in the open";
     }
-    std::snprintf(text, sizeof text, "the game's own scripted fire%s (penalty %.0f, %s ammunition)",
-                  fire.endless && fire.penalty == 5 ? ", \"Fire Randomly\" by the look of it" : "", fire.penalty,
-                  fire.endless ? "endless" : "real");
+    std::snprintf(text, sizeof text, "the game's own scripted fire, not its random fire (penalty %.0f, %s ammunition)",
+                  fire.penalty, fire.endless ? "endless" : "real");
     return text;
 }
 
@@ -172,7 +179,7 @@ void Fired(SDK::UWorld* world, Roster& roster, Agent& shooter, const Vec3& out, 
         };
         if (const Agent* other = roster.Find(target); other && inView(*other)) return;
         // The game puts a hostage to death by this same scripted fire, at their head.
-        if (fire.on) {
+        if (fire.on && aimless::At(shooter, now) == neoai::aimless::Source::Nobody) {
             for (const Agent* other : roster.All()) {
                 if (other != &shooter && game::Distance(other->location, fire.at) < kAtSomebody && inView(*other)) return;
             }

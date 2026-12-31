@@ -660,6 +660,23 @@ struct Tuning {
         float doubtMost = 2.5f;
     } hunt;
 
+    // Suspects who fire at random round them on the levels that have it (neoai/aimless.h), under
+    // [random_fire].
+    struct RandomFire {
+        PerSkill chance{0.6f, 0.55f, 0.5f, 0.4f, 0.3f};  // that a suspect is one who does it
+        float burstLeast = 1.0f;        // s one burst lasts, bringing the gun round included
+        float burstMost = 2.0f;
+        float pauseLeast = 15.0f;       // s between their bursts as a rule, drawn once for each
+        float pauseMost = 60.0f;
+        float pauseSpread = 0.5f;       // each pause is up to this share shorter or longer
+        float calmSeconds = 3.0f;       // nothing against it for this long before they begin
+        float reachLeastCm = 250.0f;    // the point they fire at is this far off
+        float reachMostCm = 500.0f;
+        float roomCm = 150.0f;          // clear before the gun, or another way is drawn
+        float spareCm = 150.0f;         // friends and civilians they know of are this far beside
+        float spareDegrees = 25.0f;     // ...the line, and this far round from it
+    } randomFire;
+
     // What civilians do (neoai/civilian.h), under [civilians]. Weights in the order
     // complier, freezer, hider, runner, defiant.
     struct Civilians {

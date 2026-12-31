@@ -13,6 +13,7 @@
 
 #include "activities.h"
 #include "agents.h"
+#include "aimless.h"
 #include "ambush.h"
 #include "ammotypes.h"
 #include "civilian.h"
@@ -104,7 +105,6 @@ double g_nextSurvey = 0, g_nextSummary = 0;
 ULONGLONG g_nextPoll = 0;
 size_t g_announced = 0;
 int g_shotsAllowed = 0, g_shotsHeld = 0;
-std::set<neoai::ActorId> g_aimless;  // kept from firing at nothing, this level
 
 void Keys() {
     static bool overlayDown = false, masterDown = false;
@@ -178,6 +178,7 @@ void EnterWorld(const SDK::UWorld* world) {
     hiding::Reset();
     routes::Reset();
     music::Reset();
+    aimless::Reset();
     ambush::Reset();
     senses::Reset();
     walls::Reset();
@@ -194,7 +195,6 @@ void EnterWorld(const SDK::UWorld* world) {
     g_acting = false;
     g_breaches = g_screams = g_noises = 0;
     g_judged = {};
-    g_aimless.clear();
     g_lastThink = -1;
     g_nextSurvey = g_nextSummary = 0;
     g_announced = 0;
@@ -677,6 +677,13 @@ bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FNa
     } else if (maker == self) {
         return true;
     }
+    // Where NeoAI has suspects fire at random, their own know them for it: nobody on that side is put
+    // on their guard by it, or comes to see. Everybody else hears gunfire.
+    if (maker && SameSide(*self, *maker) &&
+        (neoai::names::Is(name, "Gunshot") || neoai::names::Is(name, "SuppressedGunshot")) &&
+        aimless::At(*maker, game::Time(world)) == neoai::aimless::Source::Added) {
+        return false;
+    }
     const neoai::SoundKind kind = KindOf(name, maker);
     neoai::Vec3 at = game::ToCore(made);
     const walls::Line line = LineOf(world, name, kind, at, source, maker);
@@ -977,6 +984,7 @@ void Frame() {
     parts::Run(parts::Part::Vips, "who is a VIP", [&] { vip::Frame(world, g_roster, now, g_change); });
     parts::Run(parts::Part::Vips, "the hunt for a VIP", [&] { hunt::Update(world, g_roster, now, g_change); });
     parts::Run(parts::Part::Vips, "the mission after a VIP", [&] { mission::Frame(world, g_change); });
+    aimless::Update(world, g_roster, now, g_change && !testing);  // after whatever else has a use for them
     placement::Update(world, g_roster, now, g_change && !testing);
     movement::Update(world, g_roster, now, g_change);  // after whatever else moves them
     for (Agent* agent : g_roster.All()) {
@@ -1029,6 +1037,8 @@ void Frame() {
         if (!hearing.empty()) Log("%s", hearing.c_str());
         const std::string between = walls::Report();
         if (!between.empty()) Log("%s", between.c_str());
+        const std::string aimless = aimless::Report(g_roster);
+        if (!aimless.empty()) Log("%s", aimless.c_str());
         const std::string playing = music::Report(g_roster);
         if (!playing.empty()) Log("%s", playing.c_str());
         if (g_noises || g_breaches || g_screams) {
@@ -1175,22 +1185,15 @@ bool StandsAgainst(const SDK::UObject* controller, const SDK::FAIActionData& act
 }
 
 // "Fire Randomly" of the game's active shooters: until they are on their guard, a burst at a
-// random point within 5 m of them every few seconds, which is a wall or the floor. To whoever is
-// outside it looks as if they shot at the footsteps (docs/stock-ai/tactics.md).
+// random point within 5 m of them every few seconds, which is a wall or the floor. Only where the
+// level has it (aimless.h).
 bool Aimless(const SDK::UObject* controller, const SDK::FAIActionData& action) {
-    if (!g_change || Cfg().aimlessFire || !controller || action.ActionType != SDK::EAIAction::Custom) return false;
-    const SDK::UClass* type = action.CustomActionClass;
-    if (!type || !neoai::names::Has(game::Name(type), "FireRandomly")) return false;
+    if (!g_change || !controller || !aimless::IsRandomFire(action)) return false;
     SDK::UWorld* world = Live();
     if (!world) return false;
     SDK::ACyberneticController* brain = nullptr;
     const Agent* self = ByBrain(controller, nullptr, &brain);
-    if (!self) return false;
-    if (g_aimless.insert(self->id).second) {
-        Log("aimless: %s (%s) would fire at random round them, knowing of nobody: kept from it",
-            game::Name(self->actor).c_str(), self->archetype.c_str());
-    }
-    return true;
+    return self && !aimless::Allows(world, *self, game::Time(world));
 }
 
 // The game's actions that fire at a place, not at somebody: whether this one may now.
@@ -1333,7 +1336,8 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             fire::OnShot(g_roster, weapon, params, now);
             wounds::Fired(weapon, now);  // ahead of the damage, which comes inside this call
             shotlog::Fired(weapon, params, now);
-            if (owner) {
+            // Random fire is no fight: nobody sets up for one over it.
+            if (owner && (!g_change || aimless::At(*owner, now) == neoai::aimless::Source::Nobody)) {
                 ambush::Heard(world, g_roster,
                               weapon->bSupressed ? neoai::Commotion::Suppressed : neoai::Commotion::Gunshot,
                               owner->location, owner, now);

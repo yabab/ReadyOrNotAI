@@ -176,9 +176,19 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   just seen and were allowed to shoot, with nobody near the line. A sound draws it only from right behind
   a wall, and a kicked door only if it is a door of their own room. The log's `through cover` line
   counts the strings, the rounds, and why any never fired.
-* **Firing at nothing** (`AimlessFire`). One kind of suspect, the game's active shooter (Throttle, 4U Gas,
-  Hospital, Campus, Fast Food, Pier), used to fire at the walls and floor round them before
-  they knew of anybody. Now they do not. The log gets an `aimless:` line for each one kept from it.
+* **Random fire** (`[RandomFire] Levels`; not seen in the game yet). Suspects who know of nobody fire a burst of a
+  second or two at the walls and floor round them, now and then. On Elephant (Campus) and No Good Deed (Pier) it is the
+  game's own; on Neon Tomb (Club), Relapse (Hospital) and No Reservations (Lantern) NeoAI adds it for some of them; on
+  Mirage at Sea (Boat) too, but only once the Sheik has ordered the civilians killed. On every other level there
+  is none, Overdrive (Throttle) among them, where the game has it. Wait outside for a few minutes and listen; let
+  one see or hear you, and it has to stop at once. On Mirage at Sea nothing may be fired at random before
+  the order, which comes after two minutes at the soonest while all is quiet, and never if the Sheik is arrested
+  first. With `Log=1`:
+  `random fire on <level>` says what the level has; `is one who does it` and `is not one who does it` who was drawn;
+  `the Sheik has ordered the civilians killed` when that was seen; `fired 7 rounds in 1.4 s at a point 380 cm off, over`
+  each burst, or `stopped at once:` and why; `the game would have ... fire at random` what was let or kept from
+  it; `out of view: ... RANDOM FIRE` its first round. Every 30 s a `random fire:` line counts them and says what keeps
+  the others from it.
 * **A suspect who comes at you or an officer with a gun up** is a threat to the officers who see
   it, whether or not they have fired or the gun is on anyone yet. Not one who walks past, backs
   off, or has the gun down. To try: stand where a suspect must come round to you, officers beside

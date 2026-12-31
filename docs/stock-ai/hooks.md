@@ -139,7 +139,10 @@ is skipped by this scheduler.
 
 Controller fields: `+0x9A0` combat activity, `+0x623` awareness state, `+0x3D8` decision interval (the scheduler
 overwrites it every visit: 0.05 alert, 0.1 suspicious, 0.2 unalert) and `+0x3DC` accumulator,
-`+0x928`/`+0x930`/`+0x920` current unalert/suspicious/alert action, `+0x938` combat move, `+0x940` continuous.
+`+0x920` the action it is at, whatever its state of alertness: `4B467F0` puts the next one there. `+0x928` and
+`+0x930` keep the first one begun while unalert and while suspicious, not the later ones, for ending it when that
+state is left; so neither says what somebody is doing. C (`scripts/research/random_fire.py` checks the first).
+`+0x938` combat move, `+0x940` continuous. `aimless.cpp` reads `+0x920` to tell the game's "Fire Randomly".
 
 To veto or replace a choice, detour `4CFB010` (one call per committed action) or `4A9EA50` (per candidate:
 don't call the original to remove it). To take over completely, detour `4B812C0`.

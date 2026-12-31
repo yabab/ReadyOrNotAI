@@ -116,12 +116,10 @@ is between, which rule it was, what set it off and how long ago. What there is o
 | the game's "Fire At Kicked Door" | a kick it heard, then any aggressive noise within 15 m | a door in view, however long ago | heard as placed, 4 s |
 | the game's "Suppressing Fire" | an enemy lately seen | the place they were in the open, in view or not | in view |
 | the game's trigger at whom it tracks | an enemy in view up to 0.5 s ago | held by `FireDiscipline` when nothing of them shows | unchanged |
+| random fire, the game's or NeoAI's | nothing at all | - | by level (14); named in the log for what it is |
 | Gerard's scripted fire out of the house (Ridgeline); a hostage put to death | the level's script; the game's action | - | unchanged |
 
-Stock "Fire Randomly" is no answer to anything: the game's active shooters
-fire at a random point within 5 m of them every few seconds while they know of nobody, which puts
-rounds into the floor and walls and wakes the whole house. `director::ActionWanted` refuses it
-(`[Features] AimlessFire=0`; 1 gives it back). They shoot at people as before.
+Random fire is no answer to anything, and has a section of its own (14).
 
 ### When it is weighed
 Every half second while the contact is fresh, wherever they are. Somebody who has just lost their
@@ -476,3 +474,58 @@ The stock game lets one kind of suspect kick a locked door (`Suspect_Tactical`),
 
 No suspect carries a charge or a ram in the game's data, so neither is used. Anyone not listed holds
 at a locked door.
+
+## 14. Random fire by level
+
+Asked for, of the game's "Fire Randomly" (`stock-ai/tactics.md`, 5): "This random fire has a place in the levels
+"Elephant", "Neon Tomb", "Relapse", "Mirage At Sea" (after the order to kill civilians is given by the Sheik), "No Good
+Deed" (the Pier terror attack level) and "No Reservations". Although hostage execution behavior should remain
+unchanged." And: "add random fire to those four levels but watch the trigger in "Mirage At Sea"; only after the trigger
+the behavior can be engaged in".
+
+| Level | Random fire |
+|---|---|
+| Elephant, No Good Deed | the game's own action, as it is |
+| Neon Tomb, Relapse, No Reservations | added by NeoAI |
+| Mirage at Sea | added by NeoAI, only once `Events.ActiveShooter` has been fired (`stock-ai/missions.md`) |
+| every other, Overdrive among them | none: the game's own action is refused in the gate hook |
+
+The list is `[RandomFire] Levels`, by the names in the game's menus (file names do too; `ReadLevels`). Rule and
+draws: `core/src/aimless.cpp`, tests `test_aimless.cpp`, numbers `[random_fire]`. Carried out by `mod/src/aimless.cpp`.
+If the event cannot be read, nobody fires there.
+
+**Why not the game's action.** It would have to be written into archetypes that all levels share, for as long as the
+game runs. So NeoAI makes the same call: `ScriptedFireAtLocation(point, 1 to 2 s, false, penalty 5, endless
+ammunition)`. The stance, the turn, the aim and the rate of fire are therefore the game's, and the magazine stays full,
+so nobody meets the police with an empty gun.
+
+**Who.** A suspect of a fighting kind (`MayBeOne`: not a VIP, bomber, coward, hanger-on, hostage, and none who lie low
+or pass for somebody else), nobody with an explosive vest on, each with a chance by skill: 0.6, 0.55, 0.5, 0.4, 0.3.
+On the four levels that leaves `Suspect_Common`, `_Irrational`, `_Tactical` and `_Professional`.
+
+**When.** Unalerted to the game, no contact in their own memory, no target; not frightened, shot at or yelled at for
+10 s; standing, with nothing to do (no activity, combat move, ambush, search, hunt, hostage or tactics) and a loaded gun
+in hand, for 3 s. The usual pause is drawn for each (15 to 60 s) and every pause again (half to one and a half times
+that). The same is looked at every frame of a burst, and the first thing against it stops the fire at once. It stops
+only its own: once the game has the gun at somebody, as when it puts a civilian to death, that is left alone.
+
+**Where to.** 2.5 to 5 m off at the height of their own middle, as the game's (0 to 5 m), any way round, with 1.5 m
+clear before the gun. The direction is drawn without asking who is there: they do not know of the police, and using
+that would be knowing. Friends and civilians they have seen within the last minute are spared (1.5 m beside the line,
+25 degrees), which the game's does not do. Anybody else in the way is hit, as on Elephant; a friend in the line holds
+the round, as everywhere.
+
+**Who takes note.** Civilians, officers and you hear gunfire. The suspects' own side:
+
+| | the stock game on Elephant | the game's own, with NeoAI | added by NeoAI |
+|---|---|---|---|
+| put on their guard | within 20 m, through anything | as the walls let it carry (`design.md`, Hearing) | not at all |
+| go and look | they may, for 3 minutes | the same | no |
+| NeoAI's own alarm: ambushes, stress | - | no longer (it reached up to 60 m) | no |
+
+Added fire is kept from the suspects' ears (`director::Carries`) because they know their own for what they are, because
+one shooter would otherwise silence the rest for three minutes, and because the game picks what a suspect does next,
+killing civilians included, from another list once they are on their guard. Near misses and hits count as always.
+
+**Left as it is**: the killing of civilians and hostages, on every level. No action, gate, weight or activity of it is
+touched.

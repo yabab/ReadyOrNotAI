@@ -544,6 +544,20 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("movement", "wait_seconds", go.waitSeconds, 0, 60);
     one("movement", "spacing_cm", go.spacing, 0, 1000);
 
+    auto& rf = t.randomFire;
+    many("random_fire", "chance", rf.chance, 0, 1);
+    one("random_fire", "burst_least", rf.burstLeast, 0.2f, 10);
+    one("random_fire", "burst_most", rf.burstMost, 0.2f, 10);
+    one("random_fire", "pause_least", rf.pauseLeast, 1, 3600);
+    one("random_fire", "pause_most", rf.pauseMost, 1, 3600);
+    one("random_fire", "pause_spread", rf.pauseSpread, 0, 0.9f);
+    one("random_fire", "calm_seconds", rf.calmSeconds, 0, 600);
+    one("random_fire", "reach_least_cm", rf.reachLeastCm, 100, 5000);
+    one("random_fire", "reach_most_cm", rf.reachMostCm, 100, 5000);
+    one("random_fire", "room_cm", rf.roomCm, 0, 1000);
+    one("random_fire", "spare_cm", rf.spareCm, 0, 5000);
+    one("random_fire", "spare_degrees", rf.spareDegrees, 0, 180);
+
     auto& hu = t.hunt;
     one("hunt", "threshold_least", hu.thresholdLeast, 0, 1);
     one("hunt", "threshold_most", hu.thresholdMost, 0, 1);

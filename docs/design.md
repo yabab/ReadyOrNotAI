@@ -292,7 +292,8 @@ column for 0 is what it was before walls were counted, to the centimetre (`test_
   and its own suspicion is what they do about it: they turn, or go and look.
 * **Nothing**, beyond that: `HearingDetour` does not hand the noise to the stock AI either
   (`director::Carries`), whatever it is: steps, doors, yells, screams, shots, bullets striking, blasts, doors broken in,
-  alarms. Its own hearing knows distance alone, and steps reached suspects at 13 m through anything.
+  alarms. Its own hearing knows distance alone, and steps reached suspects at 13 m through anything. One noise is kept
+  from suspects however near: the random fire NeoAI adds on some levels, by their own side (`design-tactics.md`, 14).
 * **Placed** is plain, and through no more than one wall or shut door, no floor and no outer wall; a shot, a blast
   or a door broken in, which carry far through walls, only with none in between (a door makes no wall of itself).
   Shooting at a sound takes that (`design-tactics.md`, 2, has every shot at something out of view).

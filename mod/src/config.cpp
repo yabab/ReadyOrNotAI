@@ -343,6 +343,7 @@ void Load() {
     Read(L"Features", L"OfficerLasers", c.officerLasers);
     Read(L"Features", L"VipHunt", c.vipHunt);
     Read(L"Features", L"EscortSpeed", c.escortSpeed);
+    ReadRows(L"RandomFire", c.randomFireLevels, L"Levels");
     ReadRows(L"Breach", c.kickers, L"Kick");
     ReadRows(L"Breach", c.shooters, L"Shotgun");
     ReadRows(L"Breach", c.civilianKickers, L"Civilians");
@@ -371,7 +372,6 @@ void Load() {
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
     Read(L"Features", L"LowReadyByLength", c.lowReadyByLength);
     Read(L"Features", L"CoverFire", c.coverFire);
-    Read(L"Features", L"AimlessFire", c.aimlessFire);
     Read(L"Features", L"Tactics", c.tactics);
     Read(L"Features", L"Throwables", c.throwables);
     Read(L"Features", L"Wounds", c.wounds);

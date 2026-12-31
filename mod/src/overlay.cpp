@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "aimless.h"
 #include "body.h"
 #include "civilian.h"
 #include "ammotypes.h"
@@ -214,6 +215,8 @@ std::string Describe(const Agent& agent, double now) {
     if (!pushing.empty()) text += "\n" + pushing;
     const std::string lying = ambush::Describe(agent);
     if (!lying.empty()) text += "\n" + lying;
+    const std::string wasting = aimless::Describe(agent, now);
+    if (!wasting.empty()) text += "\n" + wasting;
     const std::string minding = civilian::Describe(agent);
     if (!minding.empty()) text += "\n" + minding;
     const std::string moving = movement::Describe(agent, now);

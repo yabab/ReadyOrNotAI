@@ -9,6 +9,7 @@
 #include <neoai/ambush.h>
 #include <neoai/roe.h>
 
+#include "aimless.h"
 #include "ambush.h"
 #include "body.h"
 #include "config.h"
@@ -414,6 +415,9 @@ void Consequences(SDK::UWorld* world, Roster& roster, Agent& shooter, const SDK:
 
     const bool loud = now - shooter.gunshotAt > 0.5;
     if (loud) shooter.gunshotAt = now;
+    // Their own know random fire for what it is. The game's own ears are another matter
+    // (director::Carries).
+    const bool aimless = aimless::At(shooter, now) != neoai::aimless::Source::Nobody;
 
     // Its way is only worked out when there is somebody it could have told on.
     const float notice = neoai::GetTuning().suppression.noticeCm;
@@ -445,7 +449,7 @@ void Consequences(SDK::UWorld* world, Roster& roster, Agent& shooter, const SDK:
                 mind::Stress(*other, neoai::StressEvent::ShotAt, distance);
             }
         }
-        if (loud) HearShot(*other, shooter, shooter.location, now);
+        if (loud && !(aimless && SameSide(shooter, *other))) HearShot(*other, shooter, shooter.location, now);
         if (nearMiss && other->ai && IsThreat(*other, shooter)) {
             senses::Notice(*other, shooter, fresh, false, now);
         }
