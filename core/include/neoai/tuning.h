@@ -628,13 +628,12 @@ struct Tuning {
         float thresholdMost = 0.4f;
         float sizeLeast = 0.5f;         // share of the tabled suspects that come
         float sizeMost = 0.8f;
-        float outskirts = 0.6f;         // 0 the middle of the level, 1 its furthest point
         float policeCm = 2000.0f;       // they come in no nearer to the police than this
         float walkCm = 2500.0f;         // ...nor to the VIP, on foot
         float easeSeconds = 30.0f;      // with nowhere that far off, both shrink over this long
         float easeLeast = 0.5f;         // ...to this share
         float exitCm = 1200.0f;         // ...and rather not this near to the way out
-        float apartCm = 3000.0f;        // between the parties' ways in
+        float apartCm = 3000.0f;        // between one's way in and the next's, where there is room
         float stopCm = 350.0f;          // the least from one place looked at to the next
         float revisitSeconds = 120.0f;  // a place looked at is left alone this long
         float lookLeast = 1.5f;         // s looking round at each

@@ -31,9 +31,18 @@
 And: "Make this as modular as possible, the next task ('On Call' game mode) will feature VIP's
 randomly and any NPC should be possible to become a VIP."
 
+And, after playing 1.3.0:
+
+> Reinforcements for the VIP Hunt gameplay loop should actually be spawned scattered around the map.
+> Otherwise they tend to take the same path towards the team due to their pathfinding algorithm.
+
+> Disable carrying the VIP NPC without disabling carrying normal suspects and civilians. VIP NPC's
+> should only be able too be escorted.
+
 ## State (2026-12-31)
 
-Built, and in 1.3.0. The rules are unit tested (`tests/test_hunt.cpp`). Played by the user on two maps,
+Built, and in 1.3.0. **Changed since and not yet seen in the game**: everyone comes in alone and
+scattered, nobody unarmed among them, the last of the escort's slowness, no carrying of VIPs. The rules are unit tested (`tests/test_hunt.cpp`). Played by the user on two maps,
 one session, from its log:
 
 * Throttle: set off with nobody left of 9. 7 came in, 81 m on foot from the VIP; the VIP got out.
@@ -48,7 +57,7 @@ game itself handles VIPs, objectives and the end of a mission is in `stock-ai/mi
 
 | Part | Does | Knows nothing of |
 |---|---|---|
-| `mod/src/vip` | who is a VIP, who has them, whether they are here, safe or lost; lifts the escort's slowness | hunts, levels |
+| `mod/src/vip` | who is a VIP, who has them, whether they are here, safe or lost; lifts the escort's slowness; keeps them from being carried | hunts, levels |
 | `core/hunt.h` | every rule and number: threshold, size, ways in, where to look, whom to shoot | the engine |
 | `mod/src/hunt` | sends them in, walks them round, hands `fire.cpp` a target | where VIPs come from |
 | `mod/src/mission` | keeps the mission open, adds an objective, puts a line on the screen | who was hunting |
@@ -78,16 +87,21 @@ take them again. That is the request as written ("when you start escorting them"
 
 As many as a share of tabled, drawn between `size_least` and `size_most` (0.5 to 0.8). The request
 gives no number; this is mine. Shared out by faction as the level's own suspects were, at least one of
-each, and drawn from the same roster rows, so weapons, armour and skill are that faction's. VIPs and
-anyone who began the level in restraints do not count towards the shares.
+each, and drawn from the same roster rows, so weapons, armour and skill are that faction's. VIPs do
+not count towards the shares, nor does anybody who was never seen with a gun: Lantern lists its two
+prisoners (`sp_lantern_restrained`) as suspects and has them in restraints only later. The row alone
+does not tell: five rows of other levels name no weapon either, `sp_m_cartel_pistol` among them.
 
-One party a faction, each with its own way in. The ways in are the level's own spawn points that lie
-in the `outskirts`, at least `police_cm` from every officer and out of their sight, `walk_cm` from the
-VIP on foot with a whole path there, and `apart_cm` from the other parties where the level allows it.
-Where a level
+Each comes in alone, all over the level, and looks for the VIP on their own. In 1.3.0 a whole faction
+came through one way in at the edge of the level and then all took the same shortest path. The ways
+in are the level's own spawn points, at least `police_cm` from every officer and out of their sight, and
+`walk_cm` from the VIP on foot with a whole path there. Of those each gets the one furthest from where
+the others came in, or any that is `apart_cm` from all of them, and rather not one by the way out. With
+fewer ways in than people one is used again. Where a level
 has nowhere that far off (Lantern's spawn points lie within 26 by 26 m), the two distances shrink to
 `ease_least` over `ease_seconds`; into the sight of an officer nobody ever comes in. A party with no
-place at all waits, up to 90 s, for you to move on. One is spawned a frame.
+place at all waits, up to 90 s, for you to move on. The ways in are gone round once for everybody, and
+one is placed or spawned a frame.
 
 TOC says "Be aware of potential reinforcements of hostile cells. Adapt and neutralise without delay,
 secure the area." It is a line the game ships (`TOC_FISA`, `StartGeneric_9`), with a line of text on
@@ -95,9 +109,9 @@ the screen that names the VIP.
 
 ## What they do
 
-They do **not** know where the VIP is. A party goes from place to place (spawn points, cover,
+They do **not** know where the VIP is. Each goes from place to place (spawn points, cover,
 doorways), looks round at each, prefers what is near, ahead and not looked at lately, and goes at once
-to where one of its own saw or heard something. A fight, a search for somebody they lost, or a wound
+to where they saw or heard something themselves. A fight, a search for somebody they lost, or a wound
 takes them out of this and they come back to it after. They do not set up ambushes: they have come to look.
 
 | In view | They |
@@ -123,24 +137,27 @@ adds nothing to the score, and they are not wanted for clearing the mission.
 
 ## Escorting
 
-The game slows whoever escorts somebody through one number and a cap, in the settings of its escort
-component. Both are lifted while NeoAI is on (`[Features] EscortSpeed`), and NeoAI's own x0.6 for AI is
-now x1. The forced sidearm is untouched.
+The game slows whoever escorts somebody twice, and NeoAI lifts both (`[Features] EscortSpeed`):
+
+* one number and a cap in the settings of its escort component, for everybody (x0.8, 800 cm/s);
+* x0.6 more for the player, written into their own tick (`4B677F4`). 1.3.0 missed this one, so you still
+  walked at 60%. The tick asks whether you are escorting, and is told no at that one place.
+
+NeoAI's own x0.6 for AI is now x1. The forced sidearm is untouched, and so is how fast you can look
+round (`EscortHorizontalLookSensitivity`), which the game turns down while you have somebody.
+
+A VIP cannot be carried while `VipHunt` is on: the game is told they cannot be picked up, by the prompt
+and again by the carrying itself. Everybody else can be. "Escort" shows when you stand behind them, as
+the game has it; from the front there is now no prompt, where it used to offer carrying.
 
 ## Settings
 
 `[Features] VipHunt`, `EscortSpeed`, and `[hunt]`. Needs `Senses`.
 
-## Known faults
-
-* Lantern: one of those who came was drawn from `sp_lantern_restrained`, the row of the level's two
-  prisoners, and the log has no weapon for them. The suspects of a level are noted before the game has
-  put those two in restraints, so leaving out who is in restraints misses them.
-
 ## Not known yet
 
-* Whether the ways in feel like the outskirts, how long they take to find you, whether the group is
-  the right size.
+* Whether they now come at you from all sides, how long they take to find you, whether there are the
+  right number of them.
 * Throttle's table is small (8 to 9 on Hard), so the threshold there is 2 or 3 suspects.
 * As a client in co-op nothing of this runs. As the host the other players' TOC line and objective
   should reach them, which is not checked.

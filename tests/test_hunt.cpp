@@ -1,5 +1,6 @@
 // Suspects who come for a VIP under escort: when, how many, from where, and whom they shoot.
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 #include "harness.h"
@@ -24,13 +25,14 @@ int Of(const std::vector<Side>& sides, Faction faction) {
     return 0;
 }
 
-Entry Good(float x, float edge) {
+Entry Good(float x, float y = 0) {
     Entry entry;
-    entry.at = {x, 0, 0};
-    entry.edge = edge;
+    entry.at = {x, y, 0};
     entry.walk = entry.police = 6000;
     return entry;
 }
+
+float Apart(const Entry& a, const Entry& b) { return std::hypot(a.at.x - b.at.x, a.at.y - b.at.y); }
 
 }  // namespace
 
@@ -99,45 +101,55 @@ TEST(hunt, a_muster_adds_up_whatever_the_level) {
     }
 }
 
-TEST(hunt, the_outskirts_are_what_lies_furthest_from_the_middle) {
-    const auto edge = Outskirts({{0, 0, 0}, {-1000, 0, 0}, {1000, 0, 500}, {0, 100, 0}, {0, -100, 0}});
-    CHECK(edge[0] == 0);
-    CHECK(edge[1] == 1 && edge[2] == 1);  // a floor up is no further out
-    CHECK(edge[3] < 0.2f);
-    CHECK(Outskirts({}).empty());
-    CHECK(Outskirts({{5, 5, 5}})[0] == 0);
-}
-
 TEST(hunt, nobody_appears_in_view_near_the_police_or_cut_off) {
-    CHECK(MayEnter(Good(0, 1)));
-    Entry entry = Good(0, 1);
+    CHECK(MayEnter(Good(0)));
+    Entry entry = Good(0);
     entry.seen = true;
     CHECK(!MayEnter(entry));
-    entry = Good(0, 1);
+    entry = Good(0);
     entry.police = 500;
     CHECK(!MayEnter(entry));
-    entry = Good(0, 1);
+    entry = Good(0);
     entry.walk = -1;  // no way to the VIP
     CHECK(!MayEnter(entry));
     CHECK(ChooseEntry({entry}, {}, 1) == -1);
     CHECK(ChooseEntry({}, {}, 1) == -1);
 }
 
-TEST(hunt, parties_enter_from_the_outskirts_and_apart) {
-    std::vector<Entry> entries{Good(0, 0.1f), Good(9000, 1), Good(9100, 1), Good(-9000, 0.95f)};
-    for (std::uint64_t seed = 0; seed < 50; ++seed) {
-        const int first = ChooseEntry(entries, {}, seed);
-        CHECK(first > 0);
-        const int second = ChooseEntry(entries, {entries[static_cast<std::size_t>(first)].at}, seed);
-        CHECK(second > 0);
-        CHECK(std::fabs(entries[static_cast<std::size_t>(first)].at.x - entries[static_cast<std::size_t>(second)].at.x) >
-              5000);
+TEST(hunt, they_come_in_scattered_over_the_whole_level) {
+    // 80 by 80 m with a way in every 10 m, and ten of them, as came all through one door before.
+    std::vector<Entry> entries;
+    for (int x = 0; x < 9; ++x) {
+        for (int y = 0; y < 9; ++y) entries.push_back(Good(x * 1000.0f, y * 1000.0f));
     }
-    // Not on top of the way out, while there is anywhere else on the edge.
-    entries[3].exit = 100;
-    for (std::uint64_t seed = 0; seed < 50; ++seed) CHECK(ChooseEntry(entries, {}, seed) != 3);
-    // With no more than the middle to come from they come from there.
-    CHECK(ChooseEntry({Good(0, 0.1f)}, {}, 3) == 0);
+    std::set<int> firsts;
+    for (std::uint64_t seed = 0; seed < 200; ++seed) {
+        std::vector<Vec3> taken;
+        std::vector<Entry> chosen;
+        std::set<int> quarters;
+        for (std::uint64_t one = 0; one < 10; ++one) {
+            const int way = ChooseEntry(entries, taken, MixSeed(seed, one));
+            CHECK(way >= 0);
+            if (way < 0) return;
+            const Entry& entry = entries[static_cast<std::size_t>(way)];
+            if (taken.empty()) firsts.insert(way);
+            for (const Entry& other : chosen) CHECK(Apart(entry, other) >= 1900);
+            chosen.push_back(entry);
+            taken.push_back(entry.at);
+            quarters.insert((entry.at.x > 4000 ? 1 : 0) + (entry.at.y > 4000 ? 2 : 0));
+        }
+        CHECK(quarters.size() == 4);  // from every side
+    }
+    CHECK(firsts.size() > 40);  // and from somewhere else each time
+}
+
+TEST(hunt, nobody_comes_in_on_top_of_the_way_out_with_anywhere_else_to) {
+    std::vector<Entry> entries{Good(0), Good(4000), Good(8000)};
+    entries[1].exit = 100;
+    for (std::uint64_t seed = 0; seed < 50; ++seed) CHECK(ChooseEntry(entries, {}, seed) != 1);
+    CHECK(ChooseEntry({entries[1]}, {}, 3) == 0);
+    // Fewer ways in than there are of them: one is used again rather than nobody coming.
+    CHECK(ChooseEntry({Good(0)}, {{0, 0, 0}}, 3) == 0);
 }
 
 TEST(hunt, a_party_works_its_way_over_the_whole_level) {
@@ -204,7 +216,7 @@ TEST(hunt, on_a_small_level_the_distances_ease_but_never_into_view) {
     CHECK_NEAR(DistanceShare(0), 1, 0.001);
     CHECK_NEAR(DistanceShare(t.easeSeconds * 0.5), (1 + t.easeLeast) / 2, 0.001);
     CHECK_NEAR(DistanceShare(t.easeSeconds * 10), t.easeLeast, 0.001);
-    Entry entry = Good(0, 1);
+    Entry entry = Good(0);
     entry.police = t.policeCm * 0.6f;
     entry.walk = t.walkCm * 0.6f;
     CHECK(ChooseEntry({entry}, {}, 1) == -1);

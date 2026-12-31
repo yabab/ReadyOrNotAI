@@ -1,5 +1,8 @@
 #include "vip.h"
 
+#include <intrin.h>
+#include <windows.h>
+
 #include <algorithm>
 #include <optional>
 
@@ -7,8 +10,10 @@
 
 #include "agents.h"
 #include "config.h"
+#include "director.h"
 #include "game.h"
 #include "log.h"
+#include "natives.h"
 
 namespace mod::vip {
 namespace {
@@ -21,20 +26,66 @@ std::vector<neoai::Vec3> g_exits;
 bool g_exitsRead = false;
 double g_next = 0;
 
+// bool AReadyOrNotCharacter::IsEscorting().
+constexpr std::uintptr_t kEscortingRva = 0x4E9AD70;
+constexpr const char* kEscortingBytes = "48 8B 81 88 12 00 00 48 85 C0 74 ?? 8B 40 08 A9 00 00 00 60";
+// Where the player's tick asks that, to take x0.6 of the speed they walk at if so. Everything else
+// that asks (what they may hold, how they look round, their hands) is to have the truth.
+constexpr std::uintptr_t kPaceAskedRva = 0x4B677F4;
+constexpr const char* kPaceAskedBytes =
+    "E8 ?? ?? ?? ?? 84 C0 74 09 F3 44 0F 10 0D ?? ?? ?? ?? F3 45 0F 59 86 74 29 00 00";
+constexpr std::uintptr_t kPaceAnswered = 5;  // the length of that call
+// bool AReadyOrNotCharacter::CanBePickedUp(): what the prompt to carry somebody goes by.
+constexpr std::uintptr_t kPickedUpRva = 0x4E83680;
+constexpr const char* kPickedUpBytes = "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 48 8B 03";
+// bool AReadyOrNotCharacter::CanCarryCharacter(whom): asked again as they are picked up, by whoever.
+constexpr std::uintptr_t kCarryRva = 0x4E84E30;
+constexpr const char* kCarryBytes =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 48 85 D2 0F 84 ?? ?? ?? ?? 8B 42 08";
+
+using AskFn = bool(__fastcall*)(const SDK::UObject* character);
+using CarryFn = bool(__fastcall*)(const SDK::UObject* who, const SDK::UObject* whom);
+AskFn g_escorting = nullptr, g_pickedUp = nullptr;
+CarryFn g_carry = nullptr;
+std::uintptr_t g_paceAnswer = 0;  // where that question of the player's tick returns to
+
 // What the game does to the speed of whoever escorts somebody, as it was.
 struct Burden {
     float most, share;
 };
 std::optional<Burden> g_burden;
 
-// The game multiplies the speed by one number of its settings and caps it at another.
+bool __fastcall EscortingDetour(const SDK::UObject* character) {
+    const auto from = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+    if (g_burden && from == g_paceAnswer) return false;
+    return g_escorting(character);
+}
+
+// VIPs walk out: over a shoulder nobody has them by the arm, and none of what escorting them sets off
+// would happen.
+bool OnFootOnly(const SDK::UObject* character) {
+    return Cfg().vipHunt && director::Changing() &&
+           std::any_of(g_vips.begin(), g_vips.end(), [&](const Vip& vip) { return vip.actor == character; });
+}
+
+bool __fastcall PickedUpDetour(const SDK::UObject* character) {
+    return !OnFootOnly(character) && g_pickedUp(character);
+}
+
+bool __fastcall CarryDetour(const SDK::UObject* who, const SDK::UObject* whom) {
+    return !OnFootOnly(whom) && g_carry(who, whom);
+}
+
+// The game takes its toll of the speed twice: by one number of its settings and a cap, for everyone,
+// and once more for the player, in their tick.
 void Unburden(bool lift) {
     if (lift == g_burden.has_value()) return;
     SDK::UEscortSetup* setup = SDK::UEscortSetup::GetDefaultObj();
     if (!setup) return;
     if (lift) {
         g_burden = Burden{setup->MaxEscortSpeed, setup->SpeedModificator};
-        Log("escort: the game's x%.2f and %.0f cm/s at most are lifted", g_burden->share, g_burden->most);
+        Log("escort: the game's x%.2f and %.0f cm/s at most are lifted, %s", g_burden->share, g_burden->most,
+            g_paceAnswer ? "and the player's x0.60" : "but not the player's x0.60");
         setup->SpeedModificator = 1.0f;
         setup->MaxEscortSpeed = kNoLimit;
     } else {
@@ -157,6 +208,18 @@ void Reset() {
     g_exits.clear();
     g_exitsRead = false;
     g_next = 0;
+}
+
+void InstallHooks() {
+    void* asked = Code(kPaceAskedRva, kPaceAskedBytes, "the player's pace while escorting");
+    if (asked && Hook(kEscortingRva, kEscortingBytes, reinterpret_cast<void*>(&EscortingDetour),
+                      reinterpret_cast<void**>(&g_escorting), "whether somebody is escorting")) {
+        g_paceAnswer = reinterpret_cast<std::uintptr_t>(asked) + kPaceAnswered;
+    }
+    Hook(kPickedUpRva, kPickedUpBytes, reinterpret_cast<void*>(&PickedUpDetour), reinterpret_cast<void**>(&g_pickedUp),
+         "whether somebody can be picked up");
+    Hook(kCarryRva, kCarryBytes, reinterpret_cast<void*>(&CarryDetour), reinterpret_cast<void**>(&g_carry),
+         "whether somebody can be carried");
 }
 
 }  // namespace mod::vip

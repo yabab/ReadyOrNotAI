@@ -102,24 +102,6 @@ std::vector<Side> Muster(const std::vector<Side>& level, int size) {
     return sides;
 }
 
-std::vector<float> Outskirts(const std::vector<Vec3>& places) {
-    std::vector<float> edge(places.size(), 0.0f);
-    if (places.empty()) return edge;
-    Vec3 middle{};
-    for (const Vec3& place : places) middle.x += place.x, middle.y += place.y;
-    middle.x /= static_cast<float>(places.size());
-    middle.y /= static_cast<float>(places.size());
-    float furthest = 0;
-    for (std::size_t i = 0; i < places.size(); ++i) {
-        edge[i] = Flat(places[i], middle);
-        furthest = std::max(furthest, edge[i]);
-    }
-    if (furthest > 0) {
-        for (float& e : edge) e /= furthest;
-    }
-    return edge;
-}
-
 bool MayEnter(const Entry& entry, float share) {
     const auto& t = GetTuning().hunt;
     return !entry.seen && entry.walk >= 0 && entry.police >= t.policeCm * share && entry.walk >= t.walkCm * share;
@@ -142,11 +124,9 @@ int ChooseEntry(const std::vector<Entry>& entries, const std::vector<Vec3>& take
         if (!MayEnter(entry, share)) continue;
         float apart = 1;
         for (const Vec3& other : taken) apart = std::min(apart, Off(entry.at, other) / std::max(t.apartCm, 1.0f));
-        // Each of these matters more than all of those after it. The last is chance.
+        // Apart from the others first, then away from the way out, and chance for the rest.
         float score = Share(seed, 0x656e7472ull + i);
-        score += entry.edge;
         if (entry.exit >= t.exitCm) score += 3;
-        if (entry.edge >= t.outskirts) score += 6;
         score += 12 * apart;
         if (best < 0 || score > most) best = static_cast<int>(i), most = score;
     }

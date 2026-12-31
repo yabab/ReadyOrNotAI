@@ -1,12 +1,6 @@
 # Bugs
 
-1. Our fix for the lean stutter uncovered a new bug: for the player, firing a weapon while free leaning is sometimes resetting the lean. It's not in every shot, but it's pretty consistent nonetheless. This is confirmed for the player, could be happening for the AI too; but I'd have no way of knowing I guess. If I saw that I'd assume the AI decided to stop aiming or stop leaning. So check the AI side too just to be safe.
-2. In some levels, the AI is not supposed to be aware of the SWAT team until the SWAT team makes contact with them first. How can we achieve this in our current AI code? This is only valid for some levels and I'll give you the list for which this is valid.
-3. Suspects can fake death or incapacitation. There's even an achievement called 'The Magician' for arresting a suspect that's pulling off this move. Can our AI engage in this behavior? It should.
-4. One bug in the new VIP Hunt gameplay loop on "No Reservations": one of the 10 newcomers in your session was one of the map's prisoners, apparently unarmed. I didn't fix it, so that the zip holds the build you tested.
-5. Reinforcements for the VIP Hunt gameplay loop should actually be spawned scattered around the map. Otherwise they tend to take the same path towards the team due to their pathfinding algorithm.
-6. Escorting the VIP still feels like movement speed is slightly slower, double check you've removed the movement penalty correctly.
-7. The option to carry VIP's is still there and could cause problems with the VIP Hunt gameplay loop. Disable carrying the VIP NPC without disabling carrying normal suspects and civilians. VIP NPC's should only be able too be escorted.
+1. In some levels, the AI is not supposed to be aware of the SWAT team until the SWAT team makes contact with them first. How can we achieve this in our current AI code? This is only valid for some levels and I'll give you the list for which this is valid.
 
 # Features
 

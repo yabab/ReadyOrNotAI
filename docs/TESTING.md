@@ -291,13 +291,14 @@ when told are asked about; what could not be answered is listed at the end, and 
 Lantern, Throttle and Wet Market (The Fifth Gate). Played on Lantern and Throttle; what has not been
 seen yet, the VIP's death above all, is listed in [design-vip.md](design-vip.md), with the design.
 
-* Take the VIP along with everybody dealt with: TOC warns you, and a group comes in from the edges of
-  the level, each faction from its own side. With only a few left they come too, and those few join.
+* Take the VIP along with everybody dealt with: TOC warns you, and others come in one by one, scattered
+  over the level, all of them armed. With only a few left they come too, and those few join.
   With many left nothing changes. The number that decides is drawn anew each mission.
 * They look for you: they do not know where you are. Leave the VIP alone and one who finds them
   shoots them. Stay with the VIP and they fight you first.
 * If the VIP dies the escort fails and the mission waits for you to leave: "Extract Manually".
 * You walk and run as fast as without the VIP, still with your sidearm.
+* The VIP can be escorted (from behind) and never carried. Other suspects and civilians still can.
 * With `Log=1`, `hunt:`, `vip:` and `mission:` lines tell what was decided and why.
 
 ## Leaning and placement

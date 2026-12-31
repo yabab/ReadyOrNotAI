@@ -13,7 +13,12 @@ Read 2026-12-31 for `docs/design-vip.md`, statically. **C** confirmed in code or
   completes the escort objective. Each tick it fails its `Fail objectives` once a character of its
   `VIPSpawner` list is dead or incapacitated. C. What that list holds on each map: not read.
 - Escorting: `UEscortSetup::SpeedModificator` (`+0x54`) and `MaxEscortSpeed` (`+0x50`), applied in
-  `GetMaxSpeed` (`4BCCBE0`). C.
+  `GetMaxSpeed` (`4BCCBE0`) to anybody. The player's tick takes x0.6 more, for walking and crouched
+  (`4B677F4`). Both ask `IsEscorting` (`4E9AD70`). C.
+- "Escort" is offered from behind only (`4B09320`: the way they face against the way to the player, dot below
+  -0.15). Otherwise the prompt (`4E87540`) and the use key (`4E99C40`) go on to carrying: `CanBePickedUp`
+  (`4E83680`), and `CanCarryCharacter` (`4E84E30`) as it begins (`4EB0F10`). No squad order carries
+  anybody. C.
 
 ## Tabled suspects
 

@@ -22,6 +22,7 @@
 #include "hiding.h"
 #include "resolve.h"
 #include "traps.h"
+#include "vip.h"
 #include "fire.h"
 #include "game.h"
 #include "hook.h"
@@ -748,7 +749,6 @@ void __fastcall LineShownDetour(void* widget, char shown, int line) {
     if (line == 3 && (!shown || Ours(widget))) line = 4;
     g_lineShown(widget, shown, line);
 }
-// Leaning. `Lean` carries a lean on by a frame: the player's, and an officer's from the officers'
 
 // FMemory's, for the engine's arrays.
 constexpr std::uintptr_t kReallocRva = 0xB8B370;
@@ -762,6 +762,7 @@ struct RawArray {
     int num, max;
 };
 
+// Leaning. `Lean` carries a lean on by a frame: the player's, and an officer's from the officers'
 // own tick. Leaning freely, it cuts the lean to the room there is, which GetLeanAmount sweeps for.
 constexpr std::uintptr_t kLeanRva = 0x4E9DC80;
 constexpr const char* kLeanBytes = "40 53 48 81 EC B0 00 00 00 80 B9 ?? ?? ?? ?? 00";
@@ -769,22 +770,22 @@ constexpr std::uintptr_t kLeanRoomRva = 0x4E92A10;
 constexpr const char* kLeanRoomBytes =
     "48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 0A 00 00";
 
-using LeanFn = void(__fastcall*)(SDK::AReadyOrNotCharacter* character, float way);
 // TArray<AActor*> AReadyOrNotCharacter::GetCollisionIgnoredActors(): what a sweep around somebody passes
 // through. Themselves and what they carry, and nothing else.
 constexpr std::uintptr_t kPassedRva = 0x4E8E750;
 constexpr const char* kPassedBytes =
     "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B DA 48 C7 02 00 00 00 00";
 
+using LeanFn = void(__fastcall*)(SDK::AReadyOrNotCharacter* character, float way);
 using LeanRoomFn = float(__fastcall*)(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float lean,
                                       float most);
-LeanFn g_lean = nullptr;
 using PassedFn = SDK::TArray<SDK::AActor*>*(__fastcall*)(SDK::AReadyOrNotCharacter* character,
                                                          SDK::TArray<SDK::AActor*>* out);
+LeanFn g_lean = nullptr;
 LeanRoomFn g_leanRoom = nullptr;
-
 PassedFn g_passed = nullptr;
 std::vector<SDK::AActor*> g_inTheAir;  // to be passed through as well, while a lean is measured again
+
 struct Leaner {
     const SDK::UObject* character;
     bool ours;
@@ -805,7 +806,6 @@ void __fastcall LeanDetour(SDK::AReadyOrNotCharacter* character, float way) {
     if (!leaner.ours) g_lean(character, way);
 }
 
-// The player's sweep starts at the camera, and asking where that is moves its easing on by a frame.
 SDK::TArray<SDK::AActor*>* __fastcall PassedDetour(SDK::AReadyOrNotCharacter* character,
                                                    SDK::TArray<SDK::AActor*>* out) {
     SDK::TArray<SDK::AActor*>* list = g_passed(character, out);
@@ -853,6 +853,7 @@ float Room(SDK::AReadyOrNotCharacter* character, const SDK::FVector* way, float 
     return clear;
 }
 
+// The player's sweep starts at the camera, and asking where that is moves its easing on by a frame.
 // With the key to the side held in a free lean, the game has the whole lean down as a quick lean too
 // just then (LeanRight puts it there, Lean takes it out after this), and a quick lean lowers the
 // camera by half of itself. So it was drawn down by that and let up again within every frame, and at
@@ -1156,14 +1157,15 @@ void InstallNativeHooks() {
     Hook(kLeanRva, kLeanBytes, reinterpret_cast<void*>(&LeanDetour), reinterpret_cast<void**>(&g_lean), "Lean");
     Hook(kLeanRoomRva, kLeanRoomBytes, reinterpret_cast<void*>(&LeanRoomDetour),
          reinterpret_cast<void**>(&g_leanRoom), "the room there is to lean");
-    Hook(kPoseRateRva, kPoseRateBytes, reinterpret_cast<void*>(&PoseRateDetour),
     Hook(kPassedRva, kPassedBytes, reinterpret_cast<void*>(&PassedDetour), reinterpret_cast<void**>(&g_passed),
          "what a lean's sweep passes through");
+    Hook(kPoseRateRva, kPoseRateBytes, reinterpret_cast<void*>(&PoseRateDetour),
          reinterpret_cast<void**>(&g_poseRate), "how often a body is posed");
 
     parity::Install();
     resolve::InstallHooks();
     hiding::InstallHooks();
+    vip::InstallHooks();
     Hook(kOverrideRva, kOverrideBytes, reinterpret_cast<void*>(&OverrideDetour), reinterpret_cast<void**>(&g_override),
          "a move style's override");
 
@@ -1221,8 +1223,6 @@ void InstallNativeHooks() {
     else LogAlways("NeoAI cannot fire for the AI here: the game fires and NeoAI can only refuse");
 }
 
-void SetSuspectCoverCap(bool stock) {
-    static std::uint8_t* at = nullptr;
 bool AppendTo(void* array, void* pointer) {
     auto& raw = *static_cast<RawArray*>(array);
     if (raw.num >= raw.max) {
@@ -1247,6 +1247,8 @@ void FreeArray(void* array) {
     raw = {};
 }
 
+void SetSuspectCoverCap(bool stock) {
+    static std::uint8_t* at = nullptr;
     static bool looked = false;
     if (!looked) {
         looked = true;

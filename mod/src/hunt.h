@@ -1,5 +1,5 @@
 // Suspects who come for a VIP the police have taken along (neoai/hunt.h): when they come, sending
-// them in from the outskirts by faction, having them and whoever is left look the level over, and
+// them in one by one all over the level, having them and whoever is left look the level over, and
 // letting them shoot a VIP nobody is with. They go by what they see and hear. Knows a VIP only
 // through vip.h. docs/design-vip.md. Game thread only.
 #pragma once

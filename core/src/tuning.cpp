@@ -534,7 +534,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("hunt", "threshold_most", hu.thresholdMost, 0, 1);
     one("hunt", "size_least", hu.sizeLeast, 0, 3);
     one("hunt", "size_most", hu.sizeMost, 0, 3);
-    one("hunt", "outskirts", hu.outskirts, 0, 1);
     one("hunt", "police_cm", hu.policeCm, 0, 100000);
     one("hunt", "walk_cm", hu.walkCm, 0, 100000);
     one("hunt", "ease_seconds", hu.easeSeconds, 0, 600);

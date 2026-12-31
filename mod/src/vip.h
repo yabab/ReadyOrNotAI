@@ -1,7 +1,7 @@
 // The people the police are to bring out alive. Being one is a role, not a character: whoever the
 // game lets be escorted has it from the start, and Designate() gives it to anybody else. What
 // follows from it (hunt.h, mission.h) asks here and knows of no level or name. Also takes away
-// what escorting costs in speed. docs/design-vip.md. Game thread only.
+// what escorting costs in speed, and keeps them from being carried. docs/design-vip.md. Game thread only.
 #pragma once
 
 #include <string>
@@ -51,5 +51,6 @@ const std::vector<neoai::Vec3>& Exits(SDK::UWorld* world);
 // Once a frame.
 void Frame(SDK::UWorld* world, Roster& roster, double now, bool change);
 void Reset();  // a new level
+void InstallHooks();
 
 }  // namespace mod::vip

@@ -76,10 +76,12 @@ try {
         "as many as the settings say ($($v.came) for $($v.tabled) tabled)"
     if ($Part -eq 'some') { Assert-That ([int]$v.joined -eq 1) "the one left joins them ($($v.joined))" }
     $you = Point (Fields 'status who=player').pos
-    $ways = @(Get-Lines $from 'hunt: \d+ of .* come in at')
+    $ways = @(Get-Lines $from 'hunt: one of .* comes in at')
     $ways | ForEach-Object { Write-Host "     $($_ -replace '^.*?\] ', '')" }
-    $near = @($ways | Where-Object { $_ -match 'come in at (-?\d+) (-?\d+) (-?\d+)' -and (Gap @([double]$Matches[1], [double]$Matches[2]) $you) -lt 1500 }).Count
+    $near = @($ways | Where-Object { $_ -match 'comes in at (-?\d+) (-?\d+) (-?\d+)' -and (Gap @([double]$Matches[1], [double]$Matches[2]) $you) -lt 1500 }).Count
     Assert-That ($near -eq 0) "none came in close to you ($near of $($ways.Count))"
+    $places = @($ways | ForEach-Object { if ($_ -match 'comes in at (-?\d+ -?\d+ -?\d+)') { $Matches[1] } } | Sort-Object -Unique).Count
+    Assert-That ($ways.Count -eq [int]$v.came -and $places -gt [int]$v.came / 2) "each by a way of their own, all over the level ($places places for $($v.came))"
     if ($Part -eq 'order') { Assert-That ((Get-Objectives) -match 'Order\w*:1') 'Bring Order to Chaos is still ticked' }
 
     # They look the level over.

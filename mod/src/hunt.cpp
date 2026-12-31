@@ -59,12 +59,16 @@ constexpr int kWeighedPerFrame = 3;      // ways in, each with a path and a few 
 constexpr double kSpeakSeconds = 12.0;   // TOC is let finish, but no longer than this
 
 struct Origin {
+    neoai::ActorId id;            // who came from it
+    bool armed;                   // ...and has been seen with a gun of their own
     neoai::Faction faction;
     const SDK::UDataTable* table;
     int tableIndex;
     SDK::FName row;
 };
 
+// Those who go about it together. Each of those who come is one of their own, so that they come in
+// all over the level and look for the VIP by ways of their own.
 struct Party {
     neoai::Faction faction = neoai::Faction::Unlisted;
     std::uint64_t seed = 0;
@@ -116,7 +120,7 @@ double g_since = -100;
 bool g_announced = false;
 std::vector<rules::Stop> g_stops;
 std::vector<Weighed> g_ways;
-std::size_t g_nextWay = 0;
+std::size_t g_nextWay = 0, g_nextParty = 0;  // of the round of them that is under way
 double g_nextRound = -100;
 int g_tabled = 0, g_came = 0, g_joined = 0, g_logged = 0;
 
@@ -161,16 +165,36 @@ int ReadNumber(const char* key) {
     return (*reinterpret_cast<ReadFn*>(table + kReadInteger))(difficulty, &name, 0);
 }
 
-// Notes where each suspect the level began with came from. VIPs are none of them, nor is
-// anybody who was already in restraints.
+bool HasGun(const Agent& agent) {
+    if (game::IsAlive(agent.actor->GetEquippedWeapon())) return true;
+    const SDK::UInventoryComponent* inventory = agent.actor->InventoryComp;
+    if (!game::IsAlive(inventory)) return false;
+    for (int i = 0; i < std::min(inventory->InventoryItems.Num(), 32); ++i) {
+        const SDK::ABaseItem* item = inventory->InventoryItems[i];
+        if (game::IsAlive(item) && game::IsA(item, SDK::ABaseMagazineWeapon::StaticClass())) return true;
+    }
+    return false;
+}
+
+// Notes where each suspect the level began with came from, and whether they had a gun. VIPs are
+// none of them. Nor is one without: Lantern lists its two prisoners as suspects, and has them in
+// restraints only some time after they were noted here.
 void Note(const Roster& roster) {
     for (const Agent* agent : roster.All()) {
         if (!agent->ai || agent->role != neoai::Role::Suspect || !agent->who.settled) continue;
-        if (g_listed.contains(agent->id) || g_seekers.contains(agent->id) || vip::Is(*agent)) continue;
+        if (g_listed.contains(agent->id)) {
+            if (!agent->Active()) continue;
+            for (Origin& origin : g_origins) {
+                if (origin.id == agent->id && !origin.armed) origin.armed = HasGun(*agent);
+            }
+            continue;
+        }
+        if (g_seekers.contains(agent->id) || vip::Is(*agent)) continue;
         g_listed[agent->id] = agent->Active();
         const SDK::FDataTableRowHandle* entry = identity::Origin(*agent);
         if (!agent->Active() || !entry) continue;
-        g_origins.push_back({agent->who.faction, entry->DataTable, entry->DataTable->Index, entry->RowName});
+        g_origins.push_back({agent->id, HasGun(*agent), agent->who.faction, entry->DataTable, entry->DataTable->Index,
+                             entry->RowName});
     }
 }
 
@@ -209,7 +233,6 @@ void ReadPlaces(SDK::UWorld* world) {
         kept.push_back(spot);
         mayEnter.push_back(i < spawns);
     }
-    const std::vector<float> edge = rules::Outskirts(kept);
     g_stops.clear();
     g_ways.clear();
     for (std::size_t i = 0; i < kept.size(); ++i) {
@@ -219,11 +242,10 @@ void ReadPlaces(SDK::UWorld* world) {
         if (!mayEnter[i]) continue;
         Weighed way;
         way.entry.at = floor;
-        way.entry.edge = edge[i];
         for (const Vec3& exit : vip::Exits(world)) way.entry.exit = std::min(way.entry.exit, Flat(exit, floor));
         g_ways.push_back(way);
     }
-    g_nextWay = 0;
+    g_nextWay = g_nextParty = 0;
 }
 
 bool SeenByPolice(SDK::UWorld* world, const Roster& roster, const Vec3& floor) {
@@ -274,7 +296,9 @@ bool WeighWays(SDK::UWorld* world, const Roster& roster, const Agent& vip, float
 const Origin* Draw(neoai::Faction faction, std::uint64_t seed) {
     std::vector<const Origin*> of;
     for (const Origin& origin : g_origins) {
-        if (origin.faction == faction && game::IsAlive(origin.table, origin.tableIndex)) of.push_back(&origin);
+        if (origin.armed && origin.faction == faction && game::IsAlive(origin.table, origin.tableIndex)) {
+            of.push_back(&origin);
+        }
     }
     return of.empty() ? nullptr : of[seed % of.size()];
 }
@@ -299,9 +323,14 @@ bool SendOne(SDK::UWorld* world, Party& party, int number) {
     const Origin* origin = Draw(party.faction, neoai::MixSeed(party.seed, 0x726f77ull + party.tries));
     if (!origin) return false;
     Vec3 floor = party.at;
-    if (party.sent > 0) {
-        const float turn = static_cast<float>(party.sent) * 1.9f;
-        const float off = 110.0f + 25.0f * static_cast<float>(party.sent);
+    // With fewer ways in than there are of them one is used again: beside whoever came there before.
+    int before = party.sent;
+    for (const Party& other : g_parties) {
+        if (&other != &party && other.sent > 0 && game::Distance(other.at, party.at) < kSameGoal) before += other.sent;
+    }
+    if (before > 0) {
+        const float turn = static_cast<float>(before) * 1.9f;
+        const float off = 110.0f + 25.0f * static_cast<float>(before);
         Vec3 beside;
         if (OnFloor(world, {party.at.x + off * std::cos(turn), party.at.y + off * std::sin(turn), party.at.z}, beside) &&
             std::fabs(beside.z - party.at.z) < 120) {
@@ -345,41 +374,48 @@ void SendIn(SDK::UWorld* world, const Roster& roster, const Agent& vip, double n
             ++party.sent;
             ++g_came;
         } else if (party.tries > 3 * (party.sent + party.want)) {
-            LogAlways("The hunt: %d of %s could not be sent in", party.want, neoai::FactionName(party.faction));
+            LogAlways("The hunt: one of %s could not be sent in", neoai::FactionName(party.faction));
             party.want = 0;
         }
         return;
     }
     const float share = rules::DistanceShare(now - g_since);
     if (now < g_nextRound || !WeighWays(world, roster, vip, share)) return;
+    // Everyone who can be placed is, out of the one round, and one a frame.
+    while (g_nextParty < g_parties.size() && (g_parties[g_nextParty].entered || g_parties[g_nextParty].want <= 0)) {
+        ++g_nextParty;
+    }
+    if (g_nextParty >= g_parties.size()) {  // and round again for those who could not be
+        g_nextWay = g_nextParty = 0;
+        g_nextRound = now + kRoundEvery;
+        return;
+    }
+    Party& party = g_parties[g_nextParty];
     std::vector<rules::Entry> ways;
     for (const Weighed& way : g_ways) ways.push_back(way.entry);
     std::vector<Vec3> taken;
-    for (const Party& party : g_parties) {
-        if (party.entered) taken.push_back(party.at);
+    float nearest = 1e9f;
+    for (const Party& other : g_parties) {
+        if (other.entered) taken.push_back(other.at);
     }
-    for (Party& party : g_parties) {
-        if (party.entered || party.want <= 0) continue;
-        const int way = rules::ChooseEntry(ways, taken, neoai::MixSeed(party.seed, 0x776179ull), share);
-        // They have moved since it was weighed.
-        if (way >= 0 && NearestPolice(roster, ways[static_cast<std::size_t>(way)].at) >=
-                            neoai::GetTuning().hunt.policeCm * share &&
-            !SeenByPolice(world, roster, ways[static_cast<std::size_t>(way)].at)) {
-            party.at = ways[static_cast<std::size_t>(way)].at;
-            party.entered = true;
-            Log("hunt: %d of %s come in at %.0f %.0f %.0f, %.0f cm on foot from the VIP, %.2f of the way out", party.want,
-                neoai::FactionName(party.faction), party.at.x, party.at.y, party.at.z,
-                ways[static_cast<std::size_t>(way)].walk, ways[static_cast<std::size_t>(way)].edge);
-        } else if (now - g_since > kGivesUpSending) {
-            Log("hunt: no way in for %d of %s", party.want, neoai::FactionName(party.faction));
+    const int chosen = rules::ChooseEntry(ways, taken, neoai::MixSeed(party.seed, 0x776179ull), share);
+    if (chosen < 0) {
+        if (now - g_since > kGivesUpSending) {
+            Log("hunt: no way in for one of %s", neoai::FactionName(party.faction));
             party.want = 0;
         }
-        break;
+        ++g_nextParty;
+        return;
     }
-    if (std::any_of(g_parties.begin(), g_parties.end(), [](const Party& p) { return !p.entered && p.want > 0; })) {
-        g_nextWay = 0;  // and round again for the next of them
-        g_nextRound = now + kRoundEvery;
-    }
+    rules::Entry& way = g_ways[static_cast<std::size_t>(chosen)].entry;
+    way.police = NearestPolice(roster, way.at);  // they have moved since it was weighed
+    way.seen = SeenByPolice(world, roster, way.at);
+    if (!rules::MayEnter(way, share)) return;  // another, next frame
+    party.at = way.at;
+    party.entered = true;
+    for (const Vec3& other : taken) nearest = std::min(nearest, game::Distance(other, party.at));
+    Log("hunt: one of %s comes in at %.0f %.0f %.0f, %.0f cm on foot from the VIP, %.0f cm from the next of them",
+        neoai::FactionName(party.faction), party.at.x, party.at.y, party.at.z, way.walk, taken.empty() ? 0.0f : nearest);
 }
 
 // ---- Beginning and ending -----------------------------------------------------
@@ -406,6 +442,7 @@ void Begin(SDK::UWorld* world, const Roster& roster, const vip::Vip& vip, rules:
 
     std::vector<rules::Side> level;
     for (const Origin& origin : g_origins) {
+        if (!origin.armed) continue;
         const auto it = std::find_if(level.begin(), level.end(),
                                      [&](const rules::Side& side) { return side.faction == origin.faction; });
         if (it == level.end()) level.push_back({origin.faction, 1});
@@ -413,13 +450,15 @@ void Begin(SDK::UWorld* world, const Roster& roster, const vip::Vip& vip, rules:
     }
     const int size = rules::DrawSize(g_tabled, static_cast<int>(level.size()), neoai::MixSeed(g_seed, vip.id));
     for (const rules::Side& side : rules::Muster(level, size)) {
-        Party party;
-        party.faction = side.faction;
-        party.want = side.count;
-        party.seed = neoai::MixSeed(g_seed, 0x7061727479ull + g_parties.size());
-        party.stops = g_stops;
-        party.informed = now;
-        g_parties.push_back(std::move(party));
+        for (int i = 0; i < side.count; ++i) {
+            Party party;
+            party.faction = side.faction;
+            party.want = 1;
+            party.seed = neoai::MixSeed(g_seed, 0x7061727479ull + g_parties.size());
+            party.stops = g_stops;
+            party.informed = now;
+            g_parties.push_back(std::move(party));
+        }
     }
     if (answer == rules::Answer::Everyone) {
         // Each from where they are, on their own.
@@ -428,6 +467,7 @@ void Begin(SDK::UWorld* world, const Roster& roster, const vip::Vip& vip, rules:
             Party party;
             party.faction = agent->who.faction;
             party.entered = true;
+            party.at = Below(agent->location);  // the others come in away from them too
             party.seed = neoai::MixSeed(g_seed, agent->id);
             party.stops = g_stops;
             party.informed = now;
@@ -802,7 +842,7 @@ void Reset() {
     g_answered.clear();
     g_stops.clear();
     g_ways.clear();
-    g_nextWay = 0;
+    g_nextWay = g_nextParty = 0;
     g_nextRound = -100;
     g_vip = 0;
     g_since = -100;

@@ -42,13 +42,9 @@ int DrawSize(int tabled, int factions, std::uint64_t seed);
 // there are enough to go round. In the order of `level`; factions with nobody are left out.
 std::vector<Side> Muster(const std::vector<Side>& level, int size);
 
-// How far out each place lies: 0 the middle of them all, 1 the furthest from it.
-std::vector<float> Outskirts(const std::vector<Vec3>& places);
-
-// Somewhere a party could enter.
+// Somewhere one of them could enter.
 struct Entry {
     Vec3 at;
-    float edge = 0;     // of Outskirts
     float walk = -1;    // cm on foot to the VIP; negative: no way there
     float police = 0;   // cm to the nearest of the police
     float exit = 1e9f;  // cm to the nearest place the VIP is to be taken to
@@ -56,10 +52,12 @@ struct Entry {
 };
 // Whether anybody may enter there at all. The rest is preference.
 bool MayEnter(const Entry& entry, float share = 1);
-// The share of those distances still asked for once a party has waited this long: a small level
+// The share of those distances still asked for once somebody has waited this long: a small level
 // may have nowhere that is far enough. Out of sight they always come in.
 float DistanceShare(double waited);
-// The place for the next party, away from the ones `taken`; -1 when there is none for now.
+// The place for the next of them, anywhere on the level but as far from the ones `taken` as there
+// is, up to `apart_cm`: from all sides and by ways of their own, not all along the same shortest
+// path. -1 when there is none for now.
 int ChooseEntry(const std::vector<Entry>& entries, const std::vector<Vec3>& taken, std::uint64_t seed, float share = 1);
 
 // A place on the level a party can look at, and when one of them last did (negative: never).
