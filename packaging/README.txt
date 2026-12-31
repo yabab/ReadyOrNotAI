@@ -26,12 +26,18 @@ NEW IN 1.3.0
   of the professionals, and more on Casual than on Hard. Officers fall for it. They get up when
   nobody is looking. Aim at them from close by, yell at them or hit them and they may get up
   sooner, to give up, to fight or to fake that too.
-  Fixed: stuns did little to make anybody give up. Flashbangs, gas and stingers did not count,
-  and the rest wore off too soon. All of them help now, with suspects and civilians.
+  Fixed: stuns did little to make anybody give up. Flashbangs, 9-bangs, stingers, CS gas, tasers
+  and pepper spray now break most suspects and civilians, but never all of them. Beanbags and
+  pepperballs help too, though less. Gas does nothing to somebody with a gas mask on.
+  Coming out of a stun they need a moment to find their feet before they aim, shoot or run, and
+  so do your officers. That is your time to get a gun on them and yell.
+  C2 on a door shakes whoever is near it, so that they give up more easily.
+  Fixed: grenades your officers threw frightened nobody near them. They stunned as they should,
+  but the scare that makes people give up went to the wrong place on the map.
   Fixed: firing put your free lean back upright.
-  NeoAI.ini has new settings: VipHunt, EscortSpeed, the section [hunt], and more in [factions],
-  [resolve] and [roe]. A file you kept from 1.2.5 still works, but set escort_factor in it to 1,
-  or the AI still slow down when they escort.
+  NeoAI.ini has new settings: VipHunt, EscortSpeed, the sections [hunt] and [stun], and more in
+  [factions], [resolve], [surrender], [stress] and [roe]. A file you kept from 1.2.5 still works,
+  but set escort_factor in it to 1, or the AI still slow down when they escort.
 
 NEW IN 1.2.5
   Fixed: officers never switched on their infrared lasers with yours, or lit up the visible one
