@@ -205,15 +205,30 @@ Visibility, which is not what stops bullets.
   else then hears gunfire. The archetype is in the tables of Throttle, 4U Gas, Hospital, Campus, Fast Food
   and Pier.
   NeoAI refuses it in the gate hook (`[Features] AimlessFire=0`).
-* `AIAction_FireAtDoor` (D): after **hearing** a kick (`LastHeardDoorKick`), 1 to 2 s later
-  (`TimeToFireAtDoorAfterKick`), if it can see a point 50 cm on its side of the door, it fires at
-  the door for 1 to 10 s. This is the through-cover fire seen in the stock game.
+* `AIAction_FireAtDoor` (D): after **hearing** a kick (`LastHeardDoorKick`), if it can see a point 50 cm on
+  its side of the door, it fires at the door's middle (about 111 cm up) for 1 to 2 s
+  (`TimeToFireAtDoorAfterKick`, which is how long and not how long after), penalty 5, infinite
+  ammunition. **C** This is the through-cover fire seen in the stock game. The sight test
+  (`HasLineOfSightTo`, `4E98BF0`) is one trace from 70 cm above the character's own location. **C**
+  Its gates: no valid target, magazines left, and `AG_ExposedToAggressiveNoise` within 1500 cm, which
+  any gunfire near by opens (**I** which noises count).
+  `LastHeardDoorKick` (`+0xA48`) is set by `4B5CBF0` (slot 290), which the heard-noise handler `4B5C4C0`
+  calls when the noise's source is a door, for the `KickDoor` tag only, and cleared by a timer (`4B43CA0`) after a time read from the hearing sense's settings, or never
+  (`FLT_MAX`) if that is 0. **C** the code, **I** that it is `MaxAge`; its value was not found.
+  NeoAI: `design-tactics.md`, 2.
 * `UBaseCombatActivity::ScriptedFireAtLocation(Location, Time, bOverride, AccuracyPenalty,
   bInfiniteAmmo)` `4793970` -> `4D1B930` (reflected) stores the point; `ComputeAimAndTrace` aims
   there; `ScriptedFireAtActor`, `StopScriptedFire`. NeoAI's `TryFireWeapon` hook leaves calls with
   no target alone, so these are stock aim today. The combat activity's tick (`4D154D0`) does fire with no
   target for a location (`4D02610(activity, null, infinite)`): **C**, and seen in the log above (**P7**).
-* `AP_SuppressingFire` fires only while the last-seen spot is visible.
+* `AP_SuppressingFire` (`AIAction_FireAtLastSeenPos`) fires for 1 s at `LastKnownTargetPositionInLOS`
+  (targeting `+0x2D0`), penalty 8, real ammunition. The targeting tick writes that where the last tracked target
+  stood when a trace to them was clear. **C** The gate asks whether *another* place is visible,
+  `LastKnownEnemyPosition` or the nearest one a squadmate has. **C**
+* That is all of it: `TryFireWeapon` has four callers (`targeting.md`), and a place instead of a target comes
+  only from `ScriptedFireAtLocation`, called by these actions, by Gerard's own on Ridgeline
+  (`AIAction_Gerard_ScriptedFireAtSWAT`, penalty 50) and by `UTargetNextCivilianActivity` (`4D53D60`), which puts a
+  civilian to death by it. **C**
 
 ## 6. Moving, advancing, grouping
 

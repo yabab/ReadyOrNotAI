@@ -187,7 +187,24 @@ TEST(hearing, nobody_places_what_comes_through_two_walls_or_a_floor) {
             CHECK(!HowHeard(kind, guessed).placed);
             CHECK(HowHeard(kind, guessed).how == HowHeard(kind, Walled(distance)).how);
         }
-        CHECK(HowHeard(kind, Walled(100)).placed);
+        // Through one, what is slight or a voice; what carries from far away through walls is not.
+        const bool loud = kind == SoundKind::Break || kind == SoundKind::Bang;
+        CHECK(HowHeard(kind, Walled(100)).placed == !loud);
+        CHECK(HowHeard(kind, Open(100)).placed);
+        CHECK(HowHeard(kind, Walled(100, 0)).placed);  // furniture
+    }
+}
+
+TEST(hearing, a_kick_or_a_shot_beyond_a_wall_is_heard_and_not_placed) {
+    for (const SoundKind kind : {SoundKind::Break, SoundKind::Bang}) {
+        for (float distance = 50; distance <= 1300; distance += 50) {
+            const Heard next = HowHeard(kind, Walled(distance));
+            CHECK(next.how == Hearing::Plain && next.known && !next.placed);
+            SoundPath door = Walled(distance, 0);
+            door.doors = 1;  // some other door: its own is not in its way
+            CHECK(!HowHeard(kind, door).placed);
+            CHECK(HowHeard(kind, Open(distance)).placed);
+        }
     }
 }
 

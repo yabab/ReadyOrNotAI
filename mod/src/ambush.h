@@ -64,6 +64,7 @@ struct State {
     neoai::Vec3 pressAt;   // where they were turned to for it
     // Bracing for someone heard running (neoai::BracesForRunner).
     bool brace = false;    // holding for that, where they stood
+    int waysOff = 0;       // openings between the noise and them, by the way of `way`
     neoai::Trouble runner;  // the running they have heard, one episode until it is quiet
     double ranAt = -100, listenedAt = -100, turnedAt = -100;
     double saidAt = -100;  // the last steps written to the log
@@ -74,8 +75,8 @@ struct State {
 // A noise of a fight: every suspect it carries to takes note. `maker` made it, if anybody.
 void Heard(SDK::UWorld* world, Roster& roster, neoai::Commotion what, const neoai::Vec3& at, const Agent* maker,
            double now);
-// Somebody of the other side is kicking or ramming the door at `at`: one drugged behind it may
-// open fire at it.
+// Somebody of the other side is kicking or ramming the door at `at`: one drugged, in the room
+// behind it, may open fire at it.
 void Banged(SDK::UWorld* world, Roster& roster, const neoai::Vec3& at, const Agent* maker, double now);
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // Sets one up against somebody they have just got away from, last known to be at `where`: they are

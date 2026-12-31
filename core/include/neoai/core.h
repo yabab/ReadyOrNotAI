@@ -435,6 +435,7 @@ struct Stimulus {
     double time = 0;
     float distance = 0;                 // cm from the perceiver, 0 if unknown; blurs hearing
     bool hostile = false;               // the source was seen or heard doing something hostile
+    bool placed = true;                 // a sound: told where from well enough to shoot there (Heard::placed)
 };
 
 // Where a listener places what it heard: somewhere within a share (memory.hearing_scatter)
@@ -458,6 +459,9 @@ struct Contact {
     bool hostile = false;
     double lastReported = -1;           // when the newest thing an ally told us was observed
     bool byEar = false;                 // believedLocation is where a sound came from, not where they were seen
+    bool placed = true;                 // ...and if so, a sound placed well enough to shoot at
+    double lastPlaced = -1;             // the newest sound of them placed like that
+    Vec3 seenLocation;                  // where they were at lastSeen, whatever has been heard since
 };
 
 class Memory {
@@ -501,6 +505,7 @@ private:
         Vec3 location;
         float radius = 0;               // cm, at `learned`
         bool byEar = false;
+        bool placed = true;
     };
     struct Track {
         std::vector<Observation> history;   // oldest first, never empty

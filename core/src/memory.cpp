@@ -94,11 +94,13 @@ void Memory::Merge(std::size_t index, const Observation& observation) {
             next.location = latest.location;
             next.radius = current;
             next.byEar = latest.byEar;
+            next.placed = latest.placed || (observation.byEar && observation.placed);
         }
     }
 
     contact.believedLocation = next.location;
     contact.byEar = next.byEar;
+    contact.placed = next.placed;
     if (!history.empty() && SameSlot(next.learned, history.back().learned))
         history.back() = next;
     else
@@ -128,13 +130,18 @@ void Memory::Observe(const Stimulus& stimulus) {
     }
     Contact& contact = contacts_[index];
     contact.role = stimulus.sourceRole;
-    if (stimulus.sense == Sense::Sight) contact.lastSeen = std::max(contact.lastSeen, stimulus.time);
-    if (stimulus.sense == Sense::Hearing)
+    if (stimulus.sense == Sense::Sight && stimulus.time >= contact.lastSeen) {
+        contact.lastSeen = stimulus.time;
+        contact.seenLocation = stimulus.location;
+    }
+    if (stimulus.sense == Sense::Hearing) {
         contact.lastHeard = std::max(contact.lastHeard, stimulus.time);
+        if (stimulus.placed) contact.lastPlaced = std::max(contact.lastPlaced, stimulus.time);
+    }
     contact.hostile = contact.hostile || stimulus.hostile || stimulus.sense == Sense::Damage;
 
     Merge(index, {stimulus.time, stimulus.time, stimulus.location, BaseRadius(stimulus),
-                  stimulus.sense == Sense::Hearing});
+                  stimulus.sense == Sense::Hearing, stimulus.sense != Sense::Hearing || stimulus.placed});
 
     if (stimulus.sense == Sense::Hearing && IsAlarming(stimulus.noise)) KeepAlarm(stimulus.time);
 }
@@ -192,7 +199,8 @@ void Memory::Receive(const Contact& report, double now) {
     }
     contacts_[index].lastReported = informed;
     contacts_[index].hostile = contacts_[index].hostile || report.hostile;
-    Merge(index, {now, informed, report.believedLocation, report.uncertaintyRadius + m.reportRadius, report.byEar});
+    Merge(index, {now, informed, report.believedLocation, report.uncertaintyRadius + m.reportRadius, report.byEar,
+                  report.placed});
 }
 
 std::optional<Contact> Memory::Recall(ActorId id, double now) const {

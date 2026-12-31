@@ -49,14 +49,22 @@ damage   = (suspect shooter and f <= 0.9 ? min(D, 5) : D) x f
 ### When (`DecideCoverFire`)
 A suspect with a loaded firearm, a hostile contact, **not** visible now, and:
 * seen within the table's window (all skills); or
-* (Trained+) heard within it, with `uncertaintyRadius <= 150 cm`.
+* (Trained+) heard within it by a sound that is **placed** (`design.md`, Hearing: plain, through one wall at
+  most, no floor), with `uncertaintyRadius <= 150 cm`.
 
-A sound may since have moved the believed place from where they were seen (`Contact::byEar`). Then a
-sighting within the window counts only if the sound was near enough to place them within 225 cm
-(`follow_uncertainty_cm`), about the next room. Nobody fires at a place known by ear on another storey.
+A sound may since have moved the believed place from where they were seen (`Contact::byEar`). They follow it
+only if it is placed, on their own storey and within 225 cm (`follow_uncertainty_cm`). Otherwise the sound is
+left out of it and the shot goes where they last had them in view, while that is within the window
+(`WhereToFire`): somebody who has just stepped behind a wall is shot at there, whatever is heard upstairs.
+A kicked door, a blast or gunfire with a wall in between is never placed, so it never draws fire. As the
+shooter may have moved, what is between them and the aim point is counted again before firing: a floor or a
+ceiling, or for a sound more than one wall, and they hold.
 
-The aim point is the believed location (chest height), moved by a seeded offset inside the
-uncertainty disc, one per string. The mod measures the cover from muzzle to that point.
+The aim point is that place, moved by a seeded offset inside the uncertainty disc, one per string, at chest
+height (`CoverAimHeight`): 20 cm above the middle of whoever was seen, and for a sound 115 cm above the
+floor there. The game reports steps 33 cm above somebody's middle, shots 55, and a kick at the middle of
+whoever kicks, to which 90 cm were added as if it were the door's foot: rounds at a kicked door went 2 m high.
+The mod measures the cover from muzzle to that point.
 
 * **The cover probe ignores every character and what they carry.** A trace that hits the real
   target would tell the shooter someone is there.
@@ -86,7 +94,31 @@ once cover takes more than 10 % of the capacity. Thin walls and doors are lethal
 4. If **P7** shows no round is fired: call `TryFireWeapon(activity, nullptr, false)` once per round
    from `DueRounds` after step 1.
 
-Stock `AIAction_FireAtDoor` stays as it is. Stock "Fire Randomly" does not: the game's active shooters
+Two of the game's own actions fire at a place, and are only allowed when (`unseen::Allows`, in the gate hook):
+* "Fire At Kicked Door" (`AIAction_FireAtDoor`): that kick was heard as placed, no longer than
+  `kicked_door_seconds` (4) ago. So it is the door of the room they are in, or one they have before them. The
+  game remembers the door for much longer, perhaps for good, and any gunfire near by could set it off again
+  later. Only the noise the door itself makes counts, as for the game: whoever kicks makes others.
+* "Suppressing Fire" (`AIAction_FireAtLastSeenPos`): the place where their enemy was last in the open is in
+  view now.
+
+Every shot at something out of view, NeoAI's or the game's, gets one line in the log for the string (`out of
+view:`, `unseen::Fired`), when its first round leaves the gun: who, how far off and how high, which storey, what
+is between, which rule it was, what set it off and how long ago. What there is of them:
+
+| Path | Set off by | Reach before | Now |
+|---|---|---|---|
+| cover fire, somebody seen | losing sight of them, within `window` | where they were seen, or where any sound within 225 cm then put them: a kick 12.5 m off through any walls | where they were seen, or a sound that is placed: steps and voices 7.5 m in the open and 3.7 through one wall, a door 10 and 5, a kick only with no wall between |
+| cover fire, somebody only heard (Trained+) | a door: nothing else is sure enough | a kick 5 m off through any walls | a door 5 m off, 2.5 through one wall; a kick 5 m, no wall |
+| drugged, at the way in | hearing running (`[brace]`) | 12 m, 6 through a wall; at whichever opening they would come by | the same, if that opening leads straight to where the steps are |
+| drugged, at the way in | a door broken in | any door within 6 m as the crow flies, on any storey, heard or not; at whichever opening leads there | the door of their own room, heard with no wall between |
+| a launcher | a contact, and a clear arc to the place | as now | unchanged: nothing is in between |
+| the game's "Fire At Kicked Door" | a kick it heard, then any aggressive noise within 15 m | a door in view, however long ago | heard as placed, 4 s |
+| the game's "Suppressing Fire" | an enemy lately seen | the place they were in the open, in view or not | in view |
+| the game's trigger at whom it tracks | an enemy in view up to 0.5 s ago | held by `FireDiscipline` when nothing of them shows | unchanged |
+| Gerard's scripted fire out of the house (Ridgeline); a hostage put to death | the level's script; the game's action | - | unchanged |
+
+Stock "Fire Randomly" is no answer to anything: the game's active shooters
 fire at a random point within 5 m of them every few seconds while they know of nobody, which puts
 rounds into the floor and walls and wakes the whole house. `director::ActionWanted` refuses it
 (`[Features] AimlessFire=0`; 1 gives it back). They shoot at people as before.

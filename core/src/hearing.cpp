@@ -85,6 +85,7 @@ float SoundDistance(SoundKind kind, const SoundPath& path) {
 
 Heard HowHeard(SoundKind kind, const SoundPath& path) {
     Heard heard;
+    heard.kind = kind;
     heard.path = path;
     heard.distance = SoundDistance(kind, path);
     if (Smothered(kind, path)) return heard;
@@ -104,7 +105,7 @@ Heard HowHeard(SoundKind kind, const SoundPath& path) {
                   (heard.how == Hearing::Faint && (kind == SoundKind::Bang || (kind == SoundKind::Break && !through)));
     heard.placed = heard.how == Hearing::Plain &&
                    (path.clear || (!path.otherFloor && !path.outside && !path.guessed && path.floors == 0 &&
-                                   path.walls + path.doors <= 1));
+                                   path.walls + path.doors <= (IsLoud(kind) ? 0 : 1)));
     return heard;
 }
 

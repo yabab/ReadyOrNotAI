@@ -173,7 +173,8 @@ through a mission. All of it goes only by what that suspect has seen or heard, a
   practised) they may put rounds through what is in the way, with real ammunition and the game's
   penetration figures. The green do not know what stops a bullet. On their way somewhere, some
   stop for it. Officers do it too (`[Officers] CoverFire`): standing still, at a suspect they had
-  just seen and were allowed to shoot, with nobody near the line. The log's `through cover` line
+  just seen and were allowed to shoot, with nobody near the line. A sound draws it only from right behind
+  a wall, and a kicked door only if it is a door of their own room. The log's `through cover` line
   counts the strings, the rounds, and why any never fired.
 * **Firing at nothing** (`AimlessFire`). One kind of suspect, the game's active shooter (Throttle, 4U Gas,
   Hospital, Campus, Fast Food, Pier), used to fire at the walls and floor round them before
@@ -238,6 +239,11 @@ leaves rooms and doors alone.
   was, what was in between (`2 walls, 1 floor`), how far off it sounded, and whether that was `plain`, `faint, only wary`
   or `not heard` (a line for each pair and kind of noise every 10 s, or when it changes). Every 30 s one
   counts them and one, `walls:`, the lines looked along, how many were guessed for want of traces, and the traces.
+* **Shots at something out of view.** Kick doors, run and shoot elsewhere in the building: nobody should fire
+  at a wall, a floor or a ceiling for it. Step behind a thin wall in plain sight of one: they still may. With
+  `Log=1` every such string has a line `out of view: <who> (<kind>, <skill>) fires at a place 412 cm off and 115 cm
+  above their own floor, the same storey, 1 wall; <which rule>: <what set it off>, <how long ago>`. Shots with no such
+  line went at somebody in view (or are further rounds at the same place). `may not fire at a door kicked in` is the game's own action being kept back.
 * **Yelled at with nobody on them** (`UNSEEN` in the log) they never give up: they hide, get out of
   sight, stay or cover the way in.
 * **Hiding** (`Hiding`). Suspects and civilians come out of a closet or from under a bed when found, or

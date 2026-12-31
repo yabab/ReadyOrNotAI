@@ -35,11 +35,13 @@ float WallsBetween(const SoundPath& path);
 enum class Hearing { Nothing, Faint, Plain };
 
 struct Heard {
+    SoundKind kind = SoundKind::Step;
     Hearing how = Hearing::Nothing;
     float distance = 0;       // cm: how far off it would sound like that in the open, in the quiet
     bool known = false;       // they know somebody is there, and about where
     // ...well enough to shoot at: near, with no more than one wall or shut door in between, and
-    // no floor and no outer wall
+    // no floor and no outer wall. Shots, blasts and doors broken in carry through walls from too
+    // far off for that: only with none in between (a door makes no wall of itself).
     bool placed = false;
     SoundPath path;           // what it came through
 };

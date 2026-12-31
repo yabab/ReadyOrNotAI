@@ -268,6 +268,45 @@ TEST(memory, a_place_is_known_to_come_from_a_sound) {
     CHECK(!m.Recall(kThreat, 10.6)->byEar);
 }
 
+TEST(memory, a_sound_worth_no_shot_is_known_as_such) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    CHECK(m.Recall(kThreat, 10)->placed);
+    CHECK_OP(m.Recall(kThreat, 10)->lastPlaced, <, 0);
+    Stimulus upstairs = Heard(kBehind, 10.4);
+    upstairs.placed = false;
+    m.Observe(upstairs);
+    auto c = m.Recall(kThreat, 10.4);
+    CHECK(c->byEar && !c->placed);
+    CHECK_NEAR(c->lastHeard, 10.4, 1e-9);
+    CHECK_OP(c->lastPlaced, <, 0);
+    CHECK_OP(c->seenLocation.x, ==, kAhead.x);  // where they were in view is not forgotten for it
+    CHECK_NEAR(c->lastSeen, 10, 1e-9);
+    Memory friendly;
+    friendly.Receive(*c, 11);
+    CHECK(!friendly.Recall(kThreat, 11)->placed);
+
+    m.Observe(Heard(kBehind, 10.6));  // a clearer one
+    c = m.Recall(kThreat, 10.6);
+    CHECK(c->byEar && c->placed);
+    CHECK_NEAR(c->lastPlaced, 10.6, 1e-9);
+    m.Observe(Seen(kBehind, 10.8));
+    c = m.Recall(kThreat, 10.8);
+    CHECK(!c->byEar && c->placed);
+    CHECK_OP(c->seenLocation.x, ==, kBehind.x);
+}
+
+TEST(memory, a_muffled_sound_that_agrees_changes_nothing) {
+    Memory m;
+    m.Observe(Seen(kAhead, 10));
+    Stimulus muffled = Heard({850, 40, 0}, 10.2);
+    muffled.placed = false;
+    m.Observe(muffled);
+    const auto c = m.Recall(kThreat, 10.2);
+    CHECK(!c->byEar && c->placed);
+    CHECK_OP(c->lastPlaced, <, 0);  // nor is it news to shoot on
+}
+
 TEST(memory, out_of_order_stimuli_do_not_rewind) {
     Memory m;
     m.Observe(Seen(kAhead, 10));

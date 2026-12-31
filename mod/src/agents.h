@@ -61,6 +61,7 @@ struct BlindString {
     bool exact = false;                // staged by a test: aimed dead on, to measure the round
     neoai::CoverFire kind = neoai::CoverFire::None;
     neoai::Vec3 aim;
+    std::string about;                 // what set it off, for the log (unseen.h)
     neoai::ShooterState shooter;
     std::uint64_t seed = 0;
     int planned = 0, fired = 0;
@@ -249,6 +250,25 @@ struct Agent {
     // The last shot or blast heard, and where hearing put it (senses.cpp).
     double bangAt = -1000;
     neoai::Vec3 bangPlace;
+    // The last sound of each that told where from well enough to shoot at (senses.cpp).
+    struct HeardOf {
+        double at = -1000;
+        float off = 0;  // cm, as it really was
+        neoai::Heard heard;
+    };
+    std::map<neoai::ActorId, HeardOf> heardOf;
+    // The last door heard being kicked, and shots at things out of view (unseen.cpp).
+    struct Kick {
+        const SDK::UObject* door = nullptr;
+        int doorIndex = -1;
+        double at = -1000;
+        neoai::Heard heard;
+        bool told = false;  // the log has that it may not be fired at
+    } kick;
+    double lastOpenAt = -100;  // when it was last seen whether the place their enemy was in lies open
+    bool lastOpen = false;
+    double unseenAt = -100;    // the last such shot in the log, and where at
+    neoai::Vec3 unseenPlace;
     BlindString blind;
     Engagement engage;
     std::map<neoai::ActorId, Seen> others;  // friends and civilians seen (senses.cpp)

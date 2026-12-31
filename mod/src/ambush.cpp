@@ -796,6 +796,7 @@ void MakeRoom(SDK::UWorld* world, Agent& agent, const Vec3& toward, double now) 
 void TurnTo(SDK::UWorld* world, Agent& agent, const Vec3& where) {
     State& s = agent.ambush;
     s.way = -1;
+    s.waysOff = 0;
     s.watch = {where.x, where.y, Feet(agent).z + kChest};
     const rooms::Building& building = rooms::Get(world);
     const int mine = rooms::RoomOf(world, agent.location);
@@ -810,6 +811,7 @@ void TurnTo(SDK::UWorld* world, Agent& agent, const Vec3& where) {
     const Vec3 opening{middle.x + into.x * 20, middle.y + into.y * 20, Feet(agent).z + kChest};
     if (!game::ClearLine(world, game::Eyes(agent.actor), opening, agent.actor, nullptr)) return;
     s.way = index;
+    s.waysOff = static_cast<int>(route.portals.size());
     s.watch = opening;
 }
 
@@ -853,18 +855,31 @@ void Brace(SDK::UWorld* world, Agent& agent, const Vec3& where, double now) {
 }
 
 // Drugged, they may not wait to see who it is: they open fire at the way in, braced for whoever
-// is behind it, through a shut door and whoever else may stand there. False when they do not,
-// or there is no way in to be seen to shoot at.
-bool ShootAtWayIn(SDK::UWorld* world, Agent& agent, const Vec3& where, const char* why, double now) {
+// is behind it, through a shut door and whoever else may stand there. Only when the noise, which
+// they could place, is right behind that way in, and it is `only` if that is one. False when they
+// do not, or there is no way in to be seen to shoot at.
+bool ShootAtWayIn(SDK::UWorld* world, Agent& agent, const Vec3& where, const neoai::Heard& heard, int only,
+                  const char* why, double now) {
     State& s = agent.ambush;
     if (!Cfg().drugged || !Cfg().coverFire || now - s.paranoidAt < kParanoidAgain) return false;
-    if (!neoai::ShootsBlind(agent.traits, agent.Seed())) return false;
+    if (!heard.placed || !neoai::ShootsBlind(agent.traits, agent.Seed())) return false;
     const Gun gun = ReadGun(agent, now);
     if (!gun.weapon || gun.rounds <= 0) return false;
     Brace(world, agent, where, now);
-    if (s.way < 0 || !game::ClearLine(world, game::Eyes(agent.actor), s.watch, agent.actor, nullptr)) return true;
+    if (s.way < 0 || s.waysOff != 1 || (only >= 0 && s.way != only) ||
+        !game::ClearLine(world, game::Eyes(agent.actor), s.watch, agent.actor, nullptr)) {
+        return true;
+    }
     const int rounds = static_cast<int>(neoai::GetTuning().drugged.blindRounds);
-    if (fire::StartBlind(agent, s.watch, rounds, neoai::CoverFire::Spray, ShooterOf(agent, gun, now), false, now)) {
+    std::string about;
+    if (Cfg().log) {
+        char text[200];
+        snprintf(text, sizeof text, "drugged, at the way in: %s just now, %.0f cm off, sounding %.0f, %s", why,
+                 heard.path.distance, heard.distance, walls::Between(heard.path).c_str());
+        about = text;
+    }
+    if (fire::StartBlind(agent, s.watch, rounds, neoai::CoverFire::Spray, ShooterOf(agent, gun, now), false, now,
+                         about)) {
         s.paranoidAt = now;
         ++g_tally.paranoid;
         Note(agent, "%s: drugged, fires %d rounds at the way in", why, rounds);
@@ -943,7 +958,7 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
         return;
     }
     // Not even the drugged shoot at steps beyond a floor, two walls or out of doors.
-    if (heard.placed && ShootAtWayIn(world, agent, where, "hears running", now)) return;
+    if (ShootAtWayIn(world, agent, where, heard, -1, "hears running", now)) return;
     Brace(world, agent, where, now);
     Note(agent, "hears running %.0f cm off, sounding %.0f, %s%s (%s): braces for it", off, heard.distance,
          walls::Between(heard.path).c_str(), heard.placed ? "" : ", too shut away to shoot at",
@@ -1093,17 +1108,24 @@ void Banged(SDK::UWorld* world, Roster& roster, const Vec3& at, const Agent* mak
         if (door < 0) return;
         const Vec3 middle = building.ways[static_cast<std::size_t>(door)].middle;
         const Vec3 normal = building.ways[static_cast<std::size_t>(door)].normal;
+        const neoai::Portal& portal = building.portals[static_cast<std::size_t>(door)];
+        const walls::Line line = senses::DoorLine(world, at, maker ? maker->actor : nullptr);
         for (Agent* agent : roster.All()) {
             if (!Suspect(*agent) || !agent->traits.drugged || !agent->Active() || !Free(*agent) || agent == maker ||
                 (maker && !IsThreat(*agent, *maker)) || agent->ambush.phase == Phase::Sprung ||
                 now - agent->seenAt < kInItFor || Flat(agent->location, middle) > neoai::GetTuning().brace.hearCm / 2) {
                 continue;
             }
+            // The door of the very room they are in, heard as such: not one next door, or upstairs.
+            const int mine = rooms::RoomOf(world, agent->location);
+            if (mine < 0 || (portal.a != mine && portal.b != mine) || rooms::OtherFloor(agent->location, middle)) continue;
+            const neoai::Heard heard = senses::Hears(world, *agent, neoai::SoundKind::Break, line);
+            if (!heard.placed) continue;
             // From beyond the door, as they would hear somebody come: the way in is then this one.
             const Vec3 to{agent->location.x - middle.x, agent->location.y - middle.y, 0};
             const float side = to.x * normal.x + to.y * normal.y < 0 ? 1.0f : -1.0f;
             const Vec3 beyond{middle.x + normal.x * side * 100, middle.y + normal.y * side * 100, agent->location.z};
-            ShootAtWayIn(world, *agent, beyond, "a door being broken in", now);
+            ShootAtWayIn(world, *agent, beyond, heard, door, "hears a door being broken in", now);
         }
     });
 }

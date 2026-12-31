@@ -293,8 +293,9 @@ column for 0 is what it was before walls were counted, to the centimetre (`test_
 * **Nothing**, beyond that: `HearingDetour` does not hand the noise to the stock AI either
   (`director::Carries`), whatever it is: steps, doors, yells, screams, shots, bullets striking, blasts, doors broken in,
   alarms. Its own hearing knows distance alone, and steps reached suspects at 13 m through anything.
-* **Placed** is plain, and through no more than one wall or shut door, no floor and no outer wall. Shooting at a
-  sound takes that.
+* **Placed** is plain, and through no more than one wall or shut door, no floor and no outer wall; a shot, a blast
+  or a door broken in, which carry far through walls, only with none in between (a door makes no wall of itself).
+  Shooting at a sound takes that (`design-tactics.md`, 2, has every shot at something out of view).
 
 **What is counted** (`WallCount`, `core/include/neoai/walls.h`, tests `test_walls.cpp`; the traces are in
 `mod/src/walls.cpp`). The line goes from the listener's eyes to the sound, on the channel of sight, one trace after

@@ -5,9 +5,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "neoai/core.h"
+#include "neoai/hearing.h"
 
 namespace neoai {
 
@@ -52,11 +54,15 @@ struct CoverFireInput {
     ShooterState shooter;           // as at the first round
     std::uint64_t seed = 0;         // of this shooter and target
     double now = 0;
-    // The contact, from the shooter's own memory.
-    double lastSeen = -1, lastHeard = -1;
+    // The contact, from the shooter's own memory (WhereToFire).
+    double lastSeen = -1;
+    double lastHeard = -1;          // the newest sound placed well enough to shoot at (Contact::lastPlaced)
     float uncertaintyRadius = 0;    // cm
     bool byEar = false;             // where they are thought to be is where a sound came from
+    bool placed = true;             // ...placed well enough to shoot at
     bool otherFloor = false;        // ...which is on another storey than the shooter
+    // What is between the shooter and the aim point (neoai::WallCount): shut doors count as walls.
+    int wallsBetween = 0, floorsBetween = 0;
     bool visibleNow = false;        // ordinary fire's business
     // The line from the muzzle to the aim point, and what is on it.
     Vec3 muzzle, aim;
@@ -82,9 +88,32 @@ struct CoverFireDecision {
 };
 CoverFireDecision DecideCoverFire(const CoverFireInput& input);
 
+// Which place of a contact's is worth a shot. The newest, unless that comes from a sound too far
+// off or shut away to shoot at: then it is still where they were last in view, if ever.
+struct CoverSpot {
+    Vec3 at;
+    float uncertaintyRadius = 0;
+    double lastHeard = -1;          // CoverFireInput::lastHeard: the sound that says so
+    bool byEar = false, placed = true, otherFloor = false;
+};
+// `otherFloor`: the believed place is on another storey than the shooter; `seenOtherFloor`: the
+// place where they were last in view is.
+CoverSpot WhereToFire(const Contact& contact, bool otherFloor, bool seenOtherFloor, double now);
+
+// How high to aim, z: at the chest of somebody standing there. In view a moment ago, they had their
+// middle at `at`. A noise is made at a foot, a gun or a door's handle and says nothing of that: then it
+// goes by the floor there, or if there is none to be found by the shooter's own.
+constexpr float kChestAboveFloor = 115.0f;
+constexpr float kChestAboveMiddle = 20.0f;
+float CoverAimHeight(bool byEar, float at, std::optional<float> floor, float shooterFloor);
+
 // Whether this shooter still has a contact fresh enough to shoot at through cover: the
 // cheap part of the decision, to ask before tracing anything.
 bool CoverFireDue(const CoverFireInput& input);
+
+// Whether a door heard being kicked or rammed in `age` seconds ago may be fired at: just now, and
+// with no wall in between, so that it is a door of the room they are in or one they have before them.
+bool MayFireAtDoor(const Heard& kick, double age);
 
 // Whether one on their way somewhere stops to fire through cover: drawn once for each time they
 // lose someone (`seed`), more often the more practised, half as often when giving ground.

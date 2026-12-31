@@ -25,6 +25,8 @@
 #include "resolve.h"
 #include "rooms.h"
 #include "traps.h"
+#include "unseen.h"
+#include "walls.h"
 #include <neoai/names.h>
 
 namespace mod::tactics {
@@ -44,6 +46,7 @@ constexpr float kShortOf = 450.0f;        // an advance stops this far short of 
 constexpr float kDoorSide = 100.0f;       // where to stand to take a door
 constexpr float kWaitBack = 200.0f;       // ...and this much further back while someone else does
 constexpr float kBodyHeight = 90.0f;      // an actor's location above the floor it stands on
+constexpr float kSameFloor = 200.0f;      // cm up or down: a floor further off than this is another storey's
 constexpr float kStepBackGain = 150.0f;   // backing off has to gain this much on them
 constexpr float kMoved = 300.0f;          // the enemy thought this much elsewhere: plan again
 constexpr float kLeaderMoved = 150.0f;
@@ -652,7 +655,8 @@ void DriveThrow(SDK::UWorld* world, Agent& agent, double now) {
                 shooter.aimingDownSights = true;
                 shooter.sightsUp = 1;
                 const Vec3 aim = Up(s.throwPoint, 40);
-                if (!fire::StartBlind(agent, aim, 1, neoai::CoverFire::Aimed, shooter, true, now)) {
+                if (!fire::StartBlind(agent, aim, 1, neoai::CoverFire::Aimed, shooter, true, now,
+                                      "a launcher's round, at a place open to them")) {
                     EndThrow(agent, now, "the launcher will not fire");
                 }
                 return;
@@ -1072,11 +1076,15 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     input.shooter.secondsOnTarget = 1;
     input.seed = neoai::MixSeed(agent.id, known.contact.id);
     input.now = now;
+    const neoai::CoverSpot spot =
+        neoai::WhereToFire(known.contact, rooms::OtherFloor(agent.location, known.contact.believedLocation),
+                           rooms::OtherFloor(agent.location, known.contact.seenLocation), now);
     input.lastSeen = known.contact.lastSeen;
-    input.lastHeard = known.contact.lastHeard;
-    input.uncertaintyRadius = known.contact.uncertaintyRadius;
-    input.byEar = known.contact.byEar;
-    input.otherFloor = rooms::OtherFloor(agent.location, known.contact.believedLocation);
+    input.lastHeard = spot.lastHeard;
+    input.uncertaintyRadius = spot.uncertaintyRadius;
+    input.byEar = spot.byEar;
+    input.placed = spot.placed;
+    input.otherFloor = spot.otherFloor;
     input.lastString = s.lastString;
     input.ammoPenetrationDistance = ammo.distance;
     input.ammoLevel = ammo.level;
@@ -1097,8 +1105,23 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
     ++g_probes;
     ++g_tally.probes;
     input.muzzle = game::ToCore(gun.weapon->BulletSpawn->K2_GetComponentLocation());
-    input.aim = neoai::CoverAimPoint(Up(known.contact.believedLocation, 20), input.uncertaintyRadius,
+    input.aim = neoai::CoverAimPoint(spot.at, input.uncertaintyRadius,
                                      neoai::MixSeed(input.seed, static_cast<std::uint64_t>(now)));
+    std::optional<float> floor;
+    if (Vec3 found; spot.byEar && OnFloor(world, Floor(spot.at), found) &&
+                    std::fabs(found.z - Floor(agent.location).z) < kSameFloor) {
+        floor = found.z;
+    }
+    input.aim.z = neoai::CoverAimHeight(spot.byEar, spot.at.z, floor, Floor(agent.location).z);
+    // They may have moved since: what is between them and that place is counted from where they are.
+    walls::Line line;
+    line.at = line.from = input.aim;
+    neoai::SoundPath between;
+    between.distance = game::Distance(agent.location, input.aim);
+    walls::Measure(world, agent, line, between, [](const neoai::SoundPath& path) { return path.floors > 0; });
+    if (between.guessed) return;  // no traces left to find out: another time
+    input.wallsBetween = between.walls + between.doors;
+    input.floorsBetween = between.floors;
     const cover::Probe probe = cover::Measure(world, roster, input.muzzle, input.aim, ammo.level);
     input.path = probe.path;
     input.friends = NotToHit(roster, agent, kLately, now);
@@ -1115,13 +1138,22 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
         s.plannedAt = now - 3.0;  // on with it, by a way worked out anew, once the string is over
         ++g_tally.stopped;
     }
-    if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now)) {
+    // A place seen that they would no longer shoot at but for a sound from there goes by the sound.
+    const bool bySound = spot.byEar || input.lastSeen < 0 ||
+                         now - input.lastSeen > neoai::GetTuning().cover.window[static_cast<int>(neoai::FiringSkill(input.shooter))];
+    std::string about;
+    if (cfg.log) {
+        const Agent* other = roster.ById(known.contact.id);
+        about = std::string(neoai::CoverFireName(decision.kind)) + " cover fire (" + decision.reason + ") at " +
+                (other ? game::Name(other->actor) : "nobody") + ": " +
+                unseen::Cause(agent, known.contact, bySound, now) + ", give or take " +
+                std::to_string(static_cast<int>(input.uncertaintyRadius)) + " cm";
+    }
+    if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now, about)) {
         s.lastString = now;
         ++g_tally.cover;
-        Note(agent, "%s through cover, %d rounds (%s), at where they %s %.1f s ago, give or take %.0f cm",
-             neoai::CoverFireName(decision.kind), decision.rounds, decision.reason,
-             input.byEar ? "heard them" : "saw them",
-             now - (input.byEar || input.lastSeen < 0 ? input.lastHeard : input.lastSeen), input.uncertaintyRadius);
+        Note(agent, "%s through cover, %d rounds (%s), at where they %s them", neoai::CoverFireName(decision.kind),
+             decision.rounds, decision.reason, bySound ? "heard" : "saw");
     }
 }
 

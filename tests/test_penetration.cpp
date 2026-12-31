@@ -248,6 +248,106 @@ TEST(penetration, nobody_shoots_through_a_floor_at_a_sound) {
     }
 }
 
+TEST(penetration, nobody_shoots_at_a_sound_they_could_not_place) {
+    for (int s = 0; s < 5; ++s) {
+        CoverFireInput in = BehindDrywall(static_cast<Skill>(s));
+        in.shooter.stress = 1;
+        in.lastHeard = in.now;
+        in.byEar = true;
+        in.uncertaintyRadius = 50;
+        CHECK(CoverFireDue(in));
+        in.placed = false;
+        CHECK(!CoverFireDue(in));
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+        in.lastSeen = -1;
+        CHECK(!CoverFireDue(in));
+    }
+}
+
+TEST(penetration, no_floor_and_no_second_wall_for_a_sound) {
+    CoverFireInput in = BehindDrywall();
+    in.lastHeard = in.now;
+    in.uncertaintyRadius = 100;
+    in.wallsBetween = 3;  // seen going behind them: as long as the round gets through
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    in.byEar = true;
+    CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    in.wallsBetween = 1;
+    CHECK(DecideCoverFire(in).kind == CoverFire::Aimed);
+    for (const bool byEar : {false, true}) {
+        in.byEar = byEar;
+        in.floorsBetween = 1;
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+    }
+}
+
+TEST(penetration, a_sound_elsewhere_leaves_the_place_they_were_seen) {
+    Contact contact;
+    contact.believedLocation = {0, 900, 0};
+    contact.seenLocation = {500, 0, 0};
+    contact.lastSeen = 9;
+    contact.lastHeard = contact.lastPlaced = 10;
+    contact.uncertaintyRadius = 200;
+    contact.byEar = true;
+    // Steps right behind the wall: they have gone there.
+    CoverSpot spot = WhereToFire(contact, false, false, 10);
+    CHECK(spot.byEar && spot.placed);
+    CHECK_OP(spot.at.y, ==, 900.0f);
+    CHECK_NEAR(spot.lastHeard, 10, 1e-9);
+    // From upstairs, from beyond two walls, or from who knows where: the last place in view.
+    for (int which = 0; which < 3; ++which) {
+        Contact other = contact;
+        if (which == 1) other.placed = false;
+        if (which == 2) other.uncertaintyRadius = 400;
+        spot = WhereToFire(other, which == 0, false, 10);
+        CHECK(!spot.byEar && !spot.otherFloor);
+        CHECK_OP(spot.at.x, ==, 500.0f);
+        CHECK_OP(spot.lastHeard, <, 0);
+        CHECK_NEAR(spot.uncertaintyRadius, 25 + 100, 0.01);  // a second out of sight
+        CoverFireInput in = BehindDrywall();
+        in.lastHeard = spot.lastHeard;
+        in.uncertaintyRadius = spot.uncertaintyRadius;
+        in.byEar = spot.byEar;
+        in.placed = spot.placed;
+        CHECK(CoverFireDue(in));  // somebody who has just stepped out of view is still shot at
+        in.lastSeen = 1;
+        CHECK(!CoverFireDue(in));  // not a while later, whatever is heard elsewhere
+    }
+    // Never seen: there is only the sound, and it is not enough.
+    contact.lastSeen = -1;
+    contact.placed = false;
+    spot = WhereToFire(contact, false, false, 10);
+    CHECK(spot.byEar && !spot.placed);
+}
+
+TEST(penetration, shots_go_at_the_chest_and_not_at_what_made_the_noise) {
+    CHECK_NEAR(CoverAimHeight(false, 96, 0.0f, 0), 116, 1e-3);  // seen: their middle, and a little up
+    CHECK_NEAR(CoverAimHeight(false, 60, 0.0f, 0), 80, 1e-3);   // crouched
+    for (const float noise : {0.0f, 96.0f, 186.0f}) {           // a foot, a gun, the top of a door
+        CHECK_NEAR(CoverAimHeight(true, noise, 0.0f, 0), 115, 1e-3);
+        CHECK_NEAR(CoverAimHeight(true, noise, 40.0f, 0), 155, 1e-3);          // a few steps up
+        CHECK_NEAR(CoverAimHeight(true, noise, std::nullopt, 300), 415, 1e-3);  // their own floor
+    }
+}
+
+TEST(penetration, only_a_door_just_kicked_and_in_the_same_room_is_fired_at) {
+    SoundPath path;
+    path.distance = 700;
+    const Heard here = HowHeard(SoundKind::Break, path);
+    CHECK(MayFireAtDoor(here, 0));
+    CHECK(MayFireAtDoor(here, 2));
+    CHECK(!MayFireAtDoor(here, 30));
+    CHECK(!MayFireAtDoor(here, -1));
+    CHECK(!MayFireAtDoor(Heard{}, 1));
+    path.clear = false;
+    CHECK(MayFireAtDoor(HowHeard(SoundKind::Break, path), 1));  // a table in the way
+    path.walls = 1;
+    CHECK(!MayFireAtDoor(HowHeard(SoundKind::Break, path), 1));
+    path.walls = 0;
+    path.floors = 1;
+    CHECK(!MayFireAtDoor(HowHeard(SoundKind::Break, path), 1));
+}
+
 TEST(penetration, suppresses_when_a_hit_is_unlikely) {
     harness::DefaultTuningAfter restore;
     Tuning tuning;

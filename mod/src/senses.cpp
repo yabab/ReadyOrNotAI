@@ -166,7 +166,9 @@ void Hear(Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec
     stimulus.time = now;
     stimulus.distance = heard.distance;
     stimulus.hostile = hostile;
+    stimulus.placed = heard.placed;
     self.memory.Observe(stimulus);
+    if (heard.placed) self.heardOf[source.id] = {now, game::Distance(self.location, at), heard};
     if (noise == neoai::Noise::Gunshot || noise == neoai::Noise::Explosion) {
         self.bangAt = now;
         self.bangPlace = stimulus.location;

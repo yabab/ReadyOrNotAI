@@ -26,6 +26,7 @@
 #include "roe.h"
 #include "senses.h"
 #include "shotlog.h"
+#include "unseen.h"
 #include "vip.h"
 #include "weapons.h"
 
@@ -533,7 +534,7 @@ bool Spares(const Agent& agent, const Agent& target, double now) {
 }  // namespace
 
 bool StartBlind(Agent& agent, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
-                const neoai::ShooterState& state, bool launcher, double now) {
+                const neoai::ShooterState& state, bool launcher, double now, std::string about) {
     if (agent.blind.active || agent.volley.active || rounds <= 0 || !CanString()) return false;
     SDK::UBaseCombatActivity* combat = CombatOf(agent);
     auto* weapon = agent.actor->GetEquippedWeapon();
@@ -544,6 +545,7 @@ bool StartBlind(Agent& agent, const neoai::Vec3& aim, int rounds, neoai::CoverFi
     blind.launcher = launcher;
     blind.kind = kind;
     blind.aim = aim;
+    blind.about = std::move(about);
     blind.shooter = state;
     blind.seed = neoai::MixSeed(agent.id, ++agent.shotSeed);
     blind.planned = rounds;
@@ -1301,6 +1303,9 @@ void OnShot(Roster& roster, SDK::ABaseMagazineWeapon* weapon, void* params, doub
     if (agent->ai) ReadAimTrace(*agent, ray);
 
     g_sent = ray.direction;
+    if (Cfg().log && agent->ai) {
+        if (SDK::UWorld* world = game::World()) unseen::Fired(world, roster, *agent, ray.direction, now);
+    }
     if (SDK::UWorld* world = game::World()) Consequences(world, roster, *agent, weapon, ray, now);
 }
 

@@ -55,6 +55,7 @@
 #include "vip.h"
 #include "tactics.h"
 #include "targeting.h"
+#include "unseen.h"
 #include "weapons.h"
 #include "wounds.h"
 #include <neoai/names.h>
@@ -632,7 +633,8 @@ walls::Line LineOf(SDK::UWorld* world, const std::string& tag, neoai::SoundKind 
     if (kind == neoai::SoundKind::Break || neoai::names::Is(tag, "ExplodeDoor") ||
         neoai::names::Starts(tag, "Explosion")) {
         const walls::Line line = senses::DoorLine(world, at, source);
-        at.z += kDoorHeight;
+        // The game reports it at the door's foot or at the middle of whoever is at it.
+        if (line.thing) at.z = game::Location(line.thing).z + kDoorHeight;
         return line;
     }
     walls::Line line;
@@ -665,7 +667,7 @@ bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FNa
     if (!world) return true;
     const perf::Scope timed;
     SDK::ACyberneticController* brain = nullptr;
-    const Agent* self = ByBrain(controller, nullptr, &brain);
+    Agent* self = ByBrain(controller, nullptr, &brain);
     if (!self) return true;
 
     const std::string name = tag.ToString();
@@ -681,6 +683,12 @@ bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FNa
     const neoai::Heard heard = senses::Hears(world, *self, kind, line);
     const float off = game::Distance(self->location, at);
     g_judged = {controller, game::Time(world), kind, at, heard};
+    // The one the game keeps as LastHeardDoorKick: only this tag, and only what the door itself
+    // reports. Whoever kicks makes a noise of their own.
+    if (heard.how != neoai::Hearing::Nothing && neoai::names::Is(name, "KickDoor") &&
+        game::IsA(source, SDK::ADoor::StaticClass())) {
+        unseen::HeardKick(*self, source, heard, game::Time(world));
+    }
     // A yell or a cry too far off for NeoAI's own rule: with nothing in the way the game's hearing
     // decides, as it always has.
     if (heard.how == neoai::Hearing::Nothing && kind == neoai::SoundKind::Voice && self->noise <= 1 &&
@@ -1185,6 +1193,19 @@ bool Aimless(const SDK::UObject* controller, const SDK::FAIActionData& action) {
     return true;
 }
 
+// The game's actions that fire at a place, not at somebody: whether this one may now.
+bool FiresAt(const SDK::UObject* controller, const SDK::FAIActionData& action) {
+    if (!g_change || !controller || !Cfg().senses || !SensesHooked() ||
+        !unseen::AtPlace(action)) {
+        return true;
+    }
+    SDK::UWorld* world = Live();
+    if (!world) return true;
+    SDK::ACyberneticController* brain = nullptr;
+    Agent* self = ByBrain(controller, nullptr, &brain);
+    return !self || unseen::Allows(world, *self, brain, action, game::Time(world));
+}
+
 }  // namespace
 
 bool HoldsLean(const SDK::UObject* character) {
@@ -1217,6 +1238,7 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     if (Cfg().trace && controller) TraceAction(controller, action);
     if (action.ActionType == SDK::EAIAction::Melee) return MeleeWanted(controller);
     if (StandsAgainst(controller, action) || Aimless(controller, action)) return false;
+    if (!FiresAt(controller, action)) return false;
     if (!g_change || !controller || !Cfg().senses) return true;
     const tactics::Move move = tactics::KindOf(action);
     const bool suspects = Cfg().tactics && SensesHooked() && move != tactics::Move::Other;
@@ -1228,7 +1250,7 @@ bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& acti
     if (!world) return true;
     const perf::Scope timed;
     SDK::ACyberneticController* brain = nullptr;
-    const Agent* self = ByBrain(controller, nullptr, &brain);
+    Agent* self = ByBrain(controller, nullptr, &brain);
     if (!self) return true;
     if (self->role == neoai::Role::Civilian) return civilian::ActionWanted(*self, action);
     if (resolve::Grabbing(*self) && !resolve::Concerns(action)) return false;

@@ -49,9 +49,10 @@ SDK::ABaseMagazineWeapon* Chamber(Roster& roster, const Pull& pull);
 void Cycle(SDK::ABaseMagazineWeapon* weapon);
 
 // Starts a string at `aim`: the game's own scripted fire brings the gun round to it, and
-// each round is pulled from the game's tick. False when the game cannot do it now.
+// each round is pulled from the game's tick. False when the game cannot do it now. `about`: what
+// set it off, for the log.
 bool StartBlind(Agent& shooter, const neoai::Vec3& aim, int rounds, neoai::CoverFire kind,
-                const neoai::ShooterState& state, bool launcher, double now);
+                const neoai::ShooterState& state, bool launcher, double now, std::string about = {});
 void EndBlind(Agent& shooter, const char* why);
 // Whether an officer may fire at `target` through cover: they had just seen them as someone they
 // were allowed to shoot, and nothing they would answer for has changed since.

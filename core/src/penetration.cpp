@@ -94,6 +94,33 @@ const char* CoverFireName(CoverFire kind) {
     }
 }
 
+CoverSpot WhereToFire(const Contact& contact, bool otherFloor, bool seenOtherFloor, double now) {
+    const auto& m = GetTuning().memory;
+    CoverSpot spot;
+    const bool worth = !contact.byEar || (contact.placed && !otherFloor &&
+                                          contact.uncertaintyRadius <= GetTuning().cover.followUncertaintyCm);
+    if (worth || contact.lastSeen < 0) {
+        spot.at = contact.believedLocation;
+        spot.uncertaintyRadius = contact.uncertaintyRadius;
+        spot.lastHeard = contact.lastPlaced;
+        spot.byEar = contact.byEar;
+        spot.placed = contact.placed;
+        spot.otherFloor = otherFloor;
+        return spot;
+    }
+    spot.at = contact.seenLocation;
+    spot.uncertaintyRadius =
+        std::min(m.sightRadius + m.uncertaintyGrowth * static_cast<float>(std::max(now - contact.lastSeen, 0.0)),
+                 std::max(m.maxUncertainty, m.sightRadius));
+    spot.otherFloor = seenOtherFloor;
+    return spot;
+}
+
+float CoverAimHeight(bool byEar, float at, std::optional<float> floor, float shooterFloor) {
+    if (!byEar) return at + kChestAboveMiddle;
+    return floor.value_or(shooterFloor) + kChestAboveFloor;
+}
+
 bool CoverFireDue(const CoverFireInput& input) {
     const auto& c = GetTuning().cover;
     const Skill skill = FiringSkill(input.shooter);
@@ -103,15 +130,20 @@ bool CoverFireDue(const CoverFireInput& input) {
     // Seen a moment ago is reason enough to shoot at where that was. Once a sound has moved them
     // from there it has to be a near one: anywhere else it is a floor, a ceiling or a far wall
     // that gets the rounds.
-    const bool followed = !input.byEar || (!input.otherFloor && input.uncertaintyRadius <= c.followUncertaintyCm);
+    const bool near = !input.byEar || (input.placed && !input.otherFloor);
+    const bool followed = near && (!input.byEar || input.uncertaintyRadius <= c.followUncertaintyCm);
     const bool seen = followed && input.lastSeen >= 0 && input.now - input.lastSeen <= window;
     // It takes judgement, and an officer answers for every round.
     if (input.officer) return seen && Practised(skill);
     const bool heard = Practised(skill) && input.lastHeard >= 0 && input.now - input.lastHeard <= window &&
-                       input.uncertaintyRadius <= c.heardUncertaintyCm && !(input.byEar && input.otherFloor);
+                       input.uncertaintyRadius <= c.heardUncertaintyCm && near;
     if (!seen && !heard) return false;
     // The untrained only do this when they have lost their head.
     return skill != Skill::Untrained || FiringStress(input.shooter) > c.sprayStress;
+}
+
+bool MayFireAtDoor(const Heard& kick, double age) {
+    return kick.placed && age >= 0 && age <= GetTuning().cover.kickedDoorSeconds;
 }
 
 CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
@@ -124,6 +156,8 @@ CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
         return out;
     };
     if (!CoverFireDue(input)) return no("no fresh contact");
+    if (input.floorsBetween > 0) return no("a floor or a ceiling in between");
+    if (input.byEar && input.wallsBetween > 1) return no("too many walls to shoot at a sound");
     // Nothing between and nobody to be seen there: they have gone.
     if (input.path.solids == 0 && !input.path.stopped) return no("nothing in the way");
 
