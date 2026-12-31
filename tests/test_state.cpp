@@ -17,7 +17,7 @@ TEST(state, a_dynamic_entry_stresses_without_a_shot_fired) {
 }
 
 TEST(state, every_event_adds_stress_and_it_saturates) {
-    for (int e = 0; e <= static_cast<int>(StressEvent::Stunned); ++e) {
+    for (int e = 0; e <= static_cast<int>(StressEvent::NineBang); ++e) {
         const auto event = static_cast<StressEvent>(e);
         CHECK_OP(ApplyStress(0.3f, event, 0, Skill::Trained), >, 0.3f);
         float stress = 0;
@@ -25,6 +25,20 @@ TEST(state, every_event_adds_stress_and_it_saturates) {
         CHECK_OP(stress, >, 0.99f);
         CHECK_OP(stress, <=, 1.0f);
     }
+}
+
+TEST(state, a_nine_bang_is_worse_close_by_and_a_flashbang_reaches_further) {
+    const auto nine = [](float cm) {
+        float stress = 0;
+        for (int i = 0; i < 9; ++i) stress = ApplyStress(stress, StressEvent::NineBang, cm, Skill::Trained);
+        return stress;
+    };
+    const auto flash = [](float cm) { return ApplyStress(0, StressEvent::FlashbangNearby, cm, Skill::Trained); };
+    CHECK_OP(nine(100), >, flash(100));
+    CHECK_OP(nine(100), <, 0.8f);  // nine bangs, not nine flashbangs
+    CHECK_OP(nine(450), <, flash(450));
+    CHECK_OP(nine(600), ==, 0.0f);
+    CHECK_OP(flash(600), >, 0.0f);
 }
 
 TEST(state, stress_falls_off_with_distance) {

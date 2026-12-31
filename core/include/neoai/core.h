@@ -523,7 +523,8 @@ private:
 
 enum class StressEvent {
     ShoutedAt, ScreamNearby, GunshotNearby, ShotAt, Wounded,
-    FlashbangNearby, StingerOrGas, DoorBreached, AllyDown, Surprised, Stunned
+    FlashbangNearby, StingerOrGas, DoorBreached, AllyDown, Surprised, Stunned,
+    NineBang  // each of its bangs
 };
 
 // `distance` in cm from the source. Returns the new level, 0..1.

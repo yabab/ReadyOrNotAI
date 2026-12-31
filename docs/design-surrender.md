@@ -153,7 +153,11 @@ until it was over (39%); two gunmen you flashed were asked 0.5 and 0.8 s after i
 * C2 close by also has them make up their mind, as a stun does.
 
 With `Log=1`, `STUN` lines tell twice a second who is near somebody stunned, how far off the gun is and whether
-anything is in between, and `BLAST` lines how hard a charge hit whom. **Not seen in the game.**
+anything is in between, and `BLAST` lines how hard a charge hit whom.
+
+Played 2026-12-31 on HARD, with flashbangs only: *"Now it's much better, chance of stunning is increase without it
+being an absolute certainty."* Of nine suspects flashed seven gave up and two were shot; both civilians gave up. The
+other tools were checked in the game's code and data, not in play.
 
 ## 3. The draw
 

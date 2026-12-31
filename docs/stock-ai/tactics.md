@@ -109,6 +109,14 @@ has the kick montage is **P4**.
   `ACyberneticCharacter::PlayMontageFromTableWithFocalPoint("tp_throw_grenade", Point)` `48043A0`
   (sets the focus and plays); or `ABaseGrenade::Throw(bLocalOnly, bOverarm, Direction, Start)`
   `47942A0`, `Server_ThrowGrenade`, with our own direction.
+* **Where a grenade is** (read 2026-12-31): its `ItemMesh` (`+0x428`), which is what is thrown, and where
+  the detonation does its damage. Do not ask the actor. While one thrown by you or a suspect flies, its tick
+  (`49AA720`) moves the actor to the mesh. An officer's goes another way (`49A9350`, vtable +0x720): an
+  `AThrownGrenade` (`Thrown`, `+0xD28`) is made to fly, and the actor is let go of with its relative place
+  kept, which leaves it at the map's origin. That way does not set `ThrownBy` either; the `AThrownGrenade` has the
+  thrower as its `Instigator`.
+* `Multicast_DetonationEffects` comes once for each grenade, but for each of the nine bangs of a 9-bang
+  (`bTriggerSFXOnRedetonate`). `bDetonationEffectsPlayed` is set only after the first.
 * Arc and accuracy of the stock release, and whether non-MLO animation sets have the montage: **P5**.
 * Flashbang: radius 2 to 10 m, detonation `498AEE0`, no AI noise tag. It does not spare the
   thrower or their side as far as the code read shows (**P6**).

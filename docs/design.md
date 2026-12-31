@@ -355,6 +355,12 @@ threat turns up, and then the ordinary rules take over.
 Each event is `gain, full radius, zero radius`. Weapons do not enter into it: an amateur taking a door
 breach, two flashbangs, five shouts and four screams ends near 0.9 without a shot fired.
 
+**Grenades.** The fright comes from where the grenade lies, not from where its actor is (see
+[tactics.md](stock-ai/tactics.md), 4): until 1.3.0 an officer's grenade frightened whoever was near the map's
+origin, and nobody near the grenade. A 9-bang counts at each of its bangs (`nine_bang`), within 5 m only: worse
+than a flashbang close by, nothing further off. It costs morale once. Gas does nothing to those the game
+says it does nothing to: a mask on, or immune.
+
 One bang is one fright: the game reports a kick, ram or blast both as a noise to each listener and
 as a door event, and within 2 s only the first counts. One cry is one scream: death,
 pain, flash, gas, taser and stun barks, hostage pleas and calls while fleeing count (heard when the

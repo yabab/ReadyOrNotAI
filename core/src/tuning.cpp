@@ -175,6 +175,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("stress", "shot_at", st.shotAt, 0, kBig);
     many("stress", "wounded", st.wounded, 0, kBig);
     many("stress", "flashbang_nearby", st.flashbangNearby, 0, kBig);
+    many("stress", "nine_bang", st.nineBang, 0, kBig);
     many("stress", "stinger_or_gas", st.stingerOrGas, 0, kBig);
     many("stress", "door_breached", st.doorBreached, 0, kBig);
     many("stress", "ally_down", st.allyDown, 0, kBig);

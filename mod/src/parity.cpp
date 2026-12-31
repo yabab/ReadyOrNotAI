@@ -144,10 +144,31 @@ bool Goggled(void* context) {
     return game::IsAlive(worn) && worn->IsWearingAntiFlashGoggles();
 }
 
+struct Gassing {
+    void* who;
+    bool harmless = false;
+};
+
+// The very question the game's gas asks before it does anything (4C17E10).
+bool AskOfGas(void* context) {
+    auto* gassing = static_cast<Gassing*>(context);
+    const auto* who = static_cast<const SDK::UObject*>(gassing->who);
+    if (!game::IsA(who, SDK::ACyberneticCharacter::StaticClass())) return false;
+    void* gas = SDK::UCSGasDamageType::GetDefaultObj();
+    if (!gas) return false;
+    gassing->harmless = !reinterpret_cast<HurtsFn>((*static_cast<void***>(gassing->who))[kHurtsSlot])(gassing->who, gas);
+    return true;
+}
+
 }  // namespace
 
 bool FlashProof(const SDK::UObject* character) {
     return character && Stuns() && Goggled(const_cast<SDK::UObject*>(character));
+}
+
+bool GasProof(const SDK::UObject* character) {
+    Gassing gassing{const_cast<SDK::UObject*>(character)};
+    return character && g_hurts && Guard(&AskOfGas, &gassing) && gassing.harmless;
 }
 
 void Install() {

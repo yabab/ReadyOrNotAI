@@ -215,6 +215,7 @@ struct Tuning {
         StressSpec shotAt{0.18f, 3000, 8000};
         StressSpec wounded{0.35f, 100000, 100000};
         StressSpec flashbangNearby{0.45f, 300, 1200};
+        StressSpec nineBang{0.12f, 100, 500};  // each of the nine
         StressSpec stingerOrGas{0.40f, 200, 900};
         StressSpec doorBreached{0.20f, 300, 1500};
         StressSpec allyDown{0.25f, 500, 2000};

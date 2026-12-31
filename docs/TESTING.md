@@ -114,6 +114,8 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
   to the centimetre, and someone investigating it goes to the noise, not to you.
 * **A flashbang blinds them.** While flashed they see nothing (they still hear); gas and stingers
   leave their eyes working. Steps behind a wall or on another floor carry only half as far.
+* **Grenades frighten where they go off**, your officers' too. With `Log=1`, `Grenade type ... went off at` gives the
+  place and who threw it: for an officer's it must be neither `0 0 30` nor `unknown`. A 9-bang has one such line.
 * **In plain view nothing changes:** they pick you up as fast as before. With you appearing in front
   of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.

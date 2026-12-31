@@ -12,5 +12,7 @@ void Install();
 
 // A flash does nothing to this one.
 bool FlashProof(const SDK::UObject* character);
+// Whether gas does nothing to them, by the game's own rule: a mask on, or who they are.
+bool GasProof(const SDK::UObject* character);
 
 }  // namespace mod::parity

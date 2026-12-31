@@ -319,7 +319,8 @@ leave at once.
 | `4B32DE0` | the same for everyone else | leaves the SWAT side alone (`4E9BA30`). C |
 
 | `4C18780` | `UStunDamage`'s own handler `void (this, character, amount*, event*, controller, causer)` | flinch, then `StartStun` of the type at +0x770; turns away at an `ASWATCharacter`. Stingers. C |
-| `4C17FA0` | a flash | by distance and the angle to it, straight to `StartStun(3)`. C |
+| `4C183A0` | a 9-bang's bang | `StartStun(3)` for the configuration's `AINineBangerStunDuration`, each bang anew; turns away at an `ASWATCharacter` too, and `parity.cpp` does not make up for this one. C |
+| `4C17FA0` | the shotgun's flash round (`UFlashThunderDamageType`), not a flashbang: that goes through `4C18780` | by distance and the angle to it, straight to `StartStun(3)`. C |
 | `4C17E10` | CS gas | asks vtable +0xF30 first, then `StartStun(2)`. C |
 
 What officers have of their own (`ASWATCharacter`'s vtable is `74E9290`), all taken away by

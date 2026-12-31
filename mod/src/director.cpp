@@ -44,6 +44,7 @@
 #include "officers.h"
 #include "orders.h"
 #include "overlay.h"
+#include "parity.h"
 #include "parts.h"
 #include "perf.h"
 #include "rooms.h"
@@ -243,34 +244,59 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
     }
 }
 
+// Where a grenade is: its mesh, where the game has it go off (498AEE0). The actor itself is not to be
+// asked. It goes along with one that you or a suspect throw, but an officer's flies as an object of its
+// own (49A9350) and leaves the actor at the map's origin.
+neoai::Vec3 PlaceOf(const SDK::ABaseGrenade* grenade) {
+    if (const auto* mesh = grenade->ItemMesh; game::IsAlive(mesh)) return game::ToCore(mesh->K2_GetComponentLocation());
+    if (game::IsAlive(grenade->Thrown)) return game::Location(grenade->Thrown);
+    return game::Location(grenade);
+}
+
+// Nor does an officer's say who threw it: the object that flies does.
+Agent* ThrowerOf(const SDK::ABaseGrenade* grenade) {
+    if (Agent* known = g_roster.Find(grenade->ThrownBy)) return known;
+    if (game::IsAlive(grenade->Thrown)) {
+        if (Agent* known = g_roster.Find(grenade->Thrown->Instigator)) return known;
+        if (Agent* known = g_roster.Find(grenade->Thrown->Owner)) return known;
+    }
+    return g_roster.Find(grenade->Owner);
+}
+
 void OnGrenade(SDK::UWorld* world, SDK::ABaseGrenade* grenade, double now) {
     neoai::StressEvent event;
+    // A 9-bang comes here for each of its bangs. The game notes the first as played only after it.
+    const bool nine = grenade->Type == SDK::EGrenadeType::NineBang, gas = grenade->Type == SDK::EGrenadeType::Gas;
+    const bool first = !grenade->bDetonationEffectsPlayed;
     switch (grenade->Type) {
+        case SDK::EGrenadeType::NineBang: event = neoai::StressEvent::NineBang; break;
         case SDK::EGrenadeType::Flashbang:
-        case SDK::EGrenadeType::NineBang:
         case SDK::EGrenadeType::Frag: event = neoai::StressEvent::FlashbangNearby; break;
         case SDK::EGrenadeType::Stinger:
         case SDK::EGrenadeType::Gas: event = neoai::StressEvent::StingerOrGas; break;
         default: return;
     }
-    neoai::Vec3 at = game::Location(grenade);
+    neoai::Vec3 at = PlaceOf(grenade);
     at.z += 30.0f;  // it lies on the floor
-    Agent* thrower = g_roster.Find(grenade->ThrownBy);
-    Log("Grenade type %d went off at %.0f %.0f %.0f (thrown by %s)", static_cast<int>(grenade->Type), at.x, at.y,
-        at.z, thrower ? game::Name(thrower->actor).c_str() : "unknown");
-    ambush::Heard(world, g_roster, neoai::Commotion::Explosion, at, thrower, now);
+    Agent* thrower = ThrowerOf(grenade);
+    if (first) {
+        Log("Grenade type %d went off at %.0f %.0f %.0f (thrown by %s)", static_cast<int>(grenade->Type), at.x, at.y,
+            at.z, thrower ? game::Name(thrower->actor).c_str() : "unknown");
+        ambush::Heard(world, g_roster, neoai::Commotion::Explosion, at, thrower, now);
+    }
     for (Agent* agent : g_roster.All()) {
         if (!agent->Feels() || agent->down || game::Distance(at, agent->location) > kGrenadeHearRange) continue;
         const float felt = Muffled(world, at, *agent, grenade);
         const float before = agent->stress;
-        mind::Stress(*agent, event, felt);
+        const bool harmless = gas && parity::GasProof(agent->actor);
+        if (!harmless) mind::Stress(*agent, event, felt);
         agent->bangAt = now;  // where a blast goes off is where it is heard
         agent->bangPlace = at;
         if (Cfg().trace && felt < 2000.0f) {
             Log("  %s at %.0f cm (felt %.0f): stress %.2f -> %.2f", game::Name(agent->actor).c_str(),
                 game::Distance(at, agent->location), felt, before, agent->stress);
         }
-        if (felt < 600.0f) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
+        if (first && !harmless && felt < (nine ? 500.0f : 600.0f)) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
         // It says nothing of where the thrower is, only that they are about (and their own
         // side's grenade not even that).
         if (agent->ai && !(thrower && (agent == thrower || SameSide(*agent, *thrower)))) {

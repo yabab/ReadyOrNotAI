@@ -108,6 +108,16 @@ zeroes `TimeSinceLastAggressiveForce` (`+0x22E0`). Montage: suspect with vest `t
   max `+8`, min `+0xC`, inner `+0x10`, outer `+0x14`) `UGameplayStatics::ApplyRadialDamageWithFalloff`
   (`2F1C480`, blocked by Visibility) or the second-trace variant. An AI thrower is ignored (C). Flashbang
   2.0 – 10 m, stinger 1 – 2 m hard and 2 – 12 m light, CS 7 m, frag 5 / 15 m.
+- The less-lethal ones side by side (data and code, C; read 2026-12-31). Stuns are for STANDARD / HARD:
+
+  | | Goes off | Reach | Stun | Spares |
+  |---|---|---|---|---|
+  | Flashbang | once, after 1.3 s | 2 – 10 m | flash, 8 / 4 s | who does not face it |
+  | 9-bang | 9 times, 0.225 s apart, after 1.0 s | 1 – 5 m | flash, 10 / 5 s, anew each bang | |
+  | Stinger | once, after 2.0 s | 1 – 2 m hard, to 12 m light | stung, 8 / 4 s, and it hurts | |
+  | CS gas | every 0.2 s for about 20 s, after 3.5 s, and a cloud | 7 m | gassed, 8 / 4 s, anew while in it, once they have breathed enough | who wears a gas mask, or is immune by the roster |
+
+  Suspects flee gas after a second in it (`AP_FleeGas`, which NeoAI leaves alone). Civilians have no such action.
 - `Throw Empty Weapon` calls `InventoryComponent::ThrowEquippedItem` after `tp_empty_check`; no damage path was
   found (**I**: it is not an attack).
 

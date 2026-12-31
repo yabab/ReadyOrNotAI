@@ -18,6 +18,7 @@ const StressSpec& Spec(const Tuning::Stress& s, StressEvent event) {
         case StressEvent::Wounded: return s.wounded;
         case StressEvent::FlashbangNearby: return s.flashbangNearby;
         case StressEvent::StingerOrGas: return s.stingerOrGas;
+        case StressEvent::NineBang: return s.nineBang;
         case StressEvent::DoorBreached: return s.doorBreached;
         case StressEvent::AllyDown: return s.allyDown;
         case StressEvent::Surprised: return s.surprised;
