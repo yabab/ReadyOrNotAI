@@ -33,9 +33,16 @@ randomly and any NPC should be possible to become a VIP."
 
 ## State (2026-12-31)
 
-Built. The rules are unit tested (`tests/test_hunt.cpp`). **Nothing of it has been seen in the game
-yet**: `scripts/tests/vip.ps1` is written for that and has not been run. How the game itself handles
-VIPs, objectives and the end of a mission is in `stock-ai/missions.md`.
+Built, and in 1.3.0. The rules are unit tested (`tests/test_hunt.cpp`). Played by the user on two maps,
+one session, from its log:
+
+* Throttle: set off with nobody left of 9. 7 came in, 81 m on foot from the VIP; the VIP got out.
+* Lantern: set off with 3 left of 15. 10 came in, 37 m on foot from the VIP, and the 3 joined them. One
+  found the VIP with nobody there 41 s later; the level ended soon after.
+
+**Not seen in the game**: a VIP killed, and with it the failed escort, the mission that stays open and
+"Extract Manually"; WetMarket; more than one faction. `scripts/tests/vip.ps1` has not been run. How the
+game itself handles VIPs, objectives and the end of a mission is in `stock-ai/missions.md`.
 
 ## The parts
 
@@ -124,10 +131,16 @@ now x1. The forced sidearm is untouched.
 
 `[Features] VipHunt`, `EscortSpeed`, and `[hunt]`. Needs `Senses`.
 
+## Known faults
+
+* Lantern: one of those who came was drawn from `sp_lantern_restrained`, the row of the level's two
+  prisoners, and the log has no weapon for them. The suspects of a level are noted before the game has
+  put those two in restraints, so leaving out who is in restraints misses them.
+
 ## Not known yet
 
-* All of it in play: whether the ways in feel like the outskirts, how long they take to find you,
-  whether the group is the right size.
+* Whether the ways in feel like the outskirts, how long they take to find you, whether the group is
+  the right size.
 * Throttle's table is small (8 to 9 on Hard), so the threshold there is 2 or 3 suspects.
 * As a client in co-op nothing of this runs. As the host the other players' TOC line and objective
   should reach them, which is not checked.

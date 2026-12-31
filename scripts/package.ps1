@@ -3,7 +3,7 @@
 # Exits 1 if it is not fit to publish.
 #   -Version    goes into the zip's name and the readme
 #   -SkipBuild  package what is already in build\neoai\bin\Release
-param([string]$Version = '1.2.5', [switch]$SkipBuild)
+param([string]$Version = '1.3.0', [switch]$SkipBuild)
 
 . "$PSScriptRoot\common.ps1"
 if (-not $SkipBuild) { & "$PSScriptRoot\build.ps1" }

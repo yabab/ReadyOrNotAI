@@ -288,8 +288,8 @@ when told are asked about; what could not be answered is listed at the end, and 
 
 ## A VIP under escort
 
-Lantern, Throttle and Wet Market (The Fifth Gate). Not seen in the game yet. The design is in
-[design-vip.md](design-vip.md).
+Lantern, Throttle and Wet Market (The Fifth Gate). Played on Lantern and Throttle; what has not been
+seen yet, the VIP's death above all, is listed in [design-vip.md](design-vip.md), with the design.
 
 * Take the VIP along with everybody dealt with: TOC warns you, and a group comes in from the edges of
   the level, each faction from its own side. With only a few left they come too, and those few join.

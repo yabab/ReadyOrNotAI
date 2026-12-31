@@ -4,6 +4,19 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.3.0
+  Suspects come for a VIP you escort, on the maps that have one: No Reservations, Overdrive and
+  Exodus. Set off with the VIP once every suspect is dealt with, or with only a few left, and a
+  new group comes in from the outskirts, each faction at a spot of its own. The few who were left
+  join the search. How few is drawn anew each mission. TOC warns you. It happens once for a VIP.
+  They do not know where the VIP is: they search, and go by what they see and hear. They fight
+  you first, but do not hold their fire for the VIP's sake. A VIP left alone they shoot.
+  If the VIP dies the escort fails, and the mission stays open until you leave. A new objective,
+  Extract Manually, tells you so. Bring Order to Chaos stays done once you have it.
+  Escorting somebody no longer slows you down. You still have to use your sidearm.
+  NeoAI.ini has new settings: VipHunt, EscortSpeed and the section [hunt]. A file you kept from
+  1.2.5 still works, but set escort_factor in it to 1, or the AI still slow down when they escort.
+
 NEW IN 1.2.5
   Fixed: officers never switched on their infrared lasers with yours, or lit up the visible one
   instead. It is a bug of the game's own. They now go by your infrared laser as they do by your
@@ -112,6 +125,7 @@ IF WINDOWS DEFENDER BLOCKS IT
   Defender may report NeoAI.dll as Trojan:Win32/Wacatac.C!ml. The "!ml" means a machine-learning
   verdict rather than a match with known malware. The game then runs with its stock AI, and
   NeoAI\loader.log shows error 225, or 126 once the file has been removed.
+  It may report version.dll, which loads NeoAI, in the same way (Wacatac.B!ml).
 
   If you would rather not trust the download, you can read the source and build it yourself; the
   steps are in its README. Defender may flag your own build too.
@@ -120,7 +134,8 @@ IF WINDOWS DEFENDER BLOCKS IT
   To use the download anyway, open Windows Security, Virus & threat protection:
     1. Manage settings, Add or remove exclusions: add the folder
        ReadyOrNot\Binaries\Win64\NeoAI in the game's folder. Defender no longer scans it.
-    2. Protection history: restore NeoAI.dll. If it is not listed, extract the zip again.
+       If it was version.dll, add that file too: ReadyOrNot\Binaries\Win64\version.dll.
+    2. Protection history: restore the file. If it is not listed, extract the zip again.
 
 UNINSTALL
   Delete version.dll and the NeoAI folder from ReadyOrNot\Binaries\Win64. The four "Command Menu" key
