@@ -14,8 +14,6 @@
 namespace mod::mind {
 namespace {
 
-constexpr float kAimedDegrees = 6.0f;
-constexpr float kBehindDegrees = 110.0f;
 constexpr float kScreamStress = 0.75f;
 constexpr double kScreamEverySeconds = 12.0;
 constexpr double kRealScreamSeconds = 4.0;
@@ -175,40 +173,6 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
             }
         }
     }
-}
-
-bool CivilianSurrender(Roster& roster, Agent& self, double now) {
-    if (!self.ai || !self.Active() || self.surrenderLatched) return false;
-    const float surprise = self.Surprise(now);
-    if (now - self.noticedAt < self.noticeSeconds) return false;
-
-    neoai::SurrenderInput input;
-    input.surprise = surprise;
-    input.stress = self.stress;
-    input.health = self.health;
-    input.morale = self.morale;
-    const neoai::Vec3 view = game::ViewDirection(self.actor);
-    for (const auto& [id, sight] : self.sights) {
-        if (now - sight.last >= 1.0) continue;
-        const Agent* other = roster.ById(id);
-        if (!other || !other->Active() || !IsThreat(self, *other) || !game::IsAlive(other->actor, other->index)) continue;
-        ++input.visibleThreats;
-        if (game::BearingDegrees(game::ViewDirection(other->actor), other->location, self.location) < kAimedDegrees) {
-            input.aimedAt = true;
-        }
-        if (game::BearingDegrees(view, self.location, other->location) > kBehindDegrees) input.threatBehind = true;
-    }
-    self.surrenderOdds = neoai::SurrenderChance(input);
-    if (!neoai::WouldSurrender(input, neoai::MixSeed(self.id, 0x636f6d70))) return false;
-
-    self.surrenderLatched = true;
-    ++g_surrenders;
-    Log("SURRENDER civilian %s (%s): odds %.0f%%, stress %.2f, officers in view %d, aimed %d, behind %d",
-        game::Name(self.actor).c_str(), self.archetype.c_str(), self.surrenderOdds * 100, self.stress,
-        input.visibleThreats, input.aimedAt, input.threatBehind);
-    self.Decide(now, "SURRENDER");
-    static_cast<SDK::ACyberneticCharacter*>(self.actor)->Surrender();
-    return true;
 }
 
 int Surrenders() {

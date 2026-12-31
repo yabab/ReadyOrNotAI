@@ -2014,6 +2014,7 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
                 if (c.Number("reset", 0) > 0) {
                     civilian::Release(*who, "reset by the test");
                     who->civ.shoutedAt = -1000;
+                    who->civ.answer = {};
                     who->civ.inputs = {};  // or the reply shows what was sensed before
                     who->bangAt = -1000;
                     who->stress = 0;

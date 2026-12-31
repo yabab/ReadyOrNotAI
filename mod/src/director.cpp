@@ -951,8 +951,9 @@ bool KeepsPosed(const SDK::UObject* character) {
 
 bool MaySurrender(const SDK::UObject* character) {
     if (!g_change || !Live()) return true;
-    const Agent* who = g_roster.Find(character);
-    return !who || resolve::MaySurrender(*who);
+    Agent* who = g_roster.Find(character);
+    if (!who) return true;
+    return who->role == neoai::Role::Civilian ? civilian::GameSurrenders(*who) : resolve::GameSurrenders(*who);
 }
 
 bool ActionWanted(const SDK::UObject* controller, const SDK::FAIActionData& action) {

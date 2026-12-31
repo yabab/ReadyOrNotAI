@@ -113,10 +113,10 @@ much); a shout at them; stress; health; whether any refuge exists.
 
 1. Surrendered, arrested, escorted, held hostage, down, playing dead, or a prisoner or training
    archetype: **stock, untouched**.
-2. Police shouted at them in the last 3 s, or aim at them within 8 m: **Addressed**. Stock surrender
-   and non-compliance stay open, always. A Complier, or anyone with stress 0.6 or more, also gives up
-   through NeoAI's surrender odds after their reaction time. Running off is vetoed (except a Runner,
-   not aimed at, more than 5 m away).
+2. Police shouted at them in the last 6 s, or aim at them within 8 m: **Addressed**. They stop, turn to
+   the officer and make up their mind ([design-surrender.md](design-surrender.md), section 9); stock
+   non-compliance stays open, stock surrender does not. Running off is vetoed (except a Runner, not
+   aimed at, more than 5 m away).
 3. A gunman aims at them or is within 4 m: **Freeze** (stock surrender-to-suspects where the
    archetype has it).
 4. Stress above 0.85 with danger near: **Freeze**, whatever the temperament.

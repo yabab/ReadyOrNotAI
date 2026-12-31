@@ -190,7 +190,7 @@ With it go two faults: a refusal that a surrender overrides within a second (5 o
 and surrenders the log does not show. Every draw will be logged with who was watching, from where,
 the odds and the outcome.
 
-Civilians keep their own rules.
+Civilians have rules of their own: section 9.
 
 The one left to the game is a suspect with a hostage in hand: bargaining with them is a scene of its
 own.
@@ -209,9 +209,62 @@ From the game's code alone; none of it has been seen in play.
 
 ## 8. To judge in game
 
+* Whether the wait after a yell feels right for civilians, and whether they turn to you in time.
 * Whether the way out of a closet and from under a bed looks right for a suspect with a rifle.
 * Whether the fake with a gun in hand reads as a surrender for that second, and whether the gun sits
   right in the hands.
 * Whether somebody under a bed counts as seen when you would say so.
 * The odds themselves. The log has a `DRAW` line for each, with who was on them, from where, the
   chance and what came of it; `UNSEEN` for a yell with nobody on them; `HIDES` and `COMES OUT`.
+
+## 9. Civilians
+
+Built 2026-12-30, not yet played. The rules are in `core/src/civilian.cpp` (`Answers`,
+`GiveUpChance`), the game's side in `mod/src/civilian.cpp` (`MakeUpMind`), the numbers under
+`[surrender]`.
+
+**The fault, in your words:** "civilians still surrender way too fast and sometimes either without
+visual line of sight to the officer or even without being yelled at. What truly makes it jarring is
+that since they're using being aimed at for surrendering without facing the officer, they can
+sometimes feel psychic because they surrender without being yelled at and without ever turning to
+look at who's coming."
+
+**Where it came from:**
+
+| Way to surrender | What it asked for | Now |
+|---|---|---|
+| NeoAI: an officer aims within 8 m, or yells | the officer anywhere in their field of view, which reaches 75 degrees and more to each side; a lowered gun counted; odds of 82 to 100% in every log; no wait beyond their reaction time | the draw below |
+| Game: a civilian whose morale has run out (controller tick, `4B7D1E0`) | nothing else: no officer, no yell. Shots, yells and their own hesitating all wear it down | refused |
+| Game: Surrender to Suspects (hostage and threatened civilians) | nothing: only how many suspects are near | refused, but for one a suspect holds |
+| Game: Surrender, Walking Surrender | a yell and a target, whichever way they face | refused |
+| Game: Negotiator roll on the first yell | the yeller sees them | refused |
+| Game: Hesitate (hands half up) | a target | only once they look at an officer |
+
+**They look first.** Yelled at, or with a gun on them in the corner of their eye, they stop and turn
+to the officer. Nothing comes of it until their *body* is within 45 degrees of one they can see. One
+who cannot turn, on a chair say, is let off that after 3 s.
+
+**Then they take it in.** After a yell 0.8 to 2.5 s of looking; with only a gun on them, 3 to 7 s,
+once an encounter. Drawn each time.
+
+**Then one draw.** The chance on a first yell by temperament: complier 85%, freezer and hider 55%,
+runner 40%, defiant 12%. In log odds on top:
+
+| What | Shift |
+|---|---|
+| A gun on them, that they can see | +0.5 |
+| Stress, 0 to 1 | up to +1 |
+| Health lost, morale lost | up to +2, up to +1 |
+| Each further officer they are looking at, 3 at most | +0.3 |
+| Each time they have refused this encounter | +0.9 |
+| Hit by a less-lethal round in the last 10 s | +0.8 |
+| Not yelled at | -1.5 |
+
+Never under 2% nor over 95%. Having refused, more yells do nothing for 1.5 to 4 s, and they may
+argue meanwhile, as in the game. The encounter is over after 10 s with no officer and no yell.
+
+Prisoners and those in training missions keep the game's own, and so does everybody who has already
+given up.
+
+In the log: `DRAW civilian` for each, with how long ago the yell was and how long they had been
+looking at whom; `the game would have had them give up` for what was refused.

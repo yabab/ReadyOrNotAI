@@ -339,18 +339,27 @@ struct Tuning {
         float blindRounds = 6.0f;               // ...this many rounds
     } drugged;
 
-    // A civilian addressed by the police (core SurrenderChance). Log odds: positive weights push
-    // toward giving up.
+    // Civilians giving up to an officer they are looking at (neoai/civilian.h), under [surrender].
+    // From `gun` to `notTold` in log odds. Twos are from and to, drawn each time.
     struct Surrender {
-        float civilianBase = 0.5f;
-        float surprise = 3.0f;
-        float behind = 1.2f;
-        float stress = 1.5f;
-        float injury = 2.0f;
-        float perThreat = 0.3f;
-        float perAlly = 0.6f;
-        float aimedAt = 0.7f;
-        float lostMorale = 1.5f;
+        // The chance on a first yell: complier, freezer, hider, runner, defiant.
+        std::array<float, 5> firstYell{0.85f, 0.55f, 0.55f, 0.40f, 0.12f};
+        float gun = 0.5f;               // an officer they look at has a gun on them
+        float stress = 1.0f;            // fully stressed
+        float injury = 2.0f;            // nearly dead
+        float lostMorale = 1.0f;        // no morale left
+        float eachOfficer = 0.3f;       // each they are looking at after the first, 3 at most
+        float toldAgain = 0.9f;         // each time they have refused in this encounter
+        float lessLethal = 0.8f;        // hit with something less than lethal...
+        float lessLethalSeconds = 10.0f;  // ...this lately
+        float notTold = 1.5f;           // taken off with only a gun on them, and no yell
+        float leastChance = 0.02f, mostChance = 0.95f;
+        float lookDegrees = 45.0f;      // their body this near to facing an officer is looking at them
+        float turnSeconds = 3.0f;       // one who cannot turn round is let off after this
+        std::array<float, 2> toldSeconds{0.8f, 2.5f};   // of looking, before they answer a yell
+        std::array<float, 2> gunSeconds{3.0f, 7.0f};    // ...or a gun on them, with no yell
+        std::array<float, 2> againSeconds{1.5f, 4.0f};  // having refused, deaf to more for this long
+        float overSeconds = 10.0f;      // no officer and no yell for this long: the encounter is over
     } surrender;
 
     // Whether a suspect an officer has gives up (neoai/resolve.h). Threes are CASUAL, STANDARD,
@@ -597,9 +606,8 @@ struct Tuning {
         std::array<float, 5> commonWeights{35, 25, 20, 15, 5};
         std::array<float, 5> hostileWeights{10, 10, 15, 10, 55};
         float holdSeconds = 3.0f;       // a state is kept at least this long
-        float shoutSeconds = 3.0f;      // a shout still counts
+        float shoutSeconds = 6.0f;      // a shout still counts
         float policeAimCm = 800.0f;     // police aiming within this address them
-        float surrenderStress = 0.6f;   // anyone this stressed may give up when addressed
         float runFromPoliceCm = 500.0f;  // a runner not aimed at may still leave from here
         float gunmanCloseCm = 400.0f;   // a gunman within this freezes them
         float freezeStress = 0.85f;     // with danger near: frozen, whatever the temperament

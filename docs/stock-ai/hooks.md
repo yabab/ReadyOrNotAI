@@ -236,7 +236,8 @@ Other reflected entry points: `FakeSurrender(bool bIsMelee)`, `WasRecentlyYelled
 `4B2B740` (`Surrender`) is where every way of giving up ends: a yell (`4B5E220`, by the Negotiator
 trait's chance), a less-lethal hit (`4B32DE0`), three combat actions (`4D0CB00`, `4D0CBB0`, `4D0D330`),
 the end of a hiding (`4D45A30`) and of `UCommitSuicideActivity` (`4D01760`), a civilian's in the
-controller's tick (`4B7D1E0`). It plays table row `tp_surrender`, in which the weapon is let go of
+controller's tick (`4B7D1E0`): any whose morale (`UMoraleComponent` +0xE0) is at 0.001 or less and
+who is not stunned, whoever is or is not there. C. It plays table row `tp_surrender`, in which the weapon is let go of
 0.1 to 0.5 s in (`UDropWeaponAnimNotify`).
 
 | RVA | Label | Note |

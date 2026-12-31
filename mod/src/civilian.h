@@ -1,8 +1,9 @@
 // What civilians do, in the game: what each has sensed goes to neoai/civilian.h, and the
 // answer is carried out here (no stock movement action while they freeze, cower, hide or
 // run; a refuge searched one path a frame; a walk of the game's own move activity) and by
-// movement.cpp (standing still, getting down, the pace). Surrender and argument stay the
-// game's. [Features] Civilians; needs Senses. Game thread only.
+// movement.cpp (standing still, getting down, the pace). Giving up is NeoAI's too: to an
+// officer they have turned to look at, and none of the game's own ways (docs/design-surrender.md,
+// section 9). Argument stays the game's. [Features] Civilians; needs Senses. Game thread only.
 #pragma once
 
 #include <array>
@@ -24,6 +25,20 @@ namespace mod::civilian {
 
 enum class Refuge { None, Searching, Going, There, Nowhere };
 
+// What the police want of them, and how far they are with it. Times negative: it is not so.
+struct Answer {
+    double yellFirst = -1, yellLast = -1;     // yells they have not answered yet
+    double lookingSince = -1, lookedAt = -1;  // at an officer
+    double gunSince = -1, gunAt = -1;         // ...who has a gun on them
+    double deafUntil = -1;                    // having refused
+    bool thought = false;                     // made up their mind once, this encounter
+    int refused = 0;                          // times told and would not, this encounter
+    bool paced = false;
+    neoai::GiveUpPace pace;                   // how long they take this time
+    float odds = -1;                          // of the last draw
+    double gameAt = -100;                     // last logged that the game would have had them give up
+};
+
 struct State {
     neoai::Temperament temperament = neoai::Temperament::Freezer;
     bool picked = false;
@@ -34,6 +49,7 @@ struct State {
     double since = 0;
     double nextThink = 0;
     double shoutedAt = -1000;         // last shouted at by police
+    Answer answer;
 
     // What they want of their legs.
     bool still = false, crouch = false;
@@ -74,6 +90,9 @@ struct State {
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 // Whether the game may pick this action for a civilian now.
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action);
+// Whether the game may make them give up now, by whatever way it got there. Asked by the hook on
+// giving up; notes the refusals.
+bool GameSurrenders(Agent& agent);
 // Whether placement may still move them about (to watch from where they are).
 bool MayPlace(const Agent& agent);
 // Gives their legs back to the game.

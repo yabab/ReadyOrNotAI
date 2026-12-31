@@ -29,7 +29,7 @@ int ChooseExit(const Vec3& from, const Vec3& danger, const std::vector<Vec3>& do
 
 enum class CivilianState {
     Stock,      // the game's own, untouched
-    Addressed,  // the police have their eye on them: the game's surrender and argument
+    Addressed,  // the police have their eye on them: they look at them, and may give up or argue
     Freeze,
     Cower,
     Hide,
@@ -46,6 +46,46 @@ const char* CivilianStateName(CivilianState state);
 // order, and NeoAI leaves them to the game: whatever of its own moves or stops them would take
 // the order off them.
 bool GivenUp(bool before, bool surrendered, bool arrested, bool told);
+
+// ---- Giving up ------------------------------------------------------------------------
+//
+// Only to an officer they are looking at: told to from behind, or with a gun at a back that
+// does not know of it, they have to turn round first. And not at once: it takes them a moment
+// to take in what they see. docs/design-surrender.md, section 9.
+
+// How long it takes them this time, drawn anew for each time they are asked.
+struct GiveUpPace {
+    float told = 1.5f;  // s of looking at an officer, after a yell
+    float gun = 5.0f;   // ...with nothing but a gun on them
+};
+GiveUpPace DrawGiveUpPace(std::uint64_t seed);
+// Having refused, for this long they are deaf to more of it.
+float DeafSeconds(std::uint64_t seed);
+
+// What a civilian has before them. Seconds; negative: it is not so.
+struct Confronted {
+    float yelled = -1;     // since the first yell they have not answered yet
+    float looking = -1;    // they have been looking at an officer
+    float gun = -1;        // ...at one who has a gun on them
+    bool thought = false;  // they have made up their mind once already, this encounter
+    GiveUpPace pace;
+};
+enum class Prompt { None, Yell, Gun };
+// What they make up their mind about now, if anything.
+Prompt Answers(const Confronted& confronted);
+
+struct CivilianDraw {
+    Temperament temperament = Temperament::Freezer;
+    float stress = 0, health = 1, morale = 1;
+    int officers = 1;          // they are looking at
+    bool gunOnThem = false;
+    bool told = true;          // yelled at; else only the gun
+    bool lessLethal = false;   // hit with something less than lethal a moment ago
+    int refused = 0;           // times they already have, this encounter
+};
+// The chance that they give up. Never certain, either way.
+float GiveUpChance(const CivilianDraw& draw);
+bool GivesUp(const CivilianDraw& draw, std::uint64_t seed);
 
 // Ages in seconds since this civilian last sensed it, negative for never; distances to
 // where they sensed it, never to where it is now.
@@ -67,7 +107,6 @@ struct CivilianDecision {
     const char* reason = "";
     bool nearRefuge = false;   // Hide: only somewhere a few steps off
     bool behind = false;       // Cower: behind something, if it is near
-    bool surrender = false;    // give up now, by NeoAI's odds
     bool mayRun = false;       // Addressed: the game may still move them off
 };
 

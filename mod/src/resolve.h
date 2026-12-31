@@ -83,6 +83,8 @@ bool Hesitation(const SDK::FAIActionData& action);
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now);
 // Whether the game may make them give up now, by whatever way it got there.
 bool MaySurrender(const Agent& agent);
+// The same, asked by the hook on giving up: counts the refusals.
+bool GameSurrenders(const Agent& agent);
 
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 void InstallHooks();

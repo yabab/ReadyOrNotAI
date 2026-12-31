@@ -595,23 +595,6 @@ private:
 
 // ---- Decisions ---------------------------------------------------------------
 
-// A civilian the police are on. Suspects have a draw of their own (neoai/resolve.h).
-struct SurrenderInput {
-    float surprise = 0;                 // from Memory::Surprise
-    float stress = 0;
-    float health = 1;
-    int visibleThreats = 0;
-    int nearbyAllies = 0;
-    bool aimedAt = false;
-    bool threatBehind = false;
-    float morale = 1;                   // from ApplyMorale
-};
-float SurrenderChance(const SurrenderInput& input);
-
-// SurrenderChance against this actor's own fixed nerve (from `seed`). Safe to call
-// every tick: the answer only changes when the situation does.
-bool WouldSurrender(const SurrenderInput& input, std::uint64_t seed);
-
 enum class FireDecision { Hold, Fire, Reload, ImproveAim };
 struct FireInput {
     ShooterState shooter;

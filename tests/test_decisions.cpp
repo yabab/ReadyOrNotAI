@@ -1,5 +1,3 @@
-#include <functional>
-
 #include "harness.h"
 #include "scenes.h"
 
@@ -7,14 +5,6 @@ using namespace neoai;
 using namespace scenes;
 
 namespace {
-
-// A civilian one officer has a gun on.
-SurrenderInput Confronted() {
-    SurrenderInput in;
-    in.visibleThreats = 1;
-    in.aimedAt = true;
-    return in;
-}
 
 FireInput Shot(float perceived, float metres = 10) {
     FireInput in;
@@ -36,50 +26,6 @@ PeekOption Spot(float visible, float exposed, Lean lean = Lean::None, float trav
 }
 
 }  // namespace
-
-// ---- Surrender ---------------------------------------------------------------
-
-TEST(decisions, surrender_moves_the_right_way) {
-    const float base = SurrenderChance(Confronted());
-    auto with = [](const std::function<void(SurrenderInput&)>& change) {
-        SurrenderInput in = Confronted();
-        change(in);
-        return SurrenderChance(in);
-    };
-    CHECK_OP(with([](auto& in) { in.surprise = 0.5f; }), >, base);
-    CHECK_OP(with([](auto& in) { in.threatBehind = true; }), >, base);
-    CHECK_OP(with([](auto& in) { in.stress = 0.5f; }), >, base);
-    CHECK_OP(with([](auto& in) { in.health = 0.5f; }), >, base);
-    CHECK_OP(with([](auto& in) { in.morale = 0.3f; }), >, base);
-    CHECK_OP(with([](auto& in) { in.visibleThreats = 4; }), >, base);
-    CHECK_OP(with([](auto& in) { in.nearbyAllies = 2; }), <, base);
-    CHECK_OP(base, >, 0.75f);
-}
-
-TEST(decisions, nobody_surrenders_to_an_empty_room) {
-    SurrenderInput in;
-    in.stress = 1;
-    in.health = 0.1f;
-    CHECK_OP(SurrenderChance(in), ==, 0.0f);
-    CHECK(!WouldSurrender(in, 3));
-}
-
-TEST(decisions, surrender_is_stable_per_actor_and_matches_the_chance) {
-    SurrenderInput in = Confronted();
-    in.stress = 0.8f;
-    const float chance = SurrenderChance(in);
-    int gaveUp = 0;
-    for (std::uint64_t seed = 0; seed < 4000; ++seed) {
-        const bool first = WouldSurrender(in, seed);
-        CHECK(first == WouldSurrender(in, seed));
-        gaveUp += first;
-        // Whoever gives up at these odds also gives up when things get worse.
-        SurrenderInput worse = in;
-        worse.threatBehind = true;
-        CHECK(!first || WouldSurrender(worse, seed));
-    }
-    CHECK_NEAR(gaveUp / 4000.0, chance, 0.03);
-}
 
 // ---- Fire --------------------------------------------------------------------
 

@@ -281,15 +281,24 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("drugged", "blind_rounds", dr.blindRounds, 1, 40);
 
     auto& g = t.surrender;
-    one("surrender", "civilian_base", g.civilianBase, -100, 100);
-    one("surrender", "surprise", g.surprise, -100, 100);
-    one("surrender", "behind", g.behind, -100, 100);
+    many("surrender", "first_yell", g.firstYell, 0, 1);
+    one("surrender", "gun", g.gun, -100, 100);
     one("surrender", "stress", g.stress, -100, 100);
     one("surrender", "injury", g.injury, -100, 100);
-    one("surrender", "per_threat", g.perThreat, -100, 100);
-    one("surrender", "per_ally", g.perAlly, -100, 100);
-    one("surrender", "aimed_at", g.aimedAt, -100, 100);
     one("surrender", "lost_morale", g.lostMorale, -100, 100);
+    one("surrender", "each_officer", g.eachOfficer, -100, 100);
+    one("surrender", "told_again", g.toldAgain, -100, 100);
+    one("surrender", "less_lethal", g.lessLethal, -100, 100);
+    one("surrender", "less_lethal_seconds", g.lessLethalSeconds, 0, 600);
+    one("surrender", "not_told", g.notTold, -100, 100);
+    one("surrender", "least_chance", g.leastChance, 0, 1);
+    one("surrender", "most_chance", g.mostChance, 0, 1);
+    one("surrender", "look_degrees", g.lookDegrees, 0, 180);
+    one("surrender", "turn_seconds", g.turnSeconds, 0, 600);
+    many("surrender", "told_seconds", g.toldSeconds, 0, 600);
+    many("surrender", "gun_seconds", g.gunSeconds, 0, 600);
+    many("surrender", "again_seconds", g.againSeconds, 0, 600);
+    one("surrender", "over_seconds", g.overSeconds, 0, 600);
 
     auto& rs = t.resolve;
     many("resolve", "firm_low", rs.firmLow, 0, 1);
@@ -505,7 +514,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("civilians", "hold_seconds", people.holdSeconds, 0, 60);
     one("civilians", "shout_seconds", people.shoutSeconds, 0, 60);
     one("civilians", "police_aim_cm", people.policeAimCm, 0, 10000);
-    one("civilians", "surrender_stress", people.surrenderStress, 0, 1);
     one("civilians", "run_from_police_cm", people.runFromPoliceCm, 0, 10000);
     one("civilians", "gunman_close_cm", people.gunmanCloseCm, 0, 10000);
     one("civilians", "freeze_stress", people.freezeStress, 0, 1);

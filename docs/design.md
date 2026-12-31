@@ -400,13 +400,9 @@ included, is in `docs/design-surrender.md`. The game's difficulty tag picks the 
 `Difficulty.Standard.Hard` (HARD); any other counts as STANDARD and the log says so. A friend falling
 or giving up takes heart from some, leaves some unmoved and rallies others (`_friend_falls`).
 
-**Civilians** the police are on (`mind::CivilianSurrender`, `[surrender]`):
-
-    chance = logistic( civilian_base + surprise·S + stress·σ + injury·(1−health) + lost_morale·(1−morale)
-                       + per_threat·min(threats,4) − per_ally·min(allies,4) + aimed_at + behind )
-
-No visible threat, not aimed at, none behind: 0. `WouldSurrender` compares the chance with a fixed
-per-actor nerve, so calling it every tick does not add up to a certainty.
+**Civilians** (`civilian::MakeUpMind`, `core/src/civilian.cpp`, `[surrender]`): a draw of their own,
+only to an officer they have turned to look at, and a moment after. Every surrender of the game's is
+refused them too. Section 9 of the same document.
 
 ## 7. Who pulls the trigger (`[Features] OwnTrigger`)
 

@@ -1,4 +1,5 @@
 // Temperaments, what a civilian does about what they have sensed, and places of refuge.
+#include <algorithm>
 #include <type_traits>
 
 #include "harness.h"
@@ -40,7 +41,6 @@ TEST(civilian, nothing_sensed_nothing_done) {
     for (const Temperament temperament : kAll) {
         const CivilianDecision out = Fresh(Nothing(temperament));
         CHECK(out.state == CivilianState::Stock);
-        CHECK(!out.surrender);
     }
 }
 
@@ -54,7 +54,6 @@ TEST(civilian, the_untouchable_are_left_alone) {
         in.gunmanAge = 0;
         in.gunmanAiming = true;
         CHECK(Fresh(in).state == CivilianState::Stock);
-        CHECK(!Fresh(in).surrender);
         // Even straight out of a flight.
         CivilianDecision fleeing;
         fleeing.state = CivilianState::Flee;
@@ -84,19 +83,11 @@ TEST(civilian, a_police_shout_comes_first) {
         in.gunmanAiming = true;
         const CivilianDecision out = Fresh(in);
         CHECK(out.state == CivilianState::Addressed);
-        CHECK(out.surrender == (temperament == Temperament::Complier));
         CHECK(!out.mayRun);  // too near
     }
 }
 
-TEST(civilian, the_stressed_give_up_and_a_far_runner_may_leave) {
-    CivilianInputs in = Nothing(Temperament::Freezer);
-    in.shoutAge = 0;
-    in.stress = 0.6f;
-    CHECK(Fresh(in).surrender);
-    in.stress = 0.59f;
-    CHECK(!Fresh(in).surrender);
-
+TEST(civilian, a_far_runner_may_leave) {
     CivilianInputs runner = Nothing(Temperament::Runner);
     runner.shoutAge = 0;
     runner.policeAge = 0.1f;
@@ -114,6 +105,108 @@ TEST(civilian, police_aiming_near_addresses_them_without_a_shout) {
     CHECK(Fresh(in).state == CivilianState::Addressed);
     in.policeDistance = 801;
     CHECK(Fresh(in).state == CivilianState::Watch);
+}
+
+TEST(civilian, nobody_gives_up_to_an_officer_they_are_not_looking_at) {
+    Confronted c;
+    c.pace = {1.0f, 4.0f};
+    for (float seconds = 0; seconds < 60; seconds += 0.5f) {
+        c.yelled = seconds;  // told to from behind
+        c.gun = -1;
+        CHECK(Answers(c) == Prompt::None);
+        c.yelled = -1;       // a gun at their back
+        c.gun = seconds;
+        CHECK(Answers(c) == Prompt::None);
+        c.yelled = seconds;
+        CHECK(Answers(c) == Prompt::None);
+    }
+}
+
+TEST(civilian, giving_up_takes_them_a_moment_once_they_look) {
+    Confronted c;
+    c.pace = {1.0f, 4.0f};
+    c.yelled = 5;       // told a while ago, and only now round
+    c.looking = 0.9f;
+    CHECK(Answers(c) == Prompt::None);
+    c.looking = 1.0f;
+    CHECK(Answers(c) == Prompt::Yell);
+    c.looking = 30;     // had been watching them all along
+    c.yelled = 0.9f;
+    CHECK(Answers(c) == Prompt::None);
+    c.yelled = 1.0f;
+    CHECK(Answers(c) == Prompt::Yell);
+}
+
+TEST(civilian, a_gun_alone_takes_longer_and_counts_once) {
+    Confronted c;
+    c.pace = {1.0f, 4.0f};
+    c.looking = 30;
+    CHECK(Answers(c) == Prompt::None);  // an officer in sight is no reason
+    c.gun = 3.9f;
+    CHECK(Answers(c) == Prompt::None);
+    c.gun = 4.0f;
+    CHECK(Answers(c) == Prompt::Gun);
+    c.thought = true;
+    CHECK(Answers(c) == Prompt::None);
+    c.yelled = 1.0f;  // a yell asks again
+    CHECK(Answers(c) == Prompt::Yell);
+}
+
+TEST(civilian, how_long_they_take_is_drawn_and_a_gun_alone_takes_longer) {
+    const auto& g = GetTuning().surrender;
+    float least = 100, most = 0;
+    for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+        const GiveUpPace pace = DrawGiveUpPace(MixSeed(seed, 3));
+        CHECK(pace.told >= g.toldSeconds[0] && pace.told <= g.toldSeconds[1]);
+        CHECK(pace.gun >= g.gunSeconds[0] && pace.gun <= g.gunSeconds[1]);
+        CHECK_OP(pace.gun, >, pace.told);
+        const float deaf = DeafSeconds(MixSeed(seed, 3));
+        CHECK(deaf >= g.againSeconds[0] && deaf <= g.againSeconds[1]);
+        least = std::min(least, pace.told);
+        most = std::max(most, pace.told);
+    }
+    CHECK_OP(most - least, >, 0.9f * (g.toldSeconds[1] - g.toldSeconds[0]));
+    // A yell from behind still counts by the time the slowest is round and has taken it in.
+    CHECK_OP(g.turnSeconds + g.toldSeconds[1], <, GetTuning().civilians.shoutSeconds);
+}
+
+TEST(civilian, the_odds_go_by_temperament_and_move_the_right_way) {
+    const auto chance = [](Temperament temperament, const auto& change) {
+        CivilianDraw draw;
+        draw.temperament = temperament;
+        change(draw);
+        return GiveUpChance(draw);
+    };
+    const auto calm = [](CivilianDraw&) {};
+    CHECK_NEAR(chance(Temperament::Complier, calm), 0.85, 0.001);
+    CHECK_NEAR(chance(Temperament::Defiant, calm), 0.12, 0.001);
+    for (const Temperament temperament : kAll) {
+        const float base = chance(temperament, calm);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.stress = 1; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.health = 0.5f; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.morale = 0; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.officers = 3; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.gunOnThem = true; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.lessLethal = true; }), >, base);
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.refused = 1; }), >, base);
+        // A gun and not a word: less likely than told to.
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.gunOnThem = true; d.told = false; }), <, base);
+        // Nobody is certain.
+        CHECK_OP(chance(temperament, [](CivilianDraw& d) { d.refused = 9; d.stress = 1; d.officers = 9; }), <=,
+                 GetTuning().surrender.mostChance);
+    }
+}
+
+TEST(civilian, the_draw_matches_the_odds) {
+    CivilianDraw draw;
+    draw.temperament = Temperament::Hider;
+    draw.stress = 0.5f;
+    int gave = 0;
+    for (std::uint64_t seed = 0; seed < 4000; ++seed) {
+        CHECK(GivesUp(draw, seed) == GivesUp(draw, seed));
+        gave += GivesUp(draw, seed);
+    }
+    CHECK_NEAR(gave / 4000.0, GiveUpChance(draw), 0.03);
 }
 
 TEST(civilian, a_gunman_on_them_freezes_anyone) {

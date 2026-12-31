@@ -565,8 +565,7 @@ void __fastcall SurrenderDetour(void* character) {
     if (g_refuseAll) return;
     Asking asking{static_cast<const SDK::UObject*>(character)};
     Guard(&Ask, &asking);  // NeoAI's own come from inside its handler, and are not asked about
-    if (asking.allowed) return g_surrender(character);
-    ++g_counts.refused;
+    if (asking.allowed) g_surrender(character);
 }
 
 using DropFn = std::uint64_t(__fastcall*)(void* notify, void* mesh, void* animation, void* event);
@@ -640,6 +639,12 @@ bool MaySurrender(const Agent& agent) {
     if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active() || agent.surrenderLatched) return true;
     // Bargaining with a hostage in hand is the game's own scene.
     return BodyOf(agent)->IsTakingHostage();
+}
+
+bool GameSurrenders(const Agent& agent) {
+    if (MaySurrender(agent)) return true;
+    ++g_counts.refused;
+    return false;
 }
 
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now) {

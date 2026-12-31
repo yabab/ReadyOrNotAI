@@ -53,7 +53,6 @@ CivilianDecision Wanted(const CivilianInputs& in, const CivilianDecision& curren
     const bool covered = in.policeAiming && Within(in.policeAge, 1.0f) && in.policeDistance < c.policeAimCm;
     if (shouted || covered) {
         CivilianDecision out = Make(State::Addressed, 2, shouted ? "shouted at by police" : "police aim at them");
-        out.surrender = in.temperament == Temperament::Complier || in.stress >= c.surrenderStress;
         out.mayRun = in.temperament == Temperament::Runner && !in.policeAiming && in.policeDistance > c.runFromPoliceCm;
         return out;
     }
@@ -98,15 +97,18 @@ CivilianDecision Wanted(const CivilianInputs& in, const CivilianDecision& curren
     if (current.state == State::Stock) return Make(State::Stock, 0, "calm");
     const float quiet = Quiet(in);
     if (quiet >= 0 && quiet < c.quietSeconds) {
-        CivilianDecision out = current;
-        out.surrender = false;
-        return out;
+        return current;
     }
     if (quiet >= 0 && quiet < c.quietSeconds + c.shakenSeconds) return Make(State::Shaken, 8, "still shaken");
     return Make(State::Stock, 0, "over it");
 }
 
 float Distance(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+
+// Somewhere between the two of a range.
+float Between(const std::array<float, 2>& range, std::uint64_t seed, std::uint64_t stream) {
+    return range[0] + (range[1] - range[0]) * detail::Uniform(seed, stream);
+}
 
 float ToSegment(const Vec3& point, const Vec3& from, const Vec3& to) {
     const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
@@ -180,12 +182,41 @@ CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDeci
     const CivilianDecision wanted = Wanted(inputs, current);
     if (current.state != State::Stock && wanted.state != current.state && Rank(wanted) < Rank(current) &&
         secondsInState < GetTuning().civilians.holdSeconds) {
-        CivilianDecision held = current;
-        held.surrender = false;
-        return held;
+        return current;
     }
     return wanted;
 }
+
+GiveUpPace DrawGiveUpPace(std::uint64_t seed) {
+    const auto& g = GetTuning().surrender;
+    return {Between(g.toldSeconds, seed, 22), Between(g.gunSeconds, seed, 23)};
+}
+
+float DeafSeconds(std::uint64_t seed) { return Between(GetTuning().surrender.againSeconds, seed, 24); }
+
+Prompt Answers(const Confronted& c) {
+    if (c.looking < 0) return Prompt::None;
+    if (c.yelled >= 0) return std::min(c.yelled, c.looking) >= c.pace.told ? Prompt::Yell : Prompt::None;
+    return !c.thought && c.gun >= 0 && std::min(c.gun, c.looking) >= c.pace.gun ? Prompt::Gun : Prompt::None;
+}
+
+float GiveUpChance(const CivilianDraw& draw) {
+    const auto& g = GetTuning().surrender;
+    const int temper = std::clamp(static_cast<int>(draw.temperament), 0, kTemperaments - 1);
+    const float base = std::clamp(g.firstYell[static_cast<std::size_t>(temper)], 0.001f, 0.999f);
+    float odds = std::log(base / (1.0f - base));
+    odds += g.stress * detail::Clamp01(draw.stress);
+    odds += g.injury * (1.0f - detail::Clamp01(draw.health));
+    odds += g.lostMorale * (1.0f - detail::Clamp01(draw.morale));
+    odds += g.eachOfficer * static_cast<float>(std::clamp(draw.officers - 1, 0, 3));
+    odds += g.toldAgain * static_cast<float>(std::clamp(draw.refused, 0, 16));
+    if (draw.gunOnThem) odds += g.gun;
+    if (draw.lessLethal) odds += g.lessLethal;
+    if (!draw.told) odds -= g.notTold;
+    return std::clamp(detail::Logistic(odds), g.leastChance, std::max(g.leastChance, g.mostChance));
+}
+
+bool GivesUp(const CivilianDraw& draw, std::uint64_t seed) { return detail::Uniform(seed, 25) < GiveUpChance(draw); }
 
 RefugeLimits RefugeFor(const CivilianDecision& decision) {
     RefugeLimits limits;
