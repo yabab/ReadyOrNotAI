@@ -6,16 +6,32 @@ and the game runs as stock. Single player, or co-op when you host; as a client i
 
 NEW IN 1.3.0
   Suspects come for a VIP you escort, on the maps that have one: No Reservations, Overdrive and
-  Exodus. Set off with the VIP once every suspect is dealt with, or with only a few left, and a
-  new group comes in from the outskirts, each faction at a spot of its own. The few who were left
-  join the search. How few is drawn anew each mission. TOC warns you. It happens once for a VIP.
+  Exodus. Set off with the VIP once every suspect is dealt with, or with only a few left, and
+  more come in, one by one and all over the map. The few who were left join the search. How few
+  is drawn anew each mission. TOC warns you. It happens once for a VIP.
   They do not know where the VIP is: they search, and go by what they see and hear. They fight
   you first, but do not hold their fire for the VIP's sake. A VIP left alone they shoot.
   If the VIP dies the escort fails, and the mission stays open until you leave. A new objective,
   Extract Manually, tells you so. Bring Order to Chaos stays done once you have it.
-  Escorting somebody no longer slows you down. You still have to use your sidearm.
-  NeoAI.ini has new settings: VipHunt, EscortSpeed and the section [hunt]. A file you kept from
-  1.2.5 still works, but set escort_factor in it to 1, or the AI still slow down when they escort.
+  Escorting somebody no longer slows you down. You still have to use your sidearm. A VIP can
+  only be escorted, not carried.
+  Officers give a suspect the chance to give up before they shoot. One who aims at somebody or
+  goes for a weapon gets a moment after a yell, or with a gun on them. One who shoots, attacks or
+  comes at you with a weapon up does not. A suspect who breaks off a fight gets a new chance.
+  It means that a suspect who aims at you gets the first shot more often.
+  Officers hold their fire at a suspect with a hostage and go on yelling, unless they are all but
+  sure to hit. If the suspect kills the hostage, they fire at once.
+  Officers no longer count a gun pointed at somebody through a wall as a threat.
+  A few suspects play dead when they are shot from a distance and live: more of the amateurs than
+  of the professionals, and more on Casual than on Hard. Officers fall for it. They get up when
+  nobody is looking. Aim at them from close by, yell at them or hit them and they may get up
+  sooner, to give up, to fight or to fake that too.
+  Fixed: stuns did little to make anybody give up. Flashbangs, gas and stingers did not count,
+  and the rest wore off too soon. All of them help now, with suspects and civilians.
+  Fixed: firing put your free lean back upright.
+  NeoAI.ini has new settings: VipHunt, EscortSpeed, the section [hunt], and more in [factions],
+  [resolve] and [roe]. A file you kept from 1.2.5 still works, but set escort_factor in it to 1,
+  or the AI still slow down when they escort.
 
 NEW IN 1.2.5
   Fixed: officers never switched on their infrared lasers with yours, or lit up the visible one

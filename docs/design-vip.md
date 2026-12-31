@@ -31,7 +31,7 @@
 And: "Make this as modular as possible, the next task ('On Call' game mode) will feature VIP's
 randomly and any NPC should be possible to become a VIP."
 
-And, after playing 1.3.0:
+And, after playing the first package of 1.3.0, which was never uploaded:
 
 > Reinforcements for the VIP Hunt gameplay loop should actually be spawned scattered around the map.
 > Otherwise they tend to take the same path towards the team due to their pathfinding algorithm.
@@ -41,7 +41,7 @@ And, after playing 1.3.0:
 
 ## State (2026-12-31)
 
-Built, and in 1.3.0. **Changed since and not yet seen in the game**: everyone comes in alone and
+Built, and in 1.3.0. **Changed since it was played and not yet seen in the game**: everyone comes in alone and
 scattered, nobody unarmed among them, the last of the escort's slowness, no carrying of VIPs. The rules are unit tested (`tests/test_hunt.cpp`). Played by the user on two maps,
 one session, from its log:
 
@@ -92,7 +92,7 @@ not count towards the shares, nor does anybody who was never seen with a gun: La
 prisoners (`sp_lantern_restrained`) as suspects and has them in restraints only later. The row alone
 does not tell: five rows of other levels name no weapon either, `sp_m_cartel_pistol` among them.
 
-Each comes in alone, all over the level, and looks for the VIP on their own. In 1.3.0 a whole faction
+Each comes in alone, all over the level, and looks for the VIP on their own. As first played, a whole faction
 came through one way in at the edge of the level and then all took the same shortest path. The ways
 in are the level's own spawn points, at least `police_cm` from every officer and out of their sight, and
 `walk_cm` from the VIP on foot with a whole path there. Of those each gets the one furthest from where
@@ -140,7 +140,7 @@ adds nothing to the score, and they are not wanted for clearing the mission.
 The game slows whoever escorts somebody twice, and NeoAI lifts both (`[Features] EscortSpeed`):
 
 * one number and a cap in the settings of its escort component, for everybody (x0.8, 800 cm/s);
-* x0.6 more for the player, written into their own tick (`4B677F4`). 1.3.0 missed this one, so you still
+* x0.6 more for the player, written into their own tick (`4B677F4`). As first played this one was missed, so you still
   walked at 60%. The tick asks whether you are escorting, and is told no at that one place.
 
 NeoAI's own x0.6 for AI is now x1. The forced sidearm is untouched, and so is how fast you can look
