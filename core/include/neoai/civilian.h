@@ -121,7 +121,15 @@ struct CivilianInputs {
     float gunmanAge = -1, gunmanDistance = 0;  // an armed suspect seen
     bool gunmanAiming = false;
     float gunfireAge = -1, gunfireDistance = 0;  // shots and bangs heard
+    float gassed = -1;         // s they have been breathing tear gas, for one it does something to
+    float gasPatience = 1;     // ...and how long they stand it (GasPatience)
 };
+
+// The rule that gets them out of tear gas. It comes before all else but a part that is not theirs
+// to choose and a gunman's gun on them.
+constexpr int kOutOfGas = 10;
+// s of breathing it before they make for the way out, drawn anew each time they are in it.
+float GasPatience(std::uint64_t seed);
 
 struct CivilianDecision {
     CivilianState state = CivilianState::Stock;
@@ -136,6 +144,9 @@ struct CivilianDecision {
 // pressing state at once, a less pressing one only after civilians.hold_seconds.
 CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDecision& current,
                                 float secondsInState);
+// Whether what they were at is dropped for what they now do: another state, or the same one for
+// gas, which asks for another place to go.
+bool NewCourse(const CivilianDecision& before, const CivilianDecision& now);
 
 // How far a place of refuge may be on foot, and whether it has to be out of sight.
 struct RefugeLimits {
@@ -157,8 +168,8 @@ bool RefugeSearchDone(int tried, int tries, bool found);
 bool WalkOn(int& toldHere, float headway);
 
 // Why a spot was passed over.
-enum class RefugeRefusal { None, NoWay, Taken, InSight, TooNear, TooFar, NoFarther, PastDanger };
-constexpr int kRefugeRefusals = 8;
+enum class RefugeRefusal { None, NoWay, Taken, InSight, TooNear, TooFar, NoFarther, PastDanger, InGas };
+constexpr int kRefugeRefusals = 9;
 const char* RefugeRefusalName(RefugeRefusal refusal);
 
 // A spot on the floor to make for, with the walk to it from where they are (path.front()).
@@ -166,5 +177,19 @@ const char* RefugeRefusalName(RefugeRefusal refusal);
 // Negative: not allowed; otherwise the higher the better. `why` is told which rule it broke.
 float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const Vec3& danger,
                   const RefugeLimits& limits, RefugeRefusal* why = nullptr);
+
+// Tear gas as it hangs in the air: the middles of its patches, how far to the sides each reaches,
+// and how far up and down.
+struct GasCloud {
+    std::vector<Vec3> patches;
+    float reach = 100.0f, height = 220.0f;
+};
+bool InGas(const GasCloud& cloud, const Vec3& at, float margin = 0);
+// cm of a way that lie in it.
+float ThroughGas(const std::vector<Vec3>& path, const GasCloud& cloud);
+// A spot to get out of the gas to. It has to lie clear of the cloud; the way there may lead through
+// it, as the only door may be on the far side, but the less of it the better, and then the shorter.
+float WayOutScore(const std::vector<Vec3>& path, bool taken, const GasCloud& cloud, const RefugeLimits& limits,
+                  RefugeRefusal* why = nullptr);
 
 }  // namespace neoai

@@ -113,6 +113,8 @@ much); a shout at them; stress; health; whether any refuge exists.
 
 1. Surrendered, arrested, escorted, held hostage, down, playing dead, or a prisoner or training
    archetype: **stock, untouched**.
+   - Breathing tear gas for longer than they stand it, whatever else goes on: **Flee**, out of it (rule 10
+     in the code; see "Out of the gas" below). Only a gunman's gun on them comes before it.
 2. Police shouted at them in the last 6 s, or aim at them within 8 m: **Addressed**. They stop, turn to
    the officer and make up their mind ([design-surrender.md](design-surrender.md), section 9); stock
    non-compliance stays open, stock surrender does not. Running off is vetoed (except a Runner, not
@@ -138,6 +140,20 @@ The way may go towards the danger because the way out of a room often starts tha
 to allow no more than 1 m of that however far off the danger was, which left nowhere to go from a
 room on the Valley's upper floor (of 150 spots: 0 or 1 to run to). A way that goes towards the danger
 still scores lower than one that does not.
+
+**Out of the gas** (2026-12-31; *"Civilians don't flee gas;" "Add this in."*). The game's own civilians stay in tear
+gas, suspects run from it. NeoAI's go once they have breathed it for 0.5 to 2 s (`gas_seconds`, drawn each time), all
+temperaments alike, by the game's own count, so that one with a mask or an immunity stays. Where to: any place on foot
+that lies 2 m clear of the cloud (`gas_clear_cm`), the one with the least gas on the way, then the shortest walk. The way
+may lead through the gas, as the only door may be on the far side. It is sought anew if the gas gets there too. They run,
+at what the stun leaves them of it. With nowhere to go they get no further than where they are.
+
+The officers' yells reach them meanwhile, and they may give up on the way, if they are looking at one. If they will not,
+they do nothing else about it until they are out. Then the officer has their attention as ever, and having been gassed
+still counts towards giving up ([design-surrender.md](design-surrender.md)).
+
+The walk has no activity of the game's around it, as others have: each breath of gas ends that, and the walk with it.
+They are told to go on whenever it has stopped them.
 
 A door opened on the way can take the move off them. They are told to walk on each time they have
 got somewhere, and once from any one place before the spot is given up.
@@ -179,6 +195,7 @@ got somewhere, and once from any one place before the spot is given up.
 - `PickTemperament(weights, seed)`
 - `DecideCivilian(inputs, state, secondsInState)`
 - `RefugeScore(candidate, danger)` (negative: not allowed)
+- `WayOutScore(candidate, cloud)`, the same for gas, with `InGas` and `ThroughGas`
 
 Tests (`tests/test_movement.cpp`, `tests/test_civilian.cpp`): the caps never exceed the player's table
 and never raise a speed; hysteresis does not flap on a noisy input; each geometry case at and beyond

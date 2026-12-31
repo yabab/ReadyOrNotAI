@@ -22,6 +22,7 @@
 #include "game.h"
 #include "halfup.h"
 #include "hiding.h"
+#include "kit.h"
 #include "log.h"
 #include "mind.h"
 #include "placement.h"
@@ -64,9 +65,12 @@ constexpr int kAwayTries = 4;            // places the game is asked for before 
 constexpr float kNearerBy = 40.0f;        // cm: how much nearer to the officer the way there may bring them
 constexpr float kBackRadius = 800.0f;     // cm: how far off to look for somewhere to back away to
 constexpr float kDazed = 0.3f;            // this much flash, gas or taser, and they are at nothing else
+constexpr double kGasEvery = 0.25;        // s between looks at how far the gas has got
+constexpr float kGasFromSource = 700.0f;  // cm a grenade's gas gets from it, for want of anything better
+constexpr double kWalkOnEvery = 0.4;      // s between tellings to go on, for one the gas has stopped
 
 struct Tally {
-    int froze = 0, cowered = 0, hid = 0, fled = 0, nowhere = 0, gaveUp = 0, brokeOut = 0;
+    int froze = 0, cowered = 0, hid = 0, fled = 0, gassed = 0, nowhere = 0, gaveUp = 0, brokeOut = 0;
     int wouldNot = 0, refused = 0;
     std::array<int, neoai::kRefusals> instead{};
 } g_tally;
@@ -127,6 +131,34 @@ bool Untouchable(const Agent& agent) {
     return Scripted(agent);
 }
 
+// The tear gas in the air. The game fills a room with boxes and gasses whoever is in one (4DC7100):
+// those, or the reach of what gives it off where it has none.
+struct {
+    neoai::GasCloud cloud;
+    double at = -100;
+} g_gas;
+
+const neoai::GasCloud& Gas(SDK::UWorld* world, double now) {
+    if (now >= g_gas.at && now - g_gas.at < kGasEvery) return g_gas.cloud;
+    g_gas.at = now;
+    neoai::GasCloud& cloud = g_gas.cloud;
+    cloud = {};
+    const SDK::UCSGasManager* manager = SDK::UCSGasManager::Get(world);
+    if (!game::IsAlive(manager)) return cloud;
+    for (const auto& given : manager->GasSourceToGasVolumesMap) {
+        const auto& boxes = given.Value().GasVolumeComponents;
+        for (int i = 0; i < std::min(boxes.Num(), 256); ++i) {
+            if (game::IsAlive(boxes[i])) cloud.patches.push_back(game::ToCore(boxes[i]->K2_GetComponentLocation()));
+        }
+    }
+    if (!cloud.patches.empty()) return cloud;
+    cloud.reach = kGasFromSource;
+    for (int i = 0; i < std::min(manager->GasSources.Num(), 32); ++i) {
+        if (game::IsAlive(manager->GasSources[i])) cloud.patches.push_back(kit::PlaceOf(manager->GasSources[i]));
+    }
+    return cloud;
+}
+
 // Where a gun is pointed, and whether it is up enough to mean someone.
 bool Points(const Agent& holder, const Vec3& from, const Vec3& at, float degrees) {
     if (!game::IsAlive(holder.actor->GetEquippedWeapon())) return false;
@@ -134,7 +166,7 @@ bool Points(const Agent& holder, const Vec3& from, const Vec3& at, float degrees
     return along.z > -0.5f && game::BearingDegrees(along, from, at) < degrees;
 }
 
-neoai::CivilianInputs Gather(const Roster& roster, Agent& agent, double now) {
+neoai::CivilianInputs Gather(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.civ;
     neoai::CivilianInputs in;
     in.temperament = s.temperament;
@@ -203,6 +235,16 @@ neoai::CivilianInputs Gather(const Roster& roster, Agent& agent, double now) {
         in.gunfireAge = static_cast<float>(now - agent.bangAt);
         in.gunfireDistance = game::Distance(agent.location, agent.bangPlace);
     }
+    // Breathing gas, by the game's own count: from the first of it until they have had none for 2 s,
+    // and never for one it does nothing to.
+    float breathed = 0;
+    if (cybernetic && cybernetic->GetStunExposureTime(SDK::EStunType::ST_Gassed, &breathed)) {
+        if (s.gasPatience < 0) s.gasPatience = neoai::GasPatience(agent.Seed());
+        in.gassed = std::max(breathed, 0.0f);
+        in.gasPatience = s.gasPatience;
+    } else {
+        s.gasPatience = -1;
+    }
     // Running from the police, until something stops them.
     const Answer& a = s.answer;
     in.bolting = a.refusing && a.refusal == neoai::Refusal::Bolt && now < a.refusesUntil &&
@@ -211,6 +253,17 @@ neoai::CivilianInputs Gather(const Roster& roster, Agent& agent, double now) {
     if (in.bolting) s.danger = a.boltFrom;
     else if (in.gunmanAge >= 0 && (in.gunfireAge < 0 || in.gunmanAge <= in.gunfireAge + 1.0f)) s.danger = gunman;
     else if (in.gunfireAge >= 0) s.danger = agent.bangPlace;
+    if (in.gassed >= in.gasPatience) {  // the nearest of it
+        const neoai::GasCloud& cloud = Gas(world, now);
+        s.danger = agent.location;
+        float nearest = -1;
+        for (const Vec3& patch : cloud.patches) {
+            const float distance = game::Distance(patch, agent.location);
+            if (nearest >= 0 && distance >= nearest) continue;
+            nearest = distance;
+            s.danger = patch;
+        }
+    }
     return in;
 }
 
@@ -320,7 +373,10 @@ void Order(SDK::UWorld* world, Agent& agent) {
     State& s = agent.civ;
     // The activity takes the place of whatever of the game's they are at, which could walk
     // them elsewhere. It does not start a civilian walking: the move does.
-    s.walk = activities::MoveTo(world, agent, s.spot);
+    // Not in gas: each breath of it has the game drop whatever activity they are at (4B2AAC0), its own
+    // as well, and ours would take the walk with it.
+    if (s.decision.rule != neoai::kOutOfGas) s.walk = activities::MoveTo(world, agent, s.spot);
+    s.toldToWalk = game::Time(world);
     Walk(agent);
 }
 
@@ -353,7 +409,7 @@ void Seek(Agent& agent) {
 }
 
 // One spot for one civilian: a random place they can walk to, the way there, and whether it
-// will do as a refuge from a danger sensed at `from`.
+// will do as a refuge from a danger sensed at `from`, or as a way out of the gas in `cloud`.
 struct Spot {
     Vec3 end;
     float walk = 0, score = -1;
@@ -363,7 +419,7 @@ struct Spot {
 };
 
 Spot Weigh(SDK::UWorld* world, const Roster& roster, const Agent& agent, const Vec3& from,
-           const neoai::RefugeLimits& limits) {
+           const neoai::RefugeLimits& limits, const neoai::GasCloud* cloud = nullptr) {
     Spot spot;
     const float half = Half(agent);
     const Vec3 start{agent.location.x, agent.location.y, agent.location.z - half};
@@ -384,7 +440,7 @@ Spot Weigh(SDK::UWorld* world, const Roster& roster, const Agent& agent, const V
     }
     const Vec3 end = spot.end;
     const Vec3 eye{from.x, from.y, from.z + kEyeAbove};
-    spot.hidden = !game::ClearLine(world, eye, {end.x, end.y, end.z + kSeenAt}, agent.actor, nullptr);
+    if (!cloud) spot.hidden = !game::ClearLine(world, eye, {end.x, end.y, end.z + kSeenAt}, agent.actor, nullptr);
     const float spacing = neoai::GetTuning().movement.spacing;
     bool taken = false;
     for (const Agent* other : roster.All()) {
@@ -395,6 +451,13 @@ Spot Weigh(SDK::UWorld* world, const Roster& roster, const Agent& agent, const V
     const Vec3 body{end.x, end.y, end.z + half};
     for (const placement::Doorway& door : placement::Doorways(world)) {
         taken = taken || neoai::InDoorway(body, door.middle, door.across, door.width);
+    }
+    if (cloud) {
+        // The way is along the floor: at the height it is breathed.
+        std::vector<Vec3> breathed = spot.path;
+        for (Vec3& point : breathed) point.z += half;
+        spot.score = neoai::WayOutScore(breathed, taken, *cloud, limits, &spot.refused);
+        return spot;
     }
     const Vec3 danger{from.x, from.y, from.z - half};
     spot.score = neoai::RefugeScore(spot.path, spot.hidden, taken, danger, limits, &spot.refused);
@@ -417,7 +480,14 @@ std::string Tally(const std::array<int, neoai::kRefugeRefusals>& refused) {
 void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.civ;
     ++s.tries;
-    const Spot spot = Weigh(world, roster, agent, s.soughtFrom, neoai::RefugeFor(s.decision));
+    const bool gas = s.decision.rule == neoai::kOutOfGas;
+    Spot spot =
+        Weigh(world, roster, agent, s.soughtFrom, neoai::RefugeFor(s.decision), gas ? &Gas(world, now) : nullptr);
+    // Nor does anybody hide from something else in a cloud of it.
+    if (spot.score >= 0 && neoai::InGas(Gas(world, now), {spot.end.x, spot.end.y, spot.end.z + Half(agent)})) {
+        spot.score = -1;
+        spot.refused = neoai::RefugeRefusal::InGas;
+    }
     ++s.refused[static_cast<std::size_t>(spot.refused)];
     if (spot.score > s.best) {
         s.best = spot.score;
@@ -430,7 +500,10 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
         s.spot = s.bestSpot;
         s.refuge = Refuge::Going;
         StartWalk(world, agent, now);
-        if (Cfg().trace || Cfg().stage) {
+        if (gas) {
+            Log("GAS civilian %s: out of it by %.0f,%.0f,%.0f, %.0f cm on foot", game::Name(agent.actor).c_str(), s.spot.x,
+                s.spot.y, s.spot.z, s.bestWalk);
+        } else if (Cfg().trace || Cfg().stage) {
             Log("civilian %s: refuge at %.0f,%.0f,%.0f, %.0f cm on foot", game::Name(agent.actor).c_str(), s.spot.x,
                 s.spot.y, s.spot.z, s.bestWalk);
         }
@@ -439,7 +512,7 @@ void Sample(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) 
         s.retryAt = now + kRetrySeconds;
         ++g_tally.nowhere;
         StopMoving(agent);
-        if (Cfg().trace || Cfg().stage) {
+        if (gas || Cfg().trace || Cfg().stage) {
             Log("civilian %s: nowhere to go (from %.0f,%.0f,%.0f, danger %.0f,%.0f,%.0f, of %d spots: %s)",
                 game::Name(agent.actor).c_str(), agent.location.x, agent.location.y, agent.location.z,
                 s.soughtFrom.x, s.soughtFrom.y, s.soughtFrom.z, s.tries, Tally(s.refused).c_str());
@@ -623,7 +696,7 @@ void Enter(Agent& agent) {
             Seek(agent);
             break;
         case CivilianState::Flee:
-            ++g_tally.fled;
+            ++(s.decision.rule == neoai::kOutOfGas ? g_tally.gassed : g_tally.fled);
             Seek(agent);  // a stock move under way carries on until there is somewhere better
             break;
         case CivilianState::Addressed:
@@ -826,11 +899,13 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
     }
     if (state != CivilianState::Cower && state != CivilianState::Hide && state != CivilianState::Flee) return;
 
-    // The danger has moved towards the refuge: it may not be one any more.
+    // The danger has moved towards the refuge, or the gas has reached it: it may not be one any more.
     if (s.soughtAt < 0 || s.soughtAt > now) s.soughtAt = now;
-    const bool worse = Flat(s.danger, s.soughtFrom) > kDangerMoved &&
-                       Flat(s.danger, s.spot) < Flat(s.soughtFrom, s.spot) - kDangerCloser &&
-                       now - s.soughtAt > kSoughtEvery;
+    const bool gas = s.decision.rule == neoai::kOutOfGas;
+    const bool nearer = gas ? neoai::InGas(Gas(world, now), {s.spot.x, s.spot.y, s.spot.z + Half(agent)})
+                            : Flat(s.danger, s.soughtFrom) > kDangerMoved &&
+                                  Flat(s.danger, s.spot) < Flat(s.soughtFrom, s.spot) - kDangerCloser;
+    const bool worse = nearer && now - s.soughtAt > kSoughtEvery;
     if (state != CivilianState::Cower && s.refuge != Refuge::Searching &&
         (s.refuge == Refuge::None || (worse && s.refuge != Refuge::Nowhere) ||
          (s.refuge == Refuge::Nowhere && now >= s.retryAt))) {
@@ -843,7 +918,13 @@ void Carry(SDK::UWorld* world, Agent& agent, double now) {
             StopWalk(agent);
             s.refuge = Refuge::There;
         } else {
-            if (Speed2d(agent.velocity) > 20) s.movedAt = now;
+            if (Speed2d(agent.velocity) > 20) {
+                s.movedAt = now;
+            } else if (gas && now <= s.deadline && now - s.toldToWalk > kWalkOnEvery) {
+                s.toldToWalk = now;  // it stopped them, or a shut door did
+                OpenDoorAhead(world, agent);
+                Walk(agent);
+            }
             if (now > s.deadline || now - s.movedAt > 2.0) {
                 if (Cfg().trace || Cfg().stage) LogStuck(world, agent);
                 if (!WalkAgain(world, agent, now)) {
@@ -1037,6 +1118,13 @@ bool MakeUpMind(const Roster& roster, Agent& agent, double now) {
         draw.stunned > 0 ? ", stunned" : draw.lessLethal ? ", less-lethal" : "", draw.blast > 0 ? ", by a blown door" : "");
     a.thought = true;
     Forget(a);
+    if (!gives && s.decision.rule == neoai::kOutOfGas && s.inputs.gassed >= 0) {
+        // They hear it, and get out of the gas first.
+        ++g_tally.wouldNot;
+        if (told) ++a.refused;
+        a.deafUntil = now + neoai::DeafSeconds(agent.Seed());
+        return false;
+    }
     if (gives) {
         EndRefusal(agent);
         halfup::Off(agent);  // or the game would have them go on walking like that
@@ -1207,10 +1295,17 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
                                           : neoai::PickTemperament(hostile, neoai::MixSeed(agent->id, 0x63697669));
             s.picked = true;
         }
-        s.inputs = Gather(roster, *agent, now);
+        s.inputs = Gather(world, roster, *agent, now);
         const neoai::CivilianDecision next =
             neoai::DecideCivilian(s.inputs, s.decision, static_cast<float>(now - s.since));
-        if (next.state != s.decision.state) {
+        if (neoai::NewCourse(s.decision, next)) {
+            if (next.rule == neoai::kOutOfGas) {
+                Log("GAS civilian %s (%s): has breathed it for %.1f s, makes for the way out", game::Name(agent->actor).c_str(),
+                    neoai::TemperamentName(s.temperament), s.inputs.gassed);
+            } else if (s.decision.rule == neoai::kOutOfGas) {
+                Log("GAS civilian %s: done with it after %.1f s (%s)", game::Name(agent->actor).c_str(), now - s.since,
+                    next.reason);
+            }
             if (cfg.trace || cfg.stage || cfg.sensesLog) {
                 Log("civilian %s (%s): %s -> %s, rule %d: %s", game::Name(agent->actor).c_str(),
                     neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state),
@@ -1246,6 +1341,7 @@ void Reset() {
     g_turn = 0;
     g_kinds.clear();
     g_traced.clear();
+    g_gas = {};
 }
 
 std::string Describe(const Agent& agent) {
@@ -1306,10 +1402,10 @@ std::string Status(const Agent& agent) {
     const State& s = agent.civ;
     static constexpr const char* kRefuges[] = {"none", "searching", "going", "there", "nowhere"};
     const auto* controller = ControllerOf(agent);
-    char line[720];
+    char line[760];
     std::snprintf(line, sizeof line,
                   "temperament=%s state=%s rule=%d looking=%d thinking=%d odds=%.3f refused=%d mayrun=%d stress=%.2f shout=%.1f police=%.1f@%.0f "
-                  "aiming=%d gunman=%.1f@%.0f gunaimed=%d gunfire=%.1f@%.0f refuge=%s spot=%.0f,%.0f,%.0f "
+                  "aiming=%d gunman=%.1f@%.0f gunaimed=%d gunfire=%.1f@%.0f gassed=%.1f refuge=%s spot=%.0f,%.0f,%.0f "
                   "danger=%.0f,%.0f,%.0f still=%d crouch=%d walking=%d untouchable=%d exit=%d kicking=%d "
                   "turning=%d eyesoff=%.0f posed=%d refusal=%s halfup=%d behind=%d",
                   neoai::TemperamentName(s.temperament), neoai::CivilianStateName(s.decision.state), s.decision.rule,
@@ -1318,7 +1414,7 @@ std::string Status(const Agent& agent) {
                   s.inputs.shoutAge, s.inputs.policeAge, s.inputs.policeDistance,
                   static_cast<int>(s.inputs.policeAiming), s.inputs.gunmanAge, s.inputs.gunmanDistance,
                   static_cast<int>(s.inputs.gunmanAiming), s.inputs.gunfireAge, s.inputs.gunfireDistance,
-                  kRefuges[static_cast<int>(s.refuge)], s.spot.x, s.spot.y, s.spot.z, s.danger.x, s.danger.y,
+                  s.inputs.gassed, kRefuges[static_cast<int>(s.refuge)], s.spot.x, s.spot.y, s.spot.z, s.danger.x, s.danger.y,
                   s.danger.z, static_cast<int>(s.still), static_cast<int>(s.crouch), static_cast<int>(s.walking),
                   static_cast<int>(s.inputs.untouchable), s.exit, static_cast<int>(s.kicking),
                   static_cast<int>(s.answer.turning),
@@ -1333,15 +1429,15 @@ std::string Status(const Agent& agent) {
 }
 
 std::string Report() {
-    if (!g_tally.froze && !g_tally.cowered && !g_tally.hid && !g_tally.fled && !g_tally.gaveUp &&
+    if (!g_tally.froze && !g_tally.cowered && !g_tally.hid && !g_tally.fled && !g_tally.gassed && !g_tally.gaveUp &&
         !g_tally.brokeOut && !g_tally.wouldNot && !g_tally.refused) {
         return {};
     }
-    char text[380];
+    char text[420];
     std::snprintf(text, sizeof text,
-                  "civilians: %d froze, %d cowered, %d hid, %d fled, %d times nowhere to go, %d gave up, %d would "
+                  "civilians: %d froze, %d cowered, %d hid, %d fled, %d ran out of gas, %d times nowhere to go, %d gave up, %d would "
                   "not (%d hesitated, %d argued, %d backed away, %d bolted), %d of the game's own refused, %d broke out",
-                  g_tally.froze, g_tally.cowered, g_tally.hid, g_tally.fled, g_tally.nowhere, g_tally.gaveUp,
+                  g_tally.froze, g_tally.cowered, g_tally.hid, g_tally.fled, g_tally.gassed, g_tally.nowhere, g_tally.gaveUp,
                   g_tally.wouldNot, g_tally.instead[0], g_tally.instead[1], g_tally.instead[2], g_tally.instead[3],
                   g_tally.refused, g_tally.brokeOut);
     g_tally = {};

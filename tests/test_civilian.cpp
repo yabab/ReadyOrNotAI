@@ -429,7 +429,7 @@ TEST(civilian, deciding_takes_no_positions) {
     // What a civilian knows reaches the decision only as ages and distances to where they
     // sensed it: there is nowhere to put a true position.
     static_assert(std::is_standard_layout_v<CivilianInputs>);
-    static_assert(sizeof(CivilianInputs) <= 48);
+    static_assert(sizeof(CivilianInputs) <= 56);  // just what it is: no room for one more
     CHECK(true);
 }
 
@@ -526,4 +526,116 @@ TEST(civilian, how_long_a_refusal_lasts_goes_by_its_kind) {
         CHECK(back >= g.backSeconds[0] && back <= g.backSeconds[1]);
         CHECK_OP(RefusalSeconds(Refusal::Argue, seed), ==, DeafSeconds(seed));
     }
+}
+
+TEST(civilian, gas_drives_out_everyone_once_they_have_had_enough) {
+    for (const Temperament temperament : kAll) {
+        CivilianInputs in = Nothing(temperament);
+        in.gasPatience = 1.2f;
+        in.gassed = 1.1f;
+        CHECK(Fresh(in).state == CivilianState::Stock);
+        in.gassed = 1.3f;
+        CHECK(Fresh(in).state == CivilianState::Flee);
+        CHECK(Fresh(in).rule == kOutOfGas);
+        // Whatever they were at, and however short a time: yelled at, or down before gunfire.
+        in.shoutAge = 0;
+        in.policeAge = 0;
+        in.policeDistance = 300;
+        in.policeAiming = true;
+        in.gunfireAge = 0.5f;
+        in.gunfireDistance = 200;
+        in.stress = 1;
+        CivilianDecision addressed;
+        addressed.state = CivilianState::Addressed;
+        addressed.rule = 2;
+        CHECK(DecideCivilian(in, addressed, 0.1f).rule == kOutOfGas);
+        // Not one whose part is written, nor one with a gunman's gun on them.
+        CivilianInputs held = in;
+        held.gunmanAge = 0;
+        held.gunmanDistance = 200;
+        held.gunmanAiming = true;
+        CHECK(DecideCivilian(held, {}, 0).rule != kOutOfGas);
+        in.untouchable = true;
+        CHECK(Fresh(in).state == CivilianState::Stock);
+    }
+}
+
+TEST(civilian, out_of_the_gas_the_officer_has_their_attention_again) {
+    CivilianInputs in = Nothing(Temperament::Complier);
+    in.shoutAge = 1;
+    in.policeAge = 0;
+    in.policeDistance = 300;
+    CivilianDecision running;
+    running.state = CivilianState::Flee;
+    running.rule = kOutOfGas;
+    const float hold = GetTuning().civilians.holdSeconds;
+    CHECK(DecideCivilian(in, running, hold - 0.1f).state == CivilianState::Flee);
+    CHECK(DecideCivilian(in, running, hold + 0.1f).state == CivilianState::Addressed);
+}
+
+TEST(civilian, running_from_gas_is_another_course_than_running_from_shots) {
+    CivilianDecision shots, gas, down;
+    shots.state = gas.state = CivilianState::Flee;
+    shots.rule = 5;
+    gas.rule = kOutOfGas;
+    down.state = CivilianState::Cower;
+    down.rule = 5;
+    CHECK(NewCourse(shots, gas));
+    CHECK(NewCourse(gas, shots));
+    CHECK(NewCourse(down, gas));
+    CHECK(!NewCourse(gas, gas));
+    shots.rule = 6;
+    CivilianDecision near = shots;
+    near.rule = 5;
+    CHECK(!NewCourse(shots, near));
+}
+
+TEST(civilian, how_long_they_stand_gas_differs) {
+    const auto& range = GetTuning().civilians.gasSeconds;
+    float least = 100, most = 0;
+    for (std::uint64_t seed = 0; seed < 2000; ++seed) {
+        const float s = GasPatience(seed);
+        CHECK(s >= range[0] && s <= range[1]);
+        least = std::min(least, s);
+        most = std::max(most, s);
+    }
+    CHECK_OP(most - least, >, (range[1] - range[0]) * 0.9f);
+}
+
+TEST(civilian, the_way_out_of_gas_ends_clear_of_it) {
+    GasCloud cloud;
+    cloud.patches = {{0, 0, 100}, {150, 0, 100}, {300, 0, 100}};
+    const float clear = GetTuning().civilians.gasClearCm;
+    CHECK(InGas(cloud, {60, 60, 0}));
+    CHECK(!InGas(cloud, {300 + cloud.reach + 1, 0, 0}));
+    CHECK(InGas(cloud, {300 + cloud.reach + 1, 0, 0}, 10));
+    CHECK(!InGas(cloud, {0, 0, 100 + cloud.height + 1}));  // the floor above
+
+    CivilianDecision gas;
+    gas.state = CivilianState::Flee;
+    gas.rule = kOutOfGas;
+    const RefugeLimits limits = RefugeFor(gas);
+    RefugeRefusal why;
+    const auto worth = [&](std::vector<Vec3> path, bool taken = false) {
+        return WayOutScore(path, taken, cloud, limits, &why);
+    };
+    const float edge = 300 + cloud.reach + clear;
+    CHECK_OP(worth({{300, 0, 0}, {edge - 5, 0, 0}}), <, 0);
+    CHECK(why == RefugeRefusal::InGas);
+    CHECK_OP(worth({{300, 0, 0}, {edge + 5, 0, 0}}), >, 0);  // nearer than anyone runs from shots
+    CHECK(why == RefugeRefusal::None);
+    CHECK_OP(worth({{300, 0, 0}, {edge + 5, 0, 0}}, true), <, 0);
+    CHECK(why == RefugeRefusal::Taken);
+    CHECK_OP(worth({{300, 0, 0}}), <, 0);
+    CHECK_OP(worth({{300, 0, 0}, {300 + limits.maxWalk + 10, 0, 0}}), <, 0);
+    CHECK(why == RefugeRefusal::TooFar);
+
+    // Through the whole of it, when that is where the door is; but sooner the way that is not.
+    const float across = worth({{300, 0, 0}, {-600, 0, 0}});
+    const float around = worth({{300, 0, 0}, {300, 900, 0}});
+    CHECK_OP(across, >, 0);
+    CHECK_OP(around, >, across);
+    CHECK_OP(worth({{300, 0, 0}, {300, 1500, 0}}), <, around);
+    CHECK_NEAR(ThroughGas({{0, 0, 0}, {0, 1000, 0}}, cloud), cloud.reach, 50.0);
+    CHECK_NEAR(ThroughGas({{0, 5000, 0}, {0, 6000, 0}}, cloud), 0, 0.01);
 }

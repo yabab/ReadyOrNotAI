@@ -116,6 +116,7 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
   leave their eyes working. Steps behind a wall or on another floor carry only half as far.
 * **Grenades frighten where they go off**, your officers' too. With `Log=1`, `Grenade type ... went off at` gives the
   place and who threw it: for an officer's it must be neither `0 0 30` nor `unknown`. A 9-bang has one such line.
+  So has each round out of a launcher (`launched by`): type 1 for a flash, 2 for a stinger, 3 for gas. Not played yet.
 * **In plain view nothing changes:** they pick you up as fast as before. With you appearing in front
   of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.
@@ -244,7 +245,8 @@ look for:
   spot, and at the arms of one with a pistol.
 * **Your officers** have a suspect's health, and are stopped by flashbangs, gas and tasers, yours
   and their own included: goggles stop the flash and a gas mask the gas. Do they still get through a
-  flash and clear, and do they shoot straight away when it wears off?
+  flash and clear, and do they shoot straight away when it wears off? 9-bangs stop them too since 1.3.0, as long as a
+  suspect, and goggles stop those as well: not seen in the game yet.
 * **Drugged** ones (every meth addict, one street thug in five): quick one time and slow the next, may shrug
   off one beanbag, taser or pepper hit, may charge, and may shoot through the door when you run at
   it or kick it.
@@ -264,6 +266,8 @@ them, and whether feet slide at the new speeds has only your eyes to judge it. H
   standing still should cower, and all be up again once it is quiet.
 * **Walk at your officers, and aim down a corridor.** They should be out of your way before you
   reach them, leave doorways, and wait or go behind you rather than cross your sights.
+* **Gas** on a room with civilians in it: within two seconds or so of breathing it they run for the way out. With
+  `Log=1`, `GAS civilian` lines say when, where to and when they were done with it. Not seen in the game yet.
 * **Civilians.** Fire a shot near a few: some freeze, some cower behind something, some hide, some
   leave, none should run past where the shot was. Shout at them: most give up.
 * **Watch for:** sliding feet (probe P3); a civilian who cowers while sliding along; officers

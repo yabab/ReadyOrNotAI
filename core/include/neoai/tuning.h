@@ -677,6 +677,10 @@ struct Tuning {
         float thinkSeconds = 0.2f;
         float refugeTries = 16.0f;      // spots weighed before one is chosen
         float refugeKeepOffCm = 500.0f;  // the way to a refuge stays this far from the danger
+        // Tear gas: breathing it for somewhere between these, they make for the way out of it,
+        // to a place this far clear of the cloud.
+        std::array<float, 2> gasSeconds{0.5f, 2.0f};
+        float gasClearCm = 200.0f;
     } civilians;
 
     // Suspects setting up for a fight they have heard (neoai/ambush.h), under [ambush].

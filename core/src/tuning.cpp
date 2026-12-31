@@ -579,6 +579,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("civilians", "think_seconds", people.thinkSeconds, 0.05f, 2);
     one("civilians", "refuge_tries", people.refugeTries, 1, 64);
     one("civilians", "refuge_keep_off_cm", people.refugeKeepOffCm, 300, 100000);
+    many("civilians", "gas_seconds", people.gasSeconds, 0, 60);
+    one("civilians", "gas_clear_cm", people.gasClearCm, 0, 2000);
 
     auto& trap = t.ambush;
     many("ambush", "join_chance", trap.joinChance, 0, 1);

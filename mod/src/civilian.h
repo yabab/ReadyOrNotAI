@@ -63,6 +63,8 @@ struct State {
     double since = 0;
     double nextThink = 0;
     double shoutedAt = -1000;         // last shouted at by police
+    float gasPatience = -1;           // s they stand tear gas this time; negative: not in any
+    double toldToWalk = -100;         // in it: when they were last told to go on
     Answer answer;
 
     // What they want of their legs.

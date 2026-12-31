@@ -117,7 +117,21 @@ zeroes `TimeSinceLastAggressiveForce` (`+0x22E0`). Montage: suspect with vest `t
   | Stinger | once, after 2.0 s | 1 – 2 m hard, to 12 m light | stung, 8 / 4 s, and it hurts | |
   | CS gas | every 0.2 s for about 20 s, after 3.5 s, and a cloud | 7 m | gassed, 8 / 4 s, anew while in it, once they have breathed enough | who wears a gas mask, or is immune by the roster |
 
-  Suspects flee gas after a second in it (`AP_FleeGas`, which NeoAI leaves alone). Civilians have no such action.
+  Suspects flee gas after a second in it (`AP_FleeGas`, which NeoAI leaves alone). Civilians have no such action:
+  NeoAI gives them one of its own ([design-movement-civilians.md](../design-movement-civilians.md)).
+
+  A 9-bang stuns nobody on the SWAT side, which `parity.cpp` puts right for officers without goggles
+  ([hooks.md](hooks.md), 5b). The rounds of a launcher: [tactics.md](tactics.md), 4.
+- **Where gas is** (C). `UCSGasManager` (a world subsystem) holds what gives it off (`GasSources`) and fills the room
+  round each with boxes, 67.5 x 67.5 x 125 cm to each side, by an environment query (`4DDD3D0`, `4DCD310`):
+  `GasSourceToGasVolumesMap`. Whoever overlaps one is gassed (`4DC7100`). `GasPoints` and `SafePoints` beside it: no
+  native code found that fills them.
+- **How long somebody has been in it** (C). `ACyberneticCharacter::GetStunExposureTime(type, &seconds)` (`4B18620`), for
+  civilians too: since the first of it, forgotten after `StunExposureResetTime` (2 s) without. Nothing is counted for one
+  whom it does nothing to.
+- **Each breath of gas ends what they are at** (C). Once they have breathed enough, `StartStun(2)` comes with every one,
+  and for gas and toxic gas alone (`4E0DA00`) it aborts the controller's current activity by force (`4B4A680`), all but
+  two kinds. A walk given as an activity goes with it.
 - `Throw Empty Weapon` calls `InventoryComponent::ThrowEquippedItem` after `tp_empty_check`; no damage path was
   found (**I**: it is not an attack).
 

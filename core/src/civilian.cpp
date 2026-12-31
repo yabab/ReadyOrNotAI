@@ -14,7 +14,8 @@ using State = CivilianState;
 // How pressing each rule is; a higher one takes over at once.
 int Rank(const CivilianDecision& decision) {
     switch (decision.rule) {
-        case 1: return 9;
+        case 1: return 10;
+        case kOutOfGas: return 9;
         case 9: return 8;
         case 2: return 7;
         case 3:
@@ -50,10 +51,12 @@ CivilianDecision Wanted(const CivilianInputs& in, const CivilianDecision& curren
     const auto& c = GetTuning().civilians;
     if (in.untouchable) return Make(State::Stock, 1, "not theirs to choose");
 
-    // Only a gunman with a gun on them stops one who is running from the police.
-    if (in.bolting && !(in.gunmanAiming && Within(in.gunmanAge, 1.0f))) {
-        return Make(State::Flee, 9, "will not give up: running for it");
+    // Only a gunman with a gun on them stops one who cannot breathe, or is running from the police.
+    const bool atGunpoint = in.gunmanAiming && Within(in.gunmanAge, 1.0f);
+    if (in.gassed >= 0 && in.gassed >= in.gasPatience && !atGunpoint) {
+        return Make(State::Flee, kOutOfGas, "gas: getting out of it");
     }
+    if (in.bolting && !atGunpoint) return Make(State::Flee, 9, "will not give up: running for it");
 
     const bool shouted = Within(in.shoutAge, c.shoutSeconds);
     const bool covered = in.policeAiming && Within(in.policeAge, 1.0f) && in.policeDistance < c.policeAimCm;
@@ -193,6 +196,12 @@ CivilianDecision DecideCivilian(const CivilianInputs& inputs, const CivilianDeci
     return wanted;
 }
 
+bool NewCourse(const CivilianDecision& before, const CivilianDecision& now) {
+    return before.state != now.state || (before.rule == kOutOfGas) != (now.rule == kOutOfGas);
+}
+
+float GasPatience(std::uint64_t seed) { return Between(GetTuning().civilians.gasSeconds, seed, 33); }
+
 GiveUpPace DrawGiveUpPace(std::uint64_t seed) {
     const auto& g = GetTuning().surrender;
     return {Between(g.toldSeconds, seed, 22), Between(g.gunSeconds, seed, 23)};
@@ -293,13 +302,16 @@ RefugeLimits RefugeFor(const CivilianDecision& decision) {
         limits.mustHide = true;
         limits.minWalk = 80.0f;
         limits.maxWalk = 600.0f;
+    } else if (decision.rule == kOutOfGas) {
+        limits.minWalk = 0;  // a step out of it is out of it
     }
     return limits;
 }
 
 const char* RefugeRefusalName(RefugeRefusal refusal) {
     static constexpr const char* kNames[] = {"allowed",   "no way there", "taken",      "in sight",
-                                             "too near",  "too far",      "no farther", "past the danger"};
+                                             "too near",  "too far",      "no farther", "past the danger",
+                                             "in the gas"};
     const int index = static_cast<int>(refusal);
     return index >= 0 && index < kRefugeRefusals ? kNames[index] : "?";
 }
@@ -336,6 +348,50 @@ float RefugeScore(const std::vector<Vec3>& path, bool hidden, bool taken, const 
     // A way that does not go towards it wins over one that does.
     return std::max(0.0f, 2.0f + std::clamp(gain, -100.0f, 2500.0f) / 1000.0f + (hidden ? 1.5f : 0.0f) -
                               walk / 4000.0f - (before - closest) / 1000.0f);
+}
+
+bool InGas(const GasCloud& cloud, const Vec3& at, float margin) {
+    return std::any_of(cloud.patches.begin(), cloud.patches.end(), [&](const Vec3& patch) {
+        return std::fabs(patch.z - at.z) <= cloud.height &&
+               std::hypot(patch.x - at.x, patch.y - at.y) <= cloud.reach + margin;
+    });
+}
+
+float ThroughGas(const std::vector<Vec3>& path, const GasCloud& cloud) {
+    constexpr float kStep = 50.0f;
+    float through = 0;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const Vec3 &a = path[i - 1], &b = path[i];
+        const float length = Distance(a, b);
+        const int steps = std::max(1, static_cast<int>(std::ceil(length / kStep)));
+        for (int k = 0; k < steps; ++k) {
+            const float share = (static_cast<float>(k) + 0.5f) / static_cast<float>(steps);
+            const Vec3 at{a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share, a.z + (b.z - a.z) * share};
+            if (InGas(cloud, at)) through += length / static_cast<float>(steps);
+        }
+    }
+    return through;
+}
+
+float WayOutScore(const std::vector<Vec3>& path, bool taken, const GasCloud& cloud, const RefugeLimits& limits,
+                  RefugeRefusal* why) {
+    // A metre of gas is as bad as this many metres more to walk, on top of its own.
+    constexpr float kGasCounts = 3.0f;
+    RefugeRefusal unused;
+    RefugeRefusal& refused = why ? *why : unused;
+    const auto refuse = [&refused](RefugeRefusal reason) {
+        refused = reason;
+        return -1.0f;
+    };
+    refused = RefugeRefusal::None;
+    if (path.size() < 2) return refuse(RefugeRefusal::NoWay);
+    if (taken) return refuse(RefugeRefusal::Taken);
+    if (InGas(cloud, path.back(), GetTuning().civilians.gasClearCm)) return refuse(RefugeRefusal::InGas);
+    float walk = 0;
+    for (std::size_t i = 1; i < path.size(); ++i) walk += Distance(path[i - 1], path[i]);
+    if (walk < limits.minWalk) return refuse(RefugeRefusal::TooNear);
+    if (walk > limits.maxWalk) return refuse(RefugeRefusal::TooFar);
+    return 1000.0f / (1000.0f + walk + kGasCounts * ThroughGas(path, cloud));
 }
 
 bool RefugeSearchDone(int tried, int tries, bool found) {
