@@ -345,8 +345,8 @@ Elsewhere they draw it: Trained 30%, Professional 55%, Elite 15% (private securi
 | Nothing stuns officers: the game gives them an empty function where everyone else has the one that starts a stun | Flashbangs, gas, tasers, stingers, beanbags and pepper stop them as they do a suspect, and they do not fire meanwhile (`OfficerStuns`) |
 
 What protects somebody from those is what they wear, on both sides: no flash through anti-flash
-goggles, no gas through a gas mask. So officers sent into their own gas without masks are
-gassed, and so are those a flash of yours catches.
+goggles, a 9-bang's included, no gas through a gas mask. So officers sent into their own gas without
+masks are gassed, and so are those a flash of yours catches.
 
 Left as the game has it: the Commander Mode staff who add to officers' health (the Nutritionist) add
 to the suspect's figure, and a few named suspects have a health of their own.

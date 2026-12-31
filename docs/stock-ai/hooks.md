@@ -319,7 +319,7 @@ leave at once.
 | `4B32DE0` | the same for everyone else | leaves the SWAT side alone (`4E9BA30`). C |
 
 | `4C18780` | `UStunDamage`'s own handler `void (this, character, amount*, event*, controller, causer)` | flinch, then `StartStun` of the type at +0x770; turns away at an `ASWATCharacter`. Stingers. C |
-| `4C183A0` | a 9-bang's bang | `StartStun(3)` for the configuration's `AINineBangerStunDuration`, each bang anew; turns away at an `ASWATCharacter` too, and `parity.cpp` does not make up for this one. C |
+| `4C183A0` | a 9-bang's bang | `StartStun(3)` for the configuration's `AINineBangerStunDuration`, each bang anew; turns away at an `ASWATCharacter` too. C |
 | `4C17FA0` | the shotgun's flash round (`UFlashThunderDamageType`), not a flashbang: that goes through `4C18780` | by distance and the angle to it, straight to `StartStun(3)`. C |
 | `4C17E10` | CS gas | asks vtable +0xF30 first, then `StartStun(2)`. C |
 
@@ -334,11 +334,16 @@ What officers have of their own (`ASWATCharacter`'s vtable is `74E9290`), all ta
 * `USwatCombatActivity::CanFire` (`4D39650`, slot 103) never asks whether they are stunned; the
   base's (`4CFC870`) does.
 
+`4C18780` and `4C183A0` turn away before they get that far, so `parity.cpp` follows both and gives
+officers the stun they left out: a 9-bang's for as long as it stuns a suspect
+(`AINineBangerStunDuration`, 10 s, on HARD 5), a stinger's for the usual time.
+
 Anti-flash goggles block a flash's direct hits only in the game's data; NeoAI has them stop the
-stun (`UInventoryComponent::IsWearingAntiFlashGoggles`).
+stun (`UInventoryComponent::IsWearingAntiFlashGoggles`), a 9-bang's as well.
 
 ```
 4C18780  48 85 D2 0F 84 ?? ?? ?? ?? 48 89 5C 24 10 57 48 83 EC 50
+4C183A0  48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 60
 4B19A20  48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B FA 48 8B F1 48 85 D2 74 ?? E8 ?? ?? ?? ??
 4B19960  48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B DA 48 8B F1 48 85 D2 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30
 4D39650  40 53 48 83 EC 20 48 8B D9 48 8B 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8B 10

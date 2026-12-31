@@ -115,11 +115,41 @@ bool Spared(void* who) {
     return game::IsA(character, SDK::ASWATCharacter::StaticClass()) && !character->IsDeadOrUnconscious();
 }
 
+void StopOfficer(void* damage, void* who, void* causer, float seconds) {
+    Stun(static_cast<SDK::UObject*>(who), static_cast<std::uint8_t*>(damage)[kStunType], causer, seconds);
+}
+
 void __fastcall StopDetour(void* damage, void* who, void* amount, void* event, void* controller, void* causer) {
     g_stop(damage, who, amount, event, controller, causer);
     if (!damage || !who || !Stuns() || !Guard(&Spared, who)) return;
     // As it does for the rest: for as long as the game has that kind of stun last.
-    Stun(static_cast<SDK::UObject*>(who), static_cast<std::uint8_t*>(damage)[kStunType], causer, -1.0f);
+    StopOfficer(damage, who, causer, -1.0f);
+}
+
+// The same of a 9-bang, which has one of its own and calls it for each bang. It is a flash, so that
+// goggles stop it (natives.cpp, WeighStun).
+constexpr std::uintptr_t kNineRva = 0x4C183A0;
+constexpr const char* kNineBytes = "48 85 D2 0F 84 ?? ?? ?? ?? 48 89 6C 24 18 56 48 83 EC 60";
+StopFn g_nine = nullptr;
+
+// How long it stuns an AI, a number of its own that the level and the difficulty have a say in.
+bool AskOfNine(void* context) {
+    SDK::UReadyOrNotAIConfig* config = SDK::UReadyOrNotAIConfig::Get();
+    if (!g_getFloat || !game::IsAlive(config)) return false;
+    SDK::FString key =
+        SDK::UKismetStringLibrary::Concat_StrStr(SDK::FString(L"AINineBanger"), SDK::FString(L"StunDuration"));
+    if (key.Num() <= 0) return false;
+    *static_cast<float*>(context) = g_getFloat(config, &key, 0.0f);
+    return true;
+}
+
+void __fastcall NineDetour(void* damage, void* who, void* amount, void* event, void* controller, void* causer) {
+    g_nine(damage, who, amount, event, controller, causer);
+    if (!damage || !who || !Stuns() || !Guard(&Spared, who)) return;
+    float seconds = 0;
+    // Without it, for as long as any other flash.
+    if (!Guard(&AskOfNine, &seconds) || !(seconds > 0)) seconds = -1;
+    StopOfficer(damage, who, causer, seconds);
 }
 
 bool PutInTable(std::uintptr_t table, std::size_t slot, std::uintptr_t was, void* now, const char* what) {
@@ -194,6 +224,8 @@ void Install() {
          reinterpret_cast<void**>(&g_officerHurts), "what does nothing to an officer");
     Hook(kStopRva, kStopBytes, reinterpret_cast<void*>(&StopDetour), reinterpret_cast<void**>(&g_stop),
          "a stinger's stun");
+    Hook(kNineRva, kNineBytes, reinterpret_cast<void*>(&NineDetour), reinterpret_cast<void**>(&g_nine),
+         "a 9-bang's stun");
 }
 
 }  // namespace mod::parity
