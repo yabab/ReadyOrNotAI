@@ -149,8 +149,8 @@ One adjustment is made a frame, about 25 traces (39 at most), out of `TraceBudge
 
 ## The game's own lean
 
-Read from its code; the sizes are worked out by `scripts/research/lean_model.py`. The first is gone in
-game (the user's playtest, 2026-12-30). The other fixes have not been confirmed there.
+Read from its code; the sizes are worked out by `scripts/research/lean_model.py`. The user
+confirmed in play on 2026-12-30 that neither their own view nor the AI does it any more.
 
 **The player's view shook at a full free lean with the key to the side still held.** Every frame of a
 free lean the game sweeps for the room there is (`GetLeanAmount`, `4E92A10`), from the camera. It gets
@@ -179,7 +179,7 @@ more through a sight. The frames between are worked out from the poses either si
 NeoAI's own frame, which is not every frame of the game's; but every character's tick (`4EB9140`), or the
 significance manager's (`4DDCAE0`), turns it on again on each frame. Now that function is told to have
 them posed always while NeoAI needs them so, body and face alike. The log's `leaning:` line every 30 s
-counts the frames that were missed: it should say 0.
+counts the frames that were missed: it should say 0 (`Log=1`).
 
 **The foot that steps out with a bent lean** is the outer one. With both about level that could change
 with the least turn of the gun, 28 cm at once. It now stays until the other is 10 cm further out.

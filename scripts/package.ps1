@@ -3,7 +3,7 @@
 # Exits 1 if it is not fit to publish.
 #   -Version    goes into the zip's name and the readme
 #   -SkipBuild  package what is already in build\neoai\bin\Release
-param([string]$Version = '1.2.2', [switch]$SkipBuild)
+param([string]$Version = '1.2.3', [switch]$SkipBuild)
 
 . "$PSScriptRoot\common.ps1"
 if (-not $SkipBuild) { & "$PSScriptRoot\build.ps1" }
@@ -20,6 +20,28 @@ foreach ($key in 'Overlay', 'Log', 'Trace', 'Survey', 'ShotLog', 'Stage', 'Sense
 foreach ($key in 'LeanTest', 'LeanTestRole') {
     if (-not ($ini -match "^$key=\s*(;|$)")) { $problems += "mod\NeoAI.ini: $key is not empty" }
 }
+
+# The settings are the ones this build reads: none missing, none it no longer knows. (The sections
+# in small letters are held to the code by tests\test_tuning.cpp; these four are open lists.)
+$code = Get-Content -LiteralPath (Join-Path $RepoRoot 'mod\src\config.cpp') -Raw
+$reads = @([regex]::Matches($code, '(?:Read|ReadKey|ReadColour|Text)\(L"(\w+)", L"(\w+)"') |
+        ForEach-Object { $_.Groups[1].Value + '/' + $_.Groups[2].Value }) +
+    @([regex]::Matches($code, 'ReadRows\(L"(\w+)", [\w.]+(?:, L"(\w+)")?\)') | ForEach-Object {
+            $_.Groups[1].Value + '/' + $(if ($_.Groups[2].Success) { $_.Groups[2].Value } else { 'Who' }) })
+$section = ''
+$holds = foreach ($line in $ini) {
+    if ($line -match '^\[([\w.]+)\]') { $section = $Matches[1] }
+    elseif ($section -cmatch '^[A-Z]' -and $section -notmatch '^(Skills|WeaponClass|WeaponWeight|WeaponRecoil\..+)$' -and
+        $line -match '^(\w+)\s*=') { "$section/$($Matches[1])" }
+}
+if ($reads.Count -lt 100) { $problems += "mod\src\config.cpp: only $($reads.Count) settings found, not to be trusted" }
+Compare-Object @($reads | Sort-Object -Unique) @($holds | Sort-Object) | ForEach-Object {
+    $problems += "mod\NeoAI.ini: $($_.InputObject) " +
+        $(if ($_.SideIndicator -eq '<=') { 'is missing' } else { 'is there twice or read by nothing' })
+}
+$bytewise = [Text.Encoding]::GetEncoding(28591)
+$iniText = $bytewise.GetString([IO.File]::ReadAllBytes($iniPath))
+if (-not $iniText.StartsWith('; NeoAI settings.')) { $problems += 'mod\NeoAI.ini: no first line to put the version in' }
 
 # The binaries say nothing about the PC that built them.
 foreach ($name in 'version.dll', 'NeoAI.dll') {
@@ -47,7 +69,7 @@ $win64 = 'ReadyOrNot/Binaries/Win64'  # from the game's folder to its exe
 $files = [ordered]@{
     "$win64/version.dll"        = [IO.File]::ReadAllBytes("$built\version.dll")
     "$win64/NeoAI/NeoAI.dll"    = [IO.File]::ReadAllBytes("$built\NeoAI.dll")
-    "$win64/NeoAI/NeoAI.ini"    = [IO.File]::ReadAllBytes($iniPath)
+    "$win64/NeoAI/NeoAI.ini"    = $bytewise.GetBytes("; NeoAI $Version settings." + $iniText.Substring(17))
     "$win64/NeoAI/load.txt"     = $utf8.GetBytes("NeoAI.dll`r`n")
     "$win64/NeoAI/README.txt"   = $utf8.GetBytes($readme)
     "$win64/NeoAI/LICENSES.txt" = $utf8.GetBytes($licenses)

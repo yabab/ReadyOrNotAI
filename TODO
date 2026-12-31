@@ -1,7 +1,3 @@
-# Bugs
-
-1. Leaning can cause mild visual glitches because the AI's pawn seems undecided whether to hold the lean or snap back. This is a bug with the player character when free leaning all the way horizontally in any direction. Could very well be related.
-
 # Features
 
 1. The AI needs to be able to communicate with each other

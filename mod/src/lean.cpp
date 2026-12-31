@@ -672,11 +672,13 @@ void OnPose(const SDK::UObject* animInstance, Roster& roster, double now) {
     Update(*agent, now);
     State& s = agent->lean;
     if (!s.held || GameAnimated(*agent)) return;
-    // A frame between two of these was drawn without the bend. (A long gap is a pause.)
-    const long long frame = SDK::UKismetSystemLibrary::GetFrameCount(), gap = frame - s.bentOn;
-    if (s.bentOn >= 0 && gap > 1 && gap <= 12) g_stats.missed += static_cast<int>(gap) - 1;
-    s.bentOn = Now(*agent) != Amount{} || s.crouch > 0 ? frame : -1;
-    if (s.bentOn >= 0) ++g_stats.bent;
+    if (Cfg().log) {
+        // A frame between two of these was drawn without the bend. (A long gap is a pause.)
+        const long long frame = SDK::UKismetSystemLibrary::GetFrameCount(), gap = frame - s.bentOn;
+        if (s.bentOn >= 0 && gap > 1 && gap <= 12) g_stats.missed += static_cast<int>(gap) - 1;
+        s.bentOn = Now(*agent) != Amount{} || s.crouch > 0 ? frame : -1;
+        if (s.bentOn >= 0) ++g_stats.bent;
+    }
     if (s.pistol) Square(mesh, s.crouch);
     Bend(agent->actor, mesh, s.x, s.z, s.animated ? 0.0f : s.crouch, s.animated ? s.crouch : 0.0f, s.stepped);
 }

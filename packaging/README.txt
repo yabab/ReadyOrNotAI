@@ -4,6 +4,13 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.2.3
+  Fixed: your view sank and shook while you kept holding left or right at the end of a free
+  lean. It is a bug of the game's own: PlayerLeanFix=0 puts it back.
+  Fixed: suspects and civilians leaning some way off flickered between leaning and upright.
+  Fixed: officers leaning close to a wall could jump back and forth.
+  NeoAI.ini has one new setting, PlayerLeanFix. A file you kept from 1.2.2 still works.
+
 NEW IN 1.2.2
   Suspects surrender only to an officer who has a gun on them with nothing in between, you or
   one of yours. A yell round a corner no longer brings anybody to their knees.
