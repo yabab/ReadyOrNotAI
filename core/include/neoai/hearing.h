@@ -1,8 +1,8 @@
 // How well a sound carries to somebody: by how far off it is, what lies between and how much
 // other noise there is. Every question about it is answered here: whether they hear it at all,
 // how far off it sounds, whether they know who made it, and whether it is worth a bullet. The mod
-// measures the way (senses::PathOf). Numbers: Tuning::hearing, under [hearing], and
-// Tuning::brace.hearCm for running (docs/design.md, "Hearing").
+// measures the way (senses::PathOf) and finds the music (music.h). Numbers: Tuning::hearing, under
+// [hearing], and Tuning::brace.hearCm for running (docs/design.md, "Hearing").
 #pragma once
 
 #include "neoai/core.h"
@@ -32,8 +32,19 @@ struct Heard {
     bool placed = false;      // ...well enough to shoot at: near, and not beyond a floor or an outer wall
 };
 
-// How far off it sounds.
+// How far off it sounds. Of background noise a bang, and a voice with nothing in the way, only
+// suffer beyond Tuning::hearing.overMusicCm: nearer they are louder than any music.
 float SoundDistance(SoundKind kind, const SoundPath& path);
 Heard HowHeard(SoundKind kind, const SoundPath& path);
+
+// A shot further off than this is no matter to anyone, cm. Over background noise it is not heard
+// either once it sounds this far off.
+constexpr float kShotCarriesCm = 6000.0f;
+
+// Loud music as it is where somebody stands, `way` being what it comes through to them: 1 near
+// the speakers, 0 out of its reach.
+float MusicLoudness(const SoundPath& way);
+// ...and what it makes of every other sound there: SoundPath::background.
+float MusicBackground(const SoundPath& way);
 
 }  // namespace neoai

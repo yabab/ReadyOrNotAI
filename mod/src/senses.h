@@ -36,9 +36,10 @@ void LookAround(SDK::UWorld* world, Roster& roster, Agent& self, double now);
 bool IsFresh(const Agent& self, const Agent& other, double now);
 
 // What a sound made at `at` has to come through to `self`: the one place where that is worked
-// out, for the core to judge (neoai::HowHeard). OpenPath goes by the distance alone. PathOf
-// also looks for what is in between, by a trace to `from`, where on `maker` or `thing` (a door)
-// it comes from; neither is in its own way.
+// out, for the core to judge (neoai::HowHeard). OpenPath goes by the distance and the loud music
+// round them (music.h; the player hears that for themselves). PathOf also looks for what is in
+// between, by a trace to `from`, where on `maker` or `thing` (a door) it comes from; neither is
+// in its own way.
 neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at);
 neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const neoai::Vec3& at, const neoai::Vec3& from,
                         SDK::AActor* maker, SDK::AActor* thing = nullptr);

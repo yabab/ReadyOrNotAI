@@ -69,6 +69,7 @@ struct Config {
     bool codenameVoice = true;  // a member's key: the player says their codename, not the team's
     // The flash of an order to one officer, linear red green blue; empty: as the game has it.
     std::optional<std::array<float, 3>> individualColour = std::array<float, 3>{1.0f, 0.905f, 0.091f};
+    bool loudMusic = true;        // loud music round an AI covers other sounds (music.h)
     bool threatChoice = true;     // which enemy in view to take on is NeoAI's, not the nearest
     bool search = true;           // suspects who lose their enemy may go looking
     bool g3a3LowReady = false;    // AI obey the player G3A3's extra wall distance

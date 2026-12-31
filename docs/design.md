@@ -256,7 +256,7 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 How a sound carries is decided in one place, `HowHeard` in `core/src/hearing.cpp` (tests `test_hearing.cpp`,
 numbers under `[hearing]`), for suspects, civilians and officers alike. The mod only measures the way
 there: `senses::OpenPath` (distance) and `senses::PathOf` (one trace, and then the storey and whether one end
-is indoors and the other out).
+is indoors and the other out), and what loud music there is round the listener (`music.cpp`, below).
 
 *It sounds* `distance × background × (nothing between ? 1 : wall × floor × outside)` *cm off*, with wall 2, floor 1.5
 if it comes from another storey (more than 2 m up or down) and outside 1.5 if only one end is indoors, by
@@ -277,14 +277,45 @@ broken in nothing but the distance.
   do about it: they turn, or go and look.
 * **Nothing**, beyond that: `HearingDetour` does not hand the noise to the stock AI either
   (`director::Carries`). Its hearing knows distance alone, and steps reached suspects at 13 m through
-  anything. Only steps, landings and doors opened or shut are ever kept from it.
+  anything. Only steps, landings and doors opened or shut are ever kept from it, and in loud music the shouts,
+  screams and shots that are lost in it.
 * **Placed** is plain, and not from beyond a floor or an outer wall. Shooting at a sound takes that.
 
 Shots and blasts are known of at any distance the game carries them, as before.
 
 `SoundPath::background` is for noise round the listener (2: everything sounds twice as far off). It is 1
-everywhere now. Filled in by `OpenPath`, it reaches every one of these, and an ambush's own ranges
+but in loud music. Filled in by `OpenPath`, it reaches every one of these, and an ambush's own ranges
 (`HearsCommotion`).
+
+**Loud music** (`[Features] LoudMusic`, `mod/src/music.cpp`). Asked for: "In a level like Overdrive or Neon Tomb,
+there's very loud music going. The music can be turned off and it being on should have a damping effect on all
+AI's hearing. Suspects, civilians and officers."
+
+* **Which music.** Two sounds of the game's, known by their own names and not the level's: the hard rock of
+  Overdrive and the big speakers of Neon Tomb. Nothing in the data says how loud a sound is, so all the music
+  was measured (`stock-ai/music.md`): these two are 8 dB and more above any other at 10 m and still loud at 40 m,
+  where the rest is gone within a room or two.
+* **Whether it is on** is asked four times a second of what the player's switch changes: whether the stereo's sound is
+  paused, or how far the DJ's mixer is turned up. Not whether the sound is playing: the game stops and starts
+  that by where the *player's* camera is. Off, everybody hears as usual at once; on again, less again.
+* **How loud it is where they stand**, 0 to 1 (`MusicLoudness`), once a second for each: full to 10 m
+  (`music_near_cm`), fading to nothing at 60 m (`music_far_cm`), with walls, floors and outdoors counting as they do
+  for a door. An approximation: one trace tells one wall from none, not from three, and the lesser speakers
+  about the building, which repeat the same music, are left out. The game shapes the music by hand-placed
+  areas, for the player's ears alone; an AI's place cannot be asked of that.
+* **What it does**: `background` = 1 + (`music` - 1) x loudness, 2.5 at the speakers. Steps are then heard plainly to
+  3.2 m instead of 8, running to 4.8 instead of 12, a door to 4 instead of 10, and half that through a wall.
+* **What is loud is heard over it** within 10 m (`over_music_cm`): any bang, and a voice with nothing in the way.
+  Only the distance beyond is stretched. So gunfire near them and a door broken into their room are what they were, and
+  **a yell at somebody close by in the clear does exactly what it does without music**, to their stress too
+  (`test_hearing.cpp`, `a_shout_close_by_does_over_music_what_it_does_without`). Beside the speakers it carries
+  18 m in the clear at all instead of 30, and 6 m through a wall instead of 15.
+* **A shot is lost** where it sounds 60 m off or more, which beside the speakers is 30 m, walls or not. Without
+  music it is known of at any distance, as before.
+* **Frights** go by the same distance: gunfire, doors and walls broken in, screams (`director::Breach`, `Scream`,
+  `fire::HearShot`, `mind::Think`). That is the plain distance as before without music and within 10 m.
+* **Not touched**: sight; grenades and what else stuns, which is felt more than heard; the player's own stress; and
+  orders, which reach the officers through the game's commands and not their ears.
 
 ### 4b. What the stock AI is allowed to know (`[Features] Senses`)
 The stock AI still chooses targets and drives movement; NeoAI narrows what it chooses from

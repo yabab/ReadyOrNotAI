@@ -366,6 +366,7 @@ void Load() {
     Read(L"Features", L"PlayerPenalties", c.playerPenalties);
     Read(L"Features", L"PlayerLeanFix", c.playerLeanFix);
     Read(L"Features", L"ThreatChoice", c.threatChoice);
+    Read(L"Features", L"LoudMusic", c.loudMusic);
     Read(L"Features", L"Search", c.search);
     Read(L"Features", L"G3A3LowReady", c.g3a3LowReady);
     Read(L"Features", L"LowReadyByLength", c.lowReadyByLength);

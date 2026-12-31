@@ -33,7 +33,6 @@ namespace mod::fire {
 namespace {
 
 constexpr float kRadians = 0.017453292f;
-constexpr float kGunshotRange = 6000.0f;
 constexpr float kFriendlyWidth = 45.0f;    // cm either side of the line of fire
 constexpr float kBystanderAngle = 30.0f;   // degrees from the line within which others are weighed
 constexpr float kBystanderBehind = 1500.0f;  // cm past the target a stray round still matters
@@ -1263,8 +1262,9 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
 }
 
 bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, double now) {
-    const float distance = game::Distance(listener.location, from);
-    if (!listener.Feels() || distance >= kGunshotRange) return false;
+    const neoai::SoundPath path = senses::OpenPath(listener, from);
+    const float distance = neoai::SoundDistance(neoai::SoundKind::Bang, path);
+    if (!listener.Feels() || distance >= neoai::kShotCarriesCm) return false;
     // Once every couple of seconds however many are shooting, and your own side's fire is
     // half as frightening.
     if (now - listener.gunfireHeardAt > 2.0) {
@@ -1274,7 +1274,7 @@ bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, do
     }
     if (!listener.ai) return false;  // the player hears for themselves
     senses::Hear(listener, shooter, neoai::Noise::Gunshot, from,
-                 neoai::HowHeard(neoai::SoundKind::Bang, senses::OpenPath(listener, from)), now,
+                 neoai::HowHeard(neoai::SoundKind::Bang, path), now,
                  IsThreat(listener, shooter));
     return true;
 }

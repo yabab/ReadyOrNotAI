@@ -52,6 +52,7 @@ add_library(neoai_sdk STATIC
     ${found_sdk}/SDK/Engine_functions.cpp
     ${found_sdk}/SDK/AIModule_functions.cpp
     ${found_sdk}/SDK/ReadyOrNot_functions.cpp
+    ${found_sdk}/SDK/FMODStudio_functions.cpp
     ${found_sdk}/SDK/UMG_functions.cpp
     ${found_sdk}/SDK/NavigationSystem_functions.cpp)
 target_include_directories(neoai_sdk SYSTEM PUBLIC ${found_sdk})
@@ -93,6 +94,7 @@ add_library(NeoAI SHARED
     src/mind.cpp
     src/mission.cpp
     src/movement.cpp
+    src/music.cpp
     src/natives.cpp
     src/officers.cpp
     src/orders.cpp

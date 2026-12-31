@@ -726,6 +726,13 @@ struct Tuning {
         float wall = 2.0f;
         float floor = 1.5f;             // ...times this from another storey
         float outside = 1.5f;           // ...and this from outdoors to indoors, or out
+        // Loud music round them: beside the speakers everything sounds this many times as far off
+        // (1: it covers nothing), less and less from the one distance to the other, cm.
+        float music = 2.5f;
+        float musicNearCm = 1000.0f;
+        float musicFarCm = 6000.0f;
+        // A shot, and a shout with nothing in the way, this near are heard over any music.
+        float overMusicCm = 1000.0f;
     } hearing;
 
     // Suspects who hear running close by bracing for whoever it is, under [brace].

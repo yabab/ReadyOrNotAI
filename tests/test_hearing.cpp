@@ -122,10 +122,125 @@ TEST(hearing, noise_round_them_drowns_it) {
         SoundPath path = Walled(300);
         const float quiet = SoundDistance(kind, path);
         path.background = 2;
-        CHECK_NEAR(SoundDistance(kind, path), 2 * quiet, 0.01);
+        // A bang this near is louder than what is round them.
+        CHECK_NEAR(SoundDistance(kind, path), kind == SoundKind::Bang ? quiet : 2 * quiet, 0.01);
         path.background = 0;  // never better than quiet
         CHECK_NEAR(SoundDistance(kind, path), quiet, 0.01);
     }
+}
+
+namespace {
+
+// `path` as it sounds beside the speakers.
+SoundPath InMusic(SoundPath path) {
+    path.background = MusicBackground(Open(0));
+    return path;
+}
+
+}  // namespace
+
+TEST(hearing, music_is_loud_at_the_speakers_and_gone_in_the_street) {
+    CHECK_OP(MusicLoudness(Open(0)), ==, 1.0f);
+    CHECK_OP(MusicLoudness(Open(900)), ==, 1.0f);  // the whole of a dance floor
+    CHECK_OP(MusicLoudness(Open(6000)), ==, 0.0f);
+    CHECK_OP(MusicLoudness(FromOutside(2000)), ==, 0.0f);
+    // The next room still has it loud, one further away less, and it never grows with distance.
+    CHECK_OP(MusicLoudness(Walled(1000)), >, 0.7f);
+    CHECK_OP(MusicLoudness(Walled(2000)), <, 0.5f);
+    CHECK_OP(MusicLoudness(Upstairs(1500)), <, MusicLoudness(Walled(1500)));
+    for (float distance = 0; distance < 7000; distance += 100) {
+        CHECK_OP(MusicLoudness(Open(distance + 100)), <=, MusicLoudness(Open(distance)));
+        CHECK_OP(MusicLoudness(Walled(distance)), <=, MusicLoudness(Open(distance)));
+    }
+    CHECK_OP(MusicBackground(Open(0)), ==, GetTuning().hearing.music);
+    CHECK_OP(MusicBackground(Open(6000)), ==, 1.0f);
+    // What other noise there is does not come into it.
+    SoundPath noisy = Open(2000);
+    noisy.background = 5;
+    CHECK_OP(MusicLoudness(noisy), ==, MusicLoudness(Open(2000)));
+}
+
+TEST(hearing, music_drowns_steps_and_doors) {
+    // Heard plainly in the quiet, not at all beside the speakers.
+    CHECK(Plain(SoundKind::Step, Open(700)));
+    CHECK(Nothing(SoundKind::Step, InMusic(Open(700))));
+    CHECK(Plain(SoundKind::Run, Walled(500)));
+    CHECK(Nothing(SoundKind::Run, InMusic(Walled(500))));
+    CHECK(Plain(SoundKind::Door, Open(900)));
+    CHECK(Nothing(SoundKind::Door, InMusic(Open(900))));
+    // Right behind them they still are.
+    CHECK(Plain(SoundKind::Step, InMusic(Open(250))));
+    CHECK(Plain(SoundKind::Run, InMusic(Open(400))));
+    CHECK(Plain(SoundKind::Door, InMusic(Open(300))));
+}
+
+TEST(hearing, music_deafens_nobody_to_a_shot_or_a_door_broken_in) {
+    for (float distance = 0; distance <= 1000; distance += 100) {
+        for (const SoundPath& path : {Open(distance), Walled(distance), Upstairs(distance), FromOutside(distance)}) {
+            const Heard heard = HowHeard(SoundKind::Bang, InMusic(path));
+            CHECK(heard.how == Hearing::Plain);
+            CHECK(heard.known);
+            CHECK_OP(heard.distance, ==, distance);  // it frightens as it did
+        }
+    }
+    CHECK(HowHeard(SoundKind::Bang, InMusic(Walled(2500))).known);
+    // Across the building it is lost, and only while the music plays.
+    const Heard far = HowHeard(SoundKind::Bang, InMusic(Walled(4000)));
+    CHECK(far.how == Hearing::Nothing);
+    CHECK(!far.known);
+    CHECK(HowHeard(SoundKind::Bang, Walled(4000)).known);
+}
+
+TEST(hearing, a_shout_close_by_does_over_music_what_it_does_without) {
+    // The stress of being shouted at goes by how far off the shout sounds.
+    for (float distance = 0; distance <= 1000; distance += 50) {
+        const Heard quiet = HowHeard(SoundKind::Voice, Open(distance));
+        const Heard loud = HowHeard(SoundKind::Voice, InMusic(Open(distance)));
+        CHECK_OP(loud.distance, ==, quiet.distance);
+        CHECK(loud.how == quiet.how);
+        CHECK(loud.known && loud.placed);
+        for (const Skill skill : {Skill::Untrained, Skill::Trained, Skill::Elite}) {
+            CHECK_OP(ApplyStress(0.3f, StressEvent::ShoutedAt, loud.distance, skill), ==,
+                     ApplyStress(0.3f, StressEvent::ShoutedAt, quiet.distance, skill));
+        }
+    }
+    // From there on it carries less far, with no jump, and through a wall much less.
+    CHECK_NEAR(SoundDistance(SoundKind::Voice, InMusic(Open(1010))), 1025, 0.1);
+    CHECK(Plain(SoundKind::Voice, Open(1900)));
+    CHECK(Nothing(SoundKind::Voice, InMusic(Open(1900))));
+    CHECK(Plain(SoundKind::Voice, Walled(700)));
+    CHECK(Nothing(SoundKind::Voice, InMusic(Walled(700))));
+}
+
+TEST(hearing, with_the_music_off_or_its_strength_at_one_nothing_changes) {
+    harness::DefaultTuningAfter restore;
+    Tuning tuning;
+    tuning.hearing.music = 1;
+    SetTuning(tuning);
+    CHECK_OP(MusicBackground(Open(0)), ==, 1.0f);
+    for (const SoundKind kind : kAll) {
+        for (float distance = 0; distance < 9000; distance += 100) {
+            for (const SoundPath& path : {Open(distance), Walled(distance), Upstairs(distance), FromOutside(distance)}) {
+                const Heard with = HowHeard(kind, InMusic(path)), without = HowHeard(kind, path);
+                CHECK_OP(with.distance, ==, without.distance);
+                CHECK(with.how == without.how);
+                CHECK(with.known == without.known);
+            }
+        }
+    }
+}
+
+TEST(hearing, how_far_music_reaches_is_a_setting) {
+    harness::DefaultTuningAfter restore;
+    Tuning tuning;
+    tuning.hearing.music = 4;
+    tuning.hearing.musicNearCm = 500;
+    tuning.hearing.musicFarCm = 500;  // no fading: there or not
+    tuning.hearing.overMusicCm = 0;
+    SetTuning(tuning);
+    CHECK_OP(MusicBackground(Open(500)), ==, 4.0f);
+    CHECK_OP(MusicBackground(Open(501)), ==, 1.0f);
+    CHECK_OP(SoundDistance(SoundKind::Voice, InMusic(Open(100))), ==, 400.0f);
 }
 
 TEST(hearing, the_ranges_are_settings) {

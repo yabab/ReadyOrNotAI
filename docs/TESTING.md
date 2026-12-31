@@ -117,6 +117,14 @@ Targeting, looking and moving now go by what an AI has seen or heard (`[Features
 * **Grenades frighten where they go off**, your officers' too. With `Log=1`, `Grenade type ... went off at` gives the
   place and who threw it: for an officer's it must be neither `0 0 30` nor `unknown`. A 9-bang has one such line.
   So has each round out of a launcher (`launched by`): type 1 for a flash, 2 for a stinger, 3 for gas. Not played yet.
+* **Loud music covers you** (`LoudMusic`; not seen in the game yet). In the club of Neon Tomb and in the house of
+  Overdrive, suspects, civilians and your officers hear less the nearer the speakers they are: steps beside them to
+  about 3 m instead of 8, a door to 4 instead of 10, gunfire at the other end of the building not at all. Turn the music
+  off (the stereo in Overdrive, the DJ's mixer in Neon Tomb) and they hear as usual at once; turn it on and it is back.
+  A shot or a yell within 10 m does what it always did, and so do your orders. With `Log=1`:
+  `Music: Throttle_Hard_Rock at 1488 -3529 445 ... it is on` once a level (`Music: none in this level is loud enough`
+  elsewhere, half a minute in), `Music: ... has been turned off` and `on` as you use the switch, and `music:` every
+  30 s with how many hear less for it. `hearing:` lines of people in it say `in music (x2.5)`.
 * **In plain view nothing changes:** they pick you up as fast as before. With you appearing in front
   of 31 suspects (`scripts\measure-reaction.ps1`), they had you targeted in 0.15 s (median) with
   `Senses` on and 0.24 s with it off, and opened fire within 6 s 9 times of 16 and 6 of 15.

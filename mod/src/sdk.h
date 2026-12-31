@@ -27,4 +27,5 @@
 #include "SDK/UMG_structs.hpp"
 #include "SDK/DynamicCoverSystem_classes.hpp"  // cover points (read only)
 #include "SDK/NavigationSystem_classes.hpp"
+#include "SDK/FMODStudio_classes.hpp"  // the game's sounds (read only)
 #pragma warning(pop)

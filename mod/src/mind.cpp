@@ -181,7 +181,8 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
         agent.screamAt = agent.screamedAt = now;
         for (Agent* other : roster.All()) {
             if (other != &agent) {
-                Stress(*other, neoai::StressEvent::ScreamNearby, game::Distance(agent.location, other->location));
+                Stress(*other, neoai::StressEvent::ScreamNearby,
+                       neoai::SoundDistance(neoai::SoundKind::Voice, senses::OpenPath(*other, agent.location)));
             }
         }
     }

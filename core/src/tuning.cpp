@@ -616,6 +616,10 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("hearing", "wall", ear.wall, 1, 20);
     one("hearing", "floor", ear.floor, 1, 20);
     one("hearing", "outside", ear.outside, 1, 20);
+    one("hearing", "music", ear.music, 1, 20);
+    one("hearing", "music_near_cm", ear.musicNearCm, 0, 100000);
+    one("hearing", "music_far_cm", ear.musicFarCm, 0, 100000);
+    one("hearing", "over_music_cm", ear.overMusicCm, 0, 100000);
 
     auto& br = t.brace;
     many("brace", "chance", br.chance, 0, 1);

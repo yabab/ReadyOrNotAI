@@ -81,6 +81,7 @@ Field FieldOf(const Agent& self) {
 neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at) {
     neoai::SoundPath path;
     path.distance = game::Distance(self.location, at);
+    path.background = self.noise;
     return path;
 }
 
@@ -162,8 +163,10 @@ void Note(const Agent& self, const Agent* source, neoai::SoundKind kind, float d
         return;
     }
     g_said[pair] = {heard.how, now};
-    Log("hearing: %s, %s of %s %.0f cm off, sounding %.0f: %s", game::Name(self.actor).c_str(), neoai::SoundName(kind),
-        game::Name(source->actor).c_str(), distance, heard.distance,
+    char music[32] = "";
+    if (self.noise > 1) snprintf(music, sizeof music, ", in music (x%.1f)", self.noise);
+    Log("hearing: %s, %s of %s %.0f cm off, sounding %.0f%s: %s", game::Name(self.actor).c_str(),
+        neoai::SoundName(kind), game::Name(source->actor).c_str(), distance, heard.distance, music,
         heard.how == neoai::Hearing::Plain   ? (heard.placed ? "plain" : "plain, beyond a floor or an outer wall")
         : heard.how == neoai::Hearing::Faint ? "faint, only wary"
                                              : "not heard");

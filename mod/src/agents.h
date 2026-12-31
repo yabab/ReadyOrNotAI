@@ -243,6 +243,9 @@ struct Agent {
     int company = 0;
     std::set<neoai::ActorId> joined;
     ambush::State ambush;
+    // The loud music round them: every other sound is this many times as far off (music.h).
+    float noise = 1;
+    double noiseAt = -100;  // when that was last worked out
     // The last shot or blast heard, and where hearing put it (senses.cpp).
     double bangAt = -1000;
     neoai::Vec3 bangPlace;
