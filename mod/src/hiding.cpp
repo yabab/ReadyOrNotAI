@@ -265,7 +265,10 @@ void __fastcall WaitDetour(void* activity, float seconds, float waited) {
 }  // namespace
 
 bool Send(SDK::UWorld* world, const Roster& roster, Agent& agent, const Vec3& from, double now) {
-    if (!Cfg().hiding || !g_hooked || Owns(agent) || !tactics::Eligible(agent)) return false;
+    // A civilian is sent by the game, or by a test.
+    const bool can = agent.role == neoai::Role::Civilian ? agent.ai && agent.Active() && !agent.gaveUp
+                                                         : tactics::Eligible(agent);
+    if (!Cfg().hiding || !g_hooked || Owns(agent) || !can) return false;
     const auto* brain = BrainOf(agent);
     const auto* state = game::GameState(world);
     if (!brain || !game::IsAlive(state)) return false;
