@@ -15,6 +15,7 @@
 #include "cover.h"
 #include "duel.h"
 #include "game.h"
+#include "hunt.h"
 #include "log.h"
 #include "mind.h"
 #include "movement.h"
@@ -24,6 +25,7 @@
 #include "resolve.h"
 #include "senses.h"
 #include "shotlog.h"
+#include "vip.h"
 #include "weapons.h"
 
 namespace mod::fire {
@@ -114,7 +116,10 @@ int Loaded(const SDK::ABaseMagazineWeapon* weapon) {
 
 bool Friendly(const Agent& shooter, const Agent& other) {
     using neoai::Role;
-    if (shooter.role == Role::Suspect) return other.role == Role::Suspect;
+    if (shooter.role == Role::Suspect) {
+        // Whoever came to kill a VIP does not hold fire at the police for their sake.
+        return other.role == Role::Suspect && !(hunt::Seeking(shooter) && vip::Is(other));
+    }
     return other.role != Role::Suspect;  // police hold fire for each other and for civilians
 }
 
@@ -1029,7 +1034,8 @@ const Agent* Quarry(const Roster& roster, Agent& agent, double now) {
             nearest = other;
         }
     }
-    return nearest;
+    // Nobody of the police in view: a VIP left alone, for one who came for them.
+    return nearest ? nearest : hunt::Target(roster, agent, now);
 }
 
 // Whether they may open on this one: suspect or officer, once they have taken in whom they see.
@@ -1266,7 +1272,7 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
             EndVolley(*agent, "NeoAI switched off");
         } else if (!agent->Active() || resolve::HandsOff(*agent)) {
             EndVolley(*agent, "shooter out of the fight");
-        } else if (!target || target->down || target->compliant) {
+        } else if (!target || target->down || (target->compliant && hunt::Target(roster, *agent, now) != target)) {
             EndVolley(*agent, "target down");
         } else if (!game::IsAlive(volley.activity, volley.activityIndex)) {
             EndVolley(*agent, "the game dropped the attack");

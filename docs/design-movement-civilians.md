@@ -41,7 +41,7 @@ Cap = the fastest the player could go doing the same thing:
 | otherwise | 416 |
 | civilian, calm | 170 |
 | civilian, hurrying / running | 320 / 416 |
-| escorting somebody | x0.6 |
+| escorting somebody | x1 since 2026-12-31 (x0.6 before; [design-vip.md](design-vip.md)) |
 
 `multiplier = base x min(1, cap / gait speed)`, where `base` is what the game had set (armour,
 compliance). Never raise a speed. Compliant, arrested, escorted and injured-style characters are left

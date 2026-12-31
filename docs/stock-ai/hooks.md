@@ -363,6 +363,13 @@ times 1 + the Nutritionist's share), `4C1CF40` and `4C68000`. NeoAI answers for 
 4E91830  4C 8B DC 49 89 5B 08 57 48 83 EC 70 49 8D 43 10
 ```
 
+## 5e. The end of a mission (read 2026-12-31; hooked, not yet seen in game)
+
+`mission.cpp` detours `HasClearedMission` (`4DC50C0`, `void (bool* Cleared, bool* Soft, bool* Failed)`)
+and answers *not cleared* only to the co-op mode's own check (`4BFBE20` to `4BFC160`, told by the
+return address), and only while a VIP is lost and nobody has asked to leave. `hunt.cpp` calls
+`4E8CBD0` and `B2E5E0` for the level's number of suspects. Details and bytes: `missions.md`. C.
+
 ## 6. Senses
 
 | RVA | Label | Note |

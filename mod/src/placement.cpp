@@ -19,6 +19,7 @@
 #include "log.h"
 #include "perf.h"
 #include "resolve.h"
+#include "hunt.h"
 #include "search.h"
 #include "traps.h"
 
@@ -1147,7 +1148,7 @@ bool Begin(SDK::UWorld* world, Roster& roster, double now) {
     bool nextKnows = false;
     for (Agent* agent : roster.All()) {
         if (!agent->ai || !agent->Active() || agent->place.phase == Phase::Moving) continue;
-        if (agent->search.phase != search::Phase::Idle) continue;  // off looking for someone
+        if (agent->search.phase != search::Phase::Idle || hunt::Walking(*agent)) continue;  // off looking for someone
         if (tactics::Busy(*agent)) continue;
         // Setting up an ambush: nothing until they are where they mean to wait.
         Vec3 watched;

@@ -27,6 +27,8 @@ struct State {
     bool staged = false;         // made somebody else by a test: left alone
 };
 
+// The roster entry a character was spawned from; null when it cannot be read.
+const SDK::FDataTableRowHandle* Origin(const Agent& agent);
 // Every refresh: works out what is not yet known, and the rest again when the settings change.
 void Update(SDK::UWorld* world, Agent& agent, double now);
 // For the test stage: makes them one of this faction and level, whatever they came as.

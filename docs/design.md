@@ -1035,7 +1035,7 @@ it back. `movement.ps1` and `civilians.ps1` pass in the game.
 **Speed** (`Movement`). The player's run speed, crouch and sprint factors are read from the player's
 character (320, 0.5, 1.3 if absent). An AI's cap: gun up on someone, 0.75 of the run speed (240,
 your walk), unless a tactics request says run; otherwise the sprint (416); asked to walk 170, to
-hurry 320; a calm civilian 170; crouched, times 0.5; escorting, times 0.6. The speed multiplier of
+hurry 320; a calm civilian 170; crouched, times 0.5; escorting, no slower (`[movement] escort_factor`; the game's is times 0.6). The speed multiplier of
 the move style component is `base x min(1, cap / gait speed)`, `base` being what the game had set:
 never a raise. No shot is taken above 260 cm/s nor for 0.25 s after (the player cannot fire while
 sprinting). `movement::Force` and the stage's `pace` verb set a multiplier by hand.

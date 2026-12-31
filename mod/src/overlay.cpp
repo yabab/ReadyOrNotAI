@@ -11,6 +11,7 @@
 #include "config.h"
 #include "game.h"
 #include "hiding.h"
+#include "hunt.h"
 #include "log.h"
 #include "movement.h"
 
@@ -206,7 +207,8 @@ std::string Describe(const Agent& agent, double now) {
     }
     const std::string placing = placement::Describe(agent);
     if (!placing.empty()) text += "\n" + placing;
-    const std::string searching = search::Describe(agent);
+    const std::string hunting = hunt::Describe(agent);
+    const std::string searching = hunting.empty() ? search::Describe(agent) : hunting;
     if (!searching.empty()) text += "\n" + searching;
     const std::string pushing = tactics::Describe(agent);
     if (!pushing.empty()) text += "\n" + pushing;

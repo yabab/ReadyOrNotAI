@@ -286,6 +286,20 @@ when told are asked about; what could not be answered is listed at the end, and 
 | P3 | does the speed multiplier hold and halve the speed; do feet slide | `Movement=0` until it is done with gaits |
 | P5 | which actions the game weighs for civilians | the veto list in `mod/src/civilian.cpp` |
 
+## A VIP under escort
+
+Lantern, Throttle and Wet Market (The Fifth Gate). Not seen in the game yet. The design is in
+[design-vip.md](design-vip.md).
+
+* Take the VIP along with everybody dealt with: TOC warns you, and a group comes in from the edges of
+  the level, each faction from its own side. With only a few left they come too, and those few join.
+  With many left nothing changes. The number that decides is drawn anew each mission.
+* They look for you: they do not know where you are. Leave the VIP alone and one who finds them
+  shoots them. Stay with the VIP and they fight you first.
+* If the VIP dies the escort fails and the mission waits for you to leave: "Extract Manually".
+* You walk and run as fast as without the VIP, still with your sidearm.
+* With `Log=1`, `hunt:`, `vip:` and `mission:` lines tell what was decided and why.
+
 ## Leaning and placement
 
 Every suspect, civilian and officer can lean left, right, up, down, down-left and down-right. The
@@ -533,6 +547,7 @@ the number of steps that failed:
 | `civsurrender.ps1` | about 3 min | on the mission named by `-Map`: a civilian whose nerve is gone does not kneel with nobody there; nobody gives up to a gun at their back they have not seen; yelled at they turn to you first, within 3 s, take a moment, and most give up within three yells. All passed. It leaves out those the game does not take the yell to (it wants a clear line from the one yelling) |
 | `civorders.ps1` | about 4 min | on the mission named by `-Map`, through the command menu on civilians who gave up to your shout: Move To Exit with you walking at them, and from a doorway; Move To and Stop; Turn Around; nothing of NeoAI's moves them |
 | `tactics.ps1` | 10 min | the tracked enemy is the chosen one; a suspect who loses the player goes to where they were seen, and not with `Search=0`; one who only heard sets up on a way in, and not with `BeforeContact=0`; the G3A3 setting. All passed; whether one suspect goes to look is its own choice, so a run can fail that case by luck |
+| `vip.ps1` | about 2 min a part, not run yet | on a map with a VIP: `-Part order`, with everybody dealt with a group is sent in, none close to you, Bring Order to Chaos stays ticked, they walk the level, kill the VIP nobody is with, and the mission stays open with an objective that says so; `-Part some`, nothing with everybody up, and with one left that one joins them |
 | `ui.ps1` | 3 min | the member keys are listed on the game's controls screen, a changed key works and holds after a restart; red is Alpha and Bravo, and the squad list reads Alpha to Delta. All passed. It puts `Input.ini` back |
 | `lowready.ps1` | not timed | the player's weapons are lowered near a wall by their length as fitted: the G3A3, a silencer, a short barrel, a pistol, two shotguns with no muzzle point; off with the mod |
 | `launchers.ps1` | not timed | one soldier in a mission gets a launcher and a pistol, loses their long guns, and can fire it |

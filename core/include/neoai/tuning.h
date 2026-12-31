@@ -599,7 +599,7 @@ struct Tuning {
         float walkPace = 170.0f;        // cm/s: a walk asked for
         float hurryPace = 320.0f;       // cm/s: a hurry asked for
         float civilianCalm = 170.0f;    // cm/s: a civilian with nothing to hurry about
-        float escortFactor = 0.6f;      // escorting or carrying someone
+        float escortFactor = 1.0f;      // escorting someone: no slower for it
         float fireMaxSpeed = 260.0f;    // cm/s: faster than this is running, no shooting...
         float fireSettleSeconds = 0.25f;  // ...nor until the gun has come back up
         float duckAt = 0.45f;           // suppression that puts them down
@@ -619,6 +619,29 @@ struct Tuning {
         float waitSeconds = 1.5f;       // for a line to clear, then round behind the shooter
         float spacing = 90.0f;          // cm from others of a spot NeoAI picks
     } movement;
+
+    // Suspects who come for a VIP under escort (neoai/hunt.h), under [hunt].
+    struct Hunt {
+        float thresholdLeast = 0.2f;    // share of the tabled suspects below which they come
+        float thresholdMost = 0.4f;
+        float sizeLeast = 0.5f;         // share of the tabled suspects that come
+        float sizeMost = 0.8f;
+        float outskirts = 0.6f;         // 0 the middle of the level, 1 its furthest point
+        float policeCm = 2000.0f;       // they come in no nearer to the police than this
+        float walkCm = 2500.0f;         // ...nor to the VIP, on foot
+        float easeSeconds = 30.0f;      // with nowhere that far off, both shrink over this long
+        float easeLeast = 0.5f;         // ...to this share
+        float exitCm = 1200.0f;         // ...and rather not this near to the way out
+        float apartCm = 3000.0f;        // between the parties' ways in
+        float stopCm = 350.0f;          // the least from one place looked at to the next
+        float revisitSeconds = 120.0f;  // a place looked at is left alone this long
+        float lookLeast = 1.5f;         // s looking round at each
+        float lookMost = 4.0f;
+        float attendedCm = 800.0f;      // police this near the VIP are with them
+        float knownSeconds = 6.0f;      // ...this long after they were last seen or heard
+        float doubtLeast = 1.0f;        // s of making sure nobody is with the VIP
+        float doubtMost = 2.5f;
+    } hunt;
 
     // What civilians do (neoai/civilian.h), under [civilians]. Weights in the order
     // complier, freezer, hider, runner, defiant.

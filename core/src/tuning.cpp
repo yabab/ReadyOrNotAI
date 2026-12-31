@@ -527,6 +527,27 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("movement", "wait_seconds", go.waitSeconds, 0, 60);
     one("movement", "spacing_cm", go.spacing, 0, 1000);
 
+    auto& hu = t.hunt;
+    one("hunt", "threshold_least", hu.thresholdLeast, 0, 1);
+    one("hunt", "threshold_most", hu.thresholdMost, 0, 1);
+    one("hunt", "size_least", hu.sizeLeast, 0, 3);
+    one("hunt", "size_most", hu.sizeMost, 0, 3);
+    one("hunt", "outskirts", hu.outskirts, 0, 1);
+    one("hunt", "police_cm", hu.policeCm, 0, 100000);
+    one("hunt", "walk_cm", hu.walkCm, 0, 100000);
+    one("hunt", "ease_seconds", hu.easeSeconds, 0, 600);
+    one("hunt", "ease_least", hu.easeLeast, 0, 1);
+    one("hunt", "exit_cm", hu.exitCm, 0, 100000);
+    one("hunt", "apart_cm", hu.apartCm, 0, 100000);
+    one("hunt", "stop_cm", hu.stopCm, 0, 10000);
+    one("hunt", "revisit_seconds", hu.revisitSeconds, 0, 3600);
+    one("hunt", "look_least", hu.lookLeast, 0, 60);
+    one("hunt", "look_most", hu.lookMost, 0, 60);
+    one("hunt", "attended_cm", hu.attendedCm, 0, 10000);
+    one("hunt", "known_seconds", hu.knownSeconds, 0, 600);
+    one("hunt", "doubt_least", hu.doubtLeast, 0, 60);
+    one("hunt", "doubt_most", hu.doubtMost, 0, 60);
+
     auto& people = t.civilians;
     many("civilians", "common_weights", people.commonWeights, 0, 1000);
     many("civilians", "hostile_weights", people.hostileWeights, 0, 1000);

@@ -34,7 +34,7 @@ TEST(movement, caps_are_the_players_own_figures) {
 
     Going escort = Of(Role::Swat, false, false);
     escort.escorting = true;
-    CHECK_NEAR(SpeedCap(escort, pace), 416 * 0.6, 0.01);
+    CHECK_NEAR(SpeedCap(escort, pace), 416, 0.01);  // no slower for having somebody along
 }
 
 TEST(movement, urgency_and_getting_away) {

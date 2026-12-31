@@ -19,6 +19,7 @@
 #include "placement.h"
 #include "resolve.h"
 #include "rooms.h"
+#include "hunt.h"
 #include "search.h"
 #include "senses.h"
 #include "traps.h"
@@ -259,6 +260,7 @@ void Listen(SDK::UWorld* world, Agent& agent, neoai::Commotion what, const Vec3&
 void Decide(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.ambush;
     s.decided = s.trouble.episode;
+    if (hunt::Seeking(agent)) return;  // they have come to look, not to wait
     const float fight = neoai::GetTuning().ambush.fightSeconds;
     neoai::AmbushInput input;
     input.skill = agent.skill;

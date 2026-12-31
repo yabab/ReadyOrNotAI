@@ -26,6 +26,7 @@
 #include "fire.h"
 #include "game.h"
 #include "hiding.h"
+#include "hunt.h"
 #include "kit.h"
 #include "lean.h"
 #include "lights.h"
@@ -37,6 +38,7 @@
 #include "lowready.h"
 #include "melee.h"
 #include "mind.h"
+#include "mission.h"
 #include "movement.h"
 #include "natives.h"
 #include "officers.h"
@@ -48,6 +50,7 @@
 #include "senses.h"
 #include "shotlog.h"
 #include "stage.h"
+#include "vip.h"
 #include "tactics.h"
 #include "targeting.h"
 #include "weapons.h"
@@ -154,6 +157,9 @@ void EnterWorld(const SDK::UWorld* world) {
     lean::Reset();
     placement::Reset();
     search::Reset();
+    hunt::Reset();
+    mission::Reset();
+    vip::Reset();
     tactics::Reset();
     resolve::Reset();
     hiding::Reset();
@@ -746,6 +752,9 @@ void Frame() {
     tactics::Update(world, g_roster, now, g_change && !testing);
     civilian::Update(world, g_roster, now, g_change && !testing);
     search::Update(world, g_roster, now, g_change && !testing);
+    parts::Run(parts::Part::Vips, "who is a VIP", [&] { vip::Frame(world, g_roster, now, g_change); });
+    parts::Run(parts::Part::Vips, "the hunt for a VIP", [&] { hunt::Update(world, g_roster, now, g_change); });
+    parts::Run(parts::Part::Vips, "the mission after a VIP", [&] { mission::Frame(world, g_change); });
     placement::Update(world, g_roster, now, g_change && !testing);
     movement::Update(world, g_roster, now, g_change);  // after whatever else moves them
     for (Agent* agent : g_roster.All()) {

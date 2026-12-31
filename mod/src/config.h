@@ -53,6 +53,8 @@ struct Config {
     bool officerHealth = true;    // officers have a suspect's health
     bool officerStuns = true;     // what stops a suspect without killing stops officers too
     bool officerLasers = true;    // officers follow your infrared laser as they do your visible one
+    bool vipHunt = true;          // suspects come for a VIP under escort (docs/design-vip.md; needs senses)
+    bool escortSpeed = true;      // escorting somebody slows nobody down
 
     // [Doors] (docs/design-doors.md)
     float doorHoldSeconds = 0.45f;   // how long a hold is; the game's own for Check Lock

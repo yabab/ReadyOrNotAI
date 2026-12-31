@@ -34,12 +34,7 @@ bool Entry(const SDK::FDataTableRowHandle& entry, State& s) {
 bool ReadEntry(const Agent& agent, State& s) {
     const SDK::AAISpawn* spawner = static_cast<const SDK::ACyberneticCharacter*>(agent.actor)->SpawnedFromSpawner;
     if (!game::IsAlive(spawner)) return false;
-    static const bool known = Code(kDoSpawnRva, kDoSpawnBytes, "AAISpawn::DoSpawn") != nullptr;
-    if (known) {
-        const auto* chosen = reinterpret_cast<const SDK::FSpawnData*>(reinterpret_cast<const std::uint8_t*>(spawner) +
-                                                                      kChosenEntry);
-        if (Entry(chosen->SpawnedAI, s)) return true;
-    }
+    if (const SDK::FDataTableRowHandle* chosen = Origin(agent); chosen && Entry(*chosen, s)) return true;
     // Without it, all the point could have sent out, if they are of one faction.
     State first;
     for (int i = 0; i < std::min(spawner->SpawnArray.Num(), 16); ++i) {
@@ -82,6 +77,18 @@ void Say(const Agent& agent, const State& s) {
 }
 
 }  // namespace
+
+const SDK::FDataTableRowHandle* Origin(const Agent& agent) {
+    if (!agent.ai) return nullptr;
+    const SDK::AAISpawn* spawner = static_cast<const SDK::ACyberneticCharacter*>(agent.actor)->SpawnedFromSpawner;
+    if (!game::IsAlive(spawner)) return nullptr;
+    static const bool known = Code(kDoSpawnRva, kDoSpawnBytes, "AAISpawn::DoSpawn") != nullptr;
+    if (!known) return nullptr;
+    const auto* chosen =
+        reinterpret_cast<const SDK::FSpawnData*>(reinterpret_cast<const std::uint8_t*>(spawner) + kChosenEntry);
+    const SDK::FDataTableRowHandle& entry = chosen->SpawnedAI;
+    return game::IsAlive(entry.DataTable) && !entry.RowName.IsNone() ? &entry : nullptr;
+}
 
 void Update(SDK::UWorld* world, Agent& agent, double now) {
     State& s = agent.who;

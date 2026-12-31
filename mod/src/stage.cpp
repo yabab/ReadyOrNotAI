@@ -29,10 +29,12 @@
 #include "game.h"
 #include "hiding.h"
 #include "hook.h"
+#include "hunt.h"
 #include "kit.h"
 #include "log.h"
 #include "melee.h"
 #include "mind.h"
+#include "mission.h"
 #include "movement.h"
 #include "natives.h"
 #include "officers.h"
@@ -44,6 +46,7 @@
 #include "tactics.h"
 #include "traps.h"
 #include "targeting.h"
+#include "vip.h"
 #include <neoai/names.h>
 
 namespace mod::stage {
@@ -1179,6 +1182,39 @@ bool Tactical(SDK::UWorld* world, Roster& roster, const Command& c) {
         }
         Reply(c, "ok", "squads=%d", found.Num());
         return true;
+    }
+    if (c.verb == "vip") {  // mode= status, make who=, escort who=, leave, hunt
+        const std::string mode = c.Text("mode", "status");
+        Agent* who = Named(roster, c.Text("who", ""));
+        Agent* player = Player(roster);
+        if (mode == "make") {
+            const bool made = who && vip::Designate(*who);
+            return Reply(c, made ? "ok" : "fail", "vip=%d", made ? 1 : 0), true;
+        }
+        if (mode == "escort" || mode == "leave") {
+            if (!player || (mode == "escort" && !(who && who->ai))) return Reply(c, "fail", "nobody to take"), true;
+            auto* you = static_cast<SDK::APlayerCharacter*>(player->actor);
+            if (mode == "escort") you->Server_Escort(static_cast<SDK::ACyberneticCharacter*>(who->actor));
+            else you->Server_CancelEscort();
+            return Reply(c, "ok", "asked"), true;
+        }
+        if (mode == "objectives") return Reply(c, "ok", "%s", mission::Status(world).c_str()), true;
+        if (mode == "hunt") {
+            const bool begun = hunt::Force(roster, now);
+            return Reply(c, begun ? "ok" : "fail", "%s", hunt::Status().c_str()), true;
+        }
+        int here = 0, safe = 0, lost = 0, escorted = 0;
+        for (const vip::Vip& vip : vip::All()) {
+            here += vip.fate == vip::Fate::Here;
+            safe += vip.fate == vip::Fate::Safe;
+            lost += vip.fate == vip::Fate::Lost;
+            escorted += vip.escorted;
+            Reply(c, "item", "id=%d stock=%d fate=%d taken=%d", vip.index, vip.stock ? 1 : 0,
+                  static_cast<int>(vip.fate), vip.taken);
+        }
+        return Reply(c, "ok", "here=%d safe=%d lost=%d escorted=%d %s", here, safe, lost, escorted,
+                     hunt::Status().c_str()),
+               true;
     }
     if (c.verb == "part") {  // the part faults when next run: shows that only it goes off
         const std::string name = c.Text("name", "tactics");

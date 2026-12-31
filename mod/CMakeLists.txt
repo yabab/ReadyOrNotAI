@@ -81,6 +81,7 @@ add_library(NeoAI SHARED
     src/halfup.cpp
     src/hiding.cpp
     src/hook.cpp
+    src/hunt.cpp
     src/identity.cpp
     src/kit.cpp
     src/lean.cpp
@@ -90,6 +91,7 @@ add_library(NeoAI SHARED
     src/main.cpp
     src/melee.cpp
     src/mind.cpp
+    src/mission.cpp
     src/movement.cpp
     src/natives.cpp
     src/officers.cpp
@@ -110,6 +112,7 @@ add_library(NeoAI SHARED
     src/tactics.cpp
     src/targeting.cpp
     src/traps.cpp
+    src/vip.cpp
     src/voice.cpp
     src/weapons.cpp
     src/wounds.cpp)

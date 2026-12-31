@@ -15,7 +15,7 @@ The player's speed is computed each tick (`4B64B30`, base value from `4B50C60`).
 | Sprint | up to 416 | 320 x a ramp to `SpeedModifier_SprintMax` 1.3 |
 | Crouched | half | `SpeedModifier_Crouch` 0.5, written to `MaxWalkSpeedCrouched` |
 
-Multipliers on top (C): escorting or carrying somebody x0.6; stunned x0.75 (and
+Multipliers on top (C): escorting or carrying somebody x0.6 (NeoAI lifts the escort's, `missions.md`); stunned x0.75 (and
 `StunMovementSpeedMultiplier` 0.75 on the base); recently hit `HitSpeedMultiplier` (0.8, recovering);
 leg injury `1 - 0.1n`, not below 0.25; the held item's `MovementSpeedMultiplier` (+0x360). With the
 weapon at manual low ready (point up or down) the base is `RunSpeed` x1.2 without the item factor.
