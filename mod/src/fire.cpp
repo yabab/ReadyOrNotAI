@@ -1272,7 +1272,7 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
             EndVolley(*agent, "NeoAI switched off");
         } else if (!agent->Active() || resolve::HandsOff(*agent)) {
             EndVolley(*agent, "shooter out of the fight");
-        } else if (!target || target->down || (target->compliant && hunt::Target(roster, *agent, now) != target)) {
+        } else if (!target || target->down || target->feigning || (target->compliant && hunt::Target(roster, *agent, now) != target)) {
             EndVolley(*agent, "target down");
         } else if (!game::IsAlive(volley.activity, volley.activityIndex)) {
             EndVolley(*agent, "the game dropped the attack");

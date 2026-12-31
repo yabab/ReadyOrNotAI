@@ -77,6 +77,12 @@ Stand Respond(const DrawInput& input, std::uint64_t seed);
 // Whether one who has backed away and got out of sight lies in wait there for whoever follows.
 bool LiesInWait(std::uint64_t seed);
 
+// Hit by a round and still on their feet: the chance that they go down with it as if it had been
+// the end of them, and lie there until nobody is looking. The same people who would fake giving
+// up do it. Nobody does with the officer who shot them, `cmOff` away, near enough to see through it.
+float PlayDeadChance(const DrawInput& input, float cmOff);
+bool PlaysDead(const DrawInput& input, float cmOff, std::uint64_t seed);
+
 // Yelled at by an officer who does not have them, nobody gives up. What they do instead goes by
 // the same draw. Hide: or, with nowhere to, Retreat. Cover: the way the yell came from.
 enum class Unseen { Hide, Retreat, Stay, Cover };

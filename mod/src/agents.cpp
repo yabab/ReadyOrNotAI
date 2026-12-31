@@ -23,6 +23,9 @@ void ReadState(Agent& agent) {
     agent.health = maximum > 0 ? std::clamp(actor->GetCurrentHealth() / maximum, 0.0f, 1.0f) : 1.0f;
     agent.down = actor->IsDeadOrUnconscious() || actor->IsIncapacitated();
     agent.compliant = actor->IsSurrendered() || actor->IsArrested();
+    agent.feigning = agent.ai && agent.role == neoai::Role::Suspect && !agent.down && !agent.compliant &&
+                     game::IsA(actor, SDK::ACyberneticCharacter::StaticClass()) &&
+                     static_cast<const SDK::ACyberneticCharacter*>(actor)->bIsPlayingDead;
     if (agent.role == neoai::Role::Civilian) {
         agent.gaveUp = neoai::GivenUp(agent.gaveUp, actor->IsSurrendered(), actor->IsArrested(), agent.surrenderLatched);
     }
@@ -93,7 +96,8 @@ bool GunUp(const Agent& agent) {
 bool IsThreat(const Agent& self, const Agent& other) {
     using neoai::Role;
     const bool police = other.role == Role::Swat || other.role == Role::Player;
-    if (self.role == Role::Swat || self.role == Role::Player) return other.role == Role::Suspect;
+    // One who plays dead has them fooled, as they do the game's own officers.
+    if (self.role == Role::Swat || self.role == Role::Player) return other.role == Role::Suspect && !other.feigning;
     return police;
 }
 

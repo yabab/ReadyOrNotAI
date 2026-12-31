@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <neoai/names.h>
@@ -57,10 +58,16 @@ constexpr float kHoldHostage = 30.0f;   // s they hold one before they let go, a
 constexpr double kLurkWithin = 20.0;    // s to get out of sight in, or they will not lie in wait
 constexpr double kLostFor = 1.0;        // s without an officer in view, and they are out of sight
 
+// bool UBaseCombatActivity::..(bool silent, bool force): has them play dead, unless something else about
+// them or the time since the last who did speaks against it. The game's own ways to it are as good as shut
+// (docs/stock-ai/hooks.md). It then sees to all of it: the fall, lying there, getting up, being found out.
+constexpr std::uintptr_t kPlayDeadRva = 0x4D23DF0;
+constexpr const char* kPlayDeadBytes = "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F9 41 0F B6 D8";
+
 struct Counts {
     int draws = 0, gaveUp = 0, stalled = 0, backed = 0, turned = 0, faked = 0;
     int unseen = 0, hid = 0, left = 0, stayed = 0, covered = 0, refused = 0;
-    int grabbed = 0, drew = 0, lurked = 0;
+    int grabbed = 0, drew = 0, lurked = 0, feigned = 0;
 } g_counts;
 
 enum class Kind { Other, Surrender, Hesitate, Argue };
@@ -682,6 +689,43 @@ void Lurk(const Roster& roster, Agent& agent, double now) {
     End(agent, "out of sight, lying in wait");
 }
 
+// Shot, and still on their feet: some go down with it as if it had been the end of them.
+void Feign(SDK::UWorld* world, Agent& agent, double now) {
+    State& s = agent.stand;
+    const double at = std::exchange(s.struckAt, -100.0);
+    if (at < 0 || now - at > kOneHit || s.feigned) return;
+    auto* body = BodyOf(agent);
+    if (s.shamming || Grabbing(agent) || activities::TakingHostage(agent) || hiding::Owns(agent) ||
+        body->bIsBeingArrested || agent.Impairment() > kDazed || now - agent.stunnedAt < kOneHit) {
+        return;
+    }
+    neoai::DrawInput input;
+    input.difficulty = Level(world);
+    neoai::SetCharacter(input, agent.traits);
+    if (neoai::PlayDeadChance(input, s.struckFrom) <= 0) return;  // too near; a later hit may do
+    if (!s.feigns) s.feigns = neoai::PlaysDead(input, s.struckFrom, agent.Seed());
+    if (!*s.feigns) return;
+
+    using PlayDeadFn = bool(__fastcall*)(SDK::UBaseCombatActivity* combat, bool silent, bool force);
+    static const auto playDead = reinterpret_cast<PlayDeadFn>(Code(kPlayDeadRva, kPlayDeadBytes, "playing dead"));
+    auto* brain = BrainOf(agent);
+    SDK::UBaseCombatActivity* combat = brain ? brain->CombatActivity : nullptr;
+    if (!playDead || !game::IsAlive(combat) || !game::IsAlive(combat->PlayDeadActivity)) return;
+    tactics::Release(agent, "playing dead");
+    brain->StopMovement();
+    End(agent, "playing dead");
+    const bool did = playDead(combat, false, false);
+    if (did) {
+        s.feigned = true;
+        ++g_counts.feigned;
+        agent.Decide(now, "PLAYS DEAD");
+    }
+    Log("%s (%s), hit from %.0f cm with %.0f%% health left, %s; %.0f%% likely", game::Name(agent.actor).c_str(),
+        neoai::FactionName(agent.traits.faction), s.struckFrom, agent.health * 100,
+        did ? "plays dead" : "would play dead, but the game has them do something else",
+        neoai::PlayDeadChance(input, s.struckFrom) * 100);
+}
+
 // Whether one who passes for a civilian has taken it in by now, as one of them would; at once for
 // anybody else. `told`: yelled at, else only a gun on them.
 bool TakenIn(Agent& agent, bool told, double now) {
@@ -917,6 +961,12 @@ bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double n
     }
 }
 
+void Struck(Agent& agent, const Agent& by, float distance, double now) {
+    if (!agent.ai || agent.role != neoai::Role::Suspect || !Police(by)) return;
+    agent.stand.struckAt = now;  // looked into once it is known what the hit has done to them
+    agent.stand.struckFrom = distance;
+}
+
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
     g_refuseAll = false;  // should the game have faulted meanwhile
     Level(world);  // read, and said in the log, as the level starts
@@ -933,13 +983,22 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         };
         const bool ran = parts::Run(parts::Part::Defiance, "making up their mind", [&] {
             LetGo(*agent);
+            if (agent->feigning != s.lying) {
+                s.lying = agent->feigning;
+                Log("%s %s", game::Name(agent->actor).c_str(),
+                    s.lying            ? "lies there, playing dead"
+                    : agent->down      ? "was playing dead, and is down now"
+                    : agent->compliant ? "was playing dead, and has been found out"
+                                       : "gets up again: was playing dead");
+            }
             if (!on) return drop("switched off");
             if (agent->surrenderLatched && !agent->down) {
                 drop("given up");
                 if (s.gaveUpAt > 0) Insist(*agent, now);
                 return;
             }
-            if (!agent->Active()) return drop("out of the fight");
+            if (agent->Active()) Feign(world, *agent, now);
+            if (!agent->Active() || BodyOf(*agent)->bIsPlayingDead) return drop("out of the fight");
             Think(world, roster, *agent, now);
         });
         if (!ran && s.shamming) {
@@ -999,14 +1058,16 @@ std::string Status(SDK::UWorld* world, const Roster& roster, const Agent& agent,
 }
 
 std::string Report() {
-    if (!g_counts.draws && !g_counts.unseen && !g_counts.refused) return {};
-    char text[420];
+    if (!g_counts.draws && !g_counts.unseen && !g_counts.refused && !g_counts.feigned) return {};
+    char text[480];
     snprintf(text, sizeof text,
              "surrender: %d draws: %d gave up, %d stalled, %d backed away, %d turned on them (%d drew for it), %d faked "
              "it, %d went for a hostage; %d lay in wait after; %d yelled at "
-             "unseen: %d hid, %d got away, %d stayed, %d covered the way in; %d of the game's own refused",
+             "unseen: %d hid, %d got away, %d stayed, %d covered the way in; %d of the game's own refused; "
+             "%d played dead",
              g_counts.draws, g_counts.gaveUp, g_counts.stalled, g_counts.backed, g_counts.turned, g_counts.drew,
-             g_counts.faked, g_counts.grabbed, g_counts.lurked, g_counts.unseen, g_counts.hid, g_counts.left, g_counts.stayed, g_counts.covered, g_counts.refused);
+             g_counts.faked, g_counts.grabbed, g_counts.lurked, g_counts.unseen, g_counts.hid, g_counts.left, g_counts.stayed, g_counts.covered, g_counts.refused,
+             g_counts.feigned);
     return text;
 }
 

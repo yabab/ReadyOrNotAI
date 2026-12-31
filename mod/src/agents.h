@@ -137,6 +137,7 @@ struct Agent {
     float health = 1;
     bool down = false;       // dead, unconscious or incapacitated
     bool compliant = false;  // surrendered or arrested
+    bool feigning = false;   // a suspect playing dead: to the police one more body
     bool reportedDown = false;  // allies have already reacted to losing them
     bool reportedGivenUp = false;  // ...to their giving up
 
@@ -246,7 +247,7 @@ struct Agent {
     void Decide(double now, std::string text);
     // Another each time, for what is drawn afresh at every occasion.
     std::uint64_t Seed() { return neoai::MixSeed(id, 0x9E3779B97F4A7C15ull * ++draws); }
-    bool Active() const { return !down && !compliant; }  // can still see, think and act
+    bool Active() const { return !down && !compliant && !feigning; }  // sees, thinks and acts
     // The first-contact surprise, held for a few seconds after it happened.
     float Surprise(double now) const;
     // 0..1: flashbang, gas, sting or taser still in effect.

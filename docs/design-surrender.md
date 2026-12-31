@@ -40,7 +40,8 @@ Most of this was there already, NeoAI's or the game's. What was missing or in th
 | Come at you first | the tactics (advance, flank, the drugged charge) and the game's own push |
 | Take a hostage | the game's own scene. It says somebody is taking a hostage only once they have hold of them, so on the walk there NeoAI's tactics could send them elsewhere. **New:** everything of NeoAI's leaves them to it from the first step, and going for a civilian within reach is a way to refuse |
 | Pass for a civilian | **new:** section 10 |
-| Play dead, shoot themselves, startle, melee | the game's own, not held back |
+| Play dead | **new:** section 11 |
+| Shoot themselves, startle, melee | the game's own, not held back |
 
 | Civilians | By whom |
 |---|---|
@@ -399,3 +400,35 @@ you. Now a gun nobody has seen is a gun:
 * Yelled at by somebody they cannot see, they do not draw to cover the way in.
 
 The same goes for any suspect with nothing in hand and a loaded gun put away.
+
+## 11. Playing dead
+
+> Suspects can fake death or incapacitation. There's even an achievement called 'The Magician' for
+> arresting a suspect that's pulling off this move. Can our AI engage in this behavior? It should.
+
+The game has all of it, and as good as never uses it on its own. NeoAI held nothing back. Of its three ways
+there (C, `stock-ai/hooks.md` 5a):
+
+| The game's way | Why it does not happen |
+|---|---|
+| the "Play Dead" action, 15% | its gate asks for damage in the last 0 seconds, which nobody ever has |
+| hit by the player from over 7 m with 35% health or less, 40% | at 50% they are incapacitated already |
+| a door blown up within 5 m of them | this one can happen, and only in one state of theirs (`4B50F40` gives 3; which that is was not read) |
+
+**So NeoAI starts it, and the game does the rest.** A suspect hit by you or an officer who is still on
+their feet may go down with it. It is drawn once for each, at the first hit that allows it, and done once.
+The chance is the faction's `fakes` x `[resolve] feign`
+(1, 2, 3 on CASUAL, STANDARD, HARD): street thugs, whose `fakes` is 10, 10, 20 and 30%. The drugged half as
+often. Never with whoever shot them within `feign_cm` (7 m, the game's own number), nor while hiding, holding
+somebody hostage, stunned or faking a surrender. The numbers are mine.
+
+What the game then does (C): they fall, and count as down to its own officers. After 10 s with no police
+looking at them, or 2.5 s after the last one looked away, they get up and fight. Aimed at by you from within
+5 m for 1.25 s, yelled at from in front (30%), hit or stunned, they have been found out and give up.
+
+NeoAI's officers are fooled as well: somebody playing dead is no threat to them (`IsThreat`) until they get up.
+
+**Not seen in the game.** To see it at once, put `feign = 50, 50, 50` in the ini and shoot somebody in the
+leg from over 7 m. With `Log=1` it says `plays dead`, `lies there, playing dead` and how it ended.
+
+Open: once found out they *always* give up, which is the game's rule and not the one draw of this design.

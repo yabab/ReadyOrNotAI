@@ -260,6 +260,34 @@ TEST(resolve, every_way_out_stays_open) {
     }
 }
 
+TEST(resolve, some_play_dead_when_hit_from_far_enough_off) {
+    const auto& r = GetTuning().resolve;
+    DrawInput in = Told();
+    in.fakes = 10;
+    // The faction's share, more of them the harder it is.
+    CHECK_NEAR(PlayDeadChance(in, 2000), 0.10f * r.feign[2], 0.001);
+    float last = 0;
+    for (const Difficulty level : kLevels) {
+        in.difficulty = level;
+        const float chance = PlayDeadChance(in, 2000);
+        CHECK(chance > last && chance < 1);
+        last = chance;
+        int did = 0;
+        for (std::uint64_t i = 0; i < 4000; ++i) did += PlaysDead(in, 2000, MixSeed(i, 3));
+        CHECK_NEAR(did / 4000.0f, chance, 0.03);
+    }
+    // Close by it fools nobody.
+    CHECK(PlayDeadChance(in, r.feignCm - 1) == 0);
+    CHECK(PlayDeadChance(in, r.feignCm) > 0);
+    // The drugged think of it less, and those who never fake anything not at all.
+    const float sober = PlayDeadChance(in, 2000);
+    in.drugged = true;
+    CHECK(PlayDeadChance(in, 2000) < sober);
+    in.fakes = 0;
+    CHECK(PlayDeadChance(in, 2000) == 0);
+    for (std::uint64_t i = 0; i < 200; ++i) CHECK(!PlaysDead(in, 2000, i));
+}
+
 TEST(resolve, some_who_get_away_lie_in_wait) {
     int lurk = 0;
     for (std::uint64_t i = 0; i < 4000; ++i) lurk += LiesInWait(MixSeed(i, 1));

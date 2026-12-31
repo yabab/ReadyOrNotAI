@@ -654,12 +654,12 @@ void Wake(Agent& agent, double until) {
 void Update(Agent& agent, double now) {
     State& s = agent.lean;
     if (!agent.ai) return;
-    if (agent.down || agent.compliant || !Cfg().lean) {
+    if (!agent.Active() || !Cfg().lean) {
         s.want = {};
         s.dodgeUntil = -100;
     }
     const Amount want = now < s.dodgeUntil ? s.dodge : s.want;
-    if (s.low && (agent.down || agent.compliant)) Crouch(agent, false);
+    if (s.low && !agent.Active()) Crouch(agent, false);
     const float seconds = s.at < 0 ? 0.0f : static_cast<float>(std::clamp(now - s.at, 0.0, 0.1));
     s.at = now;
 

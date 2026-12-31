@@ -403,6 +403,8 @@ struct Tuning {
         std::array<float, 3> fight{0.25f, 0.5f, 1.0f};     // the share that turns on you, x this
         std::array<float, 3> fake{0.25f, 0.5f, 1.0f};      // the share that fakes it, x this
         std::array<float, 3> grab{0.25f, 0.5f, 1.0f};      // ...that goes for a hostage, x this
+        std::array<float, 3> feign{1.0f, 2.0f, 3.0f};      // the faction's fakes x this: percent who play dead when hit
+        float feignCm = 700.0f;                            // ...by somebody no nearer than this
         float grabCm = 1000.0f;                            // a civilian this near is within reach
         float lurk = 0.5f;                                 // of those who back away and are lost sight of, who lie in wait
         std::array<float, 3> holdSeconds{3.0f, 5.0f, 8.0f};  // for this long nothing talks them down

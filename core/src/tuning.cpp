@@ -339,6 +339,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     many("resolve", "fight", rs.fight, 0, 10);
     many("resolve", "fake", rs.fake, 0, 10);
     many("resolve", "grab", rs.grab, 0, 10);
+    many("resolve", "feign", rs.feign, 0, 100);
+    one("resolve", "feign_cm", rs.feignCm, 0, 100000);
     one("resolve", "grab_cm", rs.grabCm, 0, 100000);
     one("resolve", "lurk", rs.lurk, 0, 1);
     many("resolve", "hold_seconds", rs.holdSeconds, 0, 600);

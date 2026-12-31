@@ -303,6 +303,7 @@ void OnDamaged(Agent& victim, void* params, double now) {
     }
     victim.memory.Observe(stimulus);
     if (IsThreat(victim, *attacker)) senses::Notice(victim, *attacker, fresh, false, now);
+    resolve::Struck(victim, *attacker, distance, now);
 }
 
 void OnDowned(SDK::UWorld* world, Agent& victim) {

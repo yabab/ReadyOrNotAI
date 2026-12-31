@@ -2,9 +2,10 @@
 // (core/include/neoai/resolve.h, docs/design-surrender.md). NeoAI alone decides it: the game's own
 // ways of giving up are refused, and it is only thought about with an officer's gun on them and
 // nothing in between. Told to by somebody who does not have them, they hide, get away, stay or
-// cover the way in. Game thread only.
+// cover the way in. Shot and still up, some play dead. Game thread only.
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include <neoai/civilian.h>
@@ -75,6 +76,14 @@ struct State {
     double shamUntil = -100;
     neoai::ActorId shamOn = 0;
 
+    // Shot by one of the police, not looked into yet; and playing dead, drawn at the first hit that
+    // allows it, not at every round of a burst, and done once.
+    double struckAt = -100;
+    float struckFrom = 0;      // cm to whoever shot them
+    std::optional<bool> feigns;
+    bool feigned = false;
+    bool lying = false;        // at it, by whoever's doing
+
     // Looking for somewhere out of sight, a spot a frame.
     bool seeking = false;
     int tries = 0;
@@ -108,6 +117,8 @@ bool MaySurrender(const Agent& agent);
 // The same, asked by the hook on giving up: counts the refusals.
 bool GameSurrenders(const Agent& agent);
 
+// Damage from somebody `distance` cm away has reached them.
+void Struck(Agent& agent, const Agent& by, float distance, double now);
 void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 void InstallHooks();
 

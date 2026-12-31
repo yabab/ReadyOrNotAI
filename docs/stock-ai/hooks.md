@@ -271,6 +271,16 @@ who is not stunned, whoever is or is not there. C. It plays table row `tp_surren
 | `4D4CB90` | ...yelled at `void (this, shouter, bool bLOS)` | may leave: always with a line of sight, else half the time. C |
 | `4D64C80` | ...waiting in the spot `void (this, float dt, float waited)` | may leave at once when `bAllowAbruptExit` and an officer has a clear line (`4D4A5D0`). C |
 
+Playing dead (read 2026-12-31, C):
+
+| RVA | Label | Note |
+|---|---|---|
+| `4D23DF0` | `UBaseCombatActivity`: start `bool (this, bool silent, bool force)` | gives `PlayDeadActivity` (+0x378). Refuses when they cannot act (vtable +0xAC8), hide, or the cooldown all share (`8E43BFC`) runs and it is not forced. NeoAI calls it |
+| `4D103D0` | ...hit by a player | over 7 m off, health at 35% or less, 40%; incapacitated by then |
+| `4B5B960` | a door blown up | within 5 m, forced |
+| `4B265C0` / `4B2B6E0` | the character's fall / getting up | `bIsPlayingDead` (+0x22F8 bit 2) |
+| `4D5ECE0` | the activity's end `void (this, bool surrender)` | `4D4BF30` the same on damage or a stun, from 2 s on |
+
 Its flags, +0x275: 1 in the spot, 2 may leave, 4 the way out is playing, 8 gives up when out, 0x10 may
 leave at once.
 

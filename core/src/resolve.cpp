@@ -157,6 +157,18 @@ Stand Respond(const DrawInput& input, std::uint64_t seed) {
     return {what, seconds};
 }
 
+float PlayDeadChance(const DrawInput& input, float cmOff) {
+    const auto& r = GetTuning().resolve;
+    if (cmOff < r.feignCm) return 0;
+    float chance = input.fakes / 100.0f * r.feign[Level(input.difficulty)];
+    if (input.drugged) chance *= Clamp01(GetTuning().drugged.backsAway);  // half of them do not think of it
+    return Clamp01(chance);
+}
+
+bool PlaysDead(const DrawInput& input, float cmOff, std::uint64_t seed) {
+    return detail::Uniform(seed, 16) < PlayDeadChance(input, cmOff);
+}
+
 bool LiesInWait(std::uint64_t seed) { return detail::Uniform(seed, 15) < GetTuning().resolve.lurk; }
 
 Unseen Overlooked(DrawInput input, std::uint64_t seed) {
