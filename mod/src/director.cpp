@@ -16,6 +16,7 @@
 #include "aimless.h"
 #include "ambush.h"
 #include "ammotypes.h"
+#include "breachthrow.h"
 #include "civilian.h"
 #include "config.h"
 #include "doorforce.h"
@@ -179,6 +180,7 @@ void EnterWorld(const SDK::UWorld* world) {
     routes::Reset();
     music::Reset();
     aimless::Reset();
+    breachthrow::Reset();
     ambush::Reset();
     senses::Reset();
     walls::Reset();
@@ -332,6 +334,7 @@ void WentOff(SDK::UWorld* world, SDK::AActor* grenade, SDK::EGrenadeType type, A
         Log("Grenade type %d went off at %.0f %.0f %.0f (%s by %s)", static_cast<int>(type), at.x, at.y, at.z,
             game::IsA(grenade, SDK::ABaseGrenade::StaticClass()) ? "thrown" : "launched",
             thrower ? game::Name(thrower->actor).c_str() : "unknown");
+        breachthrow::WentOff(grenade, at);
         ambush::Heard(world, g_roster, neoai::Commotion::Explosion, at, thrower, now);
     }
     for (Agent* agent : g_roster.All()) {
@@ -931,6 +934,11 @@ void Frame() {
             agent->nextAround = now + kLookAroundSeconds;
             senses::LookAround(world, g_roster, *agent, now);
         }
+    }
+
+    if (g_announced != 0) {
+        parts::Run(parts::Part::BreachThrow, "what is behind the doors",
+                   [&] { breachthrow::Frame(world, g_roster, now, g_change); });
     }
 
     if (g_lastThink < 0 || now < g_lastThink) g_lastThink = now;

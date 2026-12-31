@@ -475,8 +475,14 @@ on several maps. To look for yourself:
    are stacked, then all four go. The same for one team (both of them), and for one officer
    (they go at once).
 
-`[Officers] FallInSecures=1`, `FollowUps=0`, `WaitForTeam=0`, `MoveThroughDoorways=0` and
-`SearchPassesOver=0` give the game its own ways back. If the log says
+8. Order a breach with a stinger or CS gas thrown by hand: it lands well inside, near the suspects your officers know
+   of or else near the middle. With a flashbang or 9-bang it lands by the door; mirror the door first, with nobody near
+   it on the other side, order the breach within some ten seconds, and it goes deeper. In a closet, and out of a launcher,
+   it is as before. With `Log=1` each throw has two lines, `Breach throw: ... throws a ...` and `Breach throw: the ... went
+   off ...`. Not played yet.
+
+`[Officers] FallInSecures=1`, `FollowUps=0`, `WaitForTeam=0`, `MoveThroughDoorways=0`,
+`SearchPassesOver=0` and `GrenadesDeeper=0` give the game its own ways back. If the log says
 `Officers: a fault`, send it.
 
 ## Pulling a door

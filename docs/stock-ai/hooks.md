@@ -404,6 +404,20 @@ and answers *not cleared* only to the co-op mode's own check (`4BFBE20` to `4BFC
 return address), and only while a VIP is lost and nobody has asked to leave. `hunt.cpp` calls
 `4E8CBD0` and `B2E5E0` for the level's number of suspects. Details and bytes: `missions.md`. C.
 
+## 5f. A grenade leaving an AI's hand (read 2026-12-31; hooked, not yet seen in game)
+
+`breachthrow.cpp` detours `49A9350`, virtual 228 (+0x720) of `ABaseGrenade` and `ABaseGasGrenade`:
+`void (ABaseGrenade* item, FTransform* from, FVector* direction, FVector* through, uint8 steep)`. It acts only when the item is the
+one an officer's `ThrowGrenadeThroughDoorActivity` took out (`ThrownItem`, `+0x300`) and `through` is that activity's
+doorway (`+0x308`). It passes a direction of its own, and after the call adds points to `Thrown->CompletePath` (`+0x5D0`) in the
+room that is there. With other bytes nothing is hooked and grenades land as the game has it. No other table holds the
+function and nothing calls it directly, so no launcher's round goes through it
+(`scripts/research/check_breach_throw.py`). See `tactics.md`, 4. C.
+
+```
+49A9350  40 55 56 41 54 41 55 48 8D 6C 24 98 48 81 EC 68 01 00 00
+```
+
 ## 6. Senses
 
 | RVA | Label | Note |

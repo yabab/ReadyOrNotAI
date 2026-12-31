@@ -13,6 +13,7 @@
 #include <neoai/core.h>
 
 #include "ammotypes.h"
+#include "breachthrow.h"
 #include "config.h"
 #include "crouch.h"
 #include "halfup.h"
@@ -1207,6 +1208,7 @@ void InstallNativeHooks() {
              "the damage of a round");
     }
 
+    breachthrow::InstallHooks();
     doorpull::InstallHooks();
     doorforce::InstallHooks();
     traps::InstallHooks();

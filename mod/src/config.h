@@ -114,6 +114,7 @@ struct Config {
     bool stackBehind = true;       // sent to a door where others stack, they take a free place
     bool moveThroughDoorways = true;  // Move To looked through an open doorway goes beyond it
     bool searchPassesOver = true;     // a search leaves alone what officers cannot deal with
+    bool grenadesDeeper = true;       // thrown through a door, grenades go into the room (breachthrow.h)
 
     // [Breach]: who may get through a locked door, by archetype.
     std::vector<std::string> kickers{       // kicks it

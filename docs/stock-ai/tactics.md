@@ -103,7 +103,7 @@ has the kick montage is **P4**.
   valid, calls `4985B10`, which throws it from `hand_LE` toward the character's `Rep_FocalPoint`
   (`+0x22A0`), sets `ThrownBy` and fires `OnGrenadeThrown`. `UAnimNotify_AIThrowPendingItem`
   `4AF5490` is the variant using the pending focal point (door throws).
-* `UThrowItemThroughDoorActivity` slot 150 (`4D7CB50`) sets it up: item of `ThrowItemClass` from
+* `UThrowItemThroughDoorActivity` slot 150 (`4D7CB50`) sets a door throw up: item of `ThrowItemClass` from
   inventory (`4BCBD10`), pending item and focal point, montage.
 * Reflected pieces for a throw anywhere:
   `UInventoryComponent::GetInventoryItemOfClass` / `EquipItemOfClass(Class, bInstant)`;
@@ -121,6 +121,32 @@ has the kick montage is **P4**.
 * Arc and accuracy of the stock release, and whether non-MLO animation sets have the montage: **P5**.
 * Flashbang: radius 2 to 10 m, detonation `498AEE0`, no AI noise tag. It does not spare the
   thrower or their side as far as the code read shows (**P6**).
+
+### Breach grenades (read 2026-12-31; C unless it says otherwise)
+Where an officer's grenade lands when an order has it thrown before going in. `scripts/research/check_breach_throw.py`
+checks what NeoAI rests on.
+
+* **Which orders.** All: `UTeamBreachAndClearActivity::PerformBreachStage` (`4D90DB0`) does it for both teams and for one
+  officer. Whoever is at `+0xB0` of the order's data uses the item (class at `+0xD0`): a launcher through
+  `ULaunchGrenadeThroughDoorActivity` (controller `+0xB08`), anything else through `UThrowGrenadeThroughDoorActivity`
+  (`+0xB00`). How the door is opened (`EDoorBreachType` at `+0x108`) is another officer's activity and has no say in
+  where the grenade goes.
+* **When they go in.** `CanPerformClear` (`4D75E70`) says no while the thrower's activity is at `+0xE8` of the data. That
+  ends when the grenade has gone off (item `+0x111C`; the first bang of a 9-bang), wherever it lies.
+* **Where to.** The activity sets the middle of the doorway (`+0x308`, `4D93E10`; for a doorway without a leaf `4D784E0` works
+  one out) and hands it to the character as `PendingThrowFocalPoint` (`4D7CB50`). The animation's notify (`4AF5490`) calls
+  the item's virtual 228 (`49A9350`, +0x720) with it: `void (item, FTransform* from, FVector* direction, FVector* through, uint8)`.
+  That spawns the `AThrownGrenade` and starts the fuse (`DetonationTime`, 2.0 s unless the asset says otherwise: CS gas 3.5).
+* **The flight** (`4A384C0`, `AThrownItem`): room for 30 points is made in `CompletePath` (`+0x5D0`), and 11 or 12 are filled:
+  a bend from the hand to the doorway. Nothing is foretold and nothing is swept. The tick (`4A55D50`, `4A57F10`) moves the
+  mesh from point to point without collisions, at 1500 cm/s gaining to 2500, a frame each at least.
+* **The end** (`4A38080`): physics is switched on and the mesh gets a push of 5000 along the path's last leg, level. So it
+  goes on from the doorway along the line from the thrower through it, which from beside a door runs along the wall (I: where it
+  then lies was not measured). A last leg without length gives no push.
+* **An order to throw at a place** (`UDeployGrenadeAtLocationActivity`) flies to the place that was ordered. Not a door throw.
+* **A mirror** (`UMirrorUnderDoorActivity`): `+0x2C8` is set while it is under the door; the activity then traces from just
+  beyond the door, 50 cm up, to every AI, whatever way they are (`4D948A0`), if it was sent to look for people
+  (`MirrorContactType` 0 or 3).
 
 ### Launchers (C/I)
 `AGrenadeLauncher` is an `ABaseMagazineWeapon` that overrides virtual 342 (the fire/spawn step) and

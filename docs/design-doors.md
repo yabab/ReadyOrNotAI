@@ -106,6 +106,62 @@ only shoved: the game lets nothing but gas stun you behind one.
 A pulled door is otherwise in the state a door is in when someone on the far side opened it, which
 the AI handle as they always have.
 
+## Grenades through a door
+
+`[Officers] GrenadesDeeper=0` turns this off. Numbers: `[throwing]`. Rule: `core/src/throwing.cpp`. Game side:
+`mod/src/breachthrow.cpp`. What the game does: [tactics.md](stock-ai/tactics.md), 4, "Breach grenades". Not yet seen
+in game.
+
+> "Improve AI grenade throwing behavior during breaches. See if it's possible for the AI to throw stinger and gas
+> grenades farther into the room; possibly near its center or near the suspects if their location is known. Flash and
+> 9-Bang Flashes still have use if thrown near the door before a breach, but also give the AI the ability to throw
+> Flash and 9-Bang Flashes deeper into the room if they know no one is holding the door while they enter. Grenades
+> fired from launchers don't have this problem and shouldn't be changed."
+
+The game has every hand-thrown breach grenade fly to the middle of the doorway and roll on from there. It never picks a
+place. NeoAI carries the same flight on, from the doorway to a spot in the room, and lets it drop there. That is all it
+changes: the order, who throws, where they stand, the animation, the fuse, and that nobody goes in before the bang are
+the game's, and so is the order's data. It goes for each way of opening (open, kick, shotgun, ram, C2, move and clear,
+a door that is open already), for either team and for one officer.
+
+**Where to.**
+
+* **Stinger and CS gas**: near the suspects the officers know of in the room behind that door, where most of them are
+  together (`together_cm`); with none known, near the middle of the room, which is the mean of the game's own places in
+  it.
+* **Flashbang and 9-bang**: by the door, as the game has it, unless the door is known to be free. Then as the others.
+* Anything else (smoke, and what mods add) is left alone.
+
+**What they know** is what the officers have in memory between them, with what you see, what your wand sees and what an
+officer's mirror sees under a door. It is never where a suspect is, only where they were seen or heard. A suspect counts
+as a place to aim at while they can be no further than `doubt_cm` (15 m) from there, and that grows by a metre a second:
+about 15 s after they were seen, less after a sound. One who has given up or is down is not aimed at.
+
+**Holding the door**: a suspect seen within `holding_cm` (4 m) of the doorway on the far side, or seen further in but
+turned to it (`watching_degrees`). **Known to be free** takes a look: `swept_share` (85%) of eight places by the door on
+the far side, the corners to both hands among them, seen by somebody within the last `fresh_seconds` (12 s), and no
+suspect near it or turned to it in that. A look is an officer's or your own eyes through the door while it is ajar, open
+or gone, your wand under it, or an officer's mirror under it. A suspect who was heard since, and who may have come to the
+door by now, takes that back. No look means not known, and not known means by the door.
+
+**Whether it can be thrown there.** The spot is on the navigation mesh (open floor, not in a cupboard), in that room and
+on that storey, 2 to 10 m from the doorway (`nearest_cm`, `farthest_cm`). The way there has to be free for the grenade: an
+arc, flat first and then higher over furniture, swept with a ball of 6 cm against walls, frames, the leaf, ceilings and
+things. If the wanted spot is not to be had, the next nearest is tried, twelve at most (`tries`): so round the corner of an
+L-shaped room it goes as near as the doorway lets it. Suspects nobody can get within `beside_cm` of: the middle of the
+room. Nothing at all, as in a closet: the game's own throw.
+
+**Their own side.** Every spot is further from the stack than the doorway, and it drops there without a push, so it does not
+come back at them. It lies there before the fuse ends or the spot is not taken. It is not thrown within `friend_cm` (7 m) of an
+officer or you if already in that room. Their masks and goggles count as ever: without a mask, officers still
+walk into their own gas, but it is now further from the door.
+
+**Civilians** make no difference to it, known of or not, as in the game.
+
+Each throw gets a line in the log (`Breach throw: ... throws a ...`): who, what, which door and order, what was
+known, and where it was aimed or why it was left to the game; and a second one when it goes off, with how far
+from that.
+
 ## Their own traps
 
 `[Features] OwnTraps=0` turns this off.
