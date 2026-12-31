@@ -29,15 +29,23 @@ AmbushSpot Behind(float shown) {
     return spot;
 }
 
+SoundPath Way(float distance, int walls) {
+    SoundPath path;
+    path.distance = distance;
+    path.clear = walls == 0;
+    path.walls = walls;
+    return path;
+}
+
 }  // namespace
 
 TEST(ambush, noise_carries_by_what_it_is_and_less_through_walls) {
-    CHECK(HearsCommotion(Commotion::Gunshot, 4000, true));
-    CHECK(!HearsCommotion(Commotion::Gunshot, 4500, false));
-    CHECK(HearsCommotion(Commotion::Gunshot, 3900, false));
-    CHECK(HearsCommotion(Commotion::Explosion, 7000, true));
-    CHECK(!HearsCommotion(Commotion::Suppressed, 2000, true));
-    CHECK(!HearsCommotion(Commotion::Shout, 3000, true));
+    CHECK(HearsCommotion(Commotion::Gunshot, Way(4000, 0)));
+    CHECK(!HearsCommotion(Commotion::Gunshot, Way(4500, 1)));
+    CHECK(HearsCommotion(Commotion::Gunshot, Way(3900, 1)));
+    CHECK(HearsCommotion(Commotion::Explosion, Way(7000, 0)));
+    CHECK(!HearsCommotion(Commotion::Suppressed, Way(2000, 0)));
+    CHECK(!HearsCommotion(Commotion::Shout, Way(3000, 0)));
     CHECK_OP(CommotionRange(Commotion::Explosion), >, CommotionRange(Commotion::Gunshot));
     CHECK_OP(CommotionRange(Commotion::Gunshot), >, CommotionRange(Commotion::Suppressed));
 }
@@ -53,6 +61,32 @@ TEST(ambush, noise_is_heard_the_same_along_a_path) {
     CHECK(HearsCommotion(Commotion::Gunshot, path));
     path.background = 2;
     CHECK(!HearsCommotion(Commotion::Gunshot, path));
+}
+
+TEST(ambush, every_wall_takes_from_a_commotion_until_it_is_lost) {
+    for (int i = 0; i < kCommotions; ++i) {
+        const auto what = static_cast<Commotion>(i);
+        float before = CommotionRange(what);
+        int lost = 0;
+        for (int walls = 1; walls <= 20 && lost == 0; ++walls) {
+            const float reach = before / GetTuning().ambush.wallDivisor;
+            CHECK(!HearsCommotion(what, Way(reach + 5, walls)));
+            if (!HearsCommotion(what, Way(0, walls))) lost = walls;
+            else CHECK(HearsCommotion(what, Way(reach - 5, walls)));
+            before = reach;
+        }
+        CHECK_OP(lost, >, 2);
+    }
+    // Furniture in the way counts as it did, and a floor as a wall.
+    SoundPath screened = Way(3900, 1);
+    screened.walls = 0;
+    CHECK(HearsCommotion(Commotion::Gunshot, screened));
+    screened.distance = 4500;
+    CHECK(!HearsCommotion(Commotion::Gunshot, screened));
+    SoundPath floor = Way(3000, 1);
+    CHECK(HearsCommotion(Commotion::Gunshot, floor));
+    floor.floors = 1;
+    CHECK(!HearsCommotion(Commotion::Gunshot, floor));
 }
 
 TEST(ambush, one_episode_until_it_has_been_quiet) {

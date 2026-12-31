@@ -255,33 +255,84 @@ the source and a 3 s window, so a burst of fire is one place and not a cloud of 
 ### Hearing
 How a sound carries is decided in one place, `HowHeard` in `core/src/hearing.cpp` (tests `test_hearing.cpp`,
 numbers under `[hearing]`), for suspects, civilians and officers alike. The mod only measures the way
-there: `senses::OpenPath` (distance) and `senses::PathOf` (one trace, and then the storey and whether one end
-is indoors and the other out), and what loud music there is round the listener (`music.cpp`, below).
+there: `senses::OpenPath` (distance) and `senses::PathOf` (what is in between, counted as below, and whether
+one end is indoors and the other out), and what loud music there is round the listener (`music.cpp`, below).
 
-*It sounds* `distance × background × (nothing between ? 1 : wall × floor × outside)` *cm off*, with wall 2, floor 1.5
-if it comes from another storey (more than 2 m up or down) and outside 1.5 if only one end is indoors, by
-the level's own marking of the nearest place. A shout takes the wall alone, and a shot, a blast or a door
-broken in nothing but the distance.
+Asked for: "Very important: make sure the ray trace that reduced the reach of sounds through walls, floor and
+ceilings counts how many it crosses; multiple should dampen further until it can't be heard."
 
-| | heard plainly to | through a wall | from outside, or another storey |
-| --- | --- | --- | --- |
-| crouched steps | 3 m | 1.5 m | 1 m |
-| steps | 8 m | 4 m | 2.7 m |
-| running, landing | 12 m (`[brace] hear_cm`) | 6 m | 4 m |
-| a door opened or shut | 10 m | 5 m | 3.3 m |
-| a shout, a scream | 20 m | 10 m | 10 m |
+*It sounds* `distance × background × muffling` *cm off*. With a clear line the muffling is 1. Otherwise, for `n` walls
+and floors in between:
+
+* steps and doors: 2 (`wall`) to the power of `n`, times 1.5 (`floor`) for each floor among them, times 1.5 (`outside`)
+  once if only one end is indoors, by the level's own marking of the nearest place;
+* a shout or a scream: 2 to the power of `n`;
+* a shot, a blast, a door kicked, rammed or blown in: 1.5 (`wall_loud`) to the power of `n`.
+
+A sound of which so many walls leave less than 2 m of reach (`kLeastReachCm`) is not heard at all. How far off
+each is heard **plainly / faintly**, in metres:
+
+| walls or floors in between | 0 | 1 | 2 | 3 | 4 | 5 | 6 | lost at | through one floor |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| crouched steps | 3 / 4.5 | 1.5 / 2.3 | - | - | - | - | - | **2** | - |
+| steps | 8 / 12 | 4 / 6 | 2 / 3 | - | - | - | - | **3** | 2.7 / 4 |
+| running, landing (`[brace] hear_cm`) | 12 / 18 | 6 / 9 | 3 / 4.5 | 1.5 / 2.3 | - | - | - | **4** | 4 / 6 |
+| a door opened or shut | 10 / 15 | 5 / 7.5 | 2.5 / 3.8 | - | - | - | - | **3** | 3.3 / 5 |
+| a shout, a scream | 20 / 30 | 10 / 15 | 5 / 7.5 | 2.5 / 3.8 | - | - | - | **4** | 10 / 15 |
+| a door kicked or rammed in | 20 / any | 13 / 20 | 8.9 / 13 | 5.9 / 8.9 | 4 / 5.9 | 2.6 / 4 | 1.8 / 2.6 | **7** | 13 / 20 |
+| a shot, a blast | 20 / any | 13 / 40 | 8.9 / 27 | 5.9 / 18 | 4 / 12 | 2.6 / 7.9 | 1.8 / 5.3 | **9** | 13 / 40 |
+
+From outdoors to indoors steps and doors carry as through one floor. With walls 4 m apart a kicked door is lost
+three rooms off and a shot four. **With a clear line nothing is changed**: the
+column for 0 is what it was before walls were counted, to the centimetre (`test_hearing.cpp`).
 
 * **Plain**: a contact, and the alarm of hearing the other side. Bracing, a position on the way in, a search,
   cover fire and the rest all start from that.
-* **Faint**, up to 1.5 times as far: no contact. The stock AI is still told, and its own suspicion is what they
-  do about it: they turn, or go and look.
+* **Faint**: no contact, but for a shot, and a door broken in with nothing in between. The stock AI is still told,
+  and its own suspicion is what they do about it: they turn, or go and look.
 * **Nothing**, beyond that: `HearingDetour` does not hand the noise to the stock AI either
-  (`director::Carries`). Its hearing knows distance alone, and steps reached suspects at 13 m through
-  anything. Only steps, landings and doors opened or shut are ever kept from it, and in loud music the shouts,
-  screams and shots that are lost in it.
-* **Placed** is plain, and not from beyond a floor or an outer wall. Shooting at a sound takes that.
+  (`director::Carries`), whatever it is: steps, doors, yells, screams, shots, bullets striking, blasts, doors broken in,
+  alarms. Its own hearing knows distance alone, and steps reached suspects at 13 m through anything.
+* **Placed** is plain, and through no more than one wall or shut door, no floor and no outer wall. Shooting at a
+  sound takes that.
 
-Shots and blasts are known of at any distance the game carries them, as before.
+**What is counted** (`WallCount`, `core/include/neoai/walls.h`, tests `test_walls.cpp`; the traces are in
+`mod/src/walls.cpp`). The line goes from the listener's eyes to the sound, on the channel of sight, one trace after
+another, each from a little beyond what the last one met:
+
+* **a wall**: a face that stands upright, of a thing at least 1.8 m high and 1 m long, whatever its thickness.
+  A partition of 8 cm and an outer wall of 55 cm are one each. Faces within 75 cm of each other, straight through,
+  are one wall: its two sides, the panelling, the house's outer shell. Within 30 cm along the line whichever way they
+  face: a corner, a frame;
+* **a floor**: a level face of a thing at least 2 m wide both ways, or the ground itself. A ceiling, what is above it and the
+  floor on top (130 cm) are one. It counts as a wall, and for steps and doors half as much again; that they are on
+  different storeys costs nothing beyond it;
+* **a shut door**: as much as `shut_door` walls (1). An open or broken one is not there. A door that makes the noise
+  itself, with its frame and other leaf (60 cm round its middle), is not in its own way;
+* **nothing else**: furniture, trim, posts, railings, glass, cloth, hedges, cars, people, what they carry, invisible volumes. Only a
+  shout is still muffled once by whatever is in the way, as it was when surrender was tuned and approved.
+
+The sizes come from the levels themselves: `scripts/research/wallcount` reads the geometry of seven of them from the
+paks and compares the count with nine parallel rays through every face on 6000 lines each. It is right to within one
+on 82 to 92% of them and on average 0.4 to 0.7 too many: tall cupboards and stairs pass for walls, and a piece of
+wall narrower than a metre does not.
+
+**What it costs.** One trace for a sound with a clear line, and that one is always made, so that nothing is ever
+taken for shut away that is not. Counting stops once the sound is lost. In those levels a step takes 1.4 traces, a shot 3 to
+4. A count stands for 1.5 s while neither end moves 75 cm, so a walk or a burst is counted once; for shots, a dozen a
+second, whether the line is clear stands for 0.25 s too. A shot with 24 listeners who have never heard one from there takes 77 to 113
+traces on average and up to 233, against a budget of 200 a frame; eight people firing at once among 25, every line counted anew,
+would take some 600 to 900, spread over 1.5 s: about 10 a frame, and up to 20 more to see who has a clear line. **When a frame's
+budget is spent** the counting stops, not the clear test: the last count for about that line is taken if there is one
+from the last 10 s, or else as many walls as such a line meets on average in the levels (one at 2 m, two at 10 m,
+four at 27 m), and at least one floor from another storey. A guess is never good enough to shoot at. `walls:` in the
+log says every 30 s how often that was.
+
+**A limit: the line is straight.** Somebody round two corners with every door open counts as behind the walls between.
+Measured on the same levels, of two places indoors within 12 m of each other by open doors, somebody running is not heard
+plainly from one to the other in 30 to 45% of cases. That is what it was when one wall counted for all
+(34 to 49%): the furniture that no longer muffles makes up for the walls that now do. A shot is not heard plainly in 5 to 8%, and was in
+all.
 
 `SoundPath::background` is for noise round the listener (2: everything sounds twice as far off). It is 1
 but in loud music. Filled in by `OpenPath`, it reaches every one of these, and an ambush's own ranges
@@ -300,20 +351,20 @@ AI's hearing. Suspects, civilians and officers."
   that by where the *player's* camera is. Off, everybody hears as usual at once; on again, less again.
 * **How loud it is where they stand**, 0 to 1 (`MusicLoudness`), once a second for each: full to 10 m
   (`music_near_cm`), fading to nothing at 60 m (`music_far_cm`), with walls, floors and outdoors counting as they do
-  for a door. An approximation: one trace tells one wall from none, not from three, and the lesser speakers
-  about the building, which repeat the same music, are left out. The game shapes the music by hand-placed
+  for a door. An approximation: the lesser speakers about the building, which repeat the same music, are left out. The game shapes the music by hand-placed
   areas, for the player's ears alone; an AI's place cannot be asked of that.
 * **What it does**: `background` = 1 + (`music` - 1) x loudness, 2.5 at the speakers. Steps are then heard plainly to
   3.2 m instead of 8, running to 4.8 instead of 12, a door to 4 instead of 10, and half that through a wall.
-* **What is loud is heard over it** within 10 m (`over_music_cm`): any bang, and a voice with nothing in the way.
+* **What is loud is heard over it** within 10 m (`over_music_cm`): shots, blasts and doors broken in, and a voice with
+  nothing in the way.
   Only the distance beyond is stretched. So gunfire near them and a door broken into their room are what they were, and
   **a yell at somebody close by in the clear does exactly what it does without music**, to their stress too
   (`test_hearing.cpp`, `a_shout_close_by_does_over_music_what_it_does_without`). Beside the speakers it carries
   18 m in the clear at all instead of 30, and 6 m through a wall instead of 15.
-* **A shot is lost** where it sounds 60 m off or more, which beside the speakers is 30 m, walls or not. Without
-  music it is known of at any distance, as before.
-* **Frights** go by the same distance: gunfire, doors and walls broken in, screams (`director::Breach`, `Scream`,
-  `fire::HearShot`, `mind::Think`). That is the plain distance as before without music and within 10 m.
+* **A shot is lost** where it sounds 60 m off or more, which beside the speakers is 30 m with nothing in between and 22 m
+  through a wall. Without music and with a clear line it is known of at any distance, as before.
+* **Frights** go by the same distance: gunfire, doors and walls broken in, screams (`director::Breach`,
+  `mind::HearScream`, `fire::HearShot`). That is the plain distance with nothing in between.
 * **Not touched**: sight; grenades and what else stuns, which is felt more than heard; the player's own stress; and
   orders, which reach the officers through the game's commands and not their ears.
 

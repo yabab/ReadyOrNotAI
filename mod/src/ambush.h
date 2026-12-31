@@ -26,6 +26,7 @@ struct State {
     Phase phase = Phase::Idle;
     neoai::Trouble trouble;                  // what they have heard of it
     neoai::Commotion noise = neoai::Commotion::Gunshot;  // the latest
+    std::string through;                     // and what it came through, for the log
     double heardAt = -100, triedAt = -100;   // rate limits
     int decided = 0;                         // the episode they have made their mind up on
     double since = 0;                        // when this phase began

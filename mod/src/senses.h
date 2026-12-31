@@ -7,6 +7,7 @@
 #include <neoai/hearing.h>
 
 #include "agents.h"
+#include "walls.h"
 
 namespace mod::senses {
 
@@ -37,15 +38,18 @@ bool IsFresh(const Agent& self, const Agent& other, double now);
 
 // What a sound made at `at` has to come through to `self`: the one place where that is worked
 // out, for the core to judge (neoai::HowHeard). OpenPath goes by the distance and the loud music
-// round them (music.h; the player hears that for themselves). PathOf also looks for what is in
-// between, by a trace to `from`, where on `maker` or `thing` (a door) it comes from; neither is
-// in its own way.
+// round them (music.h; the player hears that for themselves). PathOf also counts the walls and
+// floors in between (walls.h), until there are so many that `lost` says it makes no difference.
 neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at);
-neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const neoai::Vec3& at, const neoai::Vec3& from,
-                        SDK::AActor* maker, SDK::AActor* thing = nullptr);
+neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const walls::Line& line,
+                        const std::function<bool(const neoai::SoundPath&)>& lost);
 // ...and how it is heard. No trace when it would not be heard in the open either.
+neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const walls::Line& line);
+// The same for a noise somebody makes: `from` is where on `maker` it comes from.
 neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const neoai::Vec3& at,
-                   const neoai::Vec3& from, SDK::AActor* maker, SDK::AActor* thing = nullptr);
+                   const neoai::Vec3& from, SDK::AActor* maker);
+// A door kicked, rammed or blown in at `at`: that door is not in its own way.
+walls::Line DoorLine(SDK::UWorld* world, const neoai::Vec3& at, SDK::AActor* maker);
 
 // What `walker`'s steps sound like, by how they go.
 neoai::SoundKind StepOf(const Agent& walker);

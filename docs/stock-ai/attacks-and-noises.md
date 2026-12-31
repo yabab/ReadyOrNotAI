@@ -172,7 +172,9 @@ without any of the RPCs.
 1. **Per listener (what the stock AI hears): `ACyberneticController::AddExposedToStimulusTag` `4B3C440`**
    `void(controller, FName* Tag, FVector* Location, bool bFriendly, AReadyOrNotCharacter* Instigator, float Expiry)`.
    Callers: heard-noise handler `4B5C4C0` (vtable `+0x9C0`, run from the controller tick after a reaction
-   delay), door use (`DoorUse`, `49D2B90`), traps (`Trap`), suspect/SWAT extras. Already range-filtered. **C**
+   delay), suspect/SWAT extras. Already range-filtered. **C** Also a door that has been used (`DoorUse`,
+   `49D2B90`) and a trap (`Trap`, `4A436E0`): both are the actor's `OnAIPerceptionSense`, the slot after
+   `OnAIHearingSense` in its vtable, so they are seen and not heard (**C** the slots, **I** the names).
    Records also sit in `ExposedToStimulusTags` (controller `+0x8C0`, `FExposedToNoise`: instigator, tag,
    distance, location, `bAggressive`), readable by polling.
    For a character's noise the handler `4B5C4C0` `void(controller, AActor*, FName* Tag, FAIStimulus*, float Expiry)`
@@ -182,7 +184,8 @@ without any of the RPCs.
    The handler knows distance only, not what is in between. It raises awareness to suspicious and records the
    noise, and the actions that ask for one (`AG_ExposedToNoise`, 1500 cm) follow. **C** In test logs steps reached
    suspects at up to 1284 cm (mean 723, 242 steps), doors at 1246, whatever stood between. So NeoAI does not
-   run it for steps, landings and `MoveDoor` that would not carry (`director::Carries`; `design.md`, Hearing).
+   run it for any noise that would not carry through the walls and floors in between (`director::Carries`;
+   `design.md`, Hearing). Slot 299, which writes the target's place, is called only from here. **C**
    `MoveDoor` is made at the door's floor or at its handle (92 cm below or 24 above the user's middle in the logs).
 2. **World level: `FAINoiseEvent::Compile` `4759D10`** `void(FAINoiseEvent*)`, the one function every noise
    passes (native `ReportNoiseEvent`, Blueprint, both MakeNoise paths). Call the original, then read

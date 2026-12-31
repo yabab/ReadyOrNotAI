@@ -1262,9 +1262,14 @@ int DueRounds(SDK::UWorld* world, Roster& roster, double now, bool change, bool 
 }
 
 bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, double now) {
-    const neoai::SoundPath path = senses::OpenPath(listener, from);
-    const float distance = neoai::SoundDistance(neoai::SoundKind::Bang, path);
-    if (!listener.Feels() || distance >= neoai::kShotCarriesCm) return false;
+    if (!listener.Feels()) return false;
+    const auto kind = neoai::SoundKind::Bang;
+    if (neoai::SoundDistance(kind, senses::OpenPath(listener, from)) >= neoai::kShotCarriesCm) return false;
+    SDK::UWorld* world = game::World();
+    if (!world) return false;
+    const neoai::Heard heard = senses::Hears(world, listener, kind, from, from, shooter.actor);
+    const float distance = heard.distance;
+    if (heard.how == neoai::Hearing::Nothing || distance >= neoai::kShotCarriesCm) return false;
     // Once every couple of seconds however many are shooting, and your own side's fire is
     // half as frightening.
     if (now - listener.gunfireHeardAt > 2.0) {
@@ -1273,9 +1278,8 @@ bool HearShot(Agent& listener, const Agent& shooter, const neoai::Vec3& from, do
                      listener.role == shooter.role ? distance * 2 : distance);
     }
     if (!listener.ai) return false;  // the player hears for themselves
-    senses::Hear(listener, shooter, neoai::Noise::Gunshot, from,
-                 neoai::HowHeard(neoai::SoundKind::Bang, path), now,
-                 IsThreat(listener, shooter));
+    senses::Note(listener, &shooter, kind, heard.path.distance, heard, now);
+    senses::Hear(listener, shooter, neoai::Noise::Gunshot, from, heard, now, IsThreat(listener, shooter));
     return true;
 }
 

@@ -180,12 +180,16 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
         now - agent.screamedAt > kRealScreamSeconds) {  // not on top of a cry the game has just made
         agent.screamAt = agent.screamedAt = now;
         for (Agent* other : roster.All()) {
-            if (other != &agent) {
-                Stress(*other, neoai::StressEvent::ScreamNearby,
-                       neoai::SoundDistance(neoai::SoundKind::Voice, senses::OpenPath(*other, agent.location)));
-            }
+            if (other != &agent) HearScream(world, *other, agent);
         }
     }
+}
+
+neoai::Heard HearScream(SDK::UWorld* world, Agent& listener, const Agent& screamer) {
+    const neoai::Heard heard = senses::Hears(world, listener, neoai::SoundKind::Voice, screamer.location,
+                                             game::Eyes(screamer.actor), screamer.actor);
+    if (heard.how != neoai::Hearing::Nothing) Stress(listener, neoai::StressEvent::ScreamNearby, heard.distance);
+    return heard;
 }
 
 int Surrenders() {

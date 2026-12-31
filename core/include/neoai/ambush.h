@@ -20,9 +20,8 @@ const char* CommotionName(Commotion what);
 
 // How far it carries, cm, with nothing in between...
 float CommotionRange(Commotion what);
-// ...and whether someone `distance` off hears it. With a wall between it carries less far.
-bool HearsCommotion(Commotion what, float distance, bool clear);
-// The same along `path`, with the noise round the listener taken off.
+// ...and whether it is heard along `path`. With every wall and floor in between it carries less
+// far, until it is not heard at all; the noise round the listener is taken off too.
 bool HearsCommotion(Commotion what, const SoundPath& path);
 
 // What one suspect has heard of the trouble. A commotion after a long quiet starts a new

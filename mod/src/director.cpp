@@ -67,11 +67,11 @@ constexpr float kShoutSurpriseRange = 1200.0f;
 constexpr float kGrenadeHearRange = 5000.0f;
 constexpr float kBreachRange = 2000.0f;
 constexpr float kAllyDownRange = 2000.0f;
+constexpr float kHeardFalling = 500.0f;
 constexpr double kOneHitSeconds = 0.5;
 constexpr double kEnduresSeconds = 1.5;  // of one spray that a drugged one can shrug off
 constexpr float kArmsReach = 200.0f;
 constexpr float kAtTheDoor = 300.0f;  // whoever is breaking one in is this near it
-constexpr float kWallMuffle = 2.0f;  // a blast with a wall in the way: as from this many times as far
 // One bang is one fright, and one cry one scream, however many times the game reports it.
 constexpr double kOneBangSeconds = 2.0;
 constexpr double kOneScreamSeconds = 4.0;
@@ -179,6 +179,7 @@ void EnterWorld(const SDK::UWorld* world) {
     music::Reset();
     ambush::Reset();
     senses::Reset();
+    walls::Reset();
     movement::Reset();
     duel::Reset();
     civilian::Reset();
@@ -199,24 +200,33 @@ void EnterWorld(const SDK::UWorld* world) {
     g_shotsAllowed = g_shotsHeld = 0;
 }
 
-// Distance from `point` to the agent, stretched when something is in the way: what is left of a
-// blast. What is heard goes by senses::Hears.
-float Muffled(SDK::UWorld* world, const neoai::Vec3& point, const Agent& agent, SDK::AActor* source) {
-    const float distance = game::Distance(point, agent.location);
-    return game::ClearLine(world, point, game::Eyes(agent.actor), source, agent.actor) ? distance
-                                                                                       : distance * kWallMuffle;
+// Distance from `point` to the agent, stretched by what is in the way: what is left of a blast
+// (neoai::BlastDistance), with nothing past `gone` left of it. What is heard goes by senses::Hears.
+float Muffled(SDK::UWorld* world, const neoai::Vec3& point, const Agent& agent, SDK::AActor* source, float own,
+              float gone) {
+    neoai::SoundPath path;
+    path.distance = game::Distance(point, agent.location);
+    if (game::ClearLine(world, point, game::Eyes(agent.actor), source, agent.actor)) return path.distance;
+    walls::Line line;
+    line.at = line.from = point;
+    line.maker = source;
+    line.own = own;
+    walls::Measure(world, agent, line, path, [gone](const neoai::SoundPath& so) { return neoai::BlastDistance(so) >= gone; });
+    path.clear = false;
+    return neoai::BlastDistance(path);
 }
 
-void Breach(Agent& listener, float distance, double now) {
-    if (now - listener.breachAt < kOneBangSeconds) return;
+// A door kicked, rammed or blown in, as they hear it.
+void Breach(Agent& listener, const neoai::Heard& heard, double now) {
+    if (heard.how == neoai::Hearing::Nothing || now - listener.breachAt < kOneBangSeconds) return;
     const float before = listener.stress;
-    mind::Stress(listener, neoai::StressEvent::DoorBreached, distance);
+    mind::Stress(listener, neoai::StressEvent::DoorBreached, heard.distance);
     if (listener.stress == before) return;  // too far to count: a nearer one still may
     listener.breachAt = now;
     ++g_breaches;
     if (Cfg().sensesLog) {
-        Log("breach: %s at %.0f cm, stress %.2f -> %.2f", game::Name(listener.actor).c_str(), distance, before,
-            listener.stress);
+        Log("breach: %s at %.0f cm, sounding %.0f (%s), stress %.2f -> %.2f", game::Name(listener.actor).c_str(),
+            heard.path.distance, heard.distance, walls::Between(heard.path).c_str(), before, listener.stress);
     }
 }
 
@@ -225,18 +235,17 @@ void Scream(Agent& screamer, double now, const char* what) {
     if (now - screamer.screamedAt < kOneScreamSeconds) return;
     screamer.screamedAt = now;
     ++g_screams;
-    if (SDK::UWorld* world = game::World()) {
-        ambush::Heard(world, g_roster, neoai::Commotion::Scream, screamer.location, &screamer, now);
-    }
+    SDK::UWorld* world = game::World();
+    if (!world) return;
+    ambush::Heard(world, g_roster, neoai::Commotion::Scream, screamer.location, &screamer, now);
     for (Agent* agent : g_roster.All()) {
         if (agent == &screamer) continue;
         const float before = agent->stress;
-        mind::Stress(*agent, neoai::StressEvent::ScreamNearby,
-                     neoai::SoundDistance(neoai::SoundKind::Voice, senses::OpenPath(*agent, screamer.location)));
+        const neoai::Heard heard = mind::HearScream(world, *agent, screamer);
         if (Cfg().sensesLog && agent->stress != before) {
-            Log("scream: %s (%s) heard by %s at %.0f cm, stress %.2f -> %.2f", game::Name(screamer.actor).c_str(),
-                what, game::Name(agent->actor).c_str(), game::Distance(screamer.location, agent->location), before,
-                agent->stress);
+            Log("scream: %s (%s) heard by %s at %.0f cm, sounding %.0f (%s), stress %.2f -> %.2f",
+                game::Name(screamer.actor).c_str(), what, game::Name(agent->actor).c_str(), heard.path.distance,
+                heard.distance, walls::Between(heard.path).c_str(), before, agent->stress);
         }
     }
 }
@@ -253,6 +262,7 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
         const bool fresh = agent->ai && senses::IsFresh(*agent, source, now);
         const neoai::Heard heard =
             senses::Hears(world, *agent, neoai::SoundKind::Voice, source.location, mouth, source.actor);
+        if (heard.how == neoai::Hearing::Nothing) continue;
         if (agent->ai) senses::Hear(*agent, source, neoai::Noise::Shout, source.location, heard, now);
 
         if (!IsThreat(*agent, source)) continue;
@@ -325,16 +335,19 @@ void WentOff(SDK::UWorld* world, SDK::AActor* grenade, SDK::EGrenadeType type, A
     }
     for (Agent* agent : g_roster.All()) {
         if (!agent->Feels() || agent->down || game::Distance(at, agent->location) > kGrenadeHearRange) continue;
-        const float felt = Muffled(world, at, *agent, grenade);
+        const float felt = Muffled(world, at, *agent, grenade, 0, kGrenadeHearRange);
         const float before = agent->stress;
         const bool harmless = gas && parity::GasProof(agent->actor);
         if (!harmless) mind::Stress(*agent, event, felt);
+        const neoai::Heard heard = senses::Hears(world, *agent, neoai::SoundKind::Bang, at, at, grenade);
+        if (Cfg().trace && felt < 2000.0f) {
+            Log("  %s at %.0f cm (felt %.0f, %s): stress %.2f -> %.2f", game::Name(agent->actor).c_str(),
+                game::Distance(at, agent->location), felt, walls::Between(heard.path).c_str(), before, agent->stress);
+        }
+        // Too many walls away. With nothing in the way it is as loud as ever, music or not.
+        if (heard.how == neoai::Hearing::Nothing && felt > game::Distance(at, agent->location)) continue;
         agent->bangAt = now;  // where a blast goes off is where it is heard
         agent->bangPlace = at;
-        if (Cfg().trace && felt < 2000.0f) {
-            Log("  %s at %.0f cm (felt %.0f): stress %.2f -> %.2f", game::Name(agent->actor).c_str(),
-                game::Distance(at, agent->location), felt, before, agent->stress);
-        }
         if (first && !harmless && felt < (nine ? 500.0f : 600.0f)) mind::Morale(*agent, neoai::MoraleEvent::Flashed);
         // It says nothing of where the thrower is, only that they are about (and their own
         // side's grenade not even that).
@@ -395,13 +408,16 @@ void OnDowned(SDK::UWorld* world, Agent& victim) {
         if (agent == &victim || !agent->Feels() || agent->down) continue;
         const float distance = game::Distance(at, agent->location);
         if (distance > kAllyDownRange) continue;
-        // Within a few metres you hear it happen (a wall halves that); further off you have
+        // Within a few metres you hear it happen (each wall halves that); further off you have
         // to be looking, with nothing in the way.
-        neoai::SoundPath path = senses::OpenPath(*agent, at);
-        const bool clear = path.clear =
-            game::ClearLine(world, game::Eyes(agent->actor), at, agent->actor, victim.actor);
-        const bool heard = neoai::SoundDistance(neoai::SoundKind::Voice, path) <= 500.0f;
-        if (!heard && !(clear && senses::Faces(*agent, at))) continue;
+        const auto lost = [](const neoai::SoundPath& path) {
+            return neoai::SoundDistance(neoai::SoundKind::Voice, path) > kHeardFalling;
+        };
+        walls::Line line;
+        line.at = line.from = at;
+        line.maker = victim.actor;
+        const neoai::SoundPath path = senses::PathOf(world, *agent, line, lost);
+        if (lost(path) && !(path.clear && senses::Faces(*agent, at))) continue;
         // The player is one of the officers, whose role is not the player's.
         const bool police = victim.role == neoai::Role::Swat || victim.role == neoai::Role::Player;
         if (agent->role == victim.role || (agent->role == neoai::Role::Player && police)) {
@@ -591,66 +607,102 @@ void AfterHearing(const SDK::UObject* controller, const SDK::UObject* source, co
     if (self && self != other) targeting::AfterHearing(*self, *other, brain, made, game::Time(world));
 }
 
+// Whose doing a noise is: its source is whoever made it, or their weapon.
+const Agent* MakerOf(const SDK::AActor* source) {
+    if (const Agent* maker = g_roster.Find(source)) return maker;
+    if (const Agent* owner = g_roster.Find(source->Owner)) return owner;
+    return g_roster.Find(source->Instigator);
+}
+
+// What kind of sound the game's name for a noise stands for. Shots, blasts, alarms and whatever
+// has no name here are loud.
+neoai::SoundKind KindOf(const std::string& tag, const Agent* maker) {
+    const auto is = [&](const char* spelt) { return neoai::names::Is(tag, spelt); };
+    if (is("Footstep")) return maker ? senses::StepOf(*maker) : neoai::SoundKind::Step;
+    if (is("Falling")) return neoai::SoundKind::Run;  // as somebody landing sounds
+    if (is("MoveDoor") || is("DoorUse")) return neoai::SoundKind::Door;
+    if (is("SWATYellForCompliance") || is("DeathScream")) return neoai::SoundKind::Voice;
+    if (is("KickDoor") || is("RamDoor") || is("RammedDoor")) return neoai::SoundKind::Break;
+    return neoai::SoundKind::Bang;
+}
+
+// The way such a noise takes, made at `at`, which is put at the height it is heard from.
+walls::Line LineOf(SDK::UWorld* world, const std::string& tag, neoai::SoundKind kind, neoai::Vec3& at,
+                   SDK::AActor* source, const Agent* maker) {
+    if (kind == neoai::SoundKind::Break || neoai::names::Is(tag, "ExplodeDoor") ||
+        neoai::names::Starts(tag, "Explosion")) {
+        const walls::Line line = senses::DoorLine(world, at, source);
+        at.z += kDoorHeight;
+        return line;
+    }
+    walls::Line line;
+    line.maker = maker ? maker->actor : nullptr;
+    line.thing = source;  // the maker themselves, their gun or a door
+    line.from = at;
+    if (kind == neoai::SoundKind::Door) {
+        at.z += kDoorHeight;
+        line.from = at;
+        if (game::IsA(source, SDK::ADoor::StaticClass())) {
+            // The game makes some of a door's noises at its floor and some at its handle.
+            const auto* leaf = static_cast<const SDK::ADoor*>(source);
+            const SDK::FVector middle = leaf->GetDoorMidLocation();
+            at.z = game::Location(leaf).z + kDoorHeight;
+            line.from = {static_cast<float>(middle.X), static_cast<float>(middle.Y), at.z};
+        }
+    } else {
+        // By now they may be well away from where it was.
+        line.from.z += kAboveMiddle;
+        line.again = kind == neoai::SoundKind::Bang;
+    }
+    line.at = at;
+    return line;
+}
+
 bool Carries(const SDK::UObject* controller, SDK::AActor* source, const SDK::FName& tag, const SDK::FVector& made) {
     g_judged = {};
     if (!g_change || !Cfg().senses || !controller || !game::IsAlive(source)) return true;
-    // Only what is slight enough for a wall to matter: nobody is deaf to a shot, a shout or a
-    // door broken in. In loud music the shots and shouts far off are lost too.
-    const std::string name = tag.ToString();
-    const bool step = neoai::names::Is(name, "Footstep"), landed = neoai::names::Is(name, "Falling");
-    const bool door = neoai::names::Is(name, "MoveDoor") || neoai::names::Is(name, "DoorUse");
-    const bool voice = neoai::names::Is(name, "SWATYellForCompliance") || neoai::names::Is(name, "DeathScream");
-    const bool shot = neoai::names::Is(name, "Gunshot") || neoai::names::Is(name, "SuppressedGunshot") ||
-                      neoai::names::Is(name, "BulletHitSurface");
-    if (!step && !landed && !door && !voice && !shot) return true;
     SDK::UWorld* world = Live();
     if (!world) return true;
     const perf::Scope timed;
     SDK::ACyberneticController* brain = nullptr;
     const Agent* self = ByBrain(controller, nullptr, &brain);
     if (!self) return true;
-    if ((voice || shot) && self->noise <= 1) return true;
 
-    neoai::Vec3 at = game::ToCore(made);
-    neoai::Vec3 from = at;
-    const Agent* maker = nullptr;
-    neoai::SoundKind kind = neoai::SoundKind::Run;  // as somebody landing sounds
-    if (door) {
-        kind = neoai::SoundKind::Door;
-        at.z += kDoorHeight;
-        from = at;
-        if (game::IsA(source, SDK::ADoor::StaticClass())) {
-            // The game makes some of a door's noises at its floor and some at its handle.
-            auto* leaf = static_cast<SDK::ADoor*>(source);
-            const SDK::FVector middle = leaf->GetDoorMidLocation();
-            at.z = game::Location(leaf).z + kDoorHeight;
-            from = {static_cast<float>(middle.X), static_cast<float>(middle.Y), at.z};
-            maker = g_roster.Find(leaf->LastDoorUser);
-        }
-    } else {
-        // By now they may be well away from where the step was.
-        maker = g_roster.Find(source);
-        if (!maker || maker == self) return true;
-        from.z += kAboveMiddle;
-        if (step) kind = senses::StepOf(*maker);
-        if (voice) kind = neoai::SoundKind::Voice;
-        if (shot) kind = neoai::SoundKind::Bang;
+    const std::string name = tag.ToString();
+    const Agent* maker = MakerOf(source);
+    if (game::IsA(source, SDK::ADoor::StaticClass())) {
+        maker = g_roster.Find(static_cast<const SDK::ADoor*>(source)->LastDoorUser);
+    } else if (maker == self) {
+        return true;
     }
-    const neoai::Heard heard = senses::Hears(world, *self, kind, at, from, source);
+    const neoai::SoundKind kind = KindOf(name, maker);
+    neoai::Vec3 at = game::ToCore(made);
+    const walls::Line line = LineOf(world, name, kind, at, source, maker);
+    const neoai::Heard heard = senses::Hears(world, *self, kind, line);
+    const float off = game::Distance(self->location, at);
     g_judged = {controller, game::Time(world), kind, at, heard};
-    if (voice || shot) {
-        if (heard.how != neoai::Hearing::Nothing) return true;
+    // A yell or a cry too far off for NeoAI's own rule: with nothing in the way the game's hearing
+    // decides, as it always has.
+    if (heard.how == neoai::Hearing::Nothing && kind == neoai::SoundKind::Voice && self->noise <= 1 &&
+        heard.path.clear && game::ClearLine(world, game::Eyes(self->actor), line.from, self->actor, source)) {
+        return true;
+    }
+    if (heard.how == neoai::Hearing::Nothing && maker) {
         // A yell at somebody close by whose head or body shows is never lost: what it does to
         // them is the game's to say, which looks for itself whether they can be reached by it.
-        const float off = game::Distance(self->location, at);
-        if (voice && off <= neoai::GetTuning().hearing.overMusicCm &&
+        if (kind == neoai::SoundKind::Voice && off <= neoai::GetTuning().hearing.overMusicCm &&
             game::VisibleFraction(world, game::Eyes(maker->actor), maker->actor, self->actor) > 0) {
             return true;
         }
-        music::Drowned(*self, *maker, kind, off);
-        return false;
+        neoai::SoundPath quiet = heard.path;
+        quiet.background = 1;
+        const bool loud = kind == neoai::SoundKind::Voice || kind == neoai::SoundKind::Break ||
+                          kind == neoai::SoundKind::Bang;
+        if (loud && self->noise > 1 && neoai::HowHeard(kind, quiet).how != neoai::Hearing::Nothing) {
+            music::Drowned(*self, *maker, kind, off);
+        }
     }
-    senses::Note(*self, maker, kind, game::Distance(self->location, at), heard, game::Time(world));
+    senses::Note(*self, maker, kind, off, heard, game::Time(world));
     return heard.how != neoai::Hearing::Nothing;
 }
 
@@ -691,26 +743,26 @@ void Heard(const SDK::UObject* controller, const SDK::FName& tag, const SDK::FVe
             name.c_str(), source ? game::Name(source->actor).c_str() : "nobody",
             game::Distance(self->location, at), off, source ? at.z - source->location.z : 0.0f);
     }
+    // The noise the hearing handler has just let through has been judged already (Carries).
+    const neoai::SoundKind kind = KindOf(name, source);
+    const bool judged = g_judged.controller == controller && g_judged.at == now && g_judged.kind == kind;
+    const auto listen = [&](SDK::AActor* from) {
+        if (judged) return g_judged.heard;
+        const walls::Line line = LineOf(world, name, kind, at, from, source);
+        return senses::Hears(world, *self, kind, line);
+    };
     if (Cfg().stress && breach) {
-        Breach(*self, neoai::SoundDistance(neoai::SoundKind::Bang, senses::OpenPath(*self, at)), now);
+        const neoai::Vec3 made = at;
+        Breach(*self, listen(source ? source->actor : nullptr), now);
+        at = made;
     }
     if (!source || source == self) return;
     if (Cfg().stress && is("DeathScream")) Scream(*source, now, "death");
     if (Cfg().senses && placed != std::end(kPlaced)) {
-        if (placed->second == neoai::Noise::Door) at.z += kDoorHeight;
         const bool hostile = IsThreat(*self, *source) && placed->second == neoai::Noise::Gunshot;
-        const neoai::SoundKind kind = is("Falling")                                   ? neoai::SoundKind::Run
-                                      : placed->second == neoai::Noise::Footstep      ? senses::StepOf(*source)
-                                      : is("MoveDoor") || is("DoorUse")               ? neoai::SoundKind::Door
-                                      : placed->second == neoai::Noise::Shout ||
-                                              placed->second == neoai::Noise::Voice   ? neoai::SoundKind::Voice
-                                                                                      : neoai::SoundKind::Bang;
-        const bool judged = g_judged.controller == controller && g_judged.at == now && g_judged.kind == kind;
+        const neoai::Heard heard = listen(source->actor);
         if (judged) at = g_judged.where;
-        neoai::Vec3 from = at;
-        if (kind != neoai::SoundKind::Door) from.z += kAboveMiddle;
-        senses::Hear(*self, *source, placed->second, at,
-                     judged ? g_judged.heard : senses::Hears(world, *self, kind, at, from, source->actor), now, hostile);
+        senses::Hear(*self, *source, placed->second, at, heard, now, hostile);
     }
 }
 
@@ -967,6 +1019,8 @@ void Frame() {
         if (!senses.empty()) Log("%s", senses.c_str());
         const std::string hearing = senses::Report();
         if (!hearing.empty()) Log("%s", hearing.c_str());
+        const std::string between = walls::Report();
+        if (!between.empty()) Log("%s", between.c_str());
         const std::string playing = music::Report(g_roster);
         if (!playing.empty()) Log("%s", playing.c_str());
         if (g_noises || g_breaches || g_screams) {
@@ -1332,18 +1386,23 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
             ambush::Heard(world, g_roster, charge ? neoai::Commotion::Explosion : neoai::Commotion::Breach, at, nullptr,
                           now);
             if (g_change && maker) ambush::Banged(world, g_roster, at, maker, now);
+            auto* const broken = static_cast<SDK::AActor*>(const_cast<SDK::UObject*>(object));
+            const walls::Line line = senses::DoorLine(world, at, broken);
             for (Agent* agent : g_roster.All()) {
                 const float distance = game::Distance(at, agent->location);
                 if (distance >= kBreachRange) continue;
                 // Whoever is on the far side of it has been warned; the side doing it not.
                 const bool theirs = charge ? agent->role == neoai::Role::Swat
                                            : maker && (agent == maker || SameSide(*agent, *maker));
-                const bool heard =
-                    neoai::SoundDistance(neoai::SoundKind::Bang, senses::OpenPath(*agent, at)) < kBreachRange;
-                if (heard && agent->ai && !agent->down && !theirs) agent->memory.Alarm(now, true);
+                const neoai::Heard heard = senses::Hears(
+                    world, *agent, charge ? neoai::SoundKind::Bang : neoai::SoundKind::Break, line);
+                if (heard.how != neoai::Hearing::Nothing && heard.distance < kBreachRange && agent->ai &&
+                    !agent->down && !theirs) {
+                    agent->memory.Alarm(now, true);
+                }
                 if (charge && agent->ai && !agent->down && !theirs) {
-                    const float felt = neoai::BlastFelt(Muffled(world, at, *agent, static_cast<SDK::AActor*>(
-                                                                    const_cast<SDK::UObject*>(object))));
+                    const float felt = neoai::BlastFelt(
+                        Muffled(world, at, *agent, broken, line.own, neoai::GetTuning().stun.blastFarCm));
                     // One bang may be reported more than once.
                     if (felt > 0 && felt > agent->BlastWithin(now, static_cast<float>(kOneBangSeconds))) {
                         Log("BLAST %s, %.0f cm from the door: %.2f", game::Name(agent->actor).c_str(), distance, felt);
@@ -1354,7 +1413,7 @@ bool OnEvent(Event event, const SDK::UObject* object, void* params) {
                         agent->blastAt = now;
                     }
                 }
-                if (Cfg().stress) Breach(*agent, distance, now);
+                if (Cfg().stress) Breach(*agent, heard, now);
             }
             break;
         }

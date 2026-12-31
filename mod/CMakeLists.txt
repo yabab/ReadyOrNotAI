@@ -117,6 +117,7 @@ add_library(NeoAI SHARED
     src/traps.cpp
     src/vip.cpp
     src/voice.cpp
+    src/walls.cpp
     src/weapons.cpp
     src/wounds.cpp)
 target_include_directories(NeoAI PRIVATE src)

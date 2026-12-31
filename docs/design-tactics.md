@@ -366,9 +366,11 @@ suspect already standing still watches the nearest doorway on the way from a noi
 hearing carries to them (about 20 m), leans there if a spot is within 4 m, and forgets in a minute.
 
 **What sets it off.** Gunfire (less far if suppressed), explosions, a door kicked or blown,
-officers shouting, screams. Each carries its own distance, and 1.5 times less far with something
-in the way (the way is measured as for any other sound: `design.md`, Hearing). Where it came from is placed only as well as hearing places it. The first such noise
-starts an episode; two quiet minutes end it.
+officers shouting, screams. Each carries its own distance, and 1.5 times less far (`wall_divisor`) for
+every wall and floor in the way, counted as for any other sound (`design.md`, Hearing), until it is not heard at
+all: a shot 60 m in the open, 40 through a wall, 27 through two, 12 through four. Furniture in the way counts once.
+Where it came from is placed only as well as hearing places it. The first such noise starts an episode; two quiet
+minutes end it.
 
 **Who goes.** Once an episode, a suspect who heard it rolls a chance by skill (0.3 for the
 untrained to 0.7 for the elite). Only those who are not already in the fight: more than 8 m from the
@@ -404,7 +406,7 @@ With `OwnTrigger=0` the pull is asked of the game instead, which may still refus
 
 **Running close by** (`[Features] Brace`, numbers under `[brace]`). A suspect who hears the other
 side running (faster than 295 cm/s: your walk is 240, 288 with the gun lowered, a sprint starts at
-320) plainly, within 12 m in the open, 6 m through a wall or 4 m from outside or another storey
+320) plainly, within 12 m in the open, 6 m through a wall, 3 m through two or 4 m from outside or another storey
 (`design.md`, Hearing), may stop where they are and make ready: the gun
 up, turned to the doorway those steps would come in by (or to the sound, in the same room), for 8 s
 after the last step. It is decided once each time the running starts, by difficulty: 15% on CASUAL,

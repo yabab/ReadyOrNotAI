@@ -236,19 +236,24 @@ void Enter(Agent& agent, Phase phase, double now) {
 
 void Listen(SDK::UWorld* world, Agent& agent, neoai::Commotion what, const Vec3& at, const Agent* maker, double now) {
     State& s = agent.ambush;
-    neoai::SoundPath path = senses::OpenPath(agent, at);
-    if (!neoai::HearsCommotion(what, path)) return;
+    if (!neoai::HearsCommotion(what, senses::OpenPath(agent, at))) return;
     // Automatic fire is a dozen noises a second: one look a second is plenty.
     if (now - s.triedAt < kLookAgain && now >= s.triedAt) return;
-    path.clear = false;
-    if (!neoai::HearsCommotion(what, path)) {  // near enough, it is heard with a wall between too
-        if (!perf::HasTraces(1, Cfg().traceBudget)) return;
-        path = senses::PathOf(world, agent, at, Up(at, 60), maker ? maker->actor : nullptr);
-    }
     s.triedAt = now;
-    if (!neoai::HearsCommotion(what, path)) return;
+    walls::Line line;
+    if (!maker) {
+        line = senses::DoorLine(world, at, nullptr);  // a door broken in or blown open
+    } else {
+        line.at = at;
+        line.from = Up(at, 60);
+        line.maker = maker->actor;
+    }
+    const auto lost = [what](const neoai::SoundPath& path) { return !neoai::HearsCommotion(what, path); };
+    const neoai::SoundPath path = senses::PathOf(world, agent, line, lost);
+    if (lost(path)) return;
     const float distance = path.distance;
     s.noise = what;
+    s.through = walls::Between(path);
     // Where it sounded to be: hearing is no better than that.
     const Vec3 where = senses::Placed(agent, maker ? *maker : agent, NoiseOf(what), at, distance, now);
     if (neoai::NoteTrouble(s.trouble, where, now)) ++g_tally.heard;
@@ -271,7 +276,8 @@ void Decide(SDK::UWorld* world, Agent& agent, double now) {
     input.armed = ReadGun(agent, now).weapon != nullptr;
     input.fighting = now - agent.seenAt < fight || now - agent.shotAtAt < fight || now - agent.woundedAt < fight;
     const neoai::AmbushPlan plan = neoai::DecideAmbush(input);
-    Note(agent, "hears %s about %.0f cm off: %s", neoai::CommotionName(s.noise), input.distance, plan.why);
+    Note(agent, "hears %s about %.0f cm off, %s: %s", neoai::CommotionName(s.noise), input.distance,
+         s.through.c_str(), plan.why);
     if (!plan.join) {
         ++g_tally.declined;
         return;
@@ -931,16 +937,17 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
     const neoai::Difficulty level = resolve::Level(world);
     const bool cares = neoai::BracesForRunner(level, agent.id, s.runner.episode);
     if (!cares || !Armed(agent, now)) {
-        Note(agent, "hears running %.0f cm off, sounding %.0f (%s): %s", off, heard.distance,
-             neoai::DifficultyName(level),
+        Note(agent, "hears running %.0f cm off, sounding %.0f, %s (%s): %s", off, heard.distance,
+             walls::Between(heard.path).c_str(), neoai::DifficultyName(level),
              cares ? "nothing to meet it with" : "thinks nothing of it");
         return;
     }
-    // Not even the drugged shoot at steps beyond a floor or out of doors.
+    // Not even the drugged shoot at steps beyond a floor, two walls or out of doors.
     if (heard.placed && ShootAtWayIn(world, agent, where, "hears running", now)) return;
     Brace(world, agent, where, now);
-    Note(agent, "hears running %.0f cm off, sounding %.0f%s (%s): braces for it", off, heard.distance,
-         heard.placed ? "" : ", beyond a floor or an outer wall", neoai::DifficultyName(level));
+    Note(agent, "hears running %.0f cm off, sounding %.0f, %s%s (%s): braces for it", off, heard.distance,
+         walls::Between(heard.path).c_str(), heard.placed ? "" : ", too shut away to shoot at",
+         neoai::DifficultyName(level));
 }
 
 // ---- A late shot ----------------------------------------------------------------

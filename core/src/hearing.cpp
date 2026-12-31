@@ -2,11 +2,17 @@
 #include "neoai/hearing.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "neoai/tuning.h"
 
 namespace neoai {
 namespace {
+
+constexpr float kBlastMuffle = 2.0f;
+
+// What goes through a building rather than stay in its room.
+bool IsLoud(SoundKind kind) { return kind == SoundKind::Break || kind == SoundKind::Bang; }
 
 // How far off in the open it is still heard plainly.
 float PlainTo(SoundKind kind) {
@@ -20,6 +26,33 @@ float PlainTo(SoundKind kind) {
     }
 }
 
+// ...and at all: of what is loud, with something in between.
+float FaintTo(SoundKind kind) {
+    if (kind == SoundKind::Bang) return std::max(kShotCarriesCm, PlainTo(kind));
+    return PlainTo(kind) * std::max(GetTuning().hearing.faint, 1.0f);
+}
+
+// How many times as far off it sounds for what is in between.
+float Muffling(SoundKind kind, const SoundPath& path) {
+    if (path.clear) return 1;
+    const auto& h = GetTuning().hearing;
+    const float walls = WallsBetween(path);
+    if (IsLoud(kind)) return std::pow(std::max(h.wallLoud, 1.0f), walls);
+    const float wall = std::max(h.wall, 1.0f);
+    // A shout carries through a floor or out of a house as it does through any wall. Anything in
+    // the way takes from it, wall or not: what a yell does to a suspect was settled in play so.
+    if (kind == SoundKind::Voice) return std::pow(wall, std::max(walls, 1.0f));
+    float times = std::pow(wall, walls);
+    if (path.floors > 0) times *= std::pow(std::max(h.floor, 1.0f), static_cast<float>(path.floors));
+    if (path.outside && walls > 0) times *= std::max(h.outside, 1.0f);
+    return times;
+}
+
+// Whether so much is in between that it is lost, however near.
+bool Smothered(SoundKind kind, const SoundPath& path) {
+    return !path.clear && WallsBetween(path) > 0 && FaintTo(kind) < kLeastReachCm * Muffling(kind, path);
+}
+
 }  // namespace
 
 const char* SoundName(SoundKind kind) {
@@ -29,43 +62,61 @@ const char* SoundName(SoundKind kind) {
         case SoundKind::Run: return "running";
         case SoundKind::Door: return "a door";
         case SoundKind::Voice: return "a voice";
+        case SoundKind::Break: return "a door broken in";
         default: return "a bang";
     }
 }
 
+float WallsBetween(const SoundPath& path) {
+    if (path.clear) return 0;
+    return static_cast<float>(path.walls + path.floors) +
+           static_cast<float>(path.doors) * std::max(GetTuning().hearing.shutDoor, 0.0f);
+}
+
 float SoundDistance(SoundKind kind, const SoundPath& path) {
     const auto& h = GetTuning().hearing;
-    float distance = std::max(path.distance, 0.0f);
+    const float distance = std::max(path.distance, 0.0f);
     // Noise round them covers what is slight or comes through a wall wherever it is made, what is
     // loud only from further off.
-    const bool loud = kind == SoundKind::Bang || (kind == SoundKind::Voice && path.clear);
+    const bool loud = IsLoud(kind) || (kind == SoundKind::Voice && path.clear);
     const float over = loud ? std::min(distance, h.overMusicCm) : 0.0f;
-    distance = over + (distance - over) * std::max(path.background, 1.0f);
-    // A shot or a blast goes through a building: only the distance takes from it.
-    if (path.clear || kind == SoundKind::Bang) return distance;
-    distance *= h.wall;
-    // A shout carries through a floor or out of a house as it does through any wall.
-    if (kind == SoundKind::Voice) return distance;
-    if (path.otherFloor) distance *= h.floor;
-    if (path.outside) distance *= h.outside;
-    return distance;
+    return (over + (distance - over) * std::max(path.background, 1.0f)) * Muffling(kind, path);
 }
 
 Heard HowHeard(SoundKind kind, const SoundPath& path) {
     Heard heard;
+    heard.path = path;
     heard.distance = SoundDistance(kind, path);
+    if (Smothered(kind, path)) return heard;
     const float plain = PlainTo(kind);
-    // Gunfire at the other end of the building is lost in loud music, and only there.
-    if (kind == SoundKind::Bang && path.background > 1 && heard.distance >= kShotCarriesCm) return heard;
+    const bool through = WallsBetween(path) > 0;
     if (heard.distance <= plain) {
         heard.how = Hearing::Plain;
-    } else if (kind == SoundKind::Bang || heard.distance <= plain * GetTuning().hearing.faint) {
+    } else if (IsLoud(kind) && !through) {
+        // Nothing in between: heard wherever it is, but in loud music lost at the other end of the building.
+        if (path.background <= 1 || heard.distance < kShotCarriesCm) heard.how = Hearing::Faint;
+    } else if (heard.distance <= FaintTo(kind)) {
         heard.how = Hearing::Faint;
     }
-    // Something faint says no more than that there is something, unless it is gunfire.
-    heard.known = heard.how == Hearing::Plain || kind == SoundKind::Bang;
-    heard.placed = heard.how == Hearing::Plain && (path.clear || (!path.otherFloor && !path.outside));
+    // Something faint says no more than that there is something, unless it is gunfire, or a door
+    // broken in with no wall in between.
+    heard.known = heard.how == Hearing::Plain ||
+                  (heard.how == Hearing::Faint && (kind == SoundKind::Bang || (kind == SoundKind::Break && !through)));
+    heard.placed = heard.how == Hearing::Plain &&
+                   (path.clear || (!path.otherFloor && !path.outside && !path.guessed && path.floors == 0 &&
+                                   path.walls + path.doors <= 1));
     return heard;
+}
+
+SoundReach ReachThrough(SoundKind kind, const SoundPath& path) {
+    if (Smothered(kind, path)) return {};
+    const float times = Muffling(kind, path);
+    return {PlainTo(kind) / times, FaintTo(kind) / times};
+}
+
+float BlastDistance(const SoundPath& path) {
+    if (path.clear) return path.distance;
+    return path.distance * std::pow(kBlastMuffle, std::max(WallsBetween(path), 1.0f));
 }
 
 float MusicLoudness(const SoundPath& way) {

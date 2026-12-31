@@ -41,13 +41,12 @@ float CommotionRange(Commotion what) {
     }
 }
 
-bool HearsCommotion(Commotion what, float distance, bool clear) {
-    const float range = CommotionRange(what);
-    return distance <= (clear ? range : range / std::max(GetTuning().ambush.wallDivisor, 1.0f));
-}
-
 bool HearsCommotion(Commotion what, const SoundPath& path) {
-    return HearsCommotion(what, path.distance * std::max(path.background, 1.0f), path.clear);
+    // Anything in the way takes from it once, wall or not.
+    const float walls = path.clear ? 0.0f : std::max(WallsBetween(path), 1.0f);
+    const float range = CommotionRange(what) / std::pow(std::max(GetTuning().ambush.wallDivisor, 1.0f), walls);
+    if (walls > 1 && range < kLeastReachCm) return false;
+    return path.distance * std::max(path.background, 1.0f) <= range;
 }
 
 bool NoteTrouble(Trouble& trouble, const Vec3& where, double now) {

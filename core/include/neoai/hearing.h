@@ -1,8 +1,9 @@
-// How well a sound carries to somebody: by how far off it is, what lies between and how much
-// other noise there is. Every question about it is answered here: whether they hear it at all,
-// how far off it sounds, whether they know who made it, and whether it is worth a bullet. The mod
-// measures the way (senses::PathOf) and finds the music (music.h). Numbers: Tuning::hearing, under
-// [hearing], and Tuning::brace.hearCm for running (docs/design.md, "Hearing").
+// How well a sound carries to somebody: by how far off it is, how many walls and floors it has to
+// come through and how much other noise there is. Every question about it is answered here:
+// whether they hear it at all, how far off it sounds, whether they know who made it, and whether
+// it is worth a bullet. The mod measures the way (senses::PathOf, counting with walls.h) and finds
+// the music (music.h). Numbers: Tuning::hearing, under [hearing], and Tuning::brace.hearCm for
+// running (docs/design.md, "Hearing").
 #pragma once
 
 #include "neoai/core.h"
@@ -10,18 +11,26 @@
 namespace neoai {
 
 // Steps crouched, walking and running (or landing); a door or its handle moved; shouts and
-// screams; shots, blasts and doors broken in.
-enum class SoundKind { Creep, Step, Run, Door, Voice, Bang };
+// screams; doors kicked or rammed in; shots and blasts.
+enum class SoundKind { Creep, Step, Run, Door, Voice, Break, Bang };
 const char* SoundName(SoundKind kind);
 
 // What a sound has to come through.
 struct SoundPath {
     float distance = 0;       // cm, in a straight line
-    bool clear = true;        // nothing solid on that line; the next two matter only without it
+    bool clear = true;        // nothing at all on that line; the rest, but for the last, matters only without it
+    // What is on it (neoai::WallCount). None of any: only furniture, glass or people.
+    int walls = 0;
+    int doors = 0;            // shut ones
+    int floors = 0;           // slabs between two storeys
+    bool guessed = false;     // there was no time to count: an estimate
     bool otherFloor = false;  // it comes from another storey
     bool outside = false;     // one of the two is indoors and the other is not
     float background = 1;     // noise round the listener: everything sounds this many times as far off
 };
+
+// All that is in between, in walls: a shut door may count for less than one, a floor counts as one.
+float WallsBetween(const SoundPath& path);
 
 enum class Hearing { Nothing, Faint, Plain };
 
@@ -29,17 +38,35 @@ struct Heard {
     Hearing how = Hearing::Nothing;
     float distance = 0;       // cm: how far off it would sound like that in the open, in the quiet
     bool known = false;       // they know somebody is there, and about where
-    bool placed = false;      // ...well enough to shoot at: near, and not beyond a floor or an outer wall
+    // ...well enough to shoot at: near, with no more than one wall or shut door in between, and
+    // no floor and no outer wall
+    bool placed = false;
+    SoundPath path;           // what it came through
 };
 
-// How far off it sounds. Of background noise a bang, and a voice with nothing in the way, only
-// suffer beyond Tuning::hearing.overMusicCm: nearer they are louder than any music.
+// How far off it sounds: with every wall, floor and ceiling in between further than with the one
+// before. Of background noise what is loud, and a voice with nothing in the way, only suffer
+// beyond Tuning::hearing.overMusicCm: nearer they are louder than any music.
 float SoundDistance(SoundKind kind, const SoundPath& path);
 Heard HowHeard(SoundKind kind, const SoundPath& path);
 
-// A shot further off than this is no matter to anyone, cm. Over background noise it is not heard
-// either once it sounds this far off.
+// How far off a sound of that kind is heard, cm, coming through what is on `path`: plainly, and at
+// all. 0: through that much it is not heard however near. (In the open, in the quiet, a shot and a
+// door broken in are heard at any distance.)
+struct SoundReach {
+    float plain = 0, faint = 0;
+};
+SoundReach ReachThrough(SoundKind kind, const SoundPath& path);
+
+// What is left of a blast, as for how far off it is felt: anything in the way counts double, and so
+// does every wall beyond the first.
+float BlastDistance(const SoundPath& path);
+
+// A shot further off than this is no matter to anyone, cm. Through walls or over background noise
+// it is not heard either once it sounds this far off.
 constexpr float kShotCarriesCm = 6000.0f;
+// What walls leave so little of that it would carry less than this is not heard at all, cm.
+constexpr float kLeastReachCm = 200.0f;
 
 // Loud music as it is where somebody stands, `way` being what it comes through to them: 1 near
 // the speakers, 0 out of its reach.

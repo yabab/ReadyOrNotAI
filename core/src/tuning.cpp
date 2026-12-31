@@ -614,6 +614,8 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("hearing", "loud_cm", ear.loudCm, 0, 100000);
     one("hearing", "faint", ear.faint, 1, 10);
     one("hearing", "wall", ear.wall, 1, 20);
+    one("hearing", "wall_loud", ear.wallLoud, 1, 20);
+    one("hearing", "shut_door", ear.shutDoor, 0, 5);
     one("hearing", "floor", ear.floor, 1, 20);
     one("hearing", "outside", ear.outside, 1, 20);
     one("hearing", "music", ear.music, 1, 20);

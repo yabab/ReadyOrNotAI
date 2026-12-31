@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <optional>
 #include <vector>
 
 #include <neoai/names.h>
@@ -12,7 +11,7 @@
 #include "game.h"
 #include "log.h"
 #include "perf.h"
-#include "rooms.h"
+#include "walls.h"
 
 namespace mod::music {
 namespace {
@@ -42,7 +41,6 @@ constexpr float kDialOn = 0.75f;      // half way down it is 40 dB quieter alrea
 constexpr float kSpeaker = 150.0f;    // cm: the box the sound comes from is not in its way
 constexpr float kToFloor = 2000.0f;
 constexpr float kStanding = 90.0f;    // cm from the floor to the middle of somebody
-constexpr float kFloorApart = 200.0f;
 
 struct Source {
     SDK::UFMODAudioComponent* sound = nullptr;
@@ -51,7 +49,6 @@ struct Source {
     SDK::FName dial;
     Vec3 at;
     float floor = 0;  // height of the floor under it
-    std::optional<bool> outside;
     bool on = false;
 };
 
@@ -89,7 +86,6 @@ void Add(SDK::UWorld* world, SDK::UFMODAudioComponent* sound, SDK::AActor* owner
     source.floor = game::LineHit(world, source.at, below, owner, nullptr, hit)
                        ? static_cast<float>(hit.ImpactPoint.Z)
                        : source.at.z - kStanding;
-    source.outside = rooms::Outside(world, {source.at.x, source.at.y, source.floor + kStanding});
     source.on = IsOn(source);
     Log("Music: %s at %.0f %.0f %.0f, %.0f cm above the floor, turned off by %s; it is %s", event.c_str(), source.at.x,
         source.at.y, source.at.z, source.at.z - source.floor, tune->what, source.on ? "on" : "off");
@@ -135,7 +131,8 @@ bool Check() {
     return changed;
 }
 
-// What lies between them and the speakers. A trace, unless it is out of reach anyhow.
+// What lies between them and the speakers, wall by wall (walls.h). No trace when it is out of
+// reach anyhow.
 neoai::SoundPath Way(SDK::UWorld* world, const Agent& agent, const Source& source, int& traces) {
     neoai::SoundPath way;
     way.distance = game::Distance(agent.location, source.at);
@@ -145,11 +142,11 @@ neoai::SoundPath Way(SDK::UWorld* world, const Agent& agent, const Source& sourc
     const Vec3 end{eyes.x + (source.at.x - eyes.x) * part, eyes.y + (source.at.y - eyes.y) * part,
                    eyes.z + (source.at.z - eyes.z) * part};
     ++traces;
-    way.clear = game::ClearLine(world, eyes, end, agent.actor, nullptr);
-    if (way.clear) return way;
-    way.otherFloor = agent.location.z < source.floor || agent.location.z > source.at.z + kFloorApart;
-    const auto outside = rooms::Outside(world, agent.location);
-    way.outside = outside && source.outside && *outside != *source.outside;
+    walls::Line line;
+    line.at = {source.at.x, source.at.y, source.floor + kStanding};
+    line.from = end;
+    walls::Measure(world, agent, line, way,
+                   [](const neoai::SoundPath& so) { return neoai::MusicLoudness(so) <= 0; });
     return way;
 }
 

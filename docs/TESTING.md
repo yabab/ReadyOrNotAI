@@ -233,9 +233,11 @@ leaves rooms and doors alone.
   times, dodging and hearing you run as well.
 * **Hearing** (`[hearing]`). Walk, run and open doors outside a house, on the floor above and in the
   next room. Outside or a floor away they should at most turn or come and look, or not notice; running in
-  the next room should still have them ready for you. `hearing:` lines say who heard what, how far off it
-  was, how far off it sounded, and whether that was `plain`, `faint, only wary` or `not heard` (a line for
-  each pair every 10 s, or when it changes), and one every 30 s counts them.
+  the next room should still have them ready for you. Two rooms further, or two floors, they should not notice, and a kicked
+  door or a shot should be lost on those a few rooms away as well. `hearing:` lines say who heard what, how far off it
+  was, what was in between (`2 walls, 1 floor`), how far off it sounded, and whether that was `plain`, `faint, only wary`
+  or `not heard` (a line for each pair and kind of noise every 10 s, or when it changes). Every 30 s one
+  counts them and one, `walls:`, the lines looked along, how many were guessed for want of traces, and the traces.
 * **Yelled at with nobody on them** (`UNSEEN` in the log) they never give up: they hide, get out of
   sight, stay or cover the way in.
 * **Hiding** (`Hiding`). Suspects and civilians come out of a closet or from under a bed when found, or

@@ -22,6 +22,9 @@ constexpr double kSayAgain = 10.0;      // s before the same pair's noises are l
 constexpr float kAroundRange = 2500.0f;  // friends and civilians further off are not looked for
 constexpr double kOutOfView = 0.6;      // s unseen after which they come into view anew
 constexpr double kLookEvery = 0.2;      // about how long there is between two looks
+constexpr float kAtTheDoor = 200.0f;     // cm: a door this near to where one is broken in is the one
+constexpr float kOfTheDoor = 60.0f;      // its frame and its other leaf are within this of its middle
+constexpr float kLockHeight = 100.0f;
 constexpr float kReadyDegrees = 15.0f;  // a raised gun this near where they appear was waiting for them
 
 // What became of the noises the stock AI was about to act on, for the log.
@@ -85,23 +88,51 @@ neoai::SoundPath OpenPath(const Agent& self, const neoai::Vec3& at) {
     return path;
 }
 
-neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const neoai::Vec3& at, const neoai::Vec3& from,
-                        SDK::AActor* maker, SDK::AActor* thing) {
-    neoai::SoundPath path = OpenPath(self, at);
-    path.clear = game::ClearLine(world, game::Eyes(self.actor), from, self.actor, maker, thing);
-    if (path.clear) return path;
-    path.otherFloor = rooms::OtherFloor(self.location, at);
-    const auto here = rooms::Outside(world, self.location), there = rooms::Outside(world, at);
-    path.outside = here && there && *here != *there;
+neoai::SoundPath PathOf(SDK::UWorld* world, const Agent& self, const walls::Line& line,
+                        const std::function<bool(const neoai::SoundPath&)>& lost) {
+    neoai::SoundPath path = OpenPath(self, line.at);
+    walls::Measure(world, self, line, path, lost);
     return path;
 }
 
+neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const walls::Line& line) {
+    const neoai::Heard open = neoai::HowHeard(kind, OpenPath(self, line.at));
+    if (open.how == neoai::Hearing::Nothing) return open;
+    return neoai::HowHeard(kind, PathOf(world, self, line, [kind](const neoai::SoundPath& path) {
+        return neoai::HowHeard(kind, path).how == neoai::Hearing::Nothing;
+    }));
+}
+
 neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind, const neoai::Vec3& at,
-                   const neoai::Vec3& from, SDK::AActor* maker, SDK::AActor* thing) {
-    const neoai::Heard open = neoai::HowHeard(kind, OpenPath(self, at));
-    // A bang carries by distance alone.
-    if (kind == neoai::SoundKind::Bang || open.how == neoai::Hearing::Nothing) return open;
-    return neoai::HowHeard(kind, PathOf(world, self, at, from, maker, thing));
+                   const neoai::Vec3& from, SDK::AActor* maker) {
+    walls::Line line;
+    line.at = at;
+    line.from = from;
+    line.maker = maker;
+    line.again = kind == neoai::SoundKind::Bang;
+    return Hears(world, self, kind, line);
+}
+
+walls::Line DoorLine(SDK::UWorld* world, const neoai::Vec3& at, SDK::AActor* maker) {
+    walls::Line line;
+    line.at = at;
+    line.maker = maker;
+    line.own = kOfTheDoor;
+    float nearest = kAtTheDoor;
+    neoai::Vec3 middle = at;
+    for (const rooms::Way& way : rooms::Get(world).ways) {
+        const float off = std::hypot(way.middle.x - at.x, way.middle.y - at.y);
+        if (off >= nearest || std::fabs(way.middle.z - at.z) > kAtTheDoor || !way.door ||
+            !game::IsAlive(way.door, way.doorIndex)) {
+            continue;
+        }
+        nearest = off;
+        line.thing = way.door;
+        middle = way.middle;
+    }
+    // At the height of the lock, whether it was reported at the door's foot or by who is at it.
+    line.from = {middle.x, middle.y, (line.thing ? game::Location(line.thing).z : at.z) + kLockHeight};
+    return line;
 }
 
 neoai::SoundKind StepOf(const Agent& walker) {
@@ -154,9 +185,10 @@ void Note(const Agent& self, const Agent* source, neoai::SoundKind kind, float d
     ++(heard.how == neoai::Hearing::Plain ? g_tally.plain
        : heard.how == neoai::Hearing::Faint ? g_tally.faint
                                             : g_tally.kept);
-    // One's own side about the place is not worth a line, nor is each step of a walk.
+    // One's own side about the place is not worth a line, nor is each step of a walk or shot of a burst.
     if (!Cfg().log || !source || !IsThreat(self, *source)) return;
-    const std::uint64_t pair = neoai::MixSeed(self.id, source->id);
+    const std::uint64_t pair =
+        neoai::MixSeed(neoai::MixSeed(self.id, source->id), static_cast<std::uint64_t>(kind) + 1);
     const auto said = g_said.find(pair);
     if (said != g_said.end() && said->second.how == heard.how && now >= said->second.at &&
         now - said->second.at < kSayAgain) {
@@ -165,17 +197,21 @@ void Note(const Agent& self, const Agent* source, neoai::SoundKind kind, float d
     g_said[pair] = {heard.how, now};
     char music[32] = "";
     if (self.noise > 1) snprintf(music, sizeof music, ", in music (x%.1f)", self.noise);
-    Log("hearing: %s, %s of %s %.0f cm off, sounding %.0f%s: %s", game::Name(self.actor).c_str(),
-        neoai::SoundName(kind), game::Name(source->actor).c_str(), distance, heard.distance, music,
-        heard.how == neoai::Hearing::Plain   ? (heard.placed ? "plain" : "plain, beyond a floor or an outer wall")
-        : heard.how == neoai::Hearing::Faint ? "faint, only wary"
+    const bool tooFar = neoai::HowHeard(kind, OpenPath(self, source->location)).how == neoai::Hearing::Nothing;
+    Log("hearing: %s, %s of %s %.0f cm off, %s, sounding %.0f%s: %s", game::Name(self.actor).c_str(),
+        neoai::SoundName(kind), game::Name(source->actor).c_str(), distance,
+        heard.how == neoai::Hearing::Nothing && heard.path.clear && tooFar ? "too far even in the open"
+                                                                          : walls::Between(heard.path).c_str(),
+        heard.distance, music,
+        heard.how == neoai::Hearing::Plain   ? (heard.placed ? "plain" : "plain, too shut away to shoot at")
+        : heard.how == neoai::Hearing::Faint ? (heard.known ? "faint" : "faint, only wary")
                                              : "not heard");
 }
 
 std::string Report() {
     if (g_tally.plain + g_tally.faint + g_tally.kept == 0) return {};
     char text[160];
-    snprintf(text, sizeof text, "hearing: steps and doors heard plainly %d, faintly %d, too far off or too well shut away %d",
+    snprintf(text, sizeof text, "hearing: noises heard plainly %d, faintly %d, too far off or too many walls away %d",
              g_tally.plain, g_tally.faint, g_tally.kept);
     return text;
 }

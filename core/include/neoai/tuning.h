@@ -722,10 +722,13 @@ struct Tuning {
         float doorCm = 1000.0f;         // opened or shut, or its handle tried
         float loudCm = 2000.0f;         // shouts, screams, shots: further off it is somebody else's
         float faint = 1.5f;             // ...and faintly this many times as far
-        // With something in between it sounds this many times as far off as it is...
+        // With every wall, floor and ceiling in between it sounds this many times further off
+        // (neoai/walls.h says what is one)...
         float wall = 2.0f;
-        float floor = 1.5f;             // ...times this from another storey
-        float outside = 1.5f;           // ...and this from outdoors to indoors, or out
+        float wallLoud = 1.5f;          // ...a shot, a blast or a door broken in this many
+        float shutDoor = 1.0f;          // a shut door is as much as this many walls
+        float floor = 1.5f;             // steps and doors: this much more for every floor
+        float outside = 1.5f;           // ...and once from outdoors to indoors, or out
         // Loud music round them: beside the speakers everything sounds this many times as far off
         // (1: it covers nothing), less and less from the one distance to the other, cm.
         float music = 2.5f;
