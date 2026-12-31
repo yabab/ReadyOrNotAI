@@ -1,6 +1,9 @@
 # Bugs
 
-1. In some levels, the AI is not supposed to be aware of the SWAT team until the SWAT team makes contact with them first. How can we achieve this in our current AI code? This is only valid for some levels and I'll give you the list for which this is valid.
+1. In some levels, the AI is not supposed to be aware of the SWAT team until the SWAT team makes contact with them first. How can we achieve this in our current AI code? This is only valid for some levels and I'll give you the list for which this is valid. UPDATE: This bug was actually misinterpreted from the seen behavior in the game. A suspect's hearing is seeminly too powerful and they're reacting to sounds they hear at a distance as if the sound is happening in the room next door. A suspect will fire shots at the floor/wall/ceiling within a house when hearing footsteps outside. This behavior needs improvement.
+2. In a level like Overdrive or Neon Tomb, there's very loud music going. The music can be turned off and it being on should have a damping effect on all AI's hearing. Suspects, civilians and officers.
+3. Improve AI throwing behavior during breaches and see if it's possible for the AI to throw grenades farther into the room; possibly near its center.
+4. Fake surrender must not play if the animation used by the suspect to surrender involves him tossing his gun. It looks weird and broken. The fake surrender should include reaching for a side arm while kneeling, if the suspect has a sidearm in that scenario. The current fake surrender should only play if the suspect is slowing placing his gun on the ground. Which is honestly a behavior I haven't seen a lot of recently after some new code we shipped. So double check that: suspect near the threshold of surrending should use that behavior of hesitating and slowly putting his weapon down instead of throwing their weapon to the ground.
 
 # Features
 
