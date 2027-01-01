@@ -706,6 +706,16 @@ struct Tuning {
         float watchingDegrees = 30.0f;  // ...and so is one further off, facing this near to it
     } throwing;
 
+    // Whom a C2 charge on a door hurts besides those the game's blast found (neoai/charge.h), under
+    // [charge].
+    struct Charge {
+        float reachCm = 300.0f;  // from the middle of the door; as far as the game's blast goes
+        float chestCm = 130.0f;  // the lines start this far above the foot of the door
+        float offCm = 20.0f;     // ...and this far off its far face
+        float parts = 2.0f;      // of five of the body that must be in the open
+        float bodyCm = 18.0f;    // somebody else this near to a line is in its way
+    } charge;
+
     // What civilians do (neoai/civilian.h), under [civilians]. Weights in the order
     // complier, freezer, hider, runner, defiant.
     struct Civilians {

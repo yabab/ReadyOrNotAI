@@ -583,6 +583,13 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("throwing", "holding_cm", th.holdingCm, 0, 5000);
     one("throwing", "watching_degrees", th.watchingDegrees, 0, 180);
 
+    auto& ch = t.charge;
+    one("charge", "reach_cm", ch.reachCm, 0, 1000);
+    one("charge", "chest_cm", ch.chestCm, 20, 200);
+    one("charge", "off_cm", ch.offCm, 5, 100);
+    one("charge", "parts", ch.parts, 1, 5);
+    one("charge", "body_cm", ch.bodyCm, 0, 60);
+
     auto& hu = t.hunt;
     one("hunt", "threshold_least", hu.thresholdLeast, 0, 1);
     one("hunt", "threshold_most", hu.thresholdMost, 0, 1);
