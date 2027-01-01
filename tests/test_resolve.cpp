@@ -441,3 +441,163 @@ TEST(resolve, the_numbers_are_settings) {
     SetCharacter(in, DrawTraits(Faction::Meth, Skill::Trained, 1));
     CHECK_OP(in.fakes, ==, 40.0f);
 }
+
+// ---- How the gun is given up ------------------------------------------------------------------
+
+namespace {
+
+// Of those who give up in this situation, the share who lay the gun down.
+double Laid(const DrawInput& in, float shock, int suspects = 20000) {
+    int gave = 0, laid = 0;
+    for (int i = 0; i < suspects; ++i) {
+        const Stand stand = Confront(in, MixSeed(static_cast<std::uint64_t>(i), 1));
+        if (stand.what != Defiance::Yield) continue;
+        ++gave;
+        PlanInput plan;
+        plan.margin = stand.margin;
+        plan.shock = shock;
+        laid += PlanSurrender(plan, MixSeed(static_cast<std::uint64_t>(i), 2)).how == Handover::Place;
+    }
+    return gave ? static_cast<double>(laid) / gave : -1;
+}
+
+}  // namespace
+
+TEST(resolve, the_margin_says_how_far_past_giving_up_they_are) {
+    // Whether they give up is the draw it always was: under the chance, they do.
+    const DrawInput in = Told();
+    const float chance = GiveUpChance(in);
+    int gave = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const Stand stand = Confront(in, MixSeed(static_cast<std::uint64_t>(i), 1));
+        gave += stand.what == Defiance::Yield;
+        CHECK_OP(stand.margin, >=, 0.0f);
+    }
+    CHECK_NEAR(gave / 20000.0, chance, 0.012);
+}
+
+TEST(resolve, near_the_threshold_the_gun_is_laid_down) {
+    CHECK_NEAR(PlaceChance(0, 0), 0.95, 1e-4);
+    CHECK_NEAR(PlaceChance(2.5f, 0), 0.25, 1e-4);
+    CHECK_NEAR(PlaceChance(50, 0), 0.25, 1e-4);
+    float last = 1;
+    for (float margin = 0; margin < 4; margin += 0.25f) {
+        CHECK_OP(PlaceChance(margin, 0), <=, last);
+        CHECK_OP(PlaceChance(margin, 1), <, PlaceChance(margin, 0));
+        last = PlaceChance(margin, 0);
+    }
+    // Hard to talk into it: nearly all of those who do had to be pushed over the edge.
+    DrawInput firm = Told();
+    firm.standsFirm = GetTuning().resolve.firmHigh[2];
+    DrawInput broken = firm;
+    broken.stunned = 1;
+    broken.lessLethal = true;
+    broken.stress = 1;
+    broken.morale = 0;
+    broken.officers = 4;
+    CHECK_OP(GiveUpChance(broken), >, GiveUpChance(firm));
+    CHECK_OP(Laid(firm, 0), >, 0.55);
+    CHECK_OP(Laid(broken, 1), <, 0.3);
+    CHECK_OP(Laid(broken, 1), >, 0.02);  // never for certain
+}
+
+TEST(resolve, nothing_to_lay_down_is_never_laid_down) {
+    PlanInput bare;
+    bare.canPlace = false;
+    for (std::uint64_t i = 0; i < 500; ++i) {
+        CHECK(PlanSurrender(bare, i).how == Handover::Toss);
+        CHECK(PlanSurrender(bare, i).ruse == Ruse::None);
+        CHECK(PlanFake(bare, i).ruse == Ruse::None);  // nor can they fake it
+    }
+}
+
+TEST(resolve, a_gun_that_is_tossed_never_comes_back_up) {
+    int breaks = 0, sidearms = 0, tossed = 0;
+    for (std::uint64_t i = 0; i < 20000; ++i) {
+        PlanInput in;
+        in.margin = static_cast<float>(i % 40) / 10.0f;
+        in.shock = i % 3 ? 0.0f : 1.0f;
+        in.canPlace = i % 7 != 0;
+        in.sidearm = i % 2 != 0;
+        in.latest = 1.9f;
+        const Plan plan = PlanFake(in, MixSeed(i, 5));
+        if (plan.ruse == Ruse::BreakOff) {
+            CHECK(plan.how == Handover::Place);
+            CHECK(in.canPlace);
+            CHECK_OP(plan.breakSeconds * plan.speed, <=, in.latest + 0.001f);
+            CHECK_OP(plan.breakSeconds, >, 0.5f);
+            ++breaks;
+        }
+        if (plan.ruse == Ruse::Sidearm) {
+            CHECK(in.sidearm);
+            tossed += plan.how == Handover::Toss;
+            ++sidearms;
+        }
+        if (in.canPlace || in.sidearm) CHECK(plan.ruse != Ruse::None);
+    }
+    CHECK_OP(breaks, >, 1000);
+    CHECK_OP(sidearms, >, 1000);
+    CHECK_OP(tossed, >, 500);  // both ways of it
+}
+
+TEST(resolve, a_fake_looks_like_the_real_thing_to_begin_with) {
+    // With a sidearm, the same share lays the gun down and at the same speed.
+    PlanInput in;
+    in.margin = 1;
+    in.sidearm = true;
+    int real = 0, fake = 0;
+    for (std::uint64_t i = 0; i < 20000; ++i) {
+        const Plan meant = PlanSurrender(in, MixSeed(i, 6)), not_meant = PlanFake(in, MixSeed(i, 6));
+        real += meant.how == Handover::Place;
+        fake += not_meant.how == Handover::Place;
+        CHECK_NEAR(meant.speed, not_meant.speed, 1e-6);
+    }
+    CHECK_OP(real, ==, fake);
+}
+
+TEST(resolve, they_reach_when_nobody_covers_them) {
+    Kneeling at;
+    at.skill = Skill::Professional;
+    at.nearestCm = 600;
+    const float alone = ReachPerSecond(at);
+    at.guns = 1;
+    const float watched = ReachPerSecond(at);
+    at.guns = 3;
+    CHECK_OP(alone, >, watched);
+    CHECK_OP(watched, >, ReachPerSecond(at));
+    CHECK_OP(ReachPerSecond(at), >, 0.0f);  // never safe to count on
+    at.nearestCm = 100;
+    CHECK_NEAR(ReachPerSecond(at), 0, 1e-6);
+    CHECK(!Reaches(at, 1000, 3));
+
+    // The trained wait for the moment; the untrained cannot.
+    Kneeling green, elite;
+    green.skill = Skill::Untrained;
+    elite.skill = Skill::Elite;
+    CHECK_OP(ReachPerSecond(elite), >, ReachPerSecond(green));
+    green.guns = elite.guns = 1;
+    CHECK_OP(ReachPerSecond(elite), <, ReachPerSecond(green));
+
+    // It comes to the same however often they are asked.
+    at = {};
+    at.guns = 1;
+    at.nearestCm = 600;
+    int once = 0, often = 0;
+    for (std::uint64_t i = 0; i < 8000; ++i) {
+        once += Reaches(at, 2, MixSeed(i, 7));
+        bool did = false;
+        for (std::uint64_t k = 0; k < 10; ++k) did = did || Reaches(at, 0.2f, MixSeed(i * 10 + k, 8));
+        often += did;
+    }
+    CHECK_NEAR(once / 8000.0, often / 8000.0, 0.03);
+}
+
+TEST(resolve, a_yell_or_a_stun_talks_some_of_them_out_of_it) {
+    int yelled = 0, stunned = 0;
+    for (std::uint64_t i = 0; i < 20000; ++i) {
+        yelled += ThinksBetter(false, MixSeed(i, 9));
+        stunned += ThinksBetter(true, MixSeed(i, 9));
+    }
+    CHECK_NEAR(yelled / 20000.0, GetTuning().resolve.reachYelled, 0.012);
+    CHECK_NEAR(stunned / 20000.0, 1 - GetTuning().resolve.stunnedFight, 0.012);
+}

@@ -216,9 +216,8 @@ Backing away is not open to somebody caught from behind.
 **Fake surrender** is new: a share of the refusals, the rest shrinking to make room. Half as often on
 STANDARD and a quarter on CASUAL, and once at most for each suspect.
 
-* With a gun in hand they start the game's give-up animation and keep the gun (it would let go of it
-  0.1 to 0.5 s in). After 0.8 to 1.6 s *(proposed)* they break it off, turn on whoever decided the
-  odds, aim and fire. Until then officers take them to have given up and hold their fire.
+* With a gun in hand they lay it down and come back up with it, or really give it up and go for a sidearm:
+  section 12.
 * With no gun in hand, or an empty one, and a sidearm or blade put away, it is the game's own.
 * With neither, they cannot.
 
@@ -318,6 +317,8 @@ own.
 From the game's code alone; none of it has been seen in play.
 
 * Restraining somebody does not go through `Surrender`, so arrests are as they were.
+* Refusing the game's own ways to give up by their name (`Compl..`, 1.2.2) also took away the only thing that laid a
+  gun down slowly. From then to 1.3.0 every gun was tossed. Section 12 brings it back.
 * The game's fake surrender turns into a real one the second time, so it is only used once.
 * `UTakeCoverAtLandmarkActivity` takes the spot it is given and does the walk, the way in and the way
   out by itself. It refuses a team the spot was not made for: NeoAI shows it another list while it
@@ -329,8 +330,7 @@ From the game's code alone; none of it has been seen in play.
 
 * Whether the wait after a yell feels right for civilians, and whether they turn to you in time.
 * Whether the way out of a closet and from under a bed looks right for a suspect with a rifle.
-* Whether the fake with a gun in hand reads as a surrender for that second, and whether the gun sits
-  right in the hands.
+* How giving the gun up and the two fakes look: section 12 has the list.
 * Whether somebody under a bed counts as seen when you would say so.
 * The odds themselves. The log has a `DRAW` line for each, with who was on them, from where, the
   chance and what came of it; `UNSEEN` for a yell with nobody on them; `HIDES` and `COMES OUT`.
@@ -533,3 +533,76 @@ after .. s`, and for one found out a `DRAW .., found out, playing dead` line wit
 
 To judge in play: whether the odds should lean further to giving up for somebody caught on the floor, and
 whether the fake right after it is one trick too many.
+
+## 12. How the gun is given up, and faking it (2026-12-31)
+
+> Fake surrender must not play if the animation used by the suspect to surrender involves him tossing his gun. It
+> looks weird and broken. The fake surrender should include reaching for a side arm while kneeling, if the suspect
+> has a sidearm in that scenario. The current fake surrender should only play if the suspect is slowing placing his
+> gun on the ground. Which is honestly a behavior I haven't seen a lot of recently after some new code we shipped.
+> So double check that: suspect near the threshold of surrending should use that behavior of hesitating and slowly
+> putting his weapon down instead of throwing their weapon to the ground.
+
+**Whether** they give up is the draw of sections 1 to 4, unchanged. This is what it looks like (`handover.cpp`).
+
+**Toss or lay down.** Every animation the game's `Surrender` can play lets go of the gun within half a second. The
+ones that lay it on the ground are two others, 9.0 s with a long gun and 5.2 s with a pistol
+([hooks.md](stock-ai/hooks.md), 5a). Which it is goes by how far past the point of giving up the draw was (`margin`,
+in log odds: 0 when it only just came out that way):
+
+| `[resolve]` | | |
+|---|---|---|
+| `place_near` | 95% | lay it down, only just talked into it |
+| `place_far` at `place_margin` | 25% at 2.5 | ...and that far past it or further; in between, in between |
+| `place_stunned` | x 0.3 | with a stun or a blown door still in them |
+
+| Chance to give up | 10% | 30% | 50% | 70% | 90% |
+|---|---|---|---|---|---|
+| Of those who do, lay it down | 68% | 65% | 61% | 54% | 41% |
+| ...stunned | 20% | 19% | 18% | 16% | 12% |
+
+Over the draws in the logs of 1.2.2 to 1.3.0 that comes to 52% of the unstunned and 13% of the stunned. It was 0%.
+
+The game's surrender runs underneath either way, from the first moment: the same words, they can be cuffed from the
+start, and shooting them counts against you after 1.5 s. Stunned or cuffed half way, the gun falls. After laying it
+down they kneel.
+
+**Faking it** is drawn as often as it was. What it consists of:
+
+* **With the gun** (`BreakOff`): only while laying it down, never with one that is tossed, and never once it has
+  left the hand. After `fake_seconds` (1.2 to 3.1 s) they come back up, in the game's own animation of that from where
+  they are far enough down for it.
+* **With a sidearm** (`Sidearm`): the gun in hand is really gone, tossed or laid down by the same odds as for somebody
+  who means it. On their knees they wait `reach_wait` (1.5 to 5 s), and then for a moment: a chance each second by skill
+  and by whether somebody they can see has a gun on them (`reach_watched`, shared out over the guns;
+  `reach_unwatched`). Only one they carry, with rounds in it. Who could do either does this half the time
+  (`fake_sidearm`).
+
+| While they pretend | |
+|---|---|
+| an officer within 1.5 m (`reach_near_cm`) | they do not; with the gun in hand, they lay it down after all |
+| an officer on the way to cuff them, or at it | cannot: the game's own rule |
+| cuffed | over, and they have given up |
+| yelled at again on their knees | 35% leave it at that (`reach_yelled`) |
+| stunned | the gun in hand: over, and the stun asks them again like anybody. On their knees: 65% leave it at that (`stunned_fight`) |
+| hurt | the gun in hand: over, back in the fight. On their knees: they leave it at that |
+| no moment for it in 15 s (`reach_patience`) | they leave it at that |
+
+Leaving it at that is a real surrender from then on.
+
+**Fair.** From the first movement anybody can see (10 cm of the hand) to the first possible shot: **0.88 s** for the
+sidearm, **0.40 s** for the gun in hand. An average police officer reacts in 0.25 s.
+
+**Rules of engagement.** Officers take them for surrendered until that first movement, and for somebody going for a
+weapon from then on: no second warning. The score lets you shoot from the same moment (0.15 to 0.25 s before, to be exact).
+Friends who see a fake lose no heart over it until it is real.
+
+Nothing tells a fake from the real thing before it shows, but the log: `HANDOVER` for each surrender, real or not, and
+`FAKE` for what came of a fake.
+
+**Not seen in the game.** To judge:
+
+* whether the gun sits right in the hands while it is laid down, and the kneeling after it;
+* whether the change into coming back up shows a jump;
+* how cuffing somebody half way looks;
+* whether 10 to 13 s until they kneel, with a long gun, is too long (`place_speed`).

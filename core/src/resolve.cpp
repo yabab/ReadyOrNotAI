@@ -23,6 +23,8 @@ float LogOdds(float chance) {
     return std::log(p / (1.0f - p));
 }
 
+float Between(const std::array<float, 2>& range, float share) { return range[0] + (range[1] - range[0]) * share; }
+
 }  // namespace
 
 const char* DifficultyName(Difficulty difficulty) {
@@ -44,6 +46,19 @@ const char* DefianceName(Defiance defiance) {
         case Defiance::Grab: return "grab";
     }
     return "yield";
+}
+
+const char* HandoverName(Handover handover) {
+    return handover == Handover::Place ? "lays it down" : "tosses it";
+}
+
+const char* RuseName(Ruse ruse) {
+    switch (ruse) {
+        case Ruse::None: return "meant";
+        case Ruse::BreakOff: return "fake, will break it off";
+        case Ruse::Sidearm: return "fake, will go for a sidearm";
+    }
+    return "meant";
 }
 
 const char* FromName(From from) {
@@ -140,8 +155,12 @@ float BlastFelt(float cm) {
 }
 
 Stand Confront(const DrawInput& input, std::uint64_t seed) {
-    if (detail::Uniform(seed, 11) < GiveUpChance(input)) return {};
-    return Respond(input, seed);
+    const float chance = GiveUpChance(input);
+    const float draw = detail::Uniform(seed, 11);
+    if (draw < chance) return {Defiance::Yield, 0, LogOdds(chance) - LogOdds(draw)};
+    Stand stand = Respond(input, seed);
+    stand.margin = LogOdds(chance) - LogOdds(chance * detail::Uniform(seed, 18));
+    return stand;
 }
 
 Stand Respond(const DrawInput& input, std::uint64_t seed) {
@@ -187,6 +206,56 @@ float PlayDeadChance(const DrawInput& input, float cmOff) {
 
 bool PlaysDead(const DrawInput& input, float cmOff, std::uint64_t seed) {
     return detail::Uniform(seed, 16) < PlayDeadChance(input, cmOff);
+}
+
+float PlaceChance(float margin, float shock) {
+    const auto& r = GetTuning().resolve;
+    const float past = r.placeMargin > 0 ? Clamp01(margin / r.placeMargin) : 1.0f;
+    const float chance = r.placeNear + (r.placeFar - r.placeNear) * past;
+    return Clamp01(chance * (1.0f - (1.0f - Clamp01(r.placeStunned)) * Clamp01(shock)));
+}
+
+Plan PlanSurrender(const PlanInput& input, std::uint64_t seed) {
+    const auto& r = GetTuning().resolve;
+    Plan plan;
+    if (input.canPlace && detail::Uniform(seed, 19) < PlaceChance(input.margin, input.shock)) plan.how = Handover::Place;
+    plan.speed = Between(r.placeSpeed, detail::Uniform(seed, 20));
+    return plan;
+}
+
+Plan PlanFake(const PlanInput& input, std::uint64_t seed) {
+    const auto& r = GetTuning().resolve;
+    Plan plan = PlanSurrender(input, seed);
+    // A gun that has left the hand cannot come back up in it.
+    if (plan.how == Handover::Toss && !input.sidearm && input.canPlace) plan.how = Handover::Place;
+    if (plan.how == Handover::Toss) {
+        plan.ruse = input.sidearm ? Ruse::Sidearm : Ruse::None;
+    } else {
+        plan.ruse = input.sidearm && detail::Uniform(seed, 21) < r.fakeSidearm ? Ruse::Sidearm : Ruse::BreakOff;
+    }
+    const float latest = input.latest / std::max(plan.speed, 0.1f);
+    plan.breakSeconds = Between({std::min(r.fakeSeconds[0], latest), std::min(r.fakeSeconds[1], latest)},
+                                detail::Uniform(seed, 22));
+    plan.waitSeconds = Between(r.reachWait, detail::Uniform(seed, 23));
+    return plan;
+}
+
+float ReachPerSecond(const Kneeling& at) {
+    const auto& r = GetTuning().resolve;
+    if (at.nearestCm < r.reachNearCm) return 0;
+    const std::size_t skill = detail::Index(at.skill);
+    if (at.guns <= 0) return std::max(r.reachUnwatched[skill], 0.0f);
+    return std::max(r.reachWatched[skill], 0.0f) / static_cast<float>(at.guns);
+}
+
+bool Reaches(const Kneeling& at, float seconds, std::uint64_t seed) {
+    // So that it comes to the same however often they are asked.
+    return detail::Uniform(seed, 24) < 1.0f - std::exp(-ReachPerSecond(at) * std::max(seconds, 0.0f));
+}
+
+bool ThinksBetter(bool stunned, std::uint64_t seed) {
+    const auto& r = GetTuning().resolve;
+    return detail::Uniform(seed, 25) < (stunned ? 1.0f - Clamp01(r.stunnedFight) : r.reachYelled);
 }
 
 bool LiesInWait(std::uint64_t seed) { return detail::Uniform(seed, 15) < GetTuning().resolve.lurk; }

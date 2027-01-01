@@ -2094,16 +2094,22 @@ bool Situation(SDK::UWorld* world, Roster& roster, const Command& c, bool& finis
             else Reply(c, "ok", "%s", resolve::Status(world, roster, *who, game::Time(world)).c_str());
         } else if (c.verb == "stand") {
             // as=yield, stall, retreat, fight, fake or grab: that, whatever the odds, to the nearest officer.
-            // lurk=1: and, having backed away, lie in wait.
+            // lurk=1: and, having backed away, lie in wait. For yield and fake: how=toss or lay, ruse=gun or
+            // sidearm.
             const std::string as = c.Text("as", "stall");
             neoai::Defiance what = neoai::Defiance::Stall;
             for (const auto one : {neoai::Defiance::Yield, neoai::Defiance::Retreat, neoai::Defiance::Fight, neoai::Defiance::Fake,
                                    neoai::Defiance::Grab}) {
                 if (as == neoai::DefianceName(one)) what = one;
             }
+            handover::Draw how;
+            if (c.Text("how") == "toss") how.how = neoai::Handover::Toss;
+            if (c.Text("how") == "lay") how.how = neoai::Handover::Place;
+            if (c.Text("ruse") == "gun") how.ruse = neoai::Ruse::BreakOff;
+            if (c.Text("ruse") == "sidearm") how.ruse = neoai::Ruse::Sidearm;
             std::string why;
             if (!who || !who->ai) Reply(c, "fail", "no such AI");
-            else if (!resolve::Force(world, roster, *who, what, game::Time(world), why)) Reply(c, "fail", "%s", why.c_str());
+            else if (!resolve::Force(world, roster, *who, what, game::Time(world), why, how)) Reply(c, "fail", "%s", why.c_str());
             else {
                 if (!c.Text("lurk").empty()) who->stand.lurks = c.Number("lurk", 0) > 0;
                 Reply(c, "ok", "as=%s", neoai::DefianceName(what));

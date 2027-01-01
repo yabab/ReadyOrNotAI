@@ -12,6 +12,7 @@
 #include <neoai/resolve.h>
 
 #include "activities.h"
+#include "handover.h"
 #include "sdk.h"
 
 namespace mod {
@@ -75,11 +76,8 @@ struct State {
     double gaveUpAt = -100, askedAt = -100;
     bool complied = false;
 
-    // Making as if to, with the gun still in hand.
-    bool shamming = false;
-    bool faked = false;        // once is all anybody would fall for
-    double shamUntil = -100;
-    neoai::ActorId shamOn = 0;
+    bool faked = false;        // made as if to: once is all anybody would fall for
+    float hold = 0;            // s nothing talks them down for, once that is over
 
     // Shot by one of the police, not looked into yet; and playing dead, drawn at the first hit that
     // allows it, not at every round of a burst, and done once.
@@ -140,7 +138,8 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change);
 void InstallHooks();
 
 // Test staging: this is what they do about the nearest officer, whatever the odds.
-bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, neoai::Defiance what, double now, std::string& why);
+bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, neoai::Defiance what, double now, std::string& why,
+           const handover::Draw& how = {});
 // Who has them and what the odds are.
 std::string Status(SDK::UWorld* world, const Roster& roster, const Agent& agent, double now);
 std::string Report();  // for the log; empty when nothing was done

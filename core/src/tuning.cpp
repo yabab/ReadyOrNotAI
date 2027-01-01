@@ -355,6 +355,18 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("resolve", "gun_seconds", rs.gunSeconds, 0, 600);
     one("resolve", "over_seconds", rs.overSeconds, 0, 600);
     many("resolve", "fake_seconds", rs.fakeSeconds, 0, 10);
+    one("resolve", "place_near", rs.placeNear, 0, 1);
+    one("resolve", "place_far", rs.placeFar, 0, 1);
+    one("resolve", "place_margin", rs.placeMargin, 0, 100);
+    one("resolve", "place_stunned", rs.placeStunned, 0, 1);
+    many("resolve", "place_speed", rs.placeSpeed, 0.5f, 2);
+    one("resolve", "fake_sidearm", rs.fakeSidearm, 0, 1);
+    many("resolve", "reach_wait", rs.reachWait, 0, 600);
+    many("resolve", "reach_watched", rs.reachWatched, 0, 100);
+    many("resolve", "reach_unwatched", rs.reachUnwatched, 0, 100);
+    one("resolve", "reach_near_cm", rs.reachNearCm, 0, 100000);
+    one("resolve", "reach_patience", rs.reachPatience, 0, 600);
+    one("resolve", "reach_yelled", rs.reachYelled, 0, 1);
     one("resolve", "rally", rs.rally, 0, 1);
 
     auto& stun = t.stun;

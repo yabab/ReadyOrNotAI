@@ -74,6 +74,19 @@ TEST(roe, aiming_and_reaching_wait_for_the_chance_to_give_up) {
     }
 }
 
+TEST(roe, one_who_faked_it_is_a_threat_from_the_moment_it_shows) {
+    Subject s = Standing();
+    s.warned = s.givenUp = true;  // on their knees, or laying a gun down: as for anybody who means it
+    CHECK(!LethalForce(s).shoot);
+    s.fighting = s.reaching = true;  // the hand is on its way, and nobody can see it yet
+    CHECK(!LethalForce(s).shoot);
+    CHECK(!LessLethalForce(s, false).shoot);
+    s.givenUp = false;
+    CHECK(LethalForce(s).shoot);
+    s.fighting = false;
+    CHECK(LethalForce(s).shoot);
+}
+
 TEST(roe, nobody_is_shot_while_stunned) {
     Subject s = Standing();
     s.gunOnSomeone = s.advancing = s.reaching = s.holdsHostage = s.warned = true;

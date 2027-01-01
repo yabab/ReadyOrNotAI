@@ -79,12 +79,62 @@ float GiveUpChance(const DrawInput& input);
 struct Stand {
     Defiance what = Defiance::Yield;
     float seconds = 0;           // for this long nothing talks them down
+    // How far past the point of giving up they were, in log odds: 0 only just, 2 and more broken. Of one
+    // who refuses: what it would pass for, had they meant it.
+    float margin = 0;
 };
 // What they do this time: whether they give in, and if not, what they do about it. The same
 // seed and situation always give the same answer.
 Stand Confront(const DrawInput& input, std::uint64_t seed);
 // The second half of that, for one who has refused: never Yield.
 Stand Respond(const DrawInput& input, std::uint64_t seed);
+
+// ---- How a gun is given up --------------------------------------------------------------------
+
+// Toss: let go of within half a second, standing, and down on their knees. Place: they hesitate, bend down
+// and lay it on the ground, and only then kneel.
+enum class Handover { Toss, Place };
+const char* HandoverName(Handover handover);
+// What a fake surrender consists of. BreakOff: come back up with the gun before it is out of their hands,
+// so never with one that has been tossed. Sidearm: that gun is really gone, and on their knees they reach
+// for another.
+enum class Ruse { None, BreakOff, Sidearm };
+const char* RuseName(Ruse ruse);
+
+struct PlanInput {
+    float margin = 0;            // Stand's
+    float shock = 0;             // 0..1: how much of a stun or a blown door is still in them
+    bool canPlace = true;        // a gun in hand that there is a way to lay down
+    bool sidearm = false;        // another gun with rounds on them, for one hand
+    float latest = 1e9f;         // BreakOff: no later into laying it down than this, at the usual speed
+};
+struct Plan {
+    Handover how = Handover::Toss;
+    Ruse ruse = Ruse::None;
+    float speed = 1;             // of the laying down
+    float breakSeconds = 0;      // BreakOff: into it they stop pretending
+    float waitSeconds = 0;       // Sidearm: on their knees before they think of it
+};
+// The chance that the gun is laid down rather than tossed: high for one only just talked into it, low for
+// one who is broken, or stunned.
+float PlaceChance(float margin, float shock);
+// One who means it. The same seed and situation always give the same answer, here and below.
+Plan PlanSurrender(const PlanInput& input, std::uint64_t seed);
+// One who does not. To look at, it is the same draw as for one who does. Ruse::None: they have nothing to
+// do it with.
+Plan PlanFake(const PlanInput& input, std::uint64_t seed);
+
+// Someone on their knees with a sidearm on them, at one moment.
+struct Kneeling {
+    Skill skill = Skill::Amateur;
+    int guns = 0;                // that they can see are on them
+    float nearestCm = 1e9f;      // the nearest officer they can see, or hear next to them
+};
+// The chance, for each second, that they go for it. None with an officer within reach of them.
+float ReachPerSecond(const Kneeling& at);
+bool Reaches(const Kneeling& at, float seconds, std::uint64_t seed);
+// Yelled at again or stunned while they wait for the moment: whether they leave it at having given up.
+bool ThinksBetter(bool stunned, std::uint64_t seed);
 
 // Whether one who has backed away and got out of sight lies in wait there for whoever follows.
 bool LiesInWait(std::uint64_t seed);

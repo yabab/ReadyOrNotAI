@@ -18,6 +18,7 @@
 #include "ambush.h"
 #include "civilian.h"
 #include "duel.h"
+#include "handover.h"
 #include "hiding.h"
 #include "identity.h"
 #include "lean.h"
@@ -237,6 +238,7 @@ struct Agent {
     movement::State move;
     civilian::State civ;
     resolve::State stand;
+    handover::State handover;
     roe::State rules;
     hiding::State hide;
     // Others of their side with them while the police are about (mind.cpp): how many count

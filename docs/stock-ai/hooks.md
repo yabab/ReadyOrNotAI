@@ -284,6 +284,31 @@ It refuses (C): the SWAT side; in ragdoll (`4E9B3F0`), `bRecoveringFromRagdoll` 
 | `4D4CB90` | ...yelled at `void (this, shouter, bool bLOS)` | may leave: always with a line of sight, else half the time. C |
 | `4D64C80` | ...waiting in the spot `void (this, float dt, float waited)` | may leave at once when `bAllowAbruptExit` and an officer has a clear line (`4D4A5D0`). C |
 
+What the gun does in each animation, by the poses at the moment it is let go of (read 2026-12-31;
+`scripts/research/surrender_poses.py` checks it, C):
+
+| Animation | Let go of | |
+|---|---|---|
+| row `tp_surrender`, rifle, 1 / 2 / 3 | 0.28 / 0.48 / 0.45 s | dropped from 1.2 m, thrown, thrown down from a crouch |
+| row `tp_surrender`, pistol, 1 / 2 / 3 | 0.36 / 0.28 / 0.49 s | thrown, 3 to 5 m/s |
+| `AM_Compliance_Rifle_Drop` | 6.35 s | laid on the ground, hands up from about 8.2 s |
+| `AM_Compliance_Pistol_Drop` | 2.55 s | laid down, hands up from about 4.4 s |
+| `AM_Compliance_RIfle_Drop_Fake`, `.._Pistol_Drop_Fake` | never | as the two above to 3.2 and 1.9 s (within 9 and 21 cm); the gun is up at the `ComplianceFake` notify, 3.60 and 3.02 s |
+| row `tp_surrender_exit_fake`, 1 / 2 / 3 | | on their knees: the hand has moved 10 cm by 0.25 s, pistol in hand 0.70 s (`SpawnWeapon`, `IC_Secondary`: the one they carry, and only without one a random pistol), first shot 1.13 s |
+
+The four `AM_Compliance_..` ones are played by `UCompliantActivity` alone (the `AICompliantAction_..` actions; `4D20720`
+picks the real or the fake one), which calls `Surrender` only at its end (`4D01760`). NeoAI refuses those actions as ways
+of giving up, and plays the animations itself over `Surrender` (`handover.cpp`).
+
+| RVA | Label | Note |
+|---|---|---|
+| `4B23B90` | the end of `tp_surrender`'s animation | nothing when `bSurrenderComplete` is set; else broken off: both flags off, they have not surrendered; run out: both on. C |
+| `4EB9600` | the character's tick | `TimeSurrendered` (+0x1228) runs while `bSurrendered`. From 1.5 s the hands are `CWT_Surrendered` (`4E8F260`). C |
+| `4B2C0F0` | `SurrenderExit(type, at)` | reflected. Clears the flags and `TimeSurrendered`, sets `TimeSinceLastAggressiveForce` to 0, plays the row for the type. Asks nothing of `4B09970`. C |
+| `4B09970` | `CanExitSurrender` | no while being arrested, while on the way out already, and while any AI's activity is a `UArrestTargetActivity` for them, the walk there included. C |
+| `4B1B900` | `IsUnjustifiedUseOfForce` | a suspect: arrested or being arrested, yes; attacked within 4 s, no; surrendered for 1.5 s or more, yes. C |
+| `4EA7910` | `Play3PMontage(montage, from, rate)` | refuses only in a paired interaction or a death. C |
+
 Playing dead (read 2026-12-31, C):
 
 | RVA | Label | Note |

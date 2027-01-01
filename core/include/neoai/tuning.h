@@ -418,7 +418,19 @@ struct Tuning {
         float aimedRangeCm = 2500.0f;                      // a gun further off does not have them
         float gunSeconds = 1.5f;                           // a gun on them this long makes them think, unasked
         float overSeconds = 10.0f;                         // no gun on them this long: the encounter is over
-        std::array<float, 2> fakeSeconds{0.8f, 1.6f};      // of giving up, before the gun comes up
+        std::array<float, 2> fakeSeconds{1.2f, 3.1f};      // of laying the gun down, before it comes back up
+        float placeNear = 0.95f;                           // only just talked into it: lays the gun down...
+        float placeFar = 0.25f;                            // ...and this far past that, in log odds, or further
+        float placeMargin = 2.5f;
+        float placeStunned = 0.3f;                         // stunned: x this
+        std::array<float, 2> placeSpeed{1.0f, 1.25f};      // of the game's animation of it
+        float fakeSidearm = 0.5f;                          // who could do either fakes it with the sidearm
+        std::array<float, 2> reachWait{1.5f, 5.0f};        // s on their knees before they think of reaching
+        PerSkill reachWatched{0.3f, 0.25f, 0.2f, 0.15f, 0.1f};  // a second, with one gun on them that they see
+        PerSkill reachUnwatched{0.4f, 0.6f, 0.8f, 1.1f, 1.5f};  // ...with none
+        float reachNearCm = 150.0f;                        // not with an officer this near
+        float reachPatience = 15.0f;                       // s without a moment for it, and they leave it at that
+        float reachYelled = 0.35f;                         // ...as do this many when yelled at again
         float rally = 0.25f;                               // morale a friend's fall gives one who rallies
     } resolve;
 

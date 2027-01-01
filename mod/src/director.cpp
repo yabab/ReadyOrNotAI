@@ -958,7 +958,7 @@ void Frame() {
             }
             // The player has no mind of ours, but what stresses them wears off all the same.
             if (!agent->ai) mind::ThinkPlayer(world, g_roster, *agent, seconds);
-            if (!agent->compliant) {
+            if (!agent->compliant || resolve::Shamming(*agent)) {  // one who fakes it tells their friends nothing
                 agent->reportedGivenUp = false;
             } else if (!agent->reportedGivenUp && !agent->down) {
                 agent->reportedGivenUp = true;

@@ -82,6 +82,7 @@ add_library(NeoAI SHARED
     src/fire.cpp
     src/game.cpp
     src/halfup.cpp
+    src/handover.cpp
     src/hiding.cpp
     src/hook.cpp
     src/hunt.cpp

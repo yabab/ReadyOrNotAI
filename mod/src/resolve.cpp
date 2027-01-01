@@ -20,6 +20,7 @@
 #include "duel.h"
 #include "game.h"
 #include "halfup.h"
+#include "handover.h"
 #include "hiding.h"
 #include "hook.h"
 #include "log.h"
@@ -74,7 +75,7 @@ constexpr const char* kGetUpBytes = "48 89 5C 24 08 57 48 83 EC 70 48 8B 81 ?? ?
 
 struct Counts {
     int draws = 0, gaveUp = 0, stalled = 0, backed = 0, turned = 0, faked = 0;
-    int unseen = 0, hid = 0, left = 0, stayed = 0, covered = 0, refused = 0;
+    int unseen = 0, hid = 0, left = 0, stayed = 0, covered = 0, refused = 0, settled = 0;
     int grabbed = 0, drew = 0, lurked = 0, feigned = 0, caught = 0;
 } g_counts;
 
@@ -319,8 +320,13 @@ neoai::DrawInput Facts(SDK::UWorld* world, const Roster& roster, const Agent& se
     const Arms tucked = Tucked(self);
     input.concealed = !input.armed && tucked.gun && !game::IsAlive(self.actor->GetEquippedWeapon());
     input.canGrab = !self.Dazed() && held.officers && ToHold(self) && WithinReach(world, roster, self);
-    input.canFake = !self.Dazed() && !self.stand.faked && !BodyOf(self)->bHasEverFakeSurrendered &&
-                    (input.armed || tucked.gun || tucked.blade);
+    input.canFake = !self.Dazed() && !self.stand.faked && !BodyOf(self)->bHasEverFakeSurrendered;
+    if (input.canFake && input.armed) {
+        const handover::Means means = handover::MeansOf(self);
+        input.canFake = means.canPlace || means.sidearm;
+    } else if (input.canFake) {
+        input.canFake = tucked.gun || tucked.blade;
+    }
     neoai::SetCharacter(input, self.traits);
     return input;
 }
@@ -448,71 +454,41 @@ void Argue(const Agent& agent) {
     agent.actor->PlayRawVO(SDK::FString(L"[BARK]NonCompliant"), SDK::FString(L""), true);
 }
 
-SDK::FName GiveUpRow() {
-    static const SDK::FName name = game::MakeName(L"tp_surrender");
-    return name;
-}
-
-// Suspects going through the give-up animation with the gun still in hand: it stays there.
-std::vector<const SDK::UObject*> g_shams;
 bool g_refuseAll = false;  // whatever the game does next is no surrender
 
-// Drops the act: with the gun up on whoever they fooled, or, stopped half way, just so.
-void EndSham(Agent& agent, const char* why, bool turns, double now) {
-    State& s = agent.stand;
-    if (!s.shamming) return;
-    s.shamming = false;
-    std::erase(g_shams, static_cast<const SDK::UObject*>(agent.actor));
-    if (game::IsAlive(agent.actor, agent.index)) agent.actor->StopTPMontageFromTable(GiveUpRow(), 0.15f);
-    if (Cfg().trace || !turns) Log("%s drops the act: %s", game::Name(agent.actor).c_str(), why);
-    if (!turns) {
-        End(agent, why);
-        return;
-    }
-    s.what = Defiance::Fight;
-    s.health = agent.health;
-    agent.Decide(now, "WAS FAKING IT");
-}
-
-// True when they are at it. The gun in hand is NeoAI's to do; a sidearm or a blade tucked away
-// is the game's own fake surrender, reaching for it.
-bool Sham(Agent& agent, const Held& held, float hold, double now) {
+// True when they are at it. With a gun in hand it is NeoAI's to do (handover.h); a sidearm or a blade
+// tucked away by somebody with empty hands is the game's own fake surrender, reaching for it.
+bool Sham(const Roster& roster, Agent& agent, const Held& held, const handover::Draw& how, double now) {
     State& s = agent.stand;
     auto* body = BodyOf(agent);
     s.faked = true;
     tactics::Release(agent, "making as if to give up");
     if (auto* controller = BrainOf(agent)) controller->StopMovement();
     if (Armed(agent, now)) {
-        const auto& range = neoai::GetTuning().resolve.fakeSeconds;
-        // Before the animation begins, so that it cannot get to the drop first.
-        g_shams.push_back(agent.actor);
-        if (!game::IsAlive(agent.actor->PlayMontageFromTableByName(GiveUpRow()))) {
-            std::erase(g_shams, static_cast<const SDK::UObject*>(agent.actor));
-            return false;
-        }
-        const float share = static_cast<float>(agent.Seed() % 1000) / 1000.0f;
-        s.shamming = true;
-        s.shamUntil = now + range[0] + (range[1] - range[0]) * share;
-        s.shamOn = held.who;
-        s.until = s.shamUntil + hold;
+        const Agent* who = roster.ById(held.who);
         agent.aimUntil = 0;
-        return true;
+        return who && handover::Begin(agent, how, true, who->id, who->location, now);
     }
     g_refuseAll = true;  // with nothing it can reach for, the game makes it a real one
     body->FakeSurrender(!Tucked(agent).gun);
     g_refuseAll = false;
     if (!body->bIsFakeSurrender) return false;
     s.until = now + kStockFake;
+    Log("HANDOVER %s (%s, %s): %.2f past the point of giving up, nothing in hand to lay down; fake, the game's own: reaches for a %s",
+        game::Name(agent.actor).c_str(), agent.archetype.c_str(), neoai::SkillName(agent.skill), how.margin,
+        Tucked(agent).gun ? "gun" : "blade");
     return true;
 }
 
 // They will not: what they do about it. Returns what came of it.
-Defiance Begin(SDK::UWorld* world, const Roster& roster, Agent& agent, const Held& held, neoai::Stand stand, double now) {
+Defiance Begin(SDK::UWorld* world, const Roster& roster, Agent& agent, const Held& held, neoai::Stand stand,
+               const handover::Draw& how, double now) {
     State& s = agent.stand;
     const Agent* who = roster.ById(held.who);
     s.what = stand.what;
     s.begunAt = now;
     s.until = now + stand.seconds;
+    s.hold = stand.seconds;
     s.health = agent.health;
     s.covering = s.reaching = s.lurks = false;
     // The game's hesitation would keep one who has somewhere to be standing where they are.
@@ -524,7 +500,7 @@ Defiance Begin(SDK::UWorld* world, const Roster& roster, Agent& agent, const Hel
     if (going) s.what = Defiance::Grab;
     else if (s.what == Defiance::Grab && !Grab(world, roster, agent)) s.what = Defiance::Stall;
     if (s.what == Defiance::Grab) s.until = now + std::max<double>(stand.seconds, kGrabFor);
-    if (s.what == Defiance::Fake && !Sham(agent, held, stand.seconds, now)) {
+    if (s.what == Defiance::Fake && !Sham(roster, agent, held, how, now)) {
         s.what = Armed(agent, now) ? Defiance::Fight : Defiance::Stall;
         s.until = now + stand.seconds;
     }
@@ -565,6 +541,18 @@ void Note(const Agent& agent, const char* why, const neoai::DrawInput& input, fl
         input.stunned > 0 ? ", stunned" : input.blast > 0 ? ", by a blown door" : input.lessLethal ? ", less-lethal" : "");
 }
 
+bool GiveUp(const Roster& roster, Agent& agent, const Held& held, const handover::Draw& how, const char* why, double now) {
+    State& s = agent.stand;
+    s.gaveUpAt = s.askedAt = now;
+    s.complied = s.lurks = false;
+    activities::DropHostage(agent);
+    halfup::Off(agent);
+    if (!mind::GiveUp(agent, now, why)) return false;
+    const Agent* who = roster.ById(held.who);
+    handover::Begin(agent, how, false, held.who, who ? who->location : agent.location, now);
+    return true;
+}
+
 // The one decision, with an officer on them. False when there was none to make: nobody has them after all.
 bool Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, const char* why, double now) {
     State& s = agent.stand;
@@ -584,17 +572,14 @@ bool Draw(SDK::UWorld* world, const Roster& roster, Agent& agent, bool told, con
     s.asked = true;
     ++g_counts.draws;
     const neoai::Stand stand = neoai::Confront(input, agent.Seed());
+    const handover::Draw how{stand.margin, std::max(input.stunned, input.blast)};
     if (stand.what != Defiance::Yield) {
-        Note(agent, why, input, chance, who, neoai::DefianceName(Begin(world, roster, agent, held, stand, now)));
+        Note(agent, why, input, chance, who, neoai::DefianceName(Begin(world, roster, agent, held, stand, how, now)));
         return true;
     }
     Note(agent, why, input, chance, who, "gives up");
     ++g_counts.gaveUp;
-    s.gaveUpAt = s.askedAt = now;
-    s.complied = s.lurks = false;
-    activities::DropHostage(agent);
-    halfup::Off(agent);
-    mind::GiveUp(agent, now, why);
+    GiveUp(roster, agent, held, how, why, now);
     return true;
 }
 
@@ -740,11 +725,65 @@ void NoteStun(SDK::UWorld* world, const Roster& roster, Agent& agent, double now
 // does not keep them from it (docs/stock-ai/hooks.md, 5a).
 void Insist(Agent& agent, double now) {
     State& s = agent.stand;
-    if (agent.compliant) s.complied = true;
-    if (s.complied || now - s.gaveUpAt > kInsistFor || now - s.askedAt < kInsistEvery) return;
+    if (s.complied) return;
+    if (agent.compliant) {
+        handover::Ask(agent, now);  // the game got there by itself: how they go about it is still open
+        s.complied = true;
+        return;
+    }
+    if (now - s.gaveUpAt > kInsistFor || now - s.askedAt < kInsistEvery) return;
     s.askedAt = now;
-    auto* body = BodyOf(agent);
-    if (!body->GetIsSurrenderAnimPlaying()) body->Surrender();
+    handover::Ask(agent, now);
+}
+
+// Giving up, or making as if to, until there is nothing left to see to.
+void GoThrough(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
+    State& s = agent.stand;
+    s.caughtAt = s.riseAt = s.upAt = -1;
+    s.seeking = s.lurks = s.drawing = false;
+    s.mullSince = -1;
+    halfup::Off(agent);
+    const auto settle = [&] {
+        End(agent, "has given up after all");
+        agent.surrenderLatched = true;
+        s.gaveUpAt = s.askedAt = now;
+        s.complied = false;
+        ++g_counts.settled;
+        agent.Decide(now, "SURRENDER, AFTER ALL");
+    };
+    if (!handover::Faking(agent)) {
+        if (agent.surrenderLatched) End(agent, "given up");
+        else settle();  // what they would have faked it with was not to be had
+    }
+    switch (handover::Update(world, roster, agent, now)) {
+        case handover::Outcome::Goes:
+            if (handover::Faking(agent)) s.until = now + s.hold;
+            break;
+        case handover::Outcome::Done: break;
+        case handover::Outcome::Lapsed:
+            s.complied = false;
+            s.gaveUpAt = now;
+            break;
+        case handover::Outcome::Settled: settle(); break;
+        case handover::Outcome::Broken: End(agent, "stopped while faking it"); break;
+        case handover::Outcome::GunUp:
+            s.what = Defiance::Fight;
+            s.until = now + s.hold;
+            s.health = agent.health;
+            agent.Decide(now, "WAS FAKING IT");
+            TurnOn(agent, agent.handover.at);
+            if (Armed(agent, now)) {
+                agent.urge.target = agent.handover.on;
+                agent.urge.until = now + kOpenFire;
+                break;
+            }
+            s.reaching = true;
+            s.reachedAt = now;
+            s.reachAsked = -100;
+            s.reachFor = agent.handover.on;
+            Reach(agent, now);
+            break;
+    }
 }
 
 void Keep(const Roster& roster, Agent& agent, double now) {
@@ -787,7 +826,7 @@ void Feign(SDK::UWorld* world, Agent& agent, double now) {
     const double at = std::exchange(s.struckAt, -100.0);
     if (at < 0 || now - at > kOneHit || s.feigned) return;
     auto* body = BodyOf(agent);
-    if (s.shamming || Grabbing(agent) || activities::TakingHostage(agent) || hiding::Owns(agent) ||
+    if (Grabbing(agent) || activities::TakingHostage(agent) || hiding::Owns(agent) ||
         body->bIsBeingArrested || agent.Impairment() > kDazed || now - agent.stunnedAt < kOneHit) {
         return;
     }
@@ -881,18 +920,6 @@ void Judge(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
 void Think(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.stand;
     auto* body = BodyOf(agent);
-    if (s.shamming) {
-        if (agent.health < s.health - kHurt) return EndSham(agent, "hurt", false, now);
-        if (agent.Impairment() > kDazed) return EndSham(agent, "dazed", false, now);
-        if (now < s.shamUntil) return;
-        EndSham(agent, "time to shoot", true, now);
-        if (const Agent* who = roster.ById(s.shamOn)) {
-            TurnOn(agent, who->location);
-            agent.urge.target = who->id;
-            agent.urge.until = now + kOpenFire;
-        }
-        return;
-    }
     Keep(roster, agent, now);
     Reach(agent, now);
     Lurk(roster, agent, now);
@@ -1018,22 +1045,6 @@ void __fastcall GetUpDetour(SDK::UPlayDeadActivity* activity, bool surrender) {
     g_getUp(activity, surrender && !caught.ours);
 }
 
-using DropFn = std::uint64_t(__fastcall*)(void* notify, void* mesh, void* animation, void* event);
-constexpr std::uintptr_t kDropRva = 0x4AF7A60;
-constexpr const char* kDropBytes =
-    "40 53 48 83 EC 20 48 8B 9A ?? ?? ?? ?? 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 8B 53 10 4C 8D 40 30 48 63 40 38";
-constexpr std::size_t kMeshOwner = 0x98;  // as that function reads it
-DropFn g_drop = nullptr;
-
-// The point in the animation where the gun is let go of: not by one who is faking it.
-std::uint64_t __fastcall DropDetour(void* notify, void* mesh, void* animation, void* event) {
-    if (mesh && !g_shams.empty()) {
-        const auto* owner = *reinterpret_cast<const SDK::UObject* const*>(static_cast<const std::uint8_t*>(mesh) + kMeshOwner);
-        if (std::find(g_shams.begin(), g_shams.end(), owner) != g_shams.end()) return 0;
-    }
-    return g_drop(notify, mesh, animation, event);
-}
-
 }  // namespace
 
 neoai::Difficulty Level(SDK::UWorld* world) {
@@ -1079,7 +1090,7 @@ bool GivingUp(const Agent& agent, double now) {
 }
 
 bool Shamming(const Agent& agent) {
-    return agent.stand.shamming;
+    return handover::Faking(agent);
 }
 
 bool Grabbing(const Agent& agent) {
@@ -1087,7 +1098,7 @@ bool Grabbing(const Agent& agent) {
 }
 
 bool HandsOff(const Agent& agent) {
-    return agent.surrenderLatched || agent.rising || agent.stand.shamming || agent.stand.drawing || hiding::Hidden(agent);
+    return agent.surrenderLatched || agent.rising || Shamming(agent) || agent.stand.drawing || hiding::Hidden(agent);
 }
 
 bool Concerns(const SDK::FAIActionData& action) {
@@ -1129,14 +1140,15 @@ bool FoundOut(Agent& agent, double now) {
 bool ActionWanted(const Agent& agent, const SDK::FAIActionData& action, double now) {
     const Kind kind = KindOf(action);
     if (Grabbing(agent) && kind != Kind::Surrender) return false;
+    if (handover::Holds(agent)) return false;  // nor the game's own way out of it
     if (MaySurrender(agent)) return true;
     const bool standing = Standing(agent, now);
     switch (kind) {
         case Kind::Surrender: return false;
         case Kind::Hesitate:
-            return !agent.stand.shamming && (!standing || agent.stand.what == Defiance::Stall);
+            return !standing || agent.stand.what == Defiance::Stall;
         // A piece of their mind, from one who has nothing better to do about it.
-        case Kind::Argue: return !agent.stand.shamming && (!standing || agent.stand.what == Defiance::Stall);
+        case Kind::Argue: return !standing || agent.stand.what == Defiance::Stall;
         default: return true;
     }
 }
@@ -1158,7 +1170,6 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         if (!agent->ai || agent->role != neoai::Role::Suspect) continue;
         State& s = agent->stand;
         const auto drop = [&](const char* why) {
-            EndSham(*agent, why, false, now);
             End(*agent, why);
             s.seeking = s.lurks = s.drawing = false;
             s.mullSince = -1;
@@ -1176,7 +1187,9 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
                     : s.caughtAt >= 0  ? "was playing dead, has been found out and gets up"
                                        : "gets up again: was playing dead");
             }
+            if (!on || agent->down) handover::Forget(*agent, on ? "down" : "switched off");
             if (!on) return drop("switched off");
+            if (handover::Busy(*agent)) return GoThrough(world, roster, *agent, now);
             if (agent->surrenderLatched && !agent->down) {
                 drop("given up");
                 if (s.gaveUpAt > 0) Insist(*agent, now);
@@ -1195,25 +1208,22 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
             if (!agent->Active() || BodyOf(*agent)->bIsPlayingDead) return drop("out of the fight");
             Think(world, roster, *agent, now);
         });
-        if (!ran && s.shamming) {
-            std::erase(g_shams, static_cast<const SDK::UObject*>(agent->actor));
-            s.shamming = false;
-        }
+        if (!ran) handover::Forget(*agent, "that part of the mod is off");
     }
 }
 
 void InstallHooks() {
-    // Without the first, giving up stays partly the game's; without the second, a faker loses the gun.
+    // Without the first, giving up stays partly the game's; handover.cpp has how it looks.
     Hook(kSurrenderRva, kSurrenderBytes, reinterpret_cast<void*>(&SurrenderDetour),
          reinterpret_cast<void**>(&g_surrender), "giving up");
     // Without this one they give up whenever they are found out.
     Hook(kGetUpRva, kGetUpBytes, reinterpret_cast<void*>(&GetUpDetour), reinterpret_cast<void**>(&g_getUp),
          "getting up from playing dead");
-    Hook(kDropRva, kDropBytes, reinterpret_cast<void*>(&DropDetour), reinterpret_cast<void**>(&g_drop),
-         "letting go of the gun");
+    handover::InstallHooks();
 }
 
-bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, Defiance what, double now, std::string& why) {
+bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, Defiance what, double now, std::string& why,
+           const handover::Draw& how) {
     if (!agent.ai || agent.role != neoai::Role::Suspect || !agent.Active() || agent.surrenderLatched) {
         return why = "not a suspect who can", false;
     }
@@ -1223,9 +1233,9 @@ bool Force(SDK::UWorld* world, Roster& roster, Agent& agent, Defiance what, doub
         if (!facing.nearest) return why = "no officer to do it to", false;
         held.who = facing.nearest->id;
     }
-    if (what == Defiance::Yield) return mind::GiveUp(agent, now, "staged");
+    if (what == Defiance::Yield) return GiveUp(roster, agent, held, how, "staged", now);
     const float hold = neoai::GetTuning().resolve.holdSeconds[static_cast<std::size_t>(Level(world))];
-    const Defiance did = Begin(world, roster, agent, held, {what, hold}, now);
+    const Defiance did = Begin(world, roster, agent, held, {what, hold}, how, now);
     if (did != what) return why = std::string("could not, and does this instead: ") + neoai::DefianceName(did), false;
     return true;
 }
@@ -1237,13 +1247,14 @@ std::string Status(SDK::UWorld* world, const Roster& roster, const Agent& agent,
     const State& s = agent.stand;
     char text[480];
     snprintf(text, sizeof text,
-             "officers=%d from=%s known=%d yelled=%.3f gun=%.3f refused=%d stand=%s sham=%d faked=%d canfake=%d "
+             "officers=%d from=%s known=%d yelled=%.3f gun=%.3f refused=%d stand=%s sham=%d act=%s laid=%d faked=%d canfake=%d "
              "negotiator=%d hiding=%d hidden=%d armed=%d concealed=%d cangrab=%d grabbing=%d holding=%d reaching=%d "
              "mulling=%d halfup=%d lurks=%d has=",
              held.officers, held.from == From::Behind ? "behind" : held.from == From::Side ? "side" : "front",
              static_cast<int>(held.known), neoai::GiveUpChance(input),
              (input.told = false, neoai::GiveUpChance(input)), s.refused,
-             Standing(agent, now) ? neoai::DefianceName(s.what) : "-", static_cast<int>(s.shamming),
+             Standing(agent, now) ? neoai::DefianceName(s.what) : "-", static_cast<int>(Shamming(agent)),
+             handover::StageName(agent), static_cast<int>(agent.handover.plan.how == neoai::Handover::Place),
              static_cast<int>(s.faked), static_cast<int>(input.canFake), static_cast<int>(input.negotiator),
              static_cast<int>(hiding::Owns(agent)), static_cast<int>(hiding::Hidden(agent)),
              static_cast<int>(input.armed), static_cast<int>(input.concealed), static_cast<int>(input.canGrab),
@@ -1259,18 +1270,18 @@ std::string Report() {
     char text[520];
     snprintf(text, sizeof text,
              "surrender: %d draws: %d gave up, %d stalled, %d backed away, %d turned on them (%d drew for it), %d faked "
-             "it, %d went for a hostage; %d lay in wait after; %d yelled at "
+             "it (%d gave up after all), %d went for a hostage; %d lay in wait after; %d yelled at "
              "unseen: %d hid, %d got away, %d stayed, %d covered the way in; %d of the game's own refused; "
              "%d played dead, %d found out",
              g_counts.draws, g_counts.gaveUp, g_counts.stalled, g_counts.backed, g_counts.turned, g_counts.drew,
-             g_counts.faked, g_counts.grabbed, g_counts.lurked, g_counts.unseen, g_counts.hid, g_counts.left, g_counts.stayed, g_counts.covered, g_counts.refused,
+             g_counts.faked, g_counts.settled, g_counts.grabbed, g_counts.lurked, g_counts.unseen, g_counts.hid, g_counts.left, g_counts.stayed, g_counts.covered, g_counts.refused,
              g_counts.feigned, g_counts.caught);
     return text;
 }
 
 void Reset() {
     g_readAt = -100;
-    g_shams.clear();
+    handover::Reset();
     g_refuseAll = false;
     g_counts = {};
 }

@@ -312,26 +312,50 @@ try {
     if ($parts -contains 'all' -or $parts -contains 'fake') {
         Open-On $hard
         Set-Setting 'resolve' 'gun_seconds' 600
-        $done = $false
-        foreach ($try in 1..4) {
+        # With the gun they are laying down, and with a sidearm once it is gone.
+        foreach ($ruse in 'gun', 'sidearm') {
+            $done = $false
+            foreach ($try in 1..8) {
+                $id = Get-Facing 500
+                if ($null -eq $id) { break }
+                $fired = [int](Fields "state who=$id").fired
+                if (-not (Stage "stand who=$id as=fake ruse=$ruse").Ok) { Remove-Suspect $id; continue }
+                Start-Sleep -Milliseconds 500
+                $odds = Fields "odds who=$id"
+                $state = Fields "state who=$id"
+                Assert-That ($odds.sham -eq '1' -and (Test-GivenUp $state)) "${ruse}: one who fakes it has given up, for all anybody can tell ($($odds.act))"
+                if ($ruse -eq 'gun') { Assert-That ($odds.laid -eq '1') '  lays the gun down, and does not toss it' }
+                Assert-That ([int]$state.fired -eq $fired) '  and does not fire meanwhile'
+                # A long gun takes 10 s to lay down and kneel after, and then they wait for their moment.
+                $up = $false
+                foreach ($wait in 1..80) {
+                    Start-Sleep -Milliseconds 500
+                    $state = Fields "state who=$id"
+                    $mind = Fields "mind who=$id"
+                    $up = -not (Test-GivenUp $state) -and ($mind.aiming -eq '1' -or [int]$state.fired -gt $fired)
+                    if ($up -or (Fields "odds who=$id").sham -eq '0') { break }
+                }
+                if (-not $up -and $ruse -eq 'sidearm') { Remove-Suspect $id; continue }  # thought better of it
+                Assert-That $up "  then a gun comes up (aiming $($mind.aiming), rounds $([int]$state.fired - $fired))"
+                Remove-Suspect $id
+                $done = $true
+                break
+            }
+            Assert-That $done "somebody to fake it with a $ruse"
+        }
+
+        # One who means it, both ways.
+        foreach ($how in 'toss', 'lay') {
             $id = Get-Facing 500
             if ($null -eq $id) { break }
-            $fired = [int](Fields "state who=$id").fired
-            if (-not (Stage "stand who=$id as=fake").Ok) { Remove-Suspect $id; continue }
-            Start-Sleep -Milliseconds 500
+            [void](Stage "stand who=$id as=yield how=$how")
+            Start-Sleep -Seconds 1
             $odds = Fields "odds who=$id"
-            $state = Fields "state who=$id"
-            Assert-That ($odds.sham -eq '1' -and -not (Test-GivenUp $state)) 'one who fakes it goes through the motions, and has not given up'
-            Assert-That ([int]$state.fired -eq $fired) '  and does not fire meanwhile'
-            Start-Sleep -Seconds 4
-            $state = Fields "state who=$id"
-            $mind = Fields "mind who=$id"
-            Assert-That ($mind.aiming -eq '1' -or [int]$state.fired -gt $fired) "  then the gun, still in hand, comes up (aiming $($mind.aiming), rounds $([int]$state.fired - $fired))"
+            Assert-That ($odds.laid -eq $(if ($how -eq 'lay') { '1' } else { '0' })) "told to ${how}: $($odds.act)"
+            Start-Sleep -Seconds 14
+            Assert-That (Test-GivenUp (Fields "state who=$id")) '  and has given up for good'
             Remove-Suspect $id
-            $done = $true
-            break
         }
-        Assert-That $done 'somebody to fake it'
     }
 
     if ($parts -contains 'all' -or $parts -contains 'hide') {

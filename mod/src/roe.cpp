@@ -169,7 +169,7 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     s.suspect = other.role == neoai::Role::Suspect;
     s.down = other.down;
     // For all anybody can tell; and one up from the floor is not shot before the game lets them give up.
-    s.givenUp = other.compliant || resolve::Shamming(other) || resolve::GivingUp(other, now);
+    s.givenUp = other.compliant || handover::Passes(other, now) || resolve::GivingUp(other, now);
     s.floored = resolve::Floored(other, now);
     s.stunned = other.Shocked();
     s.stopped = other.Stopped() || other.Dazed();
@@ -184,7 +184,7 @@ neoai::Subject SubjectOf(const Roster& roster, const Agent& officer, const Agent
     s.warned = other.rules.conduct.warned;
     s.gunOnSomeone = gun && other.rules.aiming;
     s.advancing = Advancing(roster, &officer, other);
-    s.reaching = them->bDrawingWeapon || them->bPickingUpWeapon;
+    s.reaching = them->bDrawingWeapon || them->bPickingUpWeapon || handover::Reaching(other, now);
     s.holdsHostage = HoldsHostage(other, now);
     s.sinceForce = them->TimeSinceLastAggressiveForce;
     s.unjustified = them->IsUnjustifiedUseOfForce(officer.actor, officer.actor->GetEquippedWeapon(), nullptr);
