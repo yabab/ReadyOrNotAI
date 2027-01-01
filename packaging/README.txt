@@ -4,6 +4,41 @@ NeoAI {version} - an AI rewrite for Ready or Not
 For the Steam version of Ready or Not v1.6.1 only. On any other build NeoAI does nothing
 and the game runs as stock. Single player, or co-op when you host; as a client it stays idle.
 
+NEW IN 1.3.1
+  What suspects, civilians and your officers hear now depends on what lies in between. Every wall,
+  floor, ceiling and shut door takes more from a sound, until nobody hears it. Behind three walls
+  footsteps are gone, behind seven a kicked door, behind nine a gunshot, and sooner from further
+  off. With nothing in the way they hear you as before.
+  Fixed: suspects shot at walls, floors and ceilings over footsteps, gunfire or a kicked door
+  somewhere else in the building. Kicking the door of the room they are in can still draw fire
+  for a few seconds, and so can stepping behind a thin wall in front of their eyes.
+  Suspects who know of nobody fire at random round them on six maps only: Elephant and No Good
+  Deed, where the game has it, and now Neon Tomb, Relapse, No Reservations and Mirage at Sea too.
+  On Mirage at Sea nobody starts before the Sheik has ordered the civilians killed. Overdrive no
+  longer has it. You can change the list of maps: Levels under [RandomFire].
+  Loud music covers other sounds. On Overdrive and Neon Tomb everybody hears less the closer they
+  are to the speakers, steps and doors above all. Turn the music off and they hear normally
+  again. A shot or a shout close by is noticed all the same.
+  Your officers throw stingers and CS gas well into the room when they breach: near the suspects
+  they know of, or else near the middle. Flashbangs and 9-bangs still land by the door, but go
+  deeper when your team has just seen that nobody is holding it: through an open door, with your
+  wand or with an officer's mirror. Grenade launchers are as before.
+  Suspects who are only just talked into giving up hesitate and lay their gun on the ground again.
+  Since 1.2.2 all of them tossed it. Those who are broken or stunned mostly still do.
+  Fixed: a suspect faking a surrender tossed a gun that then stuck to their hand. Now they only
+  come back up with it while they are still laying it down.
+  A suspect who gives up their gun but carries a sidearm may go for it once on their knees. Keep a
+  gun on them, or get close. Your officers shoot as soon as the move shows, and not before.
+  Fixed: C2 on a door often only knocked over somebody who stood right behind it, because its
+  blast starts at the floor and anything low could stop it. It now hurts everybody in the open
+  within 3 m behind the door. Walls, cupboards and whoever is in front still protect. Civilians
+  are hurt as well, and a healthy one dies of it: look under the door first, or set
+  ChargeHitsCivilians=0 to spare them this.
+  NeoAI.ini has new settings: LoudMusic, GrenadesDeeper, ChargeHits, ChargeHitsCivilians, the
+  sections [RandomFire], [random_fire], [hearing], [throwing] and [charge], and more in [resolve]
+  and [penetration]. A file you kept from 1.3.0 still works, but set fake_seconds in it to
+  1.2, 3.1, or suspects who fake a surrender give themselves away too soon.
+
 NEW IN 1.3.0
   Suspects come for a VIP you escort, on the maps that have one: No Reservations, Overdrive and
   Exodus. Set off with the VIP once every suspect is dealt with, or with only a few left, and
