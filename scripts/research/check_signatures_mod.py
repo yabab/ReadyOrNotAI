@@ -2,7 +2,7 @@
 
 Usage (tools/pyvenv python):  check_signatures_mod.py
 Reads the k<Name>Rva / k<Name>Bytes pairs out of mod/src/natives.cpp, parity.cpp, lights.cpp,
-hunt.cpp, mission.cpp, vip.cpp, resolve.cpp, handover.cpp and breachthrow.cpp,
+hunt.cpp, mission.cpp, vip.cpp, resolve.cpp, handover.cpp, breachthrow.cpp and charge.cpp,
 and the places in the officers' class table that parity.cpp goes by. Exits 1 if one does not match
 or if none are found.
 """
@@ -21,7 +21,8 @@ def read(name):
 def main():
     parity = read("parity.cpp")
     source = read("natives.cpp") + parity + "".join(map(read, ("lights.cpp", "hunt.cpp", "mission.cpp", "vip.cpp",
-                                                                     "resolve.cpp", "handover.cpp", "breachthrow.cpp")))
+                                                                     "resolve.cpp", "handover.cpp", "breachthrow.cpp",
+                                                                     "charge.cpp")))
     rvas = dict(re.findall(r"uintptr_t k(\w+)Rva = (0x[0-9A-Fa-f]+);", source))
     texts = re.findall(r'char\* k(\w+)Bytes =\s*((?:"[^"]*"\s*)+);', source)
     img = pe.Image()

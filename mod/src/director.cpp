@@ -17,6 +17,7 @@
 #include "ambush.h"
 #include "ammotypes.h"
 #include "breachthrow.h"
+#include "charge.h"
 #include "civilian.h"
 #include "config.h"
 #include "doorforce.h"
@@ -181,6 +182,7 @@ void EnterWorld(const SDK::UWorld* world) {
     music::Reset();
     aimless::Reset();
     breachthrow::Reset();
+    charge::Reset();
     ambush::Reset();
     senses::Reset();
     walls::Reset();
@@ -936,6 +938,7 @@ void Frame() {
         }
     }
 
+    charge::Frame(g_roster);
     if (g_announced != 0) {
         parts::Run(parts::Part::BreachThrow, "what is behind the doors",
                    [&] { breachthrow::Frame(world, g_roster, now, g_change); });

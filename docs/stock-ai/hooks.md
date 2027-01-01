@@ -443,6 +443,22 @@ function and nothing calls it directly, so no launcher's round goes through it
 49A9350  40 55 56 41 54 41 55 48 8D 6C 24 98 48 81 EC 68 01 00 00
 ```
 
+## 5g. The blast of a C2 charge (read 2026-12-31; hooked, not yet seen in game)
+
+`charge.cpp` detours `2F1C480`, `UGameplayStatics::ApplyRadialDamageWithFalloff`: `bool (UObject* world, float base, float min, FVector*
+origin, float inner, float outer, float falloff, UClass* type, TArray<AActor*>* ignore, AActor* causer, AController* by, int
+channel)`. Grenades (`498AEE0`) and launchers' rounds (`4A7C490`, `4A03520`) come through it too and are passed on untouched: it acts only when `causer`
+is an `APlacedC2Explosive` on a door that has not gone off yet. The detour of `TakeDamage` (`4EB8630`, `wounds.cpp`) says whom the
+blast reached. NeoAI's own damage goes to that same function, with an `FRadialDamageEvent` built by hand: table `6CA6830` (destructor, kind, is-of-kind,
+best hit), type `+0x8`, numbers `+0x10` to `+0x20`, origin `+0x28`, hits `+0x40`. With other bytes nothing is hooked and a charge does
+what it does in the game. For the log only, `2F203E0` (`ComponentIsDamageableFrom`: `bool (UPrimitiveComponent*, FVector* origin, AActor*
+causer, TArray<AActor*>* ignore, int channel, FHitResult*)`) is asked what was in the way. C (`scripts/research/check_charge.py`).
+
+```
+2F1C480  48 8B C4 48 89 58 18 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC 50 03 00 00
+2F203E0  4C 8B DC 55 53 49 8D AB ?? ?? ?? ?? 48 81 EC 68 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4
+```
+
 ## 6. Senses
 
 | RVA | Label | Note |

@@ -7,8 +7,8 @@
 
 namespace mod::parts {
 
-enum class Part { Tactics, Rooms, Throwing, CoverFire, Defiance, Ambush, Doors, Routes, Trigger, Dodging, Hiding, Lights, Vips, Music, RandomFire, BreachThrow };
-constexpr int kParts = 16;
+enum class Part { Tactics, Rooms, Throwing, CoverFire, Defiance, Ambush, Doors, Routes, Trigger, Dodging, Hiding, Lights, Vips, Music, RandomFire, BreachThrow, Charge };
+constexpr int kParts = 17;
 
 const char* Name(Part part);
 

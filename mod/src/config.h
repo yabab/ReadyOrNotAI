@@ -86,6 +86,8 @@ struct Config {
     bool wounds = true;           // the third round to flesh kills, hollow points kill sooner
     bool battleRifleLimbs = true; // battle rifle rounds hurt limbs as they do the torso
     bool incapArrest = true;      // somebody incapacitated counts as arrested for the score
+    bool chargeHits = true;       // a C2 charge hurts whoever stands in the open behind the door
+    bool chargeHitsCivilians = true;  // ...civilians its own blast missed among them
 
     // [Wounds]: the numbers of the above.
     neoai::wounds::Rules woundRules;

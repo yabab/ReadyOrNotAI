@@ -25,6 +25,9 @@ neoai::Vec3 PanelMiddle(SDK::ADoor* door);
 // The leaf as it stands closed, coming towards `at`.
 neoai::door::Leaf LeafOf(SDK::ADoor* door, const neoai::Vec3& at);
 
+// A level direction that turns with the panel, as it is with the door shut.
+neoai::Vec3 WhenShut(SDK::ADoor* door, const neoai::Vec3& direction);
+
 // What the leaf keeps off somebody, from their middle, or the game takes them to be in its way
 // and shuts the door again. cm.
 float Room(const SDK::ACharacter* who);

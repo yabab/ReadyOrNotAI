@@ -17,6 +17,7 @@ All in `scripts/research/`, run with `tools/pyvenv/Scripts/python.exe -I <script
 | `noise_tags.py --check` | every native noise source with tag, loudness, range; the noise funnel |
 | `voice_lines.py [--check KEY=RVA]` | voice line keys each native function says |
 | `name_users.py <Name>...` | who calls an RPC thunk or binds a delegate by name |
+| `check_charge.py` | the blast of a C2 charge: its one call, its numbers, who deals the damage, the event's layout (exit 1 on any change) |
 | `vt_own.py`, `nativefunc.py` | vtable overrides; native registration of a UFunction |
 
 Blueprint noise sources: `tools/cue4parse/out-pakscan/PakScan.exe <paks> tools/repak/extracted/oo2core_9_win64.dll ReportNoiseEvent MakeNoise`
@@ -164,6 +165,51 @@ grep): `[BARK]Pain`, `Death`, `Hostage`, `NonCompliant`, `Hesitating`, `Flashed`
 
 Door noises also come from the same actions (`KickDoor`, `RamDoor`, `ExplodeDoor`), so section 4 covers them
 without any of the RPCs.
+
+### The blast of a charge (read 2026-12-31)
+
+**Order** (C). The detonator, yours or an officer's, comes to `APlacedC2Explosive::Server_DetonateC2_Implementation`
+(`4A1BED0`) and from there to `Multicast_OnC2Detonated_Implementation` (`4A11C00`). That runs twice for a charge; `bDetonated`
+(`+0x30C`), set at its end, stops the second. In it, first the blast, then the noises and the push. After it the door takes
+its damage and flies apart, and then everybody within 5 m who can still act is made to play dead (`4B5B960`): the
+knockdown. Nothing else in the shipped game blows a door up: `49E2430` would also do it for a launcher's round that does no
+stun, and there is none.
+
+**The blast** is one call (`4A11E22`) of `UGameplayStatics::ApplyRadialDamageWithFalloff` (`2F1C480`): 100, in full within 100 cm,
+none beyond 300 cm, falloff 1, damage type `ExplosionDamageType_C` (health damage, no stun), by whoever set the charge, ignoring
+the charge and nothing else. C.
+
+**Where from** (C). The place for the mirror gun under the door, on the side the charge is not on: `BackMirrorPoint` (`+0x510`) when
+the charge lies before the leaf, else `FrontMirrorPoint` (`+0x508`). The constructor (`49B3770`) has both in the middle of a leaf
+(60 cm from the hinge), 10 cm off it and **5 cm above its lower edge**.
+
+**Whom it reaches** (C). `2F203E0` traces one line from there to the middle of each part (component) of whatever is within 300 cm, on
+channel 14 (projectiles). Anything on the line that is not that part shields it: the door, a box, a desk, another body, and
+invisible volumes too, which answer to that channel and not to the one sight goes by.
+
+**What they take** (C). Anybody reached takes all 100, however far off: `TakeDamage` (`4EB8630`) goes by the base damage. No
+armour counts. Nobody on the side the charge faces takes any (the charge's own right side), and with `FriendlyFireEnabled` off nobody
+of its maker's team. Civilians have 100 health, and so die of it; officers and the player behind the door are hit like
+anybody.
+
+**Who is missed, and why.**
+
+* From the levels' own solid things (floors, walls, furniture; doors from six levels, 200 places to stand on each side), the line from the floor
+  misses 4 to 11% of the places within 3 m. 0.5 to 8% of them are in plain view of the middle of the door at chest height: behind
+  desks, counters, trolleys, boxes, barrels. On four door sides of the house on Valley of the Dolls it starts inside
+  the doorstep or a wall, and misses everybody. C for the geometry; I that the game's collision is the same.
+* Nine rows of `DoorDataTable` put a charge set from the front on or behind the middle of the leaf: `Farm_Metal_01`, `Farm_Wood_02`,
+  `Farm_Wood_03`, `Generic_Wood_Old_02`, `Rig_Metal_02_R`, `Valley_Wood_02`, `Toilet_Stall_Door_01`, and `Port_ShippingDoor_Right` with its
+  `Spider` twin, where a charge set from behind is wrong as well. The blast asks only on which side of the leaf the charge lies
+  (`49CD8D0`), takes it to be on the other, and starts on the side of the team. C. The leaf then shields everybody behind the door, so
+  it hurts nobody at all. I.
+* Overdrive (Throttle), 2026-12-31, `Door_21`, charge set by an officer: a suspect 1.4 m off was knocked down, got up 2.4 s after being found out, and gave
+  up. With the 100 taken from 190 they would have been incapacitated (at or under half), and the knockdown is only for those who
+  can still act, so the damage did not reach them. I, strongly: the log had no health in it. **What shielded them is not known.** Of 517
+  places to stand at that distance, the level's fixed things shield three. That leaves something that can be moved, another body or an
+  invisible volume. The `C2:` lines of the log name it from now on.
+
+NeoAI makes good for it: [design-doors.md](../design-doors.md), "Charges".
 
 ## 4. Noises
 

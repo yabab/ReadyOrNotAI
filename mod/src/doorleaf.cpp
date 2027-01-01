@@ -57,6 +57,10 @@ neoai::door::Leaf LeafOf(SDK::ADoor* door, const neoai::Vec3& at) {
     return neoai::door::MakeLeaf(hinge, Turned(PanelMiddle(door), hinge, -Opened(door)), at);
 }
 
+neoai::Vec3 WhenShut(SDK::ADoor* door, const neoai::Vec3& direction) {
+    return game::IsAlive(door->DoorStatic) ? Turned(direction, {}, -Opened(door)) : direction;
+}
+
 float Room(const SDK::ACharacter* who) {
     const float radius = game::IsAlive(who->CapsuleComponent) ? who->CapsuleComponent->GetScaledCapsuleRadius() : 34.0f;
     return radius + kMargin;

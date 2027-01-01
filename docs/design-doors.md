@@ -162,6 +162,54 @@ Each throw gets a line in the log (`Breach throw: ... throws a ...`): who, what,
 known, and where it was aimed or why it was left to the game; and a second one when it goes off, with how far
 from that.
 
+## Charges
+
+`[Features] ChargeHits=0` turns this off, `ChargeHitsCivilians=0` leaves civilians out of it. Numbers: `[charge]`. Rule:
+`core/src/charge.cpp`. Game side: `mod/src/charge.cpp`. What the game does, and who is missed:
+[attacks-and-noises.md](stock-ai/attacks-and-noises.md), 3, "The blast of a charge". Not yet seen in game.
+
+> "C2 doesn't always take out a suspect standing right behind the blown door. [...] Suggested fix: when a charge blows, check
+> everyone within 3 m on the far side; whoever the blast missed but has a clear line from the middle of the door at chest height takes
+> the game's normal 100 damage."
+
+The game's blast starts 5 cm off the floor and anything low shields from it. NeoAI leaves that blast as it is, and straight after
+it deals the same damage to whoever it passed over, if they
+
+* are on the **far side**. The charge faces the side it was set from, and the game's own blast goes by that too. Of a door that is ajar or open they
+  have to be past the leaf as it hangs and past it as it is when shut, so that nobody stacked along the wall counts as
+  behind it. Of a double door, the leaf with the charge on it counts.
+* are **within 3 m** (`reach_cm`) of the middle of that leaf, which is as far as the game's blast goes;
+* are **in the open**: at least two (`parts`) of head, chest, hips and both upper arms are in a straight line from the middle of
+  the leaf, 130 cm above its foot (`chest_cm`) and 20 cm off it (`off_cm`).
+
+**What is in the way.** Whatever stops sight does: walls, a shut cupboard, and furniture as far up as it goes. So a low box, a desk or a bed
+shields nobody who stands behind it, and somebody who crouches behind a solid counter is shielded, as they would be from fragments.
+Somebody else in the line shields too (`body_cm`): the one in front takes it. The door that is blown, its other leaf and its frame never do, nor
+the pieces, which fly only after the blast.
+
+**Nobody takes it twice.** The blast is one call for each charge, however often the charge is reported. NeoAI notes whom the damage reaches during that call;
+reached is hit, whatever it then cost, and only the others are looked at, once, when the call is over.
+
+**How it is dealt.** By the function the blast itself ends in, with the blast's own amount, damage type, maker and charge. So the score, whose
+kill it is, what clients see, friendly fire, and what it does to morale and stress are those of any charge. It comes before the door flies
+apart and before the knockdown, as the blast does.
+
+**Who.** Everybody, as with the game's blast:
+
+| | |
+|---|---|
+| Suspects | hit; with 160 to 190 health that incapacitates them |
+| Civilians, hostages and a VIP among them | hit, and with their 100 health they die, unless `ChargeHitsCivilians=0` |
+| Officers and you, on the far side | hit; not with the game's friendly fire off |
+| Surrendered or arrested | hit: the blast does not ask |
+| Playing dead | hit |
+| Dead, unconscious or incapacitated already | left alone |
+
+`ChargeHitsCivilians=0` spares them NeoAI's share only. The game's own blast still kills the ones it reaches.
+
+With `Log=1` each charge has a line (`C2: ... is blown, set by ...`) and one for everybody within 5 m: health before and after, whether the
+game's blast hit them, what was in its way if not, and whether NeoAI did or why not.
+
 ## Their own traps
 
 `[Features] OwnTraps=0` turns this off.

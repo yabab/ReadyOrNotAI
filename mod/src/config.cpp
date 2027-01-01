@@ -377,6 +377,8 @@ void Load() {
     Read(L"Features", L"Wounds", c.wounds);
     Read(L"Features", L"BattleRifleLimbs", c.battleRifleLimbs);
     Read(L"Features", L"IncapArrest", c.incapArrest);
+    Read(L"Features", L"ChargeHits", c.chargeHits);
+    Read(L"Features", L"ChargeHitsCivilians", c.chargeHitsCivilians);
     Read(L"Wounds", L"ApRoundsToKill", c.woundRules.apRoundsToKill);
     Read(L"Wounds", L"ApFirstLimbDown", c.woundRules.apFirstLimbDown);
     Read(L"Wounds", L"ApSecondLimbDown", c.woundRules.apSecondLimbDown);

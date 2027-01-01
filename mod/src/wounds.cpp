@@ -15,6 +15,7 @@
 
 #include <neoai/wounds.h>
 
+#include "charge.h"
 #include "config.h"
 #include "director.h"
 #include "game.h"
@@ -310,6 +311,7 @@ bool Weighed(void* context) {
 
 float __fastcall TakeDamageDetour(SDK::AReadyOrNotCharacter* self, float damage, const void* event,
                                   SDK::AController* by, SDK::AActor* causer) {
+    charge::Dealt(self, causer);
     const Pending was = g_pending;
     g_pending = {self, static_cast<const std::uint8_t*>(event), causer};
     const float result = g_takeDamage(self, damage, event, by, causer);
@@ -464,6 +466,10 @@ void Install() {
 }
 
 bool Hooked() { return g_hooked; }
+
+float Deal(SDK::AReadyOrNotCharacter* who, float damage, const void* event, SDK::AController* by, SDK::AActor* causer) {
+    return TakeDamageDetour(who, damage, event, by, causer);
+}
 
 void Tick(Roster& roster, double now) {
     const Config& cfg = Cfg();

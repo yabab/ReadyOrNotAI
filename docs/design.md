@@ -1295,7 +1295,8 @@ alone:
 * A JHP round in the torso that would leave them with `HollowPointKillShare` of full or less kills.
 * The third JHP round to get through to flesh kills too (`HollowPointRoundsToKill`), wherever it
   strikes, and AP and JHP rounds count together: JHP is never the harder of the two to kill with.
-* Buckshot, slugs, blasts and everything else are the game's.
+* Buckshot, slugs, blasts and everything else are the game's. Whom the blast of a C2 charge reaches is another matter:
+  [design-doors.md](design-doors.md), "Charges".
 
 The chances of putting down and surviving are for those the game can leave incapacitated.
 

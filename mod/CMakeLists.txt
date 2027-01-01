@@ -68,6 +68,7 @@ add_library(NeoAI SHARED
     src/ammotypes.cpp
     src/body.cpp
     src/breachthrow.cpp
+    src/charge.cpp
     src/civilian.cpp
     src/config.cpp
     src/cover.cpp

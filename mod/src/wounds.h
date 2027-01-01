@@ -13,6 +13,10 @@ namespace mod::wounds {
 void Install();
 bool Hooked();
 
+// Damage by the game's own way of dealing it, as a blast of its own would: `event` is an
+// FDamageEvent. Only when Hooked().
+float Deal(SDK::AReadyOrNotCharacter* who, float damage, const void* event, SDK::AController* by, SDK::AActor* causer);
+
 // A trigger pull has sent a round out of `weapon`: what it hits next is that one round.
 void Fired(const SDK::AActor* weapon, double now);
 

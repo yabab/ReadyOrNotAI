@@ -409,7 +409,12 @@ everyone. Placement pauses while it is set; clear it to resume.
     One who turns back and forth, or stands at a wall, is a fault: send the log (`Trace=1`).
 16. **Make a noise and come in slowly.** Expect suspects near the noise to have set themselves up on
     a door, leaning, rather than standing in the middle of the room.
-17. **Two in view.** Let an officer go in ahead of you and see whom the suspects turn on: usually the
+17. **C2 with somebody behind the door.** Mirror a door, wait for a suspect to stand within 3 m of it, and blow it: they should be
+    incapacitated or dead, also with a box or a desk between. Set `Log=1` and look for `C2:`. One line says which door and who set the
+    charge; then one for everybody within 5 m, with health before and after and who hit them. `The game's blast missed them (in its way: ...)`
+    names what shielded them. Somebody knocked down who gets up again, with `in the open` in their line, is a fault: send the log. Not
+    played yet.
+18. **Two in view.** Let an officer go in ahead of you and see whom the suspects turn on: usually the
     nearer, sometimes the one aiming at them.
 
 ## SWAT orders

@@ -55,7 +55,8 @@ float AngleDegrees(const neoai::Vec3& a, const neoai::Vec3& b);
 // True when nothing blocks the straight line, ignoring the actors given (any may be null).
 // The same trace, with what it struck. False when nothing is in the way.
 bool LineHit(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to, SDK::AActor* ignoreA,
-             SDK::AActor* ignoreB, SDK::FHitResult& hit);
+             SDK::AActor* ignoreB, SDK::FHitResult& hit, SDK::AActor* ignoreC = nullptr,
+             SDK::AActor* ignoreD = nullptr);
 bool ClearLine(SDK::UWorld* world, const neoai::Vec3& from, const neoai::Vec3& to,
                SDK::AActor* ignoreA, SDK::AActor* ignoreB, SDK::AActor* ignoreC = nullptr,
                SDK::AActor* ignoreD = nullptr);

@@ -14,6 +14,7 @@
 
 #include "ammotypes.h"
 #include "breachthrow.h"
+#include "charge.h"
 #include "config.h"
 #include "crouch.h"
 #include "halfup.h"
@@ -1141,6 +1142,7 @@ bool Hook(std::uintptr_t rva, const char* bytes, void* detour, void** original, 
 
 void InstallNativeHooks() {
     wounds::Install();
+    charge::InstallHooks();
     g_sensesHooked = Hook(kTargetTickRva, kTargetTickBytes, reinterpret_cast<void*>(&TargetTickDetour),
                           reinterpret_cast<void**>(&g_targetTick), "the targeting component's tick");
     if (g_sensesHooked) {
