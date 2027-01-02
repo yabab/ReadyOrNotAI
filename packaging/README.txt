@@ -7,8 +7,8 @@ and the game runs as stock. Single player, or co-op when you host; as a client i
 NEW IN 1.3.1
   What suspects, civilians and your officers hear now depends on what lies in between. Every wall,
   floor, ceiling and shut door takes more from a sound, until nobody hears it. Behind three walls
-  footsteps are gone, behind seven a kicked door, behind nine a gunshot, and sooner from further
-  off. Furniture, glass and people no longer keep a yell from being heard.
+  a jog is gone (at low ready behind four), behind seven a kicked door, behind nine a gunshot, and
+  sooner from further off. Furniture, glass and people no longer keep a yell from being heard.
   How you move decides how far your steps carry. With nothing in the way a crouched walk is heard
   from 1.5 m, a walk from 3 m, a crouched jog from 4 m, a jog from 8 m and a jog at low ready from
   12 m. Low ready makes the slower ones a little louder too. From up to half as far again they
