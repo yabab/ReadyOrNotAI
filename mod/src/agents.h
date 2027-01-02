@@ -60,6 +60,8 @@ struct BlindString {
     bool active = false;
     bool launcher = false;             // one projectile, no ballistic error added
     bool exact = false;                // staged by a test: aimed dead on, to measure the round
+    bool bySound = false;              // at where they were heard, not seen
+    double wallsAt = -1000;            // when what is in between was last counted (tactics.cpp)
     neoai::CoverFire kind = neoai::CoverFire::None;
     neoai::Vec3 aim;
     std::string about;                 // what set it off, for the log (unseen.h)

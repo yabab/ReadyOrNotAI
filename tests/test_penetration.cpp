@@ -281,6 +281,26 @@ TEST(penetration, no_floor_and_no_second_wall_for_a_sound) {
     }
 }
 
+TEST(penetration, in_a_panic_no_more_than_one_wall_even_at_somebody_just_seen) {
+    for (const Skill skill : {Skill::Untrained, Skill::Amateur, Skill::Trained, Skill::Elite}) {
+        CoverFireInput in = BehindDrywall(skill);
+        in.shooter.stress = 1;
+        in.wallsBetween = 1;
+        CHECK(DecideCoverFire(in).rounds > 0);
+        in.wallsBetween = 3;
+        CHECK((DecideCoverFire(in).rounds > 0) == (skill != Skill::Untrained));
+        // Whoever it is, out of their mind.
+        in.shooter.reckless = true;
+        CHECK(DecideCoverFire(in).kind == CoverFire::None);
+        for (const bool bySound : {false, true}) {
+            CHECK(MayFireThroughWalls(bySound, skill, 0, 0));
+            CHECK(MayFireThroughWalls(bySound, skill, 1, 0));
+            CHECK(!MayFireThroughWalls(bySound, skill, 0, 1));
+            CHECK(MayFireThroughWalls(bySound, skill, 2, 0) == (!bySound && skill != Skill::Untrained));
+        }
+    }
+}
+
 TEST(penetration, a_sound_elsewhere_leaves_the_place_they_were_seen) {
     Contact contact;
     contact.believedLocation = {0, 900, 0};

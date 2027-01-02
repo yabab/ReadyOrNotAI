@@ -146,6 +146,10 @@ bool MayFireAtDoor(const Heard& kick, double age) {
     return kick.placed && age >= 0 && age <= GetTuning().cover.kickedDoorSeconds;
 }
 
+bool MayFireThroughWalls(bool bySound, Skill skill, int walls, int floors) {
+    return floors <= 0 && (walls <= 1 || (!bySound && skill != Skill::Untrained));
+}
+
 CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
     const auto& c = GetTuning().cover;
     const Skill skill = FiringSkill(input.shooter);
@@ -157,7 +161,9 @@ CoverFireDecision DecideCoverFire(const CoverFireInput& input) {
     };
     if (!CoverFireDue(input)) return no("no fresh contact");
     if (input.floorsBetween > 0) return no("a floor or a ceiling in between");
-    if (input.byEar && input.wallsBetween > 1) return no("too many walls to shoot at a sound");
+    if (!MayFireThroughWalls(input.byEar, skill, input.wallsBetween, input.floorsBetween)) {
+        return no(input.byEar ? "too many walls to shoot at a sound" : "too many walls to shoot in a panic");
+    }
     // Nothing between and nobody to be seen there: they have gone.
     if (input.path.solids == 0 && !input.path.stopped) return no("nothing in the way");
 

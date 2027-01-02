@@ -57,8 +57,10 @@ only if it is placed, on their own storey and within 225 cm (`follow_uncertainty
 left out of it and the shot goes where they last had them in view, while that is within the window
 (`WhereToFire`): somebody who has just stepped behind a wall is shot at there, whatever is heard upstairs.
 A kicked door, a blast or gunfire with a wall in between is never placed, so it never draws fire. As the
-shooter may have moved, what is between them and the aim point is counted again before firing: a floor or a
-ceiling, or for a sound more than one wall, and they hold.
+shooter may have moved, what is between them and the aim point is counted before firing: a floor or a
+ceiling, or more than one wall for a sound or in a panic, and they hold (`MayFireThroughWalls`). It is counted again
+every 0.25 s until the string is over (`CheckCoverFire`): on Overdrive a burst decided on at a fresh sighting left
+the gun two seconds later, through three walls.
 
 The aim point is that place, moved by a seeded offset inside the uncertainty disc, one per string, at chest
 height (`CoverAimHeight`): 20 cm above the middle of whoever was seen, and for a sound 115 cm above the

@@ -111,6 +111,11 @@ float CoverAimHeight(bool byEar, float at, std::optional<float> floor, float sho
 // cheap part of the decision, to ask before tracing anything.
 bool CoverFireDue(const CoverFireInput& input);
 
+// Whether a round may be sent at a place with that much in between: never through a floor or a
+// ceiling, and at a sound, or in a panic, through no more than one wall or shut door. The others, at
+// somebody they have just seen, go by what their rounds get through.
+bool MayFireThroughWalls(bool bySound, Skill skill, int walls, int floors);
+
 // Whether a door heard being kicked or rammed in `age` seconds ago may be fired at: just now, and
 // with no wall in between, so that it is a door of the room they are in or one they have before them.
 bool MayFireAtDoor(const Heard& kick, double age);

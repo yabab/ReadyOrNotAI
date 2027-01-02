@@ -37,6 +37,7 @@ using neoai::Vec3;
 using parts::Part;
 
 constexpr double kThinkEvery = 0.5;
+constexpr double kWallsAgain = 0.25;     // s between counts of the walls before a string that is under way
 constexpr float kOfficerStill = 60.0f;    // cm/s: an officer slower than this may fire through cover
 constexpr double kLately = 10.0;          // friends seen and enemies heard of within this count
 constexpr float kClose = 500.0f;          // an enemy newly in view this near ends a commitment
@@ -1150,6 +1151,8 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
                 std::to_string(static_cast<int>(input.uncertaintyRadius)) + " cm";
     }
     if (fire::StartBlind(agent, input.aim, decision.rounds, decision.kind, input.shooter, false, now, about)) {
+        agent.blind.bySound = spot.byEar;
+        agent.blind.wallsAt = now;
         s.lastString = now;
         ++g_tally.cover;
         Note(agent, "%s through cover, %d rounds (%s), at where they %s them", neoai::CoverFireName(decision.kind),
@@ -1158,9 +1161,24 @@ void ThinkCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, const Know
 }
 
 // A string through cover ends when the enemy shows, or someone of theirs comes near the line.
-void CheckCoverFire(Roster& roster, Agent& agent, double now) {
+void CheckCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, double now) {
     if (!agent.blind.active || agent.tactic.forced || agent.blind.launcher) return;
     if (Recall(roster, agent, now).visible) return fire::EndBlind(agent, "they show");
+    // Up to seconds go by before the first round, and they may be on the move: what is in between is
+    // counted again from where they are by now. Strings at the way in have a rule of their own (ambush.cpp).
+    if (agent.blind.wallsAt >= 0 && now - agent.blind.wallsAt >= kWallsAgain) {
+        agent.blind.wallsAt = now;
+        const neoai::Skill skill = neoai::FiringSkill(agent.blind.shooter);
+        const auto tooMany = [&](const neoai::SoundPath& path) {
+            return !neoai::MayFireThroughWalls(agent.blind.bySound, skill, path.walls + path.doors, path.floors);
+        };
+        walls::Line line;
+        line.at = line.from = agent.blind.aim;
+        neoai::SoundPath between;
+        between.distance = game::Distance(agent.location, agent.blind.aim);
+        walls::Measure(world, agent, line, between, tooMany);
+        if (!between.guessed && tooMany(between)) return fire::EndBlind(agent, "too much in the way by now");
+    }
     // The green and the drugged do not look who else is there.
     if (!neoai::Practised(agent.skill) || agent.traits.drugged) return;
     const auto* weapon = agent.actor->GetEquippedWeapon();
@@ -1191,7 +1209,7 @@ void OfficerCoverFire(SDK::UWorld* world, Roster& roster, Agent& agent, bool on,
         if (!known.any || !fire::MayFireThrough(roster, agent, known.contact.id, known.contact.lastSeen, now)) {
             return fire::EndBlind(agent, "not allowed any more");
         }
-        return CheckCoverFire(roster, agent, now);
+        return CheckCoverFire(world, roster, agent, now);
     }
     s.forced = false;
     if (now < s.nextThink) return;
@@ -1653,7 +1671,7 @@ void Update(SDK::UWorld* world, Roster& roster, double now, bool change) {
         } else if (s.task == Task::Move) {
             parts::Run(Part::Tactics, "walking", [&] { DriveMove(world, roster, *agent, now); });
         }
-        parts::Run(Part::CoverFire, "watching a string through cover", [&] { CheckCoverFire(roster, *agent, now); });
+        parts::Run(Part::CoverFire, "watching a string through cover", [&] { CheckCoverFire(world, roster, *agent, now); });
         if (s.charging) continue;  // Charge says when it is over
         if (s.forced) {
             if (s.task == Task::None && !agent->blind.active) s.forced = false;
