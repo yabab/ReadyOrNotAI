@@ -271,7 +271,7 @@ void OnShout(SDK::UWorld* world, Agent& source, double now) {
         if (agent->ai) senses::Hear(*agent, source, neoai::Noise::Shout, source.location, heard, now);
 
         if (!IsThreat(*agent, source)) continue;
-        mind::Stress(*agent, neoai::StressEvent::ShoutedAt, heard.distance);
+        mind::Stress(*agent, neoai::StressEvent::ShoutedAt, neoai::ScareDistance(heard));
         if (agent->ai && heard.distance <= kShoutSurpriseRange) senses::Notice(*agent, source, fresh, false, now);
     }
 }
@@ -624,8 +624,8 @@ const Agent* MakerOf(const SDK::AActor* source) {
 // has no name here are loud.
 neoai::SoundKind KindOf(const std::string& tag, const Agent* maker) {
     const auto is = [&](const char* spelt) { return neoai::names::Is(tag, spelt); };
-    if (is("Footstep")) return maker ? senses::StepOf(*maker) : neoai::SoundKind::Step;
-    if (is("Falling")) return neoai::SoundKind::Run;  // as somebody landing sounds
+    if (is("Footstep")) return maker ? senses::StepOf(*maker) : neoai::SoundKind::StandJog;
+    if (is("Falling")) return neoai::SoundKind::Landing;
     if (is("MoveDoor") || is("DoorUse")) return neoai::SoundKind::Door;
     if (is("SWATYellForCompliance") || is("DeathScream")) return neoai::SoundKind::Voice;
     if (is("KickDoor") || is("RamDoor") || is("RammedDoor")) return neoai::SoundKind::Break;

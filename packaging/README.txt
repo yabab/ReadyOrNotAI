@@ -8,10 +8,19 @@ NEW IN 1.3.1
   What suspects, civilians and your officers hear now depends on what lies in between. Every wall,
   floor, ceiling and shut door takes more from a sound, until nobody hears it. Behind three walls
   footsteps are gone, behind seven a kicked door, behind nine a gunshot, and sooner from further
-  off. With nothing in the way they hear you as before.
+  off. Furniture, glass and people no longer keep a yell from being heard.
+  How you move decides how far your steps carry. With nothing in the way a crouched walk is heard
+  from 1.5 m, a walk from 3 m, a crouched jog from 4 m, a jog from 8 m and a jog at low ready from
+  12 m. Low ready makes the slower ones a little louder too. From up to half as far again they
+  only get wary. A walk, with the walk key held or toggled, is not heard through any wall, floor or
+  shut door. A jog is, less far with each wall.
+  Fixed: suspects never braced for somebody coming at speed, because nobody can move as fast as
+  they listened for. Now a jog at low ready sets it off: rarely on Casual, half the time on
+  Standard, nearly always on Hard.
   Fixed: suspects shot at walls, floors and ceilings over footsteps, gunfire or a kicked door
   somewhere else in the building. Kicking the door of the room they are in can still draw fire
-  for a few seconds, and so can stepping behind a thin wall in front of their eyes.
+  for a few seconds, and so can stepping behind a thin wall in front of their eyes. Suspects who
+  fire in a panic no longer do it through more than one wall.
   Suspects who know of nobody fire at random round them on six maps only: Elephant and No Good
   Deed, where the game has it, and now Neon Tomb, Relapse, No Reservations and Mirage at Sea too.
   On Mirage at Sea nobody starts before the Sheik has ordered the civilians killed. Overdrive no
@@ -37,7 +46,8 @@ NEW IN 1.3.1
   NeoAI.ini has new settings: LoudMusic, GrenadesDeeper, ChargeHits, ChargeHitsCivilians, the
   sections [RandomFire], [random_fire], [hearing], [throwing] and [charge], and more in [resolve]
   and [penetration]. A file you kept from 1.3.0 still works, but set fake_seconds in it to
-  1.2, 3.1, or suspects who fake a surrender give themselves away too soon.
+  1.2, 3.1, or suspects who fake a surrender give themselves away too soon. run_speed_cm and
+  hear_cm under [brace] do nothing any more: steps_cm under [hearing] has taken their place.
 
 NEW IN 1.3.0
   Suspects come for a VIP you escort, on the maps that have one: No Reservations, Overdrive and

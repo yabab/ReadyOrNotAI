@@ -12,7 +12,7 @@ activity is finished or reused); a civilian refuge is weighed over `refuge_tries
 
 | Stock | After |
 | --- | --- |
-| Any move over 3.5 m becomes a jog: suspects 300 cm/s with rifles, civilians 400, sprint 500. The player walks at 240 and sprints at about 416 | Nobody outruns what the player can do. With a gun up and a target, AI move at walking pace; they run only to get somewhere, and do not shoot while running |
+| Any move over 3.5 m becomes a jog: suspects 300 cm/s with rifles, civilians 400, sprint 500. The player jogs at 240, 288 at low ready; the sprint of 416 is bound to no key | Nobody outruns what the player can do. With a gun up and a target, AI move at walking pace; they run only to get somewhere, and do not shoot while running |
 | A crouched AI moves as fast as a standing one | Crouched is half speed, as for the player |
 | Rounds hitting around an AI do not make it get down | Under fire they duck, stay low for a while, and move low |
 | AI step aside only once the player is already bumping into them; they stop in doorways; SWAT walk across your muzzle | SWAT clear your path before you reach them, nobody loiters in a doorway, and a SWAT member waits or goes behind rather than crossing a line of fire |
@@ -297,5 +297,5 @@ Steps 2 to 5 and 6 to 7 are independent once step 1 is done.
 ## Open
 
 - Should SWAT also be held to walking pace while following the player, so they stay behind? Stock jog
-  (300) is faster than the player's walk. Proposed: no, the player can sprint; revisit after play.
+  (300) is faster than the player's jog (240, 288 at low ready; the sprint is bound to no key).
 - Temperament weights and the 0.85 / 0.6 stress thresholds are guesses until played.

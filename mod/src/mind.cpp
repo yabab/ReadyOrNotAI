@@ -188,7 +188,9 @@ void Think(SDK::UWorld* world, Roster& roster, Agent& agent, float seconds, doub
 neoai::Heard HearScream(SDK::UWorld* world, Agent& listener, const Agent& screamer) {
     const neoai::Heard heard = senses::Hears(world, listener, neoai::SoundKind::Voice, screamer.location,
                                              game::Eyes(screamer.actor), screamer.actor);
-    if (heard.how != neoai::Hearing::Nothing) Stress(listener, neoai::StressEvent::ScreamNearby, heard.distance);
+    if (heard.how != neoai::Hearing::Nothing) {
+        Stress(listener, neoai::StressEvent::ScreamNearby, neoai::ScareDistance(heard));
+    }
     return heard;
 }
 

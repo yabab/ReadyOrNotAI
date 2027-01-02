@@ -1,8 +1,9 @@
 # Suspects bracing for someone heard running ([Features] Brace), and the trigger pulled for one
 # who has not fired once the enemy is in view, in one mission. The player, behind a shut door
 # from a suspect:
-#   - walking there, nobody braces;
-#   - running there, the suspect braces: holding where they stand, gun up;
+#   - going past at 240 cm/s, a jog with the gun on aim, nobody braces;
+#   - at 420, which counts as the fastest jog there is (at low ready), the suspect braces: holding
+#     where they stand, gun up;
 #   - then coming into their sight, they fire.
 # Every one braces and may dither for no time here (the chances and times are unit tested), and
 # the difficulty is HARD. Exit 1 on any failure. About four minutes. A suspect who has already

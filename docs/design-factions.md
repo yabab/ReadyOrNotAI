@@ -122,10 +122,10 @@ makes them less willing to wait for a better aim and more likely to fire longer,
 Untrained sprays through cover at where you just were. It must not be done by raising their stress
 itself, which also makes surrender likelier.
 
-**Paranoia** is the other answer to what `[brace]` already listens for: running, 12 m in the open
-or half that through a wall. A kick or ram on their door sets it off too. They shoot through a
+**Paranoia** is the other answer to what `[brace]` already listens for: a jog at low ready, 12 m in the
+open or half that through a wall. A kick or ram on their door sets it off too. They shoot through a
 closed door, with no warning, and do not hold back for a civilian in the way. First value: half
-of those who would brace shoot instead. Walking does not set it off.
+of those who would brace shoot instead. Slower steps do not set it off.
 
 ## 5. Aim
 

@@ -260,6 +260,7 @@ void Measure(SDK::UWorld* world, const Agent& self, const Line& line, neoai::Sou
         count.Meet(met);
         Put(count, path);
     }
+    path.more = !count.Done();
     g_tally.most = std::max(g_tally.most, known->traces);
     // Nothing on it but the other leaf of the very door that makes the noise.
     if (line.own > 0 && neoai::WallsBetween(path) == 0 && count.Done()) path.clear = true;
@@ -280,6 +281,7 @@ std::string Between(const neoai::SoundPath& path) {
     }
     if (text.empty()) text = "only furniture, glass or people";
     if (path.guessed) text += " (a guess)";
+    else if (path.more) text += " or more";
     return text;
 }
 

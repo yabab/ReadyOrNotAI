@@ -64,6 +64,8 @@ constexpr float kUnseenNearest = 1000.0f;  // no officer this near either end of
 constexpr float kPosedNear = 2000.0f;      // cm from the player: waiting this near, kept posed
 constexpr double kWatchedFor = 60.0;       // s past its end that someone may go on looking
 constexpr double kListen = 0.25;           // s between listening for someone running
+constexpr float kOnTheMove = 20.0f;       // cm/s: slower than this makes no steps
+constexpr float kOwnDoor = 600.0f;        // cm: a door broken in further off than this is not fired at unseen
 constexpr double kTurnTo = 1.0;            // s between turning a braced one after the steps
 constexpr double kInItFor = 5.0;           // seen an enemy or been shot at within this: no bracing
 constexpr double kParanoidAgain = 6.0;     // s between two drugged strings at a way in
@@ -894,7 +896,7 @@ bool Armed(const Agent& agent, double now) {
     return game::IsAlive(inventory) && game::IsAlive(inventory->GetLastEquippedWeapon());
 }
 
-// Someone of the other side running where they can hear it: once for each time it starts, they
+// Someone of the other side at the fastest jog where they can hear it: once for each time it starts, they
 // make up their mind whether to brace, by the difficulty (neoai::BracesForRunner).
 void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, double now) {
     State& s = agent.ambush;
@@ -910,9 +912,9 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
             if (other == &agent || other->down || !IsThreat(agent, *other)) continue;
             const float speed = std::hypot(other->velocity.x, other->velocity.y);
             const float distance = game::Distance(agent.location, other->location);
-            if (speed <= 100 || distance > tuning.hearCm || now - s.saidAt < 0.5) continue;
+            if (speed <= 40 || distance > neoai::GetTuning().hearing.stepsCm.back() || now - s.saidAt < 0.5) continue;
             s.saidAt = now;
-            Note(agent, "steps %.0f cm off at %.0f cm/s%s", distance, speed,
+            Note(agent, "steps %.0f cm off at %.0f cm/s, %s%s", distance, speed, neoai::SoundName(senses::StepOf(*other)),
                  busy ? ", but already in it" : "");
         }
     }
@@ -922,13 +924,16 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
     float off = 0;
     for (const Agent* other : roster.All()) {
         if (other == &agent || other->down || !IsThreat(agent, *other)) continue;
-        if (std::hypot(other->velocity.x, other->velocity.y) <= tuning.runSpeed) continue;
+        if (std::hypot(other->velocity.x, other->velocity.y) <= kOnTheMove ||
+            senses::StepOf(*other) != neoai::SoundKind::StandJogLow) {
+            continue;
+        }
         // Heard plainly is what it takes: a rumour of somebody out in the yard is not.
-        const float open = neoai::HowHeard(neoai::SoundKind::Run, senses::OpenPath(agent, other->location)).known
+        const float open = neoai::HowHeard(neoai::SoundKind::StandJogLow, senses::OpenPath(agent, other->location)).known
                                ? game::Distance(agent.location, other->location)
                                : -1.0f;
         if (open < 0 || (runner && open >= heard.distance) || !perf::HasTraces(1, Cfg().traceBudget)) continue;
-        const neoai::Heard here = senses::Hears(world, agent, neoai::SoundKind::Run, other->location,
+        const neoai::Heard here = senses::Hears(world, agent, neoai::SoundKind::StandJogLow, other->location,
                                                 game::Eyes(other->actor), other->actor);
         if (!here.known || (runner && here.distance >= heard.distance)) continue;
         runner = other;
@@ -952,17 +957,17 @@ void ListenForRunners(SDK::UWorld* world, const Roster& roster, Agent& agent, do
     const neoai::Difficulty level = resolve::Level(world);
     const bool cares = neoai::BracesForRunner(level, agent.id, s.runner.episode);
     if (!cares || !Armed(agent, now)) {
-        Note(agent, "hears running %.0f cm off, sounding %.0f, %s (%s): %s", off, heard.distance,
-             walls::Between(heard.path).c_str(), neoai::DifficultyName(level),
+        Note(agent, "hears %s running %.0f cm off, sounding %.0f, %s (%s): %s", game::Name(runner->actor).c_str(), off,
+             heard.distance, walls::Between(heard.path).c_str(), neoai::DifficultyName(level),
              cares ? "nothing to meet it with" : "thinks nothing of it");
         return;
     }
     // Not even the drugged shoot at steps beyond a floor, two walls or out of doors.
     if (ShootAtWayIn(world, agent, where, heard, -1, "hears running", now)) return;
     Brace(world, agent, where, now);
-    Note(agent, "hears running %.0f cm off, sounding %.0f, %s%s (%s): braces for it", off, heard.distance,
-         walls::Between(heard.path).c_str(), heard.placed ? "" : ", too shut away to shoot at",
-         neoai::DifficultyName(level));
+    Note(agent, "hears %s running %.0f cm off, sounding %.0f, %s%s (%s): braces for it",
+         game::Name(runner->actor).c_str(), off, heard.distance, walls::Between(heard.path).c_str(),
+         heard.placed ? "" : ", too shut away to shoot at", neoai::DifficultyName(level));
 }
 
 // ---- A late shot ----------------------------------------------------------------
@@ -1113,7 +1118,7 @@ void Banged(SDK::UWorld* world, Roster& roster, const Vec3& at, const Agent* mak
         for (Agent* agent : roster.All()) {
             if (!Suspect(*agent) || !agent->traits.drugged || !agent->Active() || !Free(*agent) || agent == maker ||
                 (maker && !IsThreat(*agent, *maker)) || agent->ambush.phase == Phase::Sprung ||
-                now - agent->seenAt < kInItFor || Flat(agent->location, middle) > neoai::GetTuning().brace.hearCm / 2) {
+                now - agent->seenAt < kInItFor || Flat(agent->location, middle) > kOwnDoor) {
                 continue;
             }
             // The door of the very room they are in, heard as such: not one next door, or upstairs.

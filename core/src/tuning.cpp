@@ -655,8 +655,7 @@ void ForEachField(Tuning& t, Visit&& visit) {
     one("ambush", "move_unseen", trap.moveUnseen, 0, 1);
 
     auto& ear = t.hearing;
-    one("hearing", "step_cm", ear.stepCm, 0, 10000);
-    one("hearing", "creep_cm", ear.creepCm, 0, 10000);
+    many("hearing", "steps_cm", ear.stepsCm, 0, 10000);
     one("hearing", "door_cm", ear.doorCm, 0, 10000);
     one("hearing", "loud_cm", ear.loudCm, 0, 100000);
     one("hearing", "faint", ear.faint, 1, 10);
@@ -672,8 +671,6 @@ void ForEachField(Tuning& t, Visit&& visit) {
 
     auto& br = t.brace;
     many("brace", "chance", br.chance, 0, 1);
-    one("brace", "run_speed_cm", br.runSpeed, 100, 2000);
-    one("brace", "hear_cm", br.hearCm, 0, 10000);
     one("brace", "quiet_seconds", br.quietSeconds, 1, 3600);
     one("brace", "hold_seconds", br.holdSeconds, 1, 600);
 
@@ -782,7 +779,8 @@ bool ParseTuning(std::string_view text, Tuning& tuning, std::vector<std::string>
                 if (values[i] != numbers[i]) fail(name + " was out of range and has been clamped");
             }
         });
-        if (!found) fail("unknown setting " + name);
+        // In files up to 1.3.0: what counts as running, and how far it carried. Now [hearing] steps_cm.
+        if (!found && name != "brace.run_speed_cm" && name != "brace.hear_cm") fail("unknown setting " + name);
     }
     return clean;
 }

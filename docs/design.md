@@ -264,7 +264,8 @@ ceilings counts how many it crosses; multiple should dampen further until it can
 *It sounds* `distance × background × muffling` *cm off*. With a clear line the muffling is 1. Otherwise, for `n` walls
 and floors in between:
 
-* steps and doors: 2 (`wall`) to the power of `n`, times 1.5 (`floor`) for each floor among them, times 1.5 (`outside`)
+* a walk: not heard at all;
+* a jog and doors: 2 (`wall`) to the power of `n`, times 1.5 (`floor`) for each floor among them, times 1.5 (`outside`)
   once if only one end is indoors, by the level's own marking of the nearest place;
 * a shout or a scream: 2 to the power of `n`;
 * a shot, a blast, a door kicked, rammed or blown in: 1.5 (`wall_loud`) to the power of `n`.
@@ -274,17 +275,37 @@ each is heard **plainly / faintly**, in metres:
 
 | walls or floors in between | 0 | 1 | 2 | 3 | 4 | 5 | 6 | lost at | through one floor |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| crouched steps | 3 / 4.5 | 1.5 / 2.3 | - | - | - | - | - | **2** | - |
-| steps | 8 / 12 | 4 / 6 | 2 / 3 | - | - | - | - | **3** | 2.7 / 4 |
-| running, landing (`[brace] hear_cm`) | 12 / 18 | 6 / 9 | 3 / 4.5 | 1.5 / 2.3 | - | - | - | **4** | 4 / 6 |
+| a crouched walk | 1.5 / 2.3 | - | - | - | - | - | - | **1** | - |
+| a crouched walk at low ready | 2 / 3 | - | - | - | - | - | - | **1** | - |
+| a walk | 3 / 4.5 | - | - | - | - | - | - | **1** | - |
+| a walk at low ready | 3.5 / 5.3 | - | - | - | - | - | - | **1** | - |
+| a crouched jog | 4 / 6 | 2 / 3 | - | - | - | - | - | **2** | 1.3 / 2 |
+| a crouched jog at low ready | 4.5 / 6.8 | 2.3 / 3.4 | - | - | - | - | - | **2** | 1.5 / 2.3 |
+| a jog | 8 / 12 | 4 / 6 | 2 / 3 | - | - | - | - | **3** | 2.7 / 4 |
+| a jog at low ready, landing | 12 / 18 | 6 / 9 | 3 / 4.5 | 1.5 / 2.3 | - | - | - | **4** | 4 / 6 |
 | a door opened or shut | 10 / 15 | 5 / 7.5 | 2.5 / 3.8 | - | - | - | - | **3** | 3.3 / 5 |
 | a shout, a scream | 20 / 30 | 10 / 15 | 5 / 7.5 | 2.5 / 3.8 | - | - | - | **4** | 10 / 15 |
 | a door kicked or rammed in | 20 / any | 13 / 20 | 8.9 / 13 | 5.9 / 8.9 | 4 / 5.9 | 2.6 / 4 | 1.8 / 2.6 | **7** | 13 / 20 |
 | a shot, a blast | 20 / any | 13 / 40 | 8.9 / 27 | 5.9 / 18 | 4 / 12 | 2.6 / 7.9 | 1.8 / 5.3 | **9** | 13 / 40 |
 
-From outdoors to indoors steps and doors carry as through one floor. With walls 4 m apart a kicked door is lost
-three rooms off and a shot four. **With a clear line nothing is changed**: the
-column for 0 is what it was before walls were counted, to the centimetre (`test_hearing.cpp`).
+From outdoors to indoors a jog and doors carry as through one floor. With walls 4 m apart a kicked door is lost
+three rooms off and a shot four. With a clear line all but the steps carry as far as they did before walls were
+counted, to the centimetre (`test_hearing.cpp`).
+
+**Steps** (`SoundKind`, `StepKind`, `[hearing] steps_cm`) go by how somebody moves. Asked for, of the eight ways:
+"Walks should never travel beyond even a single wall. Jogs can travel through walls normally depending on their speed.
+Other than that, they should be heard at increasingly longer distances when unobstructued. Walk is the movement speed
+the player gets when toggling or holding down the walk button. Jog is the normal speed without that modifier." Which is
+faster than which: "Follow the code." (`docs/stock-ai/movement-civilians.md`):
+
+| | crouched walk | same, low ready | walk | same, low ready | crouched jog | same, low ready | jog | same, low ready |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| cm/s | 48 | 58 | 96 | 115 | 120 | 144 | 240 | 288 |
+| plain in the open, m | 1.5 | 2 | 3 | 3.5 | 4 | 4.5 | 8 | 12 |
+
+The player's are told by the game's own flags (the walk key, crouched, low ready up or down), so that a limp does not
+turn a jog into a walk. The AI have no walk key: up to 205 cm/s is a walk, above 264 as good as at low ready, half of
+both crouched. 8 and 12 m are what steps and running had; the others are first values. Nobody is heard below 20 cm/s.
 
 * **Plain**: a contact, and the alarm of hearing the other side. Bracing, a position on the way in, a search,
   cover fire and the rest all start from that.
@@ -311,8 +332,9 @@ another, each from a little beyond what the last one met:
   different storeys costs nothing beyond it;
 * **a shut door**: as much as `shut_door` walls (1). An open or broken one is not there. A door that makes the noise
   itself, with its frame and other leaf (60 cm round its middle), is not in its own way;
-* **nothing else**: furniture, trim, posts, railings, glass, cloth, hedges, cars, people, what they carry, invisible volumes. Only a
-  shout is still muffled once by whatever is in the way, as it was when surrender was tuned and approved.
+* **nothing else**: furniture, trim, posts, railings, glass, cloth, hedges, cars, people, what they carry, invisible volumes. A
+  yell or a scream is heard past them as in the open, over music too, but *frightens* as if from twice as far off
+  (`ScareDistance`), as it did when surrender was tuned and approved.
 
 The sizes come from the levels themselves: `scripts/research/wallcount` reads the geometry of seven of them from the
 paks and compares the count with nine parallel rays through every face on 6000 lines each. It is right to within one
@@ -1196,7 +1218,8 @@ it back. `movement.ps1` and `civilians.ps1` pass in the game.
 
 **Speed** (`Movement`). The player's run speed, crouch and sprint factors are read from the player's
 character (320, 0.5, 1.3 if absent). An AI's cap: gun up on someone, 0.75 of the run speed (240,
-your walk), unless a tactics request says run; otherwise the sprint (416); asked to walk 170, to
+your jog), unless a tactics request says run; otherwise the sprint (416, which the game has for the
+player too but binds to no key: their top speed is 288); asked to walk 170, to
 hurry 320; a calm civilian 170; crouched, times 0.5; escorting, no slower (`[movement] escort_factor`; the game's is times 0.6). The speed multiplier of
 the move style component is `base x min(1, cap / gait speed)`, `base` being what the game had set:
 never a raise. No shot is taken above 260 cm/s nor for 0.25 s after (the player cannot fire while

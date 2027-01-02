@@ -253,7 +253,7 @@ hearing model.
 | `ExplodeDoor` | 2/1500 |
 | `MoveDoor` | door sound open 1/1250, close 1/500; door movement (open, close, peek, push) 1/500 |
 | `DoorUse` | stimulus only, not a noise event |
-| `Footstep`, `Falling` | 0.75, 0.25 |
+| `Footstep`, `Falling` | `Footstep` (player, `4B512C0`): loudness 0.3 + speed x 0.0029, x 0.75 crouched or at +0x10B8; range that x 250 with the walk key held, x 1000 without. `Falling` 0.25 |
 | `DeathScream` | 2 |
 | `SWATYellForCompliance` | officer shout 1 |
 | `Trap`, `AlarmTrap` | 2/1500, 1 (Blueprint alarm traps too) |

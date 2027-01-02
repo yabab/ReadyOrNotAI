@@ -242,9 +242,9 @@ leaves rooms and doors alone.
   with more officers on them, flashed, wounded, or told again it gets easier. The log gets a `DRAW`
   line each time. `DefianceLevel` under `[Mod]` picks a level other than the game's, for reaction
   times, dodging and hearing you run as well.
-* **Hearing** (`[hearing]`). Walk, run and open doors outside a house, on the floor above and in the
-  next room. Outside or a floor away they should at most turn or come and look, or not notice; running in
-  the next room should still have them ready for you. Two rooms further, or two floors, they should not notice, and a kicked
+* **Hearing** (`[hearing]`). Walk, jog, jog at low ready and open doors outside a house, on the floor above and in the
+  next room. Outside or a floor away they should at most turn or come and look, or not notice; a jog at low ready in
+  the next room should have them ready for you, and a walk there, crouched or not, should never be noticed. Two rooms further, or two floors, they should not notice, and a kicked
   door or a shot should be lost on those a few rooms away as well. `hearing:` lines say who heard what, how far off it
   was, what was in between (`2 walls, 1 floor`), how far off it sounded, and whether that was `plain`, `faint, only wary`
   or `not heard` (a line for each pair and kind of noise every 10 s, or when it changes). Every 30 s one
@@ -294,8 +294,8 @@ look for:
 them, and whether feet slide at the new speeds has only your eyes to judge it. How they work is in
 [design.md](design.md), "Movement and civilians". Try:
 
-* **Watch them move.** With a gun up on someone, AI should walk (your pace), never jog; nobody
-  should be faster than your sprint; a calm civilian strolls. None should fire while running.
+* **Watch them move.** With a gun up on someone, AI should go at your jog (240 cm/s) at most; nobody
+  should be faster than 416; a calm civilian strolls. None should fire while running.
 * **Shoot near one.** Your officers and suspects should crouch and move low and slow, a civilian
   standing still should cower, and all be up again once it is quiet.
 * **Walk at your officers, and aim down a corridor.** They should be out of your way before you

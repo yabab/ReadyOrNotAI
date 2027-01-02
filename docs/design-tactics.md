@@ -112,7 +112,7 @@ is between, which rule it was, what set it off and how long ago. What there is o
 |---|---|---|---|
 | cover fire, somebody seen | losing sight of them, within `window` | where they were seen, or where any sound within 225 cm then put them: a kick 12.5 m off through any walls | where they were seen, or a sound that is placed: steps and voices 7.5 m in the open and 3.7 through one wall, a door 10 and 5, a kick only with no wall between |
 | cover fire, somebody only heard (Trained+) | a door: nothing else is sure enough | a kick 5 m off through any walls | a door 5 m off, 2.5 through one wall; a kick 5 m, no wall |
-| drugged, at the way in | hearing running (`[brace]`) | 12 m, 6 through a wall; at whichever opening they would come by | the same, if that opening leads straight to where the steps are |
+| drugged, at the way in | hearing a jog at low ready (`[brace]`) | 12 m, 6 through a wall; at whichever opening they would come by | the same, if that opening leads straight to where the steps are |
 | drugged, at the way in | a door broken in | any door within 6 m as the crow flies, on any storey, heard or not; at whichever opening leads there | the door of their own room, heard with no wall between |
 | a launcher | a contact, and a clear arc to the place | as now | unchanged: nothing is in between |
 | the game's "Fire At Kicked Door" | a kick it heard, then any aggressive noise within 15 m | a door in view, however long ago | heard as placed, 4 s |
@@ -437,11 +437,12 @@ The log says how long each took.
 With `OwnTrigger=0` the pull is asked of the game instead, which may still refuse it.
 
 **Running close by** (`[Features] Brace`, numbers under `[brace]`). A suspect who hears the other
-side running (faster than 295 cm/s: your walk is 240, 288 with the gun lowered, a sprint starts at
-320) plainly, within 12 m in the open, 6 m through a wall, 3 m through two or 4 m from outside or another storey
+side at the fastest there is, an upright jog at low ready (288 cm/s for the player; the AI from 264),
+plainly, within 12 m in the open, 6 m through a wall, 3 m through two or 4 m from outside or another storey
 (`design.md`, Hearing), may stop where they are and make ready: the gun
 up, turned to the doorway those steps would come in by (or to the sound, in the same room), for 8 s
-after the last step. It is decided once each time the running starts, by difficulty: 15% on CASUAL,
+after the last step. (Up to 1.3.0 it took 295 cm/s, for a sprint the game binds to no key, so in play it
+never happened: "0 heard running" in every log.) It is decided once each time the running starts, by difficulty: 15% on CASUAL,
 50% on STANDARD, 95% on HARD. Not by those who have seen an enemy or been shot at in the last 5 s,
 and not with nothing to draw. Bracing sets the game's awareness to alerted, which footsteps alone do
 not, and with it how the gun is carried. From there it is an ambush without the walk: the same look, stance,

@@ -80,7 +80,7 @@ struct AmbushSpot {
 float AmbushSpotScore(const AmbushSpot& spot);
 
 
-// Whether someone who hears running close by stops and braces for whoever it is, this
+// Whether someone who hears the fastest jog close by stops and braces for whoever it is, this
 // episode. Numbers: Tuning::brace, under [brace].
 bool BracesForRunner(Difficulty difficulty, std::uint64_t seed, int episode);
 

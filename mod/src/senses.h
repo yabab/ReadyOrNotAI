@@ -51,7 +51,7 @@ neoai::Heard Hears(SDK::UWorld* world, const Agent& self, neoai::SoundKind kind,
 // A door kicked, rammed or blown in at `at`: that door is not in its own way.
 walls::Line DoorLine(SDK::UWorld* world, const neoai::Vec3& at, SDK::AActor* maker);
 
-// What `walker`'s steps sound like, by how they go.
+// What `walker`'s steps sound like, by how they go: walking or jogging, crouched, at low ready.
 neoai::SoundKind StepOf(const Agent& walker);
 
 // Where `self` places `source` from a noise made at `at` that sounds `distance` cm off.

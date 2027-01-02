@@ -17,10 +17,9 @@ bool IsLoud(SoundKind kind) { return kind == SoundKind::Break || kind == SoundKi
 // How far off in the open it is still heard plainly.
 float PlainTo(SoundKind kind) {
     const auto& h = GetTuning().hearing;
+    if (kind <= SoundKind::StandJogLow) return h.stepsCm[static_cast<std::size_t>(kind)];
     switch (kind) {
-        case SoundKind::Creep: return h.creepCm;
-        case SoundKind::Step: return h.stepCm;
-        case SoundKind::Run: return GetTuning().brace.hearCm;
+        case SoundKind::Landing: return h.stepsCm.back();
         case SoundKind::Door: return h.doorCm;
         default: return h.loudCm;
     }
@@ -39,32 +38,55 @@ float Muffling(SoundKind kind, const SoundPath& path) {
     const float walls = WallsBetween(path);
     if (IsLoud(kind)) return std::pow(std::max(h.wallLoud, 1.0f), walls);
     const float wall = std::max(h.wall, 1.0f);
-    // A shout carries through a floor or out of a house as it does through any wall. Anything in
-    // the way takes from it, wall or not: what a yell does to a suspect was settled in play so.
-    if (kind == SoundKind::Voice) return std::pow(wall, std::max(walls, 1.0f));
+    // A shout carries through a floor or out of a house as it does through any wall.
+    if (kind == SoundKind::Voice) return std::pow(wall, walls);
     float times = std::pow(wall, walls);
     if (path.floors > 0) times *= std::pow(std::max(h.floor, 1.0f), static_cast<float>(path.floors));
     if (path.outside && walls > 0) times *= std::max(h.outside, 1.0f);
     return times;
 }
 
-// Whether so much is in between that it is lost, however near.
+// Whether so much is in between that it is lost, however near. For a walk any wall is.
 bool Smothered(SoundKind kind, const SoundPath& path) {
-    return !path.clear && WallsBetween(path) > 0 && FaintTo(kind) < kLeastReachCm * Muffling(kind, path);
+    return !path.clear && WallsBetween(path) > 0 &&
+           (IsWalk(kind) || FaintTo(kind) < kLeastReachCm * Muffling(kind, path));
 }
 
 }  // namespace
 
 const char* SoundName(SoundKind kind) {
     switch (kind) {
-        case SoundKind::Creep: return "crouched steps";
-        case SoundKind::Step: return "steps";
-        case SoundKind::Run: return "running";
+        case SoundKind::CrouchWalk: return "a crouched walk";
+        case SoundKind::CrouchWalkLow: return "a crouched walk at low ready";
+        case SoundKind::StandWalk: return "a walk";
+        case SoundKind::StandWalkLow: return "a walk at low ready";
+        case SoundKind::CrouchJog: return "a crouched jog";
+        case SoundKind::CrouchJogLow: return "a crouched jog at low ready";
+        case SoundKind::StandJog: return "a jog";
+        case SoundKind::StandJogLow: return "a jog at low ready";
+        case SoundKind::Landing: return "a landing";
         case SoundKind::Door: return "a door";
         case SoundKind::Voice: return "a voice";
         case SoundKind::Break: return "a door broken in";
         default: return "a bang";
     }
+}
+
+bool IsWalk(SoundKind kind) { return kind <= SoundKind::StandWalkLow; }
+
+SoundKind StepKind(bool crouched, bool lowReady, float speed, std::optional<bool> walking) {
+    // The player goes at 96 to 115 cm/s walking, 240 jogging and 288 doing so at low ready, half of it
+    // crouched; the AI walk at up to 200 and jog from 240.
+    constexpr float kWalksTo = 205.0f, kAimsTo = 264.0f, kCrouched = 0.5f;
+    const float upright = crouched ? speed / kCrouched : speed;
+    const bool walk = walking.value_or(upright <= kWalksTo);
+    const bool low = lowReady || (!walk && upright > kAimsTo);
+    if (walk) {
+        if (crouched) return low ? SoundKind::CrouchWalkLow : SoundKind::CrouchWalk;
+        return low ? SoundKind::StandWalkLow : SoundKind::StandWalk;
+    }
+    if (crouched) return low ? SoundKind::CrouchJogLow : SoundKind::CrouchJog;
+    return low ? SoundKind::StandJogLow : SoundKind::StandJog;
 }
 
 float WallsBetween(const SoundPath& path) {
@@ -78,7 +100,7 @@ float SoundDistance(SoundKind kind, const SoundPath& path) {
     const float distance = std::max(path.distance, 0.0f);
     // Noise round them covers what is slight or comes through a wall wherever it is made, what is
     // loud only from further off.
-    const bool loud = IsLoud(kind) || (kind == SoundKind::Voice && path.clear);
+    const bool loud = IsLoud(kind) || (kind == SoundKind::Voice && WallsBetween(path) <= 0);
     const float over = loud ? std::min(distance, h.overMusicCm) : 0.0f;
     return (over + (distance - over) * std::max(path.background, 1.0f)) * Muffling(kind, path);
 }
@@ -113,6 +135,11 @@ SoundReach ReachThrough(SoundKind kind, const SoundPath& path) {
     if (Smothered(kind, path)) return {};
     const float times = Muffling(kind, path);
     return {PlainTo(kind) / times, FaintTo(kind) / times};
+}
+
+float ScareDistance(const Heard& heard) {
+    const bool screened = !heard.path.clear && WallsBetween(heard.path) <= 0;
+    return screened ? heard.distance * std::max(GetTuning().hearing.wall, 1.0f) : heard.distance;
 }
 
 float BlastDistance(const SoundPath& path) {

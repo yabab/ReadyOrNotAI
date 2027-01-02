@@ -51,6 +51,15 @@ TEST(tuning, reports_bad_lines_and_applies_the_rest) {
     CHECK_OP(t.accuracy.handErrorDegrees, ==, 3.0f);
 }
 
+TEST(tuning, a_file_from_before_the_stances_raises_no_complaint) {
+    Tuning t;
+    std::vector<std::string> errors;
+    CHECK(ParseTuning("[brace]\nrun_speed_cm = 295\nhear_cm = 1200\nhold_seconds = 9\n", t, &errors));
+    CHECK(errors.empty());
+    CHECK_OP(t.brace.holdSeconds, ==, 9.0f);
+    CHECK(!ParseTuning("[brace]\nrun_speed = 295\n", t, &errors));
+}
+
 TEST(tuning, can_share_a_file_with_other_settings) {
     const char* shared =
         "[General]\nOverlayKey=F8\n"

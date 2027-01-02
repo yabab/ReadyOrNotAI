@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 
 #include <neoai/tuning.h>
 
@@ -16,7 +17,7 @@ namespace mod::senses {
 namespace {
 
 constexpr double kForgetSightSeconds = 5.0;
-constexpr float kWalkingSpeed = 150.0f;
+constexpr float kOnTheMove = 20.0f;     // cm/s: slower than this makes no steps
 constexpr double kSamePlaceSeconds = 3.0;
 constexpr double kSayAgain = 10.0;      // s before the same pair's noises are logged again
 constexpr float kAroundRange = 2500.0f;  // friends and civilians further off are not looked for
@@ -136,10 +137,13 @@ walls::Line DoorLine(SDK::UWorld* world, const neoai::Vec3& at, SDK::AActor* mak
 }
 
 neoai::SoundKind StepOf(const Agent& walker) {
-    if (Crouched(walker)) return neoai::SoundKind::Creep;
-    return std::hypot(walker.velocity.x, walker.velocity.y) > neoai::GetTuning().brace.runSpeed
-               ? neoai::SoundKind::Run
-               : neoai::SoundKind::Step;
+    // The same flags the game works out a player's speed from, and how far their steps carry.
+    std::optional<bool> walking;
+    if (game::IsA(walker.actor, SDK::APlayerCharacter::StaticClass())) {
+        walking = static_cast<const SDK::APlayerCharacter*>(walker.actor)->bHoldingFastWalk;  // the slow one, for all its name
+    }
+    return neoai::StepKind(Crouched(walker), walker.actor->bLowReadyPointUp || walker.actor->bLowReadyPointDown,
+                           std::hypot(walker.velocity.x, walker.velocity.y), walking);
 }
 
 neoai::Vec3 Placed(const Agent& self, const Agent& source, neoai::Noise noise, const neoai::Vec3& at, float distance,
@@ -359,7 +363,7 @@ void Look(SDK::UWorld* world, Roster& roster, Agent& self, double now) {
                     field.halfAngle, game::VisibleFraction(world, eyes, self.actor, other->actor));
             }
             const neoai::SoundKind step = StepOf(*other);
-            if (std::hypot(other->velocity.x, other->velocity.y) > kWalkingSpeed &&
+            if (std::hypot(other->velocity.x, other->velocity.y) > kOnTheMove &&
                 neoai::HowHeard(step, OpenPath(self, other->location)).known) {
                 Hear(self, *other, neoai::Noise::Footstep, other->location,
                      Hears(world, self, step, other->location, game::Eyes(other->actor), other->actor), now);

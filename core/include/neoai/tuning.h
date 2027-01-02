@@ -771,11 +771,13 @@ struct Tuning {
         float moveUnseen = 1.0f;
     } ambush;
 
-    // How well a sound carries (neoai/hearing.h), under [hearing]. Running: brace.hearCm.
+    // How well a sound carries (neoai/hearing.h), under [hearing].
     struct Hearing {
         // In the open each is heard plainly as far off as this, cm...
-        float stepCm = 800.0f;
-        float creepCm = 300.0f;         // crouched
+        // Steps, in the order of the speeds (SoundKind): walking crouched, the same at low ready,
+        // walking upright, at low ready; jogging crouched, at low ready, upright, at low ready.
+        // The walks are not heard through any wall.
+        std::array<float, 8> stepsCm{150, 200, 300, 350, 400, 450, 800, 1200};
         float doorCm = 1000.0f;         // opened or shut, or its handle tried
         float loudCm = 2000.0f;         // shouts, screams, shots: further off it is somebody else's
         float faint = 1.5f;             // ...and faintly this many times as far
@@ -795,12 +797,11 @@ struct Tuning {
         float overMusicCm = 1000.0f;
     } hearing;
 
-    // Suspects who hear running close by bracing for whoever it is, under [brace].
+    // Suspects who hear the fastest jog close by (SoundKind::StandJogLow) bracing for whoever it is,
+    // under [brace].
     struct Brace {
         std::array<float, 3> chance{0.15f, 0.5f, 0.95f};  // CASUAL, STANDARD, HARD
-        float runSpeed = 295.0f;      // cm/s: faster is running (a walk is 240, gun lowered 288)
-        float hearCm = 1200.0f;       // how far running carries in the open; less through walls ([hearing])
-        float quietSeconds = 15.0f;   // of no running, and the next is a new episode
+        float quietSeconds = 15.0f;   // of no such steps, and the next are a new episode
         float holdSeconds = 8.0f;     // they stay braced this long after the last of it
     } brace;
     // The officers' rules of engagement (roe.h), under [roe].

@@ -10,10 +10,12 @@ The player's speed is computed each tick (`4B64B30`, base value from `4B50C60`).
 
 | Player | cm/s | How |
 | --- | --- | --- |
-| Walk | 240 | 320 x 0.75 (the 0.75 is dropped while sprinting) |
-| Slow walk | 96 | 240 x 0.4 |
-| Sprint | up to 416 | 320 x a ramp to `SpeedModifier_SprintMax` 1.3 |
+| Jog | 240, 288 at low ready | 320 x 0.75 (the 0.75 is dropped while sprinting); at low ready x 1.2 |
+| Walk | 96, 115 at low ready | the same x 0.4, with `bHoldingFastWalk` (+0x29BC) set: the walk key, `ToggleWalk` |
+| Sprint | up to 416 | 320 x a ramp to `SpeedModifier_SprintMax` 1.3. `ToggleSprint` has no key as shipped: out of reach |
 | Crouched | half | `SpeedModifier_Crouch` 0.5, written to `MaxWalkSpeedCrouched` |
+
+Slowest first: crouched walk 48, at low ready 58, walk 96, 115, crouched jog 120, 144, jog 240, 288.
 
 Multipliers on top (C): escorting somebody x0.6 (NeoAI lifts it, `missions.md`); stunned x0.75 (and
 `StunMovementSpeedMultiplier` 0.75 on the base); recently hit `HitSpeedMultiplier` (0.8, recovering);

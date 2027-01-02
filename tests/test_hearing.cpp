@@ -6,9 +6,21 @@ using namespace neoai;
 
 namespace {
 
-constexpr SoundKind kAll[] = {SoundKind::Creep, SoundKind::Step,  SoundKind::Run, SoundKind::Door,
+// The slowest way to go first.
+constexpr SoundKind kSteps[] = {SoundKind::CrouchWalk, SoundKind::CrouchWalkLow, SoundKind::StandWalk,
+                                SoundKind::StandWalkLow, SoundKind::CrouchJog, SoundKind::CrouchJogLow,
+                                SoundKind::StandJog, SoundKind::StandJogLow};
+constexpr SoundKind kWalks[] = {SoundKind::CrouchWalk, SoundKind::CrouchWalkLow, SoundKind::StandWalk,
+                                SoundKind::StandWalkLow};
+constexpr SoundKind kJogs[] = {SoundKind::CrouchJog, SoundKind::CrouchJogLow, SoundKind::StandJog,
+                               SoundKind::StandJogLow};
+constexpr SoundKind kSlight[] = {SoundKind::CrouchWalk, SoundKind::CrouchWalkLow, SoundKind::StandWalk,
+                                 SoundKind::StandWalkLow, SoundKind::CrouchJog, SoundKind::CrouchJogLow,
+                                 SoundKind::StandJog, SoundKind::StandJogLow, SoundKind::Landing, SoundKind::Door};
+constexpr SoundKind kAll[] = {SoundKind::CrouchWalk, SoundKind::CrouchWalkLow, SoundKind::StandWalk,
+                              SoundKind::StandWalkLow, SoundKind::CrouchJog, SoundKind::CrouchJogLow,
+                              SoundKind::StandJog, SoundKind::StandJogLow, SoundKind::Landing, SoundKind::Door,
                               SoundKind::Voice, SoundKind::Break, SoundKind::Bang};
-constexpr SoundKind kSlight[] = {SoundKind::Creep, SoundKind::Step, SoundKind::Run, SoundKind::Door};
 
 SoundPath Open(float distance) {
     SoundPath path;
@@ -43,22 +55,84 @@ bool Nothing(SoundKind kind, const SoundPath& path) { return HowHeard(kind, path
 }  // namespace
 
 TEST(hearing, steps_in_the_same_room_are_heard_and_fade) {
-    const Heard near = HowHeard(SoundKind::Step, Open(700));
+    const Heard near = HowHeard(SoundKind::StandJog, Open(700));
     CHECK(near.how == Hearing::Plain);
     CHECK(near.known);
     CHECK(near.placed);
     CHECK_OP(near.distance, ==, 700.0f);
-    const Heard far = HowHeard(SoundKind::Step, Open(1000));
+    const Heard far = HowHeard(SoundKind::StandJog, Open(1000));
     CHECK(far.how == Hearing::Faint);
     CHECK(!far.known);
     CHECK(!far.placed);
-    CHECK(Nothing(SoundKind::Step, Open(1300)));
-    CHECK(Nothing(SoundKind::Creep, Open(700)));
-    CHECK(Plain(SoundKind::Creep, Open(250)));
+    CHECK(Nothing(SoundKind::StandJog, Open(1300)));
+    CHECK(Nothing(SoundKind::CrouchJog, Open(700)));
+    CHECK(Plain(SoundKind::CrouchJog, Open(350)));
 }
 
-TEST(hearing, running_in_the_next_room_still_counts) {
-    const Heard next = HowHeard(SoundKind::Run, Walled(590));
+TEST(hearing, the_faster_they_go_the_further_off_their_steps_are_heard) {
+    // As the game has the speeds: cm/s, the walk key held or not, crouched or not, at low ready or not.
+    struct Way {
+        float speed;
+        bool walking, crouched, low;
+    };
+    constexpr Way kWays[] = {{48, true, true, false},   {57.6f, true, true, true},  {96, true, false, false},
+                             {115.2f, true, false, true}, {120, false, true, false}, {144, false, true, true},
+                             {240, false, false, false}, {288, false, false, true}};
+    for (std::size_t i = 0; i < std::size(kWays); ++i) {
+        const Way& way = kWays[i];
+        const SoundKind kind = StepKind(way.crouched, way.low, way.speed, way.walking);
+        CHECK(kind == kSteps[i]);
+        CHECK(IsWalk(kind) == way.walking);
+        const SoundReach reach = ReachThrough(kind, Open(0));
+        CHECK_OP(reach.plain, >, 0.0f);
+        CHECK_OP(reach.faint, >, reach.plain);
+        if (i == 0) continue;
+        CHECK_OP(way.speed, >, kWays[i - 1].speed);
+        const SoundReach slower = ReachThrough(kSteps[i - 1], Open(0));
+        CHECK_OP(reach.plain, >, slower.plain);
+        CHECK_OP(reach.faint, >, slower.faint);
+    }
+    // Slowed by a wound, or just setting off, it is still a jog: the key says so, not the speed.
+    CHECK(StepKind(false, false, 60, false) == SoundKind::StandJog);
+}
+
+TEST(hearing, of_the_ai_their_speed_tells_how_they_go) {
+    CHECK(StepKind(false, false, 150) == SoundKind::StandWalk);   // the game's walk, with a rifle
+    CHECK(StepKind(false, false, 200) == SoundKind::StandWalk);   // ...sidestepping
+    CHECK(StepKind(false, true, 170) == SoundKind::StandWalkLow);
+    CHECK(StepKind(false, false, 240) == SoundKind::StandJog);    // held to your jog, gun up
+    CHECK(StepKind(false, false, 300) == SoundKind::StandJogLow);
+    CHECK(StepKind(false, false, 416) == SoundKind::StandJogLow);
+    CHECK(StepKind(true, false, 75) == SoundKind::CrouchWalk);
+    CHECK(StepKind(true, false, 120) == SoundKind::CrouchJog);
+    CHECK(StepKind(true, false, 150) == SoundKind::CrouchJogLow);
+}
+
+TEST(hearing, a_walk_is_not_heard_through_any_wall_and_every_jog_through_one) {
+    for (const SoundKind kind : kWalks) {
+        for (float distance = 0; distance < 600; distance += 10) {
+            SoundPath door = Walled(distance, 0);
+            door.doors = 1;
+            for (const SoundPath& path : {Walled(distance), Walled(distance, 2), Upstairs(distance), door}) {
+                CHECK(Nothing(kind, path));
+                CHECK(!HowHeard(kind, path).known);
+            }
+            // Furniture is no wall.
+            CHECK(HowHeard(kind, Walled(distance, 0)).how == HowHeard(kind, Open(distance)).how);
+        }
+        CHECK_OP(ReachThrough(kind, Walled(0)).faint, ==, 0.0f);
+    }
+    float last = 0;
+    for (const SoundKind kind : kJogs) {
+        const SoundReach reach = ReachThrough(kind, Walled(0));
+        CHECK_OP(reach.plain, >, last);  // the faster, the further
+        CHECK(Plain(kind, Walled(reach.plain - 1)));
+        last = reach.plain;
+    }
+}
+
+TEST(hearing, the_fastest_jog_in_the_next_room_still_counts) {
+    const Heard next = HowHeard(SoundKind::StandJogLow, Walled(590));
     CHECK(next.how == Hearing::Plain);
     CHECK(next.known);
     CHECK(next.placed);
@@ -66,13 +140,13 @@ TEST(hearing, running_in_the_next_room_still_counts) {
 }
 
 TEST(hearing, steps_outside_the_house_are_not_next_door) {
-    // Walking past, three metres from the wall.
-    CHECK(!HowHeard(SoundKind::Step, FromOutside(400)).known);
-    CHECK(Nothing(SoundKind::Step, FromOutside(500)));
-    // Running up: heard at the wall, a rumour further off, nothing across the yard.
-    CHECK(Plain(SoundKind::Run, FromOutside(390)));
-    CHECK(HowHeard(SoundKind::Run, FromOutside(550)).how == Hearing::Faint);
-    CHECK(Nothing(SoundKind::Run, FromOutside(700)));
+    // Jogging past, three metres from the wall.
+    CHECK(!HowHeard(SoundKind::StandJog, FromOutside(400)).known);
+    CHECK(Nothing(SoundKind::StandJog, FromOutside(500)));
+    // At low ready: heard at the wall, a rumour further off, nothing across the yard.
+    CHECK(Plain(SoundKind::StandJogLow, FromOutside(390)));
+    CHECK(HowHeard(SoundKind::StandJogLow, FromOutside(550)).how == Hearing::Faint);
+    CHECK(Nothing(SoundKind::StandJogLow, FromOutside(700)));
 }
 
 TEST(hearing, nobody_can_place_a_step_beyond_a_floor_or_an_outer_wall) {
@@ -86,7 +160,7 @@ TEST(hearing, nobody_can_place_a_step_beyond_a_floor_or_an_outer_wall) {
     SoundPath seen = Upstairs(300);
     seen.outside = true;
     seen.clear = true;
-    CHECK(HowHeard(SoundKind::Run, seen).placed);
+    CHECK(HowHeard(SoundKind::StandJogLow, seen).placed);
 }
 
 TEST(hearing, more_in_between_never_brings_it_nearer) {
@@ -131,7 +205,8 @@ TEST(hearing, a_shot_goes_through_a_wall_or_two_and_a_kicked_door_less_far) {
 
 TEST(hearing, every_further_wall_and_floor_takes_more_until_nothing_is_left) {
     int last = 0;
-    for (const SoundKind kind : {SoundKind::Creep, SoundKind::Step, SoundKind::Run, SoundKind::Voice, SoundKind::Break,
+    for (const SoundKind kind : {SoundKind::CrouchWalk, SoundKind::StandWalkLow, SoundKind::CrouchJog,
+                                 SoundKind::StandJog, SoundKind::StandJogLow, SoundKind::Voice, SoundKind::Break,
                                  SoundKind::Bang}) {
         int silent = 0;
         for (int walls = 1; walls <= 20; ++walls) {
@@ -155,8 +230,9 @@ TEST(hearing, every_further_wall_and_floor_takes_more_until_nothing_is_left) {
         CHECK_OP(silent, >=, last);  // the louder, the more it takes
         last = silent;
     }
-    CHECK(Nothing(SoundKind::Creep, Walled(50, 2)));
-    CHECK(Nothing(SoundKind::Step, Walled(50, 3)));
+    CHECK(Nothing(SoundKind::StandWalkLow, Walled(50)));
+    CHECK(Nothing(SoundKind::CrouchJog, Walled(50, 2)));
+    CHECK(Nothing(SoundKind::StandJog, Walled(50, 3)));
     CHECK(!Nothing(SoundKind::Bang, Walled(50, 3)));
     CHECK(Nothing(SoundKind::Bang, Walled(50, 9)));
 }
@@ -187,9 +263,10 @@ TEST(hearing, nobody_places_what_comes_through_two_walls_or_a_floor) {
             CHECK(!HowHeard(kind, guessed).placed);
             CHECK(HowHeard(kind, guessed).how == HowHeard(kind, Walled(distance)).how);
         }
-        // Through one, what is slight or a voice; what carries from far away through walls is not.
+        // Through one, a jog, a door or a voice; what carries from far away through walls is not, and a
+        // walk is not heard.
         const bool loud = kind == SoundKind::Break || kind == SoundKind::Bang;
-        CHECK(HowHeard(kind, Walled(100)).placed == !loud);
+        CHECK(HowHeard(kind, Walled(100)).placed == (!loud && !IsWalk(kind)));
         CHECK(HowHeard(kind, Open(100)).placed);
         CHECK(HowHeard(kind, Walled(100, 0)).placed);  // furniture
     }
@@ -215,10 +292,9 @@ TEST(hearing, a_shut_door_counts_and_what_is_no_wall_does_not) {
         CHECK_OP(SoundDistance(kind, door), >, SoundDistance(kind, Open(400)));
         CHECK_OP(SoundDistance(kind, door), <=, SoundDistance(kind, Walled(400)));
         CHECK_NEAR(WallsBetween(door), GetTuning().hearing.shutDoor, 0.001);
-        // Furniture, glass, a friend: only a voice is muffled by them, as it was when yells were tuned.
+        // Furniture, glass, a friend.
         const SoundPath screened = Walled(400, 0);
-        CHECK_OP(SoundDistance(kind, screened), ==,
-                 SoundDistance(kind, kind == SoundKind::Voice ? Walled(400) : Open(400)));
+        CHECK_OP(SoundDistance(kind, screened), ==, 400.0f);
         CHECK_OP(WallsBetween(screened), ==, 0.0f);
     }
     harness::DefaultTuningAfter restore;
@@ -227,7 +303,27 @@ TEST(hearing, a_shut_door_counts_and_what_is_no_wall_does_not) {
     SetTuning(tuning);
     SoundPath door = Walled(400, 0);
     door.doors = 1;
-    CHECK_OP(SoundDistance(SoundKind::Step, door), ==, 400.0f);
+    CHECK_OP(SoundDistance(SoundKind::StandJog, door), ==, 400.0f);
+    door.distance = 250;
+    CHECK(Plain(SoundKind::StandWalk, door));  // as if it were open, for a walk too
+}
+
+TEST(hearing, a_yell_past_furniture_is_heard_as_in_the_open_and_frightens_as_it_did) {
+    for (float distance = 0; distance < 4000; distance += 50) {
+        for (const float background : {1.0f, 2.5f}) {
+            SoundPath open = Open(distance), table = Walled(distance, 0);
+            open.background = table.background = background;
+            const Heard one = HowHeard(SoundKind::Voice, open), other = HowHeard(SoundKind::Voice, table);
+            CHECK(one.how == other.how && one.known == other.known);
+            CHECK_OP(one.distance, ==, other.distance);
+            // What it does to them was tuned with anything in the way counting as a wall.
+            CHECK_OP(ScareDistance(one), ==, one.distance);
+            CHECK_OP(ScareDistance(other), ==, 2 * other.distance);
+        }
+        const Heard wall = HowHeard(SoundKind::Voice, Walled(distance));
+        CHECK_OP(ScareDistance(wall), ==, wall.distance);
+    }
+    CHECK(Plain(SoundKind::Voice, Walled(1900, 0)));
 }
 
 TEST(hearing, with_a_clear_line_what_else_is_known_of_the_way_makes_no_difference) {
@@ -310,15 +406,15 @@ TEST(hearing, music_is_loud_at_the_speakers_and_gone_in_the_street) {
 
 TEST(hearing, music_drowns_steps_and_doors) {
     // Heard plainly in the quiet, not at all beside the speakers.
-    CHECK(Plain(SoundKind::Step, Open(700)));
-    CHECK(Nothing(SoundKind::Step, InMusic(Open(700))));
-    CHECK(Plain(SoundKind::Run, Walled(500)));
-    CHECK(Nothing(SoundKind::Run, InMusic(Walled(500))));
+    CHECK(Plain(SoundKind::StandJog, Open(700)));
+    CHECK(Nothing(SoundKind::StandJog, InMusic(Open(700))));
+    CHECK(Plain(SoundKind::StandJogLow, Walled(500)));
+    CHECK(Nothing(SoundKind::StandJogLow, InMusic(Walled(500))));
     CHECK(Plain(SoundKind::Door, Open(900)));
     CHECK(Nothing(SoundKind::Door, InMusic(Open(900))));
     // Right behind them they still are.
-    CHECK(Plain(SoundKind::Step, InMusic(Open(250))));
-    CHECK(Plain(SoundKind::Run, InMusic(Open(400))));
+    CHECK(Plain(SoundKind::StandJog, InMusic(Open(250))));
+    CHECK(Plain(SoundKind::StandJogLow, InMusic(Open(400))));
     CHECK(Plain(SoundKind::Door, InMusic(Open(300))));
 }
 
@@ -400,8 +496,8 @@ TEST(hearing, the_ranges_are_settings) {
     Tuning tuning;
     tuning.hearing.wall = 1;
     tuning.hearing.outside = 1;
-    tuning.brace.hearCm = 500;
+    tuning.hearing.stepsCm = {1, 2, 3, 4, 5, 6, 800, 500};
     SetTuning(tuning);
-    CHECK(Plain(SoundKind::Step, FromOutside(790)));
-    CHECK(!Plain(SoundKind::Run, Open(510)));
+    CHECK(Plain(SoundKind::StandJog, FromOutside(790)));
+    CHECK(!Plain(SoundKind::StandJogLow, Open(510)));
 }
